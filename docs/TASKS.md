@@ -52,8 +52,8 @@
 | T-M0-02 | `pins/*.toml` 源锁定 | done | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源（已验收 `c3be5b4`） |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | done | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验（已验收 `f85929a`） |
 | T-M0-04 | `board.toml` 外设字段与来源 | done | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处（已验收 `5f93f77`） |
-| T-M0-05 | `tools/xnu-tree` 原型 | doing | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
-| T-M0-06 | `tools/fetch-inputs` | todo | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试 |
+| T-M0-05 | `tools/xnu-tree` 原型 | done | T-M0-02 | `sync`/`verify`/`export` + 主机测试（已验收 `ba12ecf`） |
+| T-M0-06 | `tools/fetch-inputs` | doing | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试 |
 | T-M0-07 | `tools/build` preflight + runtime 骨架 | todo | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试 |
 | T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | todo | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功 |
 | T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | todo | T-M0-04 | pack/validate + 主机测试 |
@@ -164,7 +164,7 @@
 
 ### T-M0-05 — `tools/xnu-tree` sync/verify/export 原型
 
-- **状态**：doing
+- **状态**：done（验收 commit `ba12ecf`）
 - **依赖**：T-M0-02
 - **目标**：实现 Git 提交式 XNU 补丁工作流工具原型，替代扁平补丁/`stage-*.sh`。
 - **范围**：
@@ -174,14 +174,14 @@
   - 更新 `docs/STATUS.md` 待办。
 - **非目标**：不在本任务实际构建 XNU 内核（T-M0-08）；不导入旧仓补丁。
 - **验收**：
-  - [ ] `./tools/check` 全绿；测试在故意破坏导出/补丁时失败。
-  - [ ] 工具帮助/错误信息清晰，失败返回非零；无 fuzz/skip/强制选项。
-  - [ ] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
-- **证据**：工具源码、测试、示例运行日志。
+  - [x] `./tools/check` 全绿；测试在故意破坏导出/补丁时失败。
+  - [x] 工具帮助/错误信息清晰，失败返回非零；无 fuzz/skip/强制选项。
+  - [x] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `ba12ecf`、`./tools/check` 输出（56 项主机测试全绿）、CI run `52227945535` 成功。
 
 ### T-M0-06 — `tools/fetch-inputs`
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-02
 - **目标**：按 `pins/*.toml` 下载/校验上游源码与受限输入，做到缺失/不一致一次列全，供构建 preflight 使用。
 - **范围**：
