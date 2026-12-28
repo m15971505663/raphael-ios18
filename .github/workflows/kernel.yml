@@ -40,14 +40,8 @@ jobs:
       - name: Prepare pinned darwin-xnu-build and XNU tree
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_ENV"
-          import tomllib
-          pin = tomllib.load(open("pins/xnu.toml", "rb"))
-          print("DXB_URL=" + pin["darwin-xnu-build"]["url"])
-          print("DXB_COMMIT=" + pin["darwin-xnu-build"]["commit"])
-          print("XNU_VERSION=" + pin["xnu"]["version"])
-          print("XNU_COMMIT=" + pin["xnu"]["commit"])
-          PY
+          DXB_URL=$(python3 -c 'import tomllib; print(tomllib.load(open("pins/xnu.toml", "rb"))["darwin-xnu-build"]["url"])')
+          DXB_COMMIT=$(python3 -c 'import tomllib; print(tomllib.load(open("pins/xnu.toml", "rb"))["darwin-xnu-build"]["commit"])')
           mkdir -p kernel-ci
           git init -q kernel-ci/dxb
           git -C kernel-ci/dxb remote add origin "$DXB_URL"
