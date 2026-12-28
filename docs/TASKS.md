@@ -56,8 +56,8 @@
 | T-M0-06 | `tools/fetch-inputs` | done | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试（已验收 `ca37de0`） |
 | T-M0-07 | `tools/build` preflight + runtime 骨架 | done | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试（已验收 `fa918c7`） |
 | T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | done | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功（已验收 `27d8dc5`） |
-| T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | doing | T-M0-04 | pack/validate + 主机测试 |
-| T-M0-10 | `boot/adt` 最小 ADT 生成器 | todo | T-M0-03, T-M0-04 | `board.toml + 模板 → ADT` + 校验/测试 |
+| T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | done | T-M0-04 | pack/validate + 主机测试（已验收 `a916db7`） |
+| T-M0-10 | `boot/adt` 最小 ADT 生成器 | doing | T-M0-03, T-M0-04 | `board.toml + 模板 → ADT` + 校验/测试 |
 
 ### M0 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -231,7 +231,7 @@
 
 ### T-M0-09 — `boot/pack` 最小 Android boot v2 打包器
 
-- **状态**：doing
+- **状态**：done（验收 commit `a916db7`）
 - **依赖**：T-M0-04
 - **目标**：实现可复现的 Android boot v2 镜像打包/校验工具，为 M1 `fastboot boot` 做准备。
 - **范围**：
@@ -241,14 +241,14 @@
   - 更新 `docs/STATUS.md`。
 - **非目标**：不实际生成可启动真机镜像（M1）；不改 ABL/GPT。
 - **验收**：
-  - [ ] `./tools/check` 全绿；测试覆盖头部/对齐/损坏输入。
-  - [ ] 输出确定性可复现；无私有输入依赖。
-  - [ ] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
-- **证据**：工具源码、测试输出、示例镜像哈希（临时产物不入库）。
+  - [x] `./tools/check` 全绿；测试覆盖头部/对齐/损坏输入。
+  - [x] 输出确定性可复现；无私有输入依赖。
+  - [x] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `a916db7`、`./tools/check` 输出（89 项主机测试全绿）、CI run `52247198074` 成功。
 
 ### T-M0-10 — `boot/adt` 最小 ADT 生成器
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-03, T-M0-04
 - **目标**：实现 `board.toml + Apple D22AP 模板 → ADT` 的最小生成/校验工具，模板只从本机私有输入读取，不入库。
 - **范围**：
