@@ -273,8 +273,8 @@
 | T-M1-01 | profiles/bootargs/子系统清单与校验规则 | done | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试（已验收 `0c49448`） |
 | T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | done | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json`（已验收 `9da98ec`） |
 | T-M1-03 | `power-policy` 可移植策略模块 | done | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests（已验收 `3e4849b`） |
-| T-M1-04 | `tools/device` 只读骨架 | doing | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests |
-| T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | todo | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests |
+| T-M1-04 | `tools/device` 只读骨架 | done | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests（已验收 `43951a3`） |
+| T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | doing | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests |
 | T-M1-06 | `boot/stage0` 最小入口 | todo | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests |
 | T-M1-07 | `boot/uefi` 最小环境 | todo | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests |
 | T-M1-08 | `boot/darwin` 最小交接 | todo | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests |
@@ -353,7 +353,7 @@
 
 ### T-M1-04 — `tools/device` 只读骨架
 
-- **状态**：doing
+- **状态**：done（验收 commit `43951a3`）
 - **依赖**：M0 Gate
 - **目标**：提供 M1 设备只读采集/观测入口：`state`、`preflight`、`logs`、`ssh`，可在无设备时安全失败，供 T-M1-PRE-01 与 T-M1-16 使用。
 - **范围**：
@@ -364,13 +364,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md` 状态。
 - **非目标**：不写手机闪存、不改设备状态；不提交私钥/真实地址/MAC/序列号；不实现设备截图（归后续显示阶段）。
 - **验收**：
-  - `./tools/check` 全绿；`tools/device --help` 及各只读子命令在无设备时给出清晰非零/状态输出。
-  - 测试能抓到管道化 getvar、相对日志路径、SSH 回退顺序错误、私有默认路径泄漏等缺陷。
-- **证据**：验收后由主控回填 commit/测试输出。
+  - [x] `./tools/check` 全绿；`tools/device --help` 及各只读子命令在无设备时给出清晰非零/状态输出。
+  - [x] 测试能抓到管道化 getvar、相对日志路径、SSH 回退顺序错误、私有默认路径泄漏等缺陷。
+- **证据**：commit `43951a3`；`./tools/check`（164 项主机测试全绿，新增 `tests/test_device_tool.py` 21 项）；无设备实测 `state: offline`、`preflight` 聚合 3 项失败返回 1、未实现子命令明确非零拒绝；真机 fastboot/ECM UDP 5140/SSH 留待 `T-M1-PRE-01`/`T-M1-16`。
 
 ### T-M1-05 — Boot 交接契约与 `boot/menu` 选择器
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-01
 - **目标**：为自研引导链定义共享 ABI/交接契约，并实现由 profile/子系统配置驱动的 `boot/menu` 启动选择逻辑（主机可测，不依赖真机）。
 - **范围**：
