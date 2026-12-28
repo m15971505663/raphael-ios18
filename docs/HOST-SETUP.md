@@ -11,7 +11,7 @@
 | Python 3.12 | ✅ | 系统 `/usr/bin/python3`；`tomllib`、`lzfse` 模块可用 |
 | clang/gcc/ld.lld | ✅ | 主机 C/C++ 测试与辅助构建 |
 | git / gh | ✅ | `gh` 已登录 `m15971505663`，token 已含 `workflow` scope |
-| fastboot / adb | ✅ | platform-tools 37.0.3；设备当前未连接 |
+| fastboot / adb | ✅ | platform-tools 37.0.3；设备已连接（2026-12-28 只读基线见 `调试记录/2026-12-28-device-baseline/`） |
 | mtools（mcopy 等） | ✅ | 操作 FAT 镜像/提取本机 `bluetooth.img` 内固件 |
 | lzfse / zstd / unzip / 7z | ✅ | Apple 固件解压、镜像/压缩处理 |
 | hfsprogs（`mkfs.hfsplus` / `fsck.hfsplus`） | ✅ | 已安装（`/usr/sbin/`）；`hfsplus` 用户态工具实测 `hpmount` 对普通镜像文件挂起，**不依赖**，rootfs 组装走 VM 路线 |
@@ -58,7 +58,7 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 
 ## 5. 设备侧（延后）
 
-- 设备当前未连接；连接后补做：只读 preflight（电量/解锁/当前 boot 与 rootfs sha/回退镜像）、补齐 `boards/raphael/device.lock.toml` 的 `wifi_mac`、记录现场状态到 `inputs/`。
+- 已完成（2026-12-28，T-M1-PRE-01 执行完成待主控验收）：设备经 USB CDC-ECM SSH + fastboot 只读采集；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json` 真机通过（`ok=true`：unlocked yes、battery-voltage=4413、rollback 3 条、backup 引用存在，原始 getvar 重定向到 gitignored 0600 `inputs/device/getvar-all-20261228-194850.txt`）；`boards/raphael/device.lock.toml` 补齐 `wifi_mac` 与 `[baseline]`（chmod 600）、`artifacts/boots/index.json` 记录当前 boot `boot-opt4-0314-wifi18rates-release.img`（sha256 `25b785d2…`）与 3 个回退镜像；rootfs 来源镜像 `root-flash.simg` sha256 `48aab2f9…`；备份 `MANIFEST.sha256` 52/52；现场摘要写 `inputs/device/baseline-2026-12-28.json`，脱敏证据 `调试记录/2026-12-28-device-baseline/`。未写闪存。
 - 该步骤不阻塞 M0 主机/CI 开发，进入 M1 真机验证前完成。
 
 ## 6. 设备只读观测入口（`tools/device`，T-M1-04）

@@ -92,7 +92,7 @@
 - [x] Apple D22AP ADT 模板（`DeviceTree.d22ap.im4p` + `base-d22ap.adt`，校验通过）。
 - [x] Wi-Fi/ADSP/BT/GPU 固件盘点、复制到 `inputs/firmware/` 并生成 SHA256 manifest + 本机 lock（61 个文件全部通过）。
 - [x] 关键分区备份 `MANIFEST.sha256` 52/52、官方线刷包 SHA256+MD5、原 GPT 备份哈希校验。
-- [ ] 当前设备状态/回退镜像现场记录（设备当前未连接；连接后补齐 `device.lock.toml` 并做一次只读 preflight）。
+- [x] 当前设备状态/回退镜像现场记录（T-M1-PRE-01 执行完成，待主控验收）：2026-12-28 设备 USB 连接（CDC-ECM + fastboot），只读采集 iOS 18.7.8 (22H352)/xnu-11215.81.4、电量/解锁、当前持久 boot `boot-opt4-0314-wifi18rates-release.img`（sha256 `25b785d2…`）与 rootfs 来源镜像 `root-flash.simg`（sha256 `48aab2f9…`）、关键分区备份 `MANIFEST.sha256` 52/52；`boards/raphael/device.lock.toml` 补齐 `wifi_mac` 与 `[baseline]`（gitignored，chmod 600），`artifacts/boots/index.json` 记录 current + 3 回退镜像，`tools/device` 真机验证 `state`(`usb-ssh`/`fastboot`)、`ssh`、`preflight`（`ok=true`，unlocked yes，battery-voltage=4413，rollback 3 条，backup 引用存在）；原始 `getvar all` 仅存 gitignored 0600 `inputs/device/getvar-all-20261228-194850.txt`（含序列号，未打印/入库），证据 `调试记录/2026-12-28-device-baseline/`。未写任何闪存分区。
 - 说明：私有输入细节见本地 `inputs/README.md`、`inputs/manifests/verification.txt` 与 `boards/raphael/firmware.lock.toml`（均 gitignored）。
 
 ## 设备工具设计约定（T-M1-04）
