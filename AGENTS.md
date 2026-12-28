@@ -12,7 +12,8 @@ Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150，Adreno 640�
 1. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：**权威架构方案**（分层、目录、驱动模型、runtime、构建/发布、里程碑）。
 2. [`docs/STATUS.md`](docs/STATUS.md)：当前阶段与待办。
 3. [`docs/SUBSYSTEMS.md`](docs/SUBSYSTEMS.md)：子系统状态与证据索引。
-4. `boards/raphael/board.toml`、`boards/profiles/*.toml`、`kernel/subsystems/*/manifest.toml`、`runtime/overlay.toml`：实际配置真相。
+4. [`docs/TASKS.md`](docs/TASKS.md)：任务看板与 M0 任务卡（执行会话按任务 ID 读取）。
+5. `boards/raphael/board.toml`、`boards/profiles/*.toml`、`kernel/subsystems/*/manifest.toml`、`runtime/overlay.toml`：实际配置真相。
 
 参考项目（只读参考，不在其中随意改动）：
 
