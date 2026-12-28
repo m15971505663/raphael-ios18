@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-28
 > 阶段：**M0 工程底座**
-> 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（任务看板）；当前派发任务为 `T-M0-01`。
+> 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（任务看板）；下一待派发任务为 `T-M0-02`。
 
 ## 已完成
 
@@ -28,11 +28,11 @@
   - `tools/preflight` 全绿：Python 3.12、clang、ldid `v2.1.5-procursus8`（`~/.local/bin/ldid`）、mtools、`mkfs/fsck.hfsplus`、lzfse、zstd、unzip、QEMU 8.2.2、Docker 29.1.3、`/dev/kvm` 读写可用、磁盘余量约 349 GiB；
   - GitHub Actions：`host.yml` 已通过；`macos-15-intel` 探测通过（macOS 15.8.3 / Xcode 16.4 / Apple clang 17.0.0 / 15 GiB RAM / 104 GiB avail）；
   - rootfs 构建策略：一次性 Linux VM/容器（不依赖宿主 sudo loop mount）。
-- 文档口径同步与 `VERSION`（`0.1.0`，T-M0-01）：按 ADR-0003/0004/0005 修正 STATUS/SUBSYSTEMS/AGENTS/ARCHITECTURE/README 中与自研引导链、自研 TurnipMetal 式 GPU、mainline mac80211 + wpa_supplicant Wi-Fi 冲突的表述；`AGENTS.md`/`README.md`/`docs/STATUS.md` 均指向 [`docs/TASKS.md`](TASKS.md)。
+- 文档口径同步与 `VERSION`（`0.1.0`，T-M0-01，验收 commit `a3bebb4`）：按 ADR-0003/0004/0005 修正 STATUS/SUBSYSTEMS/AGENTS/ARCHITECTURE/README 中与自研引导链、自研 TurnipMetal 式 GPU、mainline mac80211 + wpa_supplicant Wi-Fi 冲突的表述；`AGENTS.md`/`README.md`/`docs/STATUS.md` 均指向 [`docs/TASKS.md`](TASKS.md)。
 
 ## 待办（M0）
 
-- [x] `VERSION`（`0.1.0`）与文档口径同步（T-M0-01，待主控验收）。
+- [x] `VERSION`（`0.1.0`）与文档口径同步（T-M0-01，验收 commit `a3bebb4`）。
 - [ ] `boards/raphael/board.toml` 最小 schema（身份/内存/分区/面板/触控/PMIC/WiFi/BT，含来源引用）。
 - [ ] `pins/*.toml`：自研引导链参考规范/测试基线、XNU、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明。
 - [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展。

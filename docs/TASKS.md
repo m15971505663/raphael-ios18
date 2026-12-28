@@ -48,7 +48,7 @@
 
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
-| T-M0-01 | 文档口径同步 + `VERSION` | doing | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板 |
+| T-M0-01 | 文档口径同步 + `VERSION` | done | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板（已验收 `a3bebb4`） |
 | T-M0-02 | `pins/*.toml` 源锁定 | todo | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源 |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | todo | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验 |
 | T-M0-04 | `board.toml` 外设字段与来源 | todo | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
@@ -65,7 +65,7 @@
 - [x] `tools/check` 基线门禁 + 主机测试 + `host.yml` 通过
 - [x] 私有输入准备与 `tools/inputs` 校验通过
 - [x] 主机 preflight 与 macOS runner 探测记录（`docs/HOST-SETUP.md`）
-- [ ] `VERSION` 与文档口径同步（T-M0-01）
+- [x] `VERSION` 与文档口径同步（T-M0-01，验收 commit `a3bebb4`）
 - [ ] `pins/*.toml` 源锁定（T-M0-02）
 - [ ] `boards/raphael/board.toml` 最小 schema 与来源引用（T-M0-03, T-M0-04）
 - [ ] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05, T-M0-06）
@@ -80,7 +80,7 @@
 
 ### T-M0-01 — 文档口径同步 + `VERSION`
 
-- **状态**：doing
+- **状态**：done（验收 commit `a3bebb4`）
 - **依赖**：无（首个可派发任务）
 - **目标**：消除 ADR-0003/0004/0005 已定决策与旧文档的冲突；把 `docs/TASKS.md` 接入开工入口；补项目版本文件。
 - **范围**：
@@ -94,11 +94,11 @@
 - **非目标**：写 `pins/*.toml`、`board.toml` 或任何实现代码。
 - **依赖/参考**：`docs/adr/0003-boot-chain-self-developed.md`、`0004-gpu-turnipmetal-style.md`、`0005-wifi-mac80211-wpa-supplicant.md`、`docs/HOST-SETUP.md`。
 - **验收**：
-  - [ ] `./tools/check` 全绿。
-  - [ ] `docs/STATUS.md` 待办不再要求 pin 上游 UEFI/UniXNU/DarwinBoot；`docs/SUBSYSTEMS.md` Wi-Fi/GPU 行与 ADR 一致。
-  - [ ] `AGENTS.md`、`README.md`、`STATUS.md` 都指向 `docs/TASKS.md`；`VERSION` 存在且内容正确。
-  - [ ] 更新 `docs/STATUS.md` 变更记录/待办状态；不改 `docs/TASKS.md` 状态。
-- **证据**：commit diff、`./tools/check` 输出。
+  - [x] `./tools/check` 全绿。
+  - [x] `docs/STATUS.md` 待办不再要求 pin 上游 UEFI/UniXNU/DarwinBoot；`docs/SUBSYSTEMS.md` Wi-Fi/GPU 行与 ADR 一致。
+  - [x] `AGENTS.md`、`README.md`、`STATUS.md` 都指向 `docs/TASKS.md`；`VERSION` 存在且内容正确。
+  - [x] 更新 `docs/STATUS.md` 变更记录/待办状态；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `a3bebb4`、`./tools/check` 输出（静态检查通过 + 14 项主机测试）、CI run `52221118563` 成功。
 
 ### T-M0-02 — `pins/*.toml` 源锁定
 
