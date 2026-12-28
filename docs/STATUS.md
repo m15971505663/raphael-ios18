@@ -9,12 +9,14 @@
 - 架构方案：`docs/ARCHITECTURE.md`。
 - 开发入口：`AGENTS.md`。
 - 许可证：BSD-2-Clause-Patent（`LICENSE`）；初始基线已提交并推送至私有远端 `origin/main`。
+- `docs/SUBSYSTEMS.md` 初始子系统表。
+- `tools/check` 基线门禁 + `tests/test_check.py`：禁止旧仓引用进入代码/配置、禁止 `stage-*.sh`、禁止诊断/临时 boot-arg 进入 `daily`、禁止私钥/硬编码口令、禁止私有输入/产物/固件与 lock 文件入库、TOML/JSON 语法检查。
 
 ## 待办（M0）
 
 - [ ] `boards/raphael/board.toml` 最小 schema（身份/内存/分区/面板/触控/PMIC/WiFi/BT，含来源引用）。
 - [ ] `pins/*.toml`：XNU `xnu-11215.81.4`、darwin-xnu-build、Aloha UEFI/UniXNU/DarwinBoot、Linux 参考、工具链。
-- [ ] `tools/check`（schema/禁项/SPDX/敏感内容/依赖/启动参数校验）+ `tests/`。
+- [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展。
 - [ ] `tools/xnu-tree` sync/verify/export 原型 + 主机测试。
 - [ ] `pins/` 下载校验工具 `tools/fetch-inputs`。
 - [ ] `tools/build` preflight + runtime 最小骨架；`.github/workflows/host.yml`。
@@ -28,7 +30,15 @@
 - [ ] Wi-Fi/ADSP/BT/GPU 等固件盘点与哈希（本机已有 `../备份/wifi-fw-raphael`、`../备份/adsp-fw-raphael`、`../备份/raphael-backup-20261225-234843`）。
 - [ ] 备份 `MANIFEST.sha256` 校验、当前设备状态与回退镜像记录。
 
+## 设计线索（来自旧 `tools/device.py` 审查，不复制旧代码）
+
+- 日志输出路径必须绝对化，避免子进程 chdir 后写到错误目录。
+- `fastboot boot` 的 `OKAY` 可能出现在 stderr，判定需合并 stdout/stderr 输出。
+- 后续实现新 `tools/device` 时应体现以上行为；旧仓代码按重开发前提丢弃。
+
 ## 已知限制/决定
 
 - 旧仓代码、补丁、脚本、rootfs 覆盖、产物不复用。
 - 5G WCN3990 闭源固件与真关机问题不在 M0 范围，后续按根因流程登记/排查。
+- 旧仓 `UniXNU-raphael-iOS18-K20Pro`、旧迁移仓 `UniXNU-raphael-next` 本地保留不动；是否归档/删除待确认。
+- branch 策略：当前仅 `main`；是否增加 `dev` 开发分支/保护规则待确认。

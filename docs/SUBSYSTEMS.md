@@ -1,0 +1,24 @@
+# 子系统状态
+
+> 更新时间：2026-12-28
+> 状态：`todo` 未开始 · `porting` 开发中 · `done` 已通过 RAM/持久验证 · `blocked` 有明确阻塞
+> 详细职责与依赖见 `docs/ARCHITECTURE.md` 第 5 节。新仓尚无已实现子系统。
+
+| 子系统 | 状态 | 关键模块/职责 | 依赖 | 已归档证据 | 下一步 |
+| --- | --- | --- | --- | --- | --- |
+| `core-kernel` | todo | XNU 11215 通用适配、外部模块链接 hook、日志/trace | — | — | M0：xnu-tree + 最小外部模块链接 spike |
+| `platform` | todo | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义 | core-kernel | — | M1：最小 platform + PON/RTC |
+| `cpu` | todo | 8 核 PSCI、cpufreq/DVFS、拓扑 | platform | — | M1：8 核 bring-up |
+| `storage` | todo | UFS、HFS+ root、flush/durability | platform | — | M1：UFS + HFS+ 根卷挂载 |
+| `usb` | todo | DWC3 device、CDC-ECM、日志/SSH/控制 | platform | — | M1：USB ECM + 内核日志/SSH |
+| `display` | todo | AMOLED DSI/MDP、时序/亮度、scanout/缩放 | platform | — | M2：点亮面板与扫描输出 |
+| `touch` | todo | GT9886 I2C/HID、坐标、按键 | platform | — | M2：触控与按键 |
+| `gpu` | todo | Adreno 640 GMU/HFI/zap/CP、SMMU、GPU ABI + 用户态 Metal/Mesa | platform, display | — | M3：GPU 驱动 + 源码构建用户态 |
+| `wifi` | todo | WCN3990 SNOC/QMI/ath10k(或等价后端)、wifi-core、Apple80211 桥 | platform, usb | — | M3：2.4G 扫描/关联/DHCP；后续 5G/WPA3 |
+| `bluetooth` | todo | WCN3990 UART H4BC、hci-core、BTServer 配置 | platform | — | M3：开关/扫描稳定 |
+| `audio` | todo | ADSP/音频 DSP、扬声器/麦克风/路由、HAL | platform | — | M4：音频通路 |
+| `camera` | todo | CSID/ISP、前后摄/升降、用户态插件 | platform, gpu | — | M4：相机预览/切换 |
+| `cellular` | todo | MPSS、IPA/GSI2、QMI、CommCenter 适配 | platform, usb | — | M4：数据上网 |
+| `sensors` | todo | 手电、振动、按键、光感、霍尔 | platform | — | M4：基础传感器 |
+
+> 当前为手工初始表；各子系统 manifest/证据落地后由 `tools/evidence` 生成/校验，避免手工漂移。

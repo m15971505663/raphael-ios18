@@ -12,7 +12,8 @@ Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150）运行 iOS 
 
 ## 当前状态
 
-- 阶段：**M0 工程底座**（仅有目录骨架与架构文档，工具链待实现）。
+- 阶段：**M0 工程底座**（目录骨架、架构文档与基线门禁已就位，其余工具链待实现）。
+- 快检：`./tools/check`（静态禁项/敏感内容/配置检查 + 主机单测；`--no-tests` 只跑静态检查）。
 - 目标目录：`boards/`、`pins/`、`boot/`、`kernel/`、`drivers/`、`userland/`、`runtime/`、`image/`、`tools/`、`tests/`、`docs/`。
 - 本机私有输入放 `inputs/`，构建产物放 `artifacts/`，均不入 git。
 

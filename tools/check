@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Repository gate for raphael-ios18.
+
+Runs fast static checks (baseline files, forbidden legacy/diagnostic/private
+content, config syntax) and then the host unit tests.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+REQUIRED_FILES = (
+    "AGENTS.md",
+    "LICENSE",
+    "README.md",
+    "docs/ARCHITECTURE.md",
+    "docs/STATUS.md",
+    "docs/SUBSYSTEMS.md",
+)
+
+# Code/config trees where legacy repository references are forbidden.
+CODE_DIRS = (
+    "boards",
+    "pins",
+    "boot",
+    "kernel",
+    "drivers",
+    "userland",
+    "runtime",
+    "image",
+    "tools",
+    "tests",
+)
+
+FORBIDDEN_BASENAMES = {
+    "device.lock.toml",
+    "firmware.lock.toml",
+}
+
+FORBIDDEN_SUFFIXES = (
+    ".ipsw",
+    ".img",
+    ".bin",
+    ".mbn",
+    ".mdt",
+    ".tgz",
+    ".zip",
+    ".pem",
+    ".key",
+)
+
+FORBIDDEN_NAME_PATTERNS = (
+    ("stage-script", re.compile(r"^stage-.*\.sh$")),
+    ("private-key-file", re.compile(r"^id_(?:rsa|ed25519|ecdsa)(?:\.pub)?$")),
+)
+
+PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+LEGACY_REF_RE = re.compile(r"UniXNU-raphael-(?:iOS18-K20Pro|next)")
+HARDCODED_SUDO_RE = re.compile(r"\$\{SUDO_PASS:-[^}]+\}|\bSUDO_PASS\s*=\s*['\"][^'\"]+['\"]")
+DIAG_BOOTARG_RE = re.compile(
+    r"^(?:wifi_loud|wifi_no_[a-z0-9_]+|wifi_ptk4way|sweetctl|"
+    r".*(?:diag|debug|trace|temp).*)$",
+    re.IGNORECASE,
+)
+
+MAX_SCAN_BYTES = 1024 * 1024
+
+
+def check_path(rel: str) -> list[str]:
+    """Return errors for a repo-relative path that must never be committed."""
+    errors: list[str] = []
+    parts = Path(rel).parts
+    name = parts[-1] if parts else ""
+    if rel.startswith("inputs/") and name != ".gitkeep":
+        errors.append(f"private input must not be tracked: {rel}")
+    if rel.startswith("artifacts/") and name != ".gitkeep":
+        errors.append(f"build artifact must not be tracked: {rel}")
+    if name in FORBIDDEN_BASENAMES:
+        errors.append(f"private device/firmware lock must not be tracked: {rel}")
+    for label, pat in FORBIDDEN_NAME_PATTERNS:
+        if pat.match(name):
+            errors.append(f"forbidden {label}: {rel}")
+    low = rel.lower()
+    for suffix in FORBIDDEN_SUFFIXES:
+        if low.endswith(suffix):
+            errors.append(f"forbidden binary/private suffix {suffix}: {rel}")
+    return errors
+
+
+def check_text(rel: str, text: str) -> list[str]:
+    """Return errors for forbidden content in a text file."""
+    errors: list[str] = []
+    if PRIVATE_KEY_RE.search(text):
+        errors.append(f"private key material: {rel}")
+    if HARDCODED_SUDO_RE.search(text):
+        errors.append(f"hardcoded sudo password pattern: {rel}")
+    if rel.startswith(CODE_DIRS) and LEGACY_REF_RE.search(text):
+        errors.append(f"legacy repository reference in code/config: {rel}")
+    return errors
+
+
+def check_daily_bootargs(args: list[str]) -> list[str]:
+    """Validate daily-profile boot arguments; diagnostics are debug/RAM only."""
+    errors: list[str] = []
+    for arg in args:
+        if not isinstance(arg, str):
+            errors.append(f"daily bootarg is not a string: {arg!r}")
+            continue
+        name, sep, value = arg.partition("=")
+        name = name.strip()
+        if not name:
+            errors.append("empty daily bootarg")
+            continue
+        if name.lower() == "geoblock":
+            if not sep or value.strip() != "0":
+                errors.append(f"geoblock must be off (geoblock=0) in daily profile: {arg}")
+            continue
+        if DIAG_BOOTARG_RE.match(name):
+            errors.append(f"diagnostic bootarg forbidden in daily profile: {arg}")
+    return errors
+
+
+def list_files(root: Path) -> list[str]:
+    """Tracked files via git; fall back to walking for non-git test fixtures."""
+    try:
+        cp = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
+        )
+        raw = cp.stdout.decode("utf-8", "surrogateescape")
+        return sorted(p for p in raw.split("\0") if p)
+    except (OSError, subprocess.CalledProcessError):
+        files: list[str] = []
+        for path in root.rglob("*"):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel.startswith(".git/") or "/__pycache__/" in f"/{rel}":
+                continue
+            if rel.startswith("inputs/") or rel.startswith("artifacts/"):
+                if rel.endswith("/.gitkeep"):
+                    files.append(rel)
+                continue
+            files.append(rel)
+        return sorted(files)
+
+
+def check_configs(root: Path, files: list[str]) -> list[str]:
+    errors: list[str] = []
+    for rel in files:
+        path = root / rel
+        if rel.endswith(".toml"):
+            try:
+                data = tomllib.loads(path.read_text(encoding="utf-8"))
+            except Exception as exc:  # noqa: BLE001 - report any parse failure
+                errors.append(f"invalid TOML {rel}: {exc}")
+                continue
+            if rel == "boards/profiles/daily.toml":
+                bootargs = data.get("bootargs", [])
+                if not isinstance(bootargs, list):
+                    errors.append(f"{rel}: bootargs must be a list")
+                else:
+                    errors.extend(check_daily_bootargs(bootargs))
+                appended = data.get("append_bootargs", [])
+                if appended:
+                    errors.extend(check_daily_bootargs(appended))
+        elif rel.endswith(".json"):
+            try:
+                json.loads(path.read_text(encoding="utf-8"))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"invalid JSON {rel}: {exc}")
+    return errors
+
+
+def run_checks(root: Path) -> list[str]:
+    errors: list[str] = []
+    for rel in REQUIRED_FILES:
+        if not (root / rel).is_file():
+            errors.append(f"missing required file: {rel}")
+
+    files = list_files(root)
+    for rel in files:
+        errors.extend(check_path(rel))
+        path = root / rel
+        try:
+            if path.stat().st_size > MAX_SCAN_BYTES:
+                continue
+            raw = path.read_bytes()
+        except OSError as exc:
+            errors.append(f"cannot read {rel}: {exc}")
+            continue
+        if b"\0" in raw:
+            continue
+        text = raw.decode("utf-8", "replace")
+        errors.extend(check_text(rel, text))
+
+    errors.extend(check_configs(root, files))
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    parser.add_argument("--no-tests", action="store_true", help="skip host unit tests")
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+
+    errors = run_checks(root)
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        print(f"check: {len(errors)} error(s)", file=sys.stderr)
+        return 1
+
+    if not args.no_tests:
+        cp = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"],
+            cwd=root,
+        )
+        if cp.returncode != 0:
+            return cp.returncode
+
+    print("check: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
