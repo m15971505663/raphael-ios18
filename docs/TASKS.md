@@ -288,6 +288,7 @@
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-PRE-01 | 等待真机内核/引导链胶水任务拆分；fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
+| T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | doing | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档 |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
@@ -608,6 +609,22 @@
   - [x] 映射结构用编译期断言/host 测试锁定 ABI 布局；坏输入/失败不跳转/输出不变；`boot/integrate.py` 仍能确定性打包并校验 manifest。
 - **证据**：commit `925070e`；`./tools/check`（295 项主机测试全绿，新增 `tests/test_boot_darwin.py` 3 项+9 个映射 mutation、`jump.S` 机器码 ABI/旧 staging 负例检查）、`./boot/darwin/run_tests.sh`（`darwin_host: PASS`）、`./boot/e2e/run_tests.sh`（`e2e_host: PASS`）、`tests/test_boot_integrate.py` 8 项通过；aarch64-none-elf 双次构建一致（`darwin_xnu.o` sha256 `20246e43c2d010526e1c61f94f2bbbc92d172145e02aef61f961df018c8ca4ff`、`raphael_darwin.o` sha256 `5b1edb698eea95f8f9d33fdd3f6cd1262db59865167d04d89a0c278e6c567e2b`）；来源 `pins/xnu.toml` 固定 commit `d4514f0b…`，`boot_args` 1152 B/align 8，入口 x0=boot_args（`osfmk/arm64/start.s:460-472` 等）；真机内存窗口/Video/machineType 字段待取证并保持零值/调用方提供。
 
+### T-M1-19 — 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB）
+
+- **状态**：doing
+- **依赖**：T-M1-04, T-M1-PRE-01
+- **目标**：在不写手机闪存的前提下，用当前 fastboot 只读状态与本机设备 boot 分区备份，核验 raphael ABL 接受的 Android boot v2 头字段/加载地址/页大小/命令行/AVB 尾部要求与 boot 分区约束；归档脱敏证据并把可作为单一事实来源的字段写入 `boards/raphael/board.toml`（附 `evidence:` 来源），供后续 `boot/pack`/`boot/integrate.py`/引导链真机胶水任务消费。
+- **范围**：
+  - 只读设备操作：可用 `tools/device state`/`preflight` 与 `fastboot getvar <name>`（`fastboot getvar all` 只重定向到 gitignored 临时文件，绝不接管道；不执行 `fastboot boot/flash/erase/format`、不改 GPT、不 reboot、不 `oem lock`/`fetch`）；不打印/不记录序列号、真实 MAC、私钥、完整 `getvar all` 内容到仓库或证据。
+  - 只读解析本机设备备份 `备份/raphael-backup-20261225-234843/MANIFEST.sha256` 校验通过后的 `boot.img`（以及必要的 GPT/分区元数据）——仅作设备事实证据，不复制镜像/旧代码进仓、不作为构建输入；可用仓库 `boot/pack` 新增只读 inspect/解析辅助（如需要）或一次性只读脚本提取：header_version、page_size、kernel_addr/ramdisk_addr/second_addr/tags_addr/dtb_addr、kernel/ramdisk/second/recovery_dtbo/dtb size+offset、os_version、cmdline/extra_cmdline、id、AVB 尾部/`vbmeta` 结构位置与签名要求、boot 分区大小。
+  - 证据归档到 `调试记录/2026-12-29-boot-layout/`（脱敏 `README.md`/`commands.txt`/`evidence.json`）；按需更新 `boards/raphael/board.toml` 新增 `[boot]`（或等价）来源化字段（加载地址/页大小/header_version/AVB 要求等）并同步 `tools/check`/测试；无法确认的事实登记待取证，不臆测。
+  - 更新 `docs/STATUS.md`、`docs/SUBSYSTEMS.md`（如适用）；不改 `docs/TASKS.md`。
+- **非目标**：不实现 AVB 签名/尾部生成（由后续 boot/pack 任务实现）、不生成可启动镜像、不 `fastboot boot`、不改设备状态、不提交备份镜像/私有内容/真实标识；不使用旧仓构建产物。
+- **验收**：
+  - 证据目录完整且脱敏（无序列号/MAC/口令）；`./tools/inputs`/`./tools/check` 通过；`git diff` 无私有内容入库。
+  - `board.toml` 新增字段均有 `evidence:...` 或规格来源且由 `tools/check` 校验；报告列出 boot 备份 sha256、关键头字段/加载地址/AVB 结论与未测项。
+- **证据**：验收后由主控回填 commit/证据路径。
+
 ---
 
 ### T-M1-待决/风险登记
@@ -615,7 +632,7 @@
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 需重新拆卡定义 recovery 载荷 ABI（XNU/Darwin userland 或 Linux initramfs）与 sshd 构建链。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；当前各驱动为可移植核心+backend 回调，真机仍缺 XNU 侧平台/时钟/RPMh/SPMI/CPU PSCI/UFS/HFS+ 挂载/USB DWC3 事件与 IOKit 胶水、boot chain 真机集成（payload/加载地址/AVB）以及 XNU boot_args/入口适配；主控需在派发 `T-M1-16` 前拆出对应真机胶水任务。
-- **新任务 T-M1-17/T-M1-18**：`T-M1-17` 已验收（`2e4f63f`）；`T-M1-18` 已验收（`925070e`，DarwinLoader→XNU `boot_args`/入口 ABI 映射与来源核验）；当前所有非阻塞 M1 任务已完成，`T-M1-16` 仍需先拆出真机内核/引导链胶水任务（XNU platform/clock/RPMh/SPMI/CPU/UFS/USB glue、boot chain payload/加载地址/AVB、真机内存窗口事实与设备只读取证）。
+- **真机胶水任务线已启动（2026-12-29）**：用户确认拆分并执行真机胶水任务；`T-M1-19` 先做设备 boot/ABL 布局只读取证（boot v2 加载地址/AVB/分区约束），随后再按证据拆 `boot/pack`/引导链真机化、XNU 平台/时钟/RPMh/SPMI/CPU/UFS/USB 胶水与 `T-M1-16` RAM 冒烟任务。`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
 - **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
 - **不做持久写入**：M1 Gate 全程只用 `fastboot boot`；任何写 `boot`/overlay/分区操作必须另行用户确认、有回退镜像与发布 manifest。

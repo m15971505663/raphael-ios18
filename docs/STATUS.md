@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17/T-M1-18 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-16 阻塞待拆真机胶水任务）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17/T-M1-18 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-19 真机布局取证执行中；T-M1-16 阻塞待真机胶水）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -78,6 +78,7 @@
 - [x] `T-M1-17` 引导链 host 端到端集成与 stage0 payload 生成（验收 commit `2e4f63f`，`./tools/check` 292 项 + `./boot/e2e/run_tests.sh`）。
 - [x] `T-M1-18` DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配（验收 commit `925070e`，XNU commit `d4514f0b…` 来源核验，`./tools/check` 295 项 + `./boot/darwin/run_tests.sh` + `./boot/e2e/run_tests.sh`）。
 - [ ] `T-M1-16` M1 RAM 启动冒烟与 Gate 证据：`blocked`，依赖真机内核/引导链胶水任务拆分（XNU platform/clock/RPMh/SPMI/CPU/UFS/USB glue、boot chain payload/加载地址/AVB、真机内存窗口与设备只读取证）；`T-M1-15` SSH/recovery 载荷延后至 M2。
+- [ ] `T-M1-19` 真机 boot/ABL 布局只读取证（boot v2 加载地址/AVB/分区约束）：执行中（设备 fastboot 只读 + 本机 boot 备份解析；不写闪存）。
 
 ## 待取证项（board.toml）
 
