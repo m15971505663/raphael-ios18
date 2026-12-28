@@ -98,7 +98,7 @@
 ├─────────────────────────────────────────────────────────────────────────────┤
 │ 引导/板级   boards/raphael/board.toml（硬件事实中心）· raphael.dts 参考        │
 │             boot/{adt,darwin,uefi,pack}/ · profiles/{daily,debug,recovery}    │
-│             pins/（XNU/UEFI/工具/Linux 参考的 commit 与 hash 锁定）            │
+│             pins/（XNU/引导基线/Wi-Fi/GPU/工具/Linux 参考 commit/hash 锁定）│
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -153,10 +153,11 @@ raphael-ios18/
 │   └── recovery.toml                # 恢复/看门狗模式
 ├── pins/
 │   ├── xnu.toml                     # XNU tag/commit + darwin-xnu-build commit + macOS runner/config
-│   ├── boot.toml                    # 自研引导链参考规范/测试基线 + Apple ADT 模板等输入锁定
+│   ├── boot.toml                    # 自研引导链参考规范/测试基线 + Apple ADT 模板等输入声明（ADR-0003）
 │   ├── linux-reference.toml         # 用于取证的 Linux/msm DTS 与驱动参考 commit
-│   ├── tooling.toml                 # ldid、lzfse、mtools 等工具/版本/校验
-│   └── gpu-userland.toml            # 自研 GPU 栈所需第三方/参考源码/工具链锁定（优先源码构建）
+│   ├── wifi.toml                    # mainline cfg80211/mac80211 + wpa_supplicant 来源/版本 pin（ADR-0005）
+│   ├── gpu-userland.toml            # 自研 TurnipMetal 式 GPU 栈所需第三方/参考源码/工具链锁定（ADR-0004，优先源码构建）
+│   └── tooling.toml                 # ldid、lzfse、mtools 等工具/版本/校验
 ├── boot/
 │   ├── stage0/                      # ABL 装载的早期入口/启动选择 + tests
 │   ├── uefi/                        # 自研 SM8150 UEFI（存储/FAT/显示/按键/基础运行时）
@@ -223,7 +224,7 @@ raphael-ios18/
 ### 3.4 单一事实来源与锁定
 
 - **硬件事实**：`boards/raphael/board.toml`（所有面板命令/时序/电源序列、触控参数、PMIC、USB 调优、按键、传感器、Wi-Fi/BT 引脚/供电等）；生成器（ADT、bootargs、文档表格）从它派生。
-- **源锁定**：`pins/*.toml` 固定每个上游仓库 commit/URL；`tools/fetch-inputs` 下载并校验 hash；构建前 preflight 检查缺失/不一致并一次性列出所有问题。
+- **源锁定**：`pins/*.toml` 固定上游仓库 commit/URL 与自研组件的参考规范/测试基线、Apple 输入声明（引导链不 pin 上游 UEFI/UniXNU/DarwinBoot 代码，ADR-0003）；`tools/fetch-inputs` 下载并校验 hash；构建前 preflight 检查缺失/不一致并一次性列出所有问题。
 - **私有输入**：`boards/raphael/device.lock.toml`（MAC 等）、`firmware.lock.toml`（本机固件路径+sha256）、Apple IPSW/ADT 模板、私有 rootfs 均不入库，放仓库外 `inputs/` 或工作区 `备份/`，由 gitignore/规则阻止提交。
 - **子系统**：`kernel/subsystems/<name>/manifest.toml` 是构建/依赖/启动参数/测试/状态的唯一入口；`boards/raphael/modules.toml` 决定默认启用的模块集合。
 - **校验（`tools/check`，秒级失败）**：
@@ -606,8 +607,8 @@ device = "raphael"
 soc = "sm8150"
 
 [adt]
-# Apple D22AP 模板由本机 IPSW 提供，不入库
-template = "inputs/adt/d22ap.adt"
+# Apple D22AP 模板由本机 IPSW 提供，放 gitignored inputs/apple/<d22ap-template-dir>/，不入库
+template = "inputs/apple/<d22ap-template-dir>/base-d22ap.adt"
 model = "iPhone10,3"
 # ... /chosen /product 字段，带来源引用 ...
 
@@ -651,7 +652,7 @@ firmware_group = "bt"
 schema_version = 1
 name = "wifi"
 status = "porting"            # todo | porting | done | blocked
-description = "WCN3990 SNOC/QMI backend + wifi-core + Apple80211 bridge"
+description = "WCN3990 SNOC/QMI + mainline mac80211/cfg80211 + wpa_supplicant (ADR-0005) + wifi-core + Apple80211 bridge"
 depends = ["platform", "usb"]
 
 modules = ["soc/sm8150/wcn3990", "protocol/wifi-core", "board/raphael/wifi-bridge"]

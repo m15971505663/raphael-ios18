@@ -13,7 +13,7 @@ Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150）运行 iOS 
 
 ## 当前状态
 
-- 阶段：**M0 工程底座**（目录骨架、架构文档与基线门禁已就位，其余工具链待实现）；具体任务队列见 `docs/TASKS.md`。
+- 阶段：**M0 工程底座**（目录骨架、架构文档与基线门禁已就位，其余工具链待实现）；项目版本 `0.1.0`（`VERSION`）；任务队列、依赖与 M0 任务卡见 [`docs/TASKS.md`](docs/TASKS.md)。
 - 快检：`./tools/check`（静态禁项/敏感内容/配置检查 + 主机单测；`--no-tests` 只跑静态检查）。
 - 私有输入校验：`./tools/inputs`（读取 gitignored 的 `boards/raphael/firmware.lock.toml`，校验 `inputs/` 下 IPSW/ADT/固件/备份 manifest；私有输入不入库）。
 - 主机环境检查：`./tools/preflight`（ldid/hfsprogs/mtools/QEMU/KVM/Docker/磁盘等；详见 `docs/HOST-SETUP.md`）。

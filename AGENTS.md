@@ -32,7 +32,7 @@ Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150，Adreno 640�
 ```
 boards/raphael/board.toml        硬件事实唯一来源（ADT/内存/分区/面板/触控/PMIC/USB/WiFi/BT/音频/相机/按键/传感器）
 boards/profiles/                 daily / debug / recovery 启动参数
-pins/                            XNU、UEFI/UniXNU/DarwinBoot、Linux 参考、工具链等 commit/hash 锁定
+pins/                            XNU、自研引导链参考规范/测试基线、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明等 commit/hash 锁定
 boot/                            adt 生成 / darwin 集成 / uefi 集成 / pack（Android boot v2）
 kernel/                          xnu-tree 补丁系列（少量通用适配 + 外部模块链接 hook）与 subsystems manifest
 drivers/                         common / soc/sm8150 / board/raphael / protocol（可移植逻辑）
@@ -53,19 +53,16 @@ docs/、status/                   文档与生成状态
 ## 3. 快速命令
 
 ```sh
-# 现有骨架入口（新工具落地前）：
-make validate          # 配置/清单/覆盖层校验
-make test              # validate + 主机测试
-make runtime           # 生成 runtime 覆盖层
+# 当前真实入口：
+./tools/check          # 静态规则/schema/敏感内容 + 主机测试（秒级，提交前必跑）
+./tools/inputs         # 校验 gitignored 的私有输入与本机 lock 文件
+./tools/preflight      # 主机工具链/QEMU/KVM/Docker/磁盘检查
 
-# 目标统一入口（实现后使用）：
-tools/check            # schema/规则/敏感内容/依赖 + 主机测试（秒级）
+# 目标统一入口（待实现，落地后使用）：
 tools/xnu-tree sync|verify|export <dir>
 tools/build preflight
 tools/build kernel|drivers|boot|rootfs|runtime|release ...
 tools/device state|preflight|ram-boot|smoke|logs|ssh|shot|overlay|flash-boot|reboot
-tools/inputs            # 校验 gitignored 的私有输入与本机 lock 文件
-tools/preflight         # 主机工具链/QEMU/KVM/Docker/磁盘检查
 ```
 
 > 没有实现的命令不要假称存在；按当前实际工具为准，必要时在文档/STATUS 标注“待实现”。
@@ -115,7 +112,7 @@ tools/preflight         # 主机工具链/QEMU/KVM/Docker/磁盘检查
 
 ### 提交前
 
-- 运行 `tools/check`（或当前 `make test`）；改动涉及的 portable/模块主机测试全通过。
+- 运行 `./tools/check`；改动涉及的 portable/模块主机测试全通过。
 - 内核/驱动改动：`xnu-tree verify` 可复现 + CI 编译通过；rootfs 改动：overlay build/verify 通过。
 - 提交说明：`area: summary`（≤80 字符），正文写动机、参考/来源、验证命令与结果、未测项。
 - 高风险改动前运行/记录基线；新测试必须在旧代码或合理错误上失败。
@@ -149,9 +146,9 @@ L0 `tools/check` 校验 → L1 主机测试 → L2 `xnu-tree verify` → L3 内�
 
 ## 9. 当前重点与去向
 
-- 当前阶段：**M0 工程底座**（见 `docs/ARCHITECTURE.md` 第 10 节）。优先顺序：
-  1. 新目录/`boards/raphael/board.toml`/`pins/*.toml` 骨架与 `tools/check`；
-  2. `tools/xnu-tree` + `tools/build` preflight + `host.yml`；
+- 当前阶段：**M0 工程底座**（见 `docs/ARCHITECTURE.md` 第 10 节；任务拆分与派发以 [`docs/TASKS.md`](docs/TASKS.md) 为准）。优先顺序：
+  1. 文档口径同步/`VERSION`、`pins/*.toml` 源锁定、`boards/raphael/board.toml` 最小 schema 与来源；
+  2. `tools/xnu-tree`、`tools/fetch-inputs`、`tools/build` preflight + runtime 骨架；
   3. macOS CI 编出 vanilla XNU + 最小外部模块链接验证；
   4. `boot/adt`、`boot/pack` 最小生成/打包与测试；
   5. 进入 M1 引导/内核地基（CPU/PSCI、platform、UFS、USB 日志/SSH、ADT、boot v2）。

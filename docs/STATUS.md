@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-28
 > 阶段：**M0 工程底座**
-> 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；当前首个可派发任务为 `T-M0-01`。
+> 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（任务看板）；当前派发任务为 `T-M0-01`。
 
 ## 已完成
 
@@ -28,15 +28,17 @@
   - `tools/preflight` 全绿：Python 3.12、clang、ldid `v2.1.5-procursus8`（`~/.local/bin/ldid`）、mtools、`mkfs/fsck.hfsplus`、lzfse、zstd、unzip、QEMU 8.2.2、Docker 29.1.3、`/dev/kvm` 读写可用、磁盘余量约 349 GiB；
   - GitHub Actions：`host.yml` 已通过；`macos-15-intel` 探测通过（macOS 15.8.3 / Xcode 16.4 / Apple clang 17.0.0 / 15 GiB RAM / 104 GiB avail）；
   - rootfs 构建策略：一次性 Linux VM/容器（不依赖宿主 sudo loop mount）。
+- 文档口径同步与 `VERSION`（`0.1.0`，T-M0-01）：按 ADR-0003/0004/0005 修正 STATUS/SUBSYSTEMS/AGENTS/ARCHITECTURE/README 中与自研引导链、自研 TurnipMetal 式 GPU、mainline mac80211 + wpa_supplicant Wi-Fi 冲突的表述；`AGENTS.md`/`README.md`/`docs/STATUS.md` 均指向 [`docs/TASKS.md`](TASKS.md)。
 
 ## 待办（M0）
 
+- [x] `VERSION`（`0.1.0`）与文档口径同步（T-M0-01，待主控验收）。
 - [ ] `boards/raphael/board.toml` 最小 schema（身份/内存/分区/面板/触控/PMIC/WiFi/BT，含来源引用）。
-- [ ] `pins/*.toml`：XNU `xnu-11215.81.4`、darwin-xnu-build、Aloha UEFI/UniXNU/DarwinBoot、Linux 参考、工具链。
+- [ ] `pins/*.toml`：自研引导链参考规范/测试基线、XNU、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明。
 - [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展。
 - [ ] `tools/xnu-tree` sync/verify/export 原型 + 主机测试。
 - [ ] `pins/` 下载校验工具 `tools/fetch-inputs`。
-- [ ] `tools/build` preflight + runtime 最小骨架；`.github/workflows/host.yml`。
+- [ ] `tools/build` preflight + runtime 最小骨架。
 - [ ] macOS CI：vanilla XNU 编译 + 最小外部模块链接 hook → `kernel-manifest.json`。
 - [ ] `boot/adt`、`boot/pack` 最小生成/校验/打包 + 测试。
 
@@ -54,6 +56,10 @@
 - 日志输出路径必须绝对化，避免子进程 chdir 后写到错误目录。
 - `fastboot boot` 的 `OKAY` 可能出现在 stderr，判定需合并 stdout/stderr 输出。
 - 后续实现新 `tools/device` 时应体现以上行为；旧仓代码按重开发前提丢弃。
+
+## 变更记录
+
+- 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
 
 ## 已知限制/决定
 
