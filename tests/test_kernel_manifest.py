@@ -336,17 +336,26 @@ class KernelManifestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmpdir = Path(tmp)
             objects = tmpdir / "objects"
-            obj = objects / contract.object_rel_path("common/hello", "hello.c")
-            obj.parent.mkdir(parents=True, exist_ok=True)
-            obj.write_bytes(b"\x7fOBJ _raphael_hello_probe\0")
+            kernel_parts = [b"\x7fKERNEL"]
+            for info in contract.enabled_module_specs(ROOT):
+                symbol = info.data["link_check"]["symbol"]
+                marker = info.data["link_check"]["marker"]
+                for source_rel in info.data["sources"]:
+                    obj = objects / contract.object_rel_path(info.path, source_rel)
+                    obj.parent.mkdir(parents=True, exist_ok=True)
+                    obj.write_bytes(f"\x7fOBJ _{symbol}\0".encode("utf-8"))
+                kernel_parts.append(marker.encode("utf-8"))
             kernel = tmpdir / "kernel.macho"
-            kernel.write_bytes(b"\x7fKERNEL raphael-ios18-hello-module")
+            kernel.write_bytes(b" ".join(kernel_parts))
             out = tmpdir / "kernel-manifest.json"
             result = manifest.build_manifest(
                 ROOT, kernel, objects, GIT_COMMIT, BUILD_INFO, output=out
             )
             self.assertEqual(manifest.validate_manifest(result, root=ROOT), [])
-            self.assertEqual([m["path"] for m in result["modules"]], ["common/hello"])
+            self.assertEqual(
+                [m["path"] for m in result["modules"]],
+                ["common/hello", "protocol/power-policy", "soc/sm8150/platform"],
+            )
             self.assertTrue(out.is_file())
             self.assertEqual(
                 manifest.load_and_validate(out, root=ROOT), []

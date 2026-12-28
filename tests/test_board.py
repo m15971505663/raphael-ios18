@@ -159,6 +159,8 @@ class BoardSchemaTest(unittest.TestCase):
             ("display", "resolution"),
             ("touch", "cfg_name"),
             ("power", "pon_reg"),
+            ("power", "pon_reset_type_hard"),
+            ("power", "rtc_ctrl_offset"),
             ("keys", "volume_up_active_low"),
             ("usb", "gadget"),
             ("wifi", "supplies"),
@@ -224,6 +226,20 @@ class BoardSchemaTest(unittest.TestCase):
         errors = self.validate(data)
         self.assertTrue(any("[usb].phys must be a non-empty list" in e for e in errors))
 
+        data = copy.deepcopy(self.data)
+        data["power"]["pon_reset_type_hard"] = "7"
+        errors = self.validate(data)
+        self.assertTrue(
+            any("[power].pon_reset_type_hard must be a non-negative integer" in e for e in errors)
+        )
+
+        data = copy.deepcopy(self.data)
+        data["power"]["pon_reset_ctl_offset"] = 0x5A
+        errors = self.validate(data)
+        self.assertTrue(
+            any("[power].pon_reset_ctl_offset must be a hex string" in e for e in errors)
+        )
+
     def test_peripheral_bad_hex_and_addr_fail(self) -> None:
         data = copy.deepcopy(self.data)
         data["display"]["dcs_brightness"] = "51"
@@ -239,6 +255,24 @@ class BoardSchemaTest(unittest.TestCase):
         data["touch"]["i2c_addr"] = 0x80
         errors = self.validate(data)
         self.assertTrue(any("[touch].i2c_addr out of 7-bit range" in e for e in errors))
+
+    def test_power_delay_order_and_bit_range_fail(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["power"]["pon_enable_delay_min_us"] = 1001
+        data["power"]["pon_enable_delay_max_us"] = 1000
+        errors = self.validate(data)
+        self.assertTrue(
+            any(
+                "[power].pon_enable_delay_min_us must not exceed "
+                "pon_enable_delay_max_us" in e
+                for e in errors
+            )
+        )
+
+        data = copy.deepcopy(self.data)
+        data["power"]["pon_reset_enable_bit"] = 8
+        errors = self.validate(data)
+        self.assertTrue(any("[power].pon_reset_enable_bit out of 0..7 range" in e for e in errors))
 
     def test_invalid_toml_file_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

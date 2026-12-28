@@ -3,16 +3,20 @@ name = "platform"
 status = "porting"
 description = "SM8150 clock/RPMh/SPMI/TLMM, PON/keys/RTC/fuel gauge/charger, reboot/poweroff semantics"
 depends = ["core-kernel"]
-modules = ["protocol/power-policy"]
+modules = ["protocol/power-policy", "soc/sm8150/platform"]
 host_tests = [
   "drivers/protocol/power-policy/tests/test_power_policy.c",
   "tests/test_power_policy.py",
+  "drivers/soc/sm8150/platform/tests/test_platform.c",
+  "tests/test_platform_driver.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-10/T-M1-11: implement minimal SPMI/PMIC/PON/RTC and clock/RPMh drivers using protocol/power-policy and capture PON reset type/spare reason/PS_HOLD register evidence"
+next_action = "T-M1-11: implement minimal clock/RPMh votes; then integrate platform SPMI transport/trigger backends and collect on-device PON/RTC evidence (T-M1-16)"
 limits = [
-  "No platform hardware driver implementation yet; protocol/power-policy is host-tested pure policy logic only",
-  "PON reset type/spare reason/PS_HOLD register encodings and normal-restart spare clearing await evidence",
+  "platform driver is a portable core with backend callbacks only: SPMI PMIC arbiter MMIO transport, clocks/RPMh are not implemented",
+  "PON reset-type/spare-reason/PS_HOLD encodings are transcribed from pinned Linux sources but await on-device validation; IMEM magic and normal-restart spare clearing policy are not encoded",
+  "Reset/poweroff trigger callback (PSCI or equivalent) is not implemented in this task; without it plan execution returns PLATFORM_ERR_UNSUPPORTED after PON programming",
+  "RTC set uses the direct register sequence; NVMEM offset/allow-set-time policy, alarm functions and RTC enable-on-probe device behavior await T-M1-16; charger/fuel gauge are out of scope (M2)",
 ]

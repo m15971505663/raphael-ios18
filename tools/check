@@ -137,7 +137,23 @@ BOARD_INT_FIELDS = {
         "power_on_delay_us",
         "power_off_delay_us",
     ),
-    "power": ("pmic_spmi_usid", "pon_debounce_us", "charger_spmi_usid", "usb_icl_ua"),
+    "power": (
+        "pmic_spmi_usid",
+        "pon_debounce_us",
+        "pon_spare_top_bit",
+        "pon_spare_reason_shift",
+        "pon_reset_enable_bit",
+        "pon_reset_type_warm",
+        "pon_reset_type_shutdown",
+        "pon_reset_type_hard",
+        "pon_enable_delay_min_us",
+        "pon_enable_delay_max_us",
+        "rtc_enable_bit",
+        "rtc_alarm_enable_bit",
+        "rtc_time_reg_bytes",
+        "charger_spmi_usid",
+        "usb_icl_ua",
+    ),
     "keys": ("volume_up_debounce_ms",),
     "bluetooth": ("core_supply_uv", "pa_supply_uv", "ldo_supply_uv"),
 }
@@ -150,7 +166,24 @@ BOARD_HEX_STRING_FIELDS = {
         "dcs_sleep_in",
     ),
     "touch": ("i2c_base",),
-    "power": ("pon_reg", "pon_bootloader_mode", "pon_recovery_mode", "rtc_reg", "rtc_alarm_reg"),
+    "power": (
+        "pon_reg",
+        "pon_bootloader_mode",
+        "pon_recovery_mode",
+        "pon_block_size",
+        "pon_rev2_offset",
+        "pon_spare_offset",
+        "pon_reset_ctl_offset",
+        "pon_reset_ctl2_offset",
+        "pon_reset_type_mask",
+        "rtc_reg",
+        "rtc_alarm_reg",
+        "rtc_block_size",
+        "rtc_ctrl_offset",
+        "rtc_write_offset",
+        "rtc_read_offset",
+        "rtc_alarm_ctrl_offset",
+    ),
     "usb": ("dwc3_base",),
     "wifi": ("base", "memory_base", "memory_size"),
     "bluetooth": ("uart_base",),
@@ -231,9 +264,31 @@ BOARD_REQUIRED_SOURCES = {
         "pon_bootloader_mode",
         "pon_recovery_mode",
         "pon_debounce_us",
+        "pon_block_size",
+        "pon_rev2_offset",
+        "pon_spare_offset",
+        "pon_spare_top_bit",
+        "pon_spare_reason_shift",
+        "pon_reset_ctl_offset",
+        "pon_reset_ctl2_offset",
+        "pon_reset_enable_bit",
+        "pon_reset_type_mask",
+        "pon_reset_type_warm",
+        "pon_reset_type_shutdown",
+        "pon_reset_type_hard",
+        "pon_enable_delay_min_us",
+        "pon_enable_delay_max_us",
         "rtc_compatible",
         "rtc_reg",
         "rtc_alarm_reg",
+        "rtc_block_size",
+        "rtc_ctrl_offset",
+        "rtc_write_offset",
+        "rtc_read_offset",
+        "rtc_alarm_ctrl_offset",
+        "rtc_enable_bit",
+        "rtc_alarm_enable_bit",
+        "rtc_time_reg_bytes",
         "charger_pmic",
         "charger_spmi_usid",
         "charger_compatible",
@@ -566,6 +621,25 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         addr = touch.get("i2c_addr")
         if _is_int(addr) and not 0 <= addr <= 0x7F:
             errors.append(f"{rel}: [touch].i2c_addr out of 7-bit range: {addr:#x}")
+
+    power = sections.get("power")
+    if power is not None:
+        min_us = power.get("pon_enable_delay_min_us")
+        max_us = power.get("pon_enable_delay_max_us")
+        if _is_int(min_us) and _is_int(max_us) and min_us > max_us:
+            errors.append(
+                f"{rel}: [power].pon_enable_delay_min_us must not exceed "
+                f"pon_enable_delay_max_us"
+            )
+        for field in (
+            "pon_spare_top_bit",
+            "pon_reset_enable_bit",
+            "rtc_enable_bit",
+            "rtc_alarm_enable_bit",
+        ):
+            bit = power.get(field)
+            if _is_int(bit) and not 0 <= bit <= 7:
+                errors.append(f"{rel}: [power].{field} out of 0..7 range: {bit}")
 
     adt = sections.get("adt")
     if adt is not None:

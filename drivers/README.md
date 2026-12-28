@@ -1,6 +1,6 @@
 # 驱动模块（drivers/）
 
-`drivers/` 存放可独立编译、主机可测、通过稳定链接 hook 链入 XNU 的外部驱动模块。`common/hello` 是 M0 链接验证模块（`boards/raphael/modules.toml` 启用），`protocol/power-policy` 是 M1 可移植策略模块（由 `platform` 子系统 manifest 登记并运行主机测试，尚未加入 enabled profile 内核链接），后续 M1 模块按任务卡逐项加入，不在此处手写硬件常量。
+`drivers/` 存放可独立编译、主机可测、通过稳定链接 hook 链入 XNU 的外部驱动模块。`common/hello` 是 M0 链接验证模块，`protocol/power-policy` 是 M1 可移植策略模块，`soc/sm8150/platform` 是 `platform` 子系统最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10）；三者由 `boards/raphael/modules.toml` 在所有 profile 启用并进入内核 CI 链接，后续 M1 模块按任务卡逐项加入，不在此处手写硬件常量。
 
 ## 目录与边界
 
@@ -39,7 +39,7 @@ drivers/
 - 依赖模块必须在同一 profile 的 `boards/raphael/modules.toml` 中一并启用；依赖图必须无环。
 - 源文件/测试文件 `#include` 其他模块的导出头时，该模块必须列在直接 `depends` 中且头文件属于其 `exports`，否则 `tools/check` 失败。
 - `link_check.symbol` 必须是合法 C 标识符且出现在模块源码中；`link_check.marker` 必须出现在模块源码中。macOS CI 编译对象后校验 symbol 存在，链接内核后校验 marker 出现在 `kernel.macho` 中，并把结果写入 `kernel-manifest.json`。
-- 主机测试目标：`{"name": "唯一测试名", "sources": ["tests/test_x.c", ...]}`。`sources` 是该测试可执行文件的**完整**翻译单元列表（包含被测可移植源文件），按文件后缀分别用 C/C++ 编译器编译；模块 `include_dirs` 与直接依赖的导出头目录会作为 `-I` 传入。
+- 主机测试目标：`{"name": "唯一测试名", "sources": ["tests/test_x.c", ...]}`。`sources` 是该测试可执行文件的完整模块内翻译单元列表（包含被测模块源文件），按文件后缀分别用 C/C++ 编译器编译；模块自身 `include_dirs`、直接依赖的导出头目录会作为 `-I` 传入，`tools/build drivers` 还会自动编译并链接直接/传递依赖模块声明的内核 `sources`（不含依赖的测试目标），以便主机测试覆盖跨模块调用（如 `soc/sm8150/platform` 复用 `protocol/power-policy`）。
 
 最小示例（`drivers/common/hello/module.json`）：
 

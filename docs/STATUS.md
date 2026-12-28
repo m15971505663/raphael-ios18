@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-09 已验收，T-M1-10 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-09 已验收，T-M1-10 完成待主控验收）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -69,7 +69,8 @@
 - [x] `boot/uefi` 最小环境（T-M1-07，验收 commit `aefddae`）。
 - [x] `boot/darwin` 最小交接（T-M1-08，验收 commit `410e91b`）。
 - [x] `tools/build boot` 与引导链集成打包（T-M1-09，验收 commit `7d28f36`）。
-- [ ] 其余 M1 任务（T-M1-10～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-10`。
+- [x] `platform` 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，完成待主控验收）。
+- [ ] 其余 M1 任务（T-M1-11～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)。
 
 ## 待取证项（board.toml）
 
@@ -78,7 +79,7 @@
 - 外设待取证项（T-M0-04 只落有来源的最小字段，详细时序/寄存器/校准不硬填）：
   - `display`：装机面板具体供应商型号（共享 overlay 同时配置 Visionox R66456 F11 与 Samsung EA8076 F1 系列命令面板）需真机 DSI panel ID/探测确认；完整 on/off 命令负载、reset 上电时序、ESD/亮度曲线留待显示驱动阶段取证。
   - `touch`：`goodix_gt9886_cfg_f11.bin`/`goodix_gt9886_fw_f11.bin` 及 limit 文件为私有固件输入，其内容/长度/校验和未写入 board.toml；逐 GPIO 上电/复位时序需真机或驱动证据。
-  - `power`：PON bootloader/recovery spare magic 已按 DTS `mode-bootloader=0x2`/`mode-recovery=0x1` 落入 `protocol/power-policy`（T-M1-03，纯策略）；mainline Linux 驱动 `pm8941-pwrkey.c`（reset type/PS_HOLD）、`qcom-pon.c`（spare 写入）与 `reboot-mode.c`（normal magic 0）已 pin 进 `pins/linux-reference.toml` 并由模块引用行号；这些寄存器偏移/位域/移位与 PS_HOLD 写序列尚未转录进 platform 驱动/`board.toml`，normal 清理语义、warm reset 触发路径、真机验证、IMEM magic（pins 无固定来源）、充电 step/温控/电池曲线与 fuel gauge 校准待 T-M1-10/规格书/真机证据；`usb_icl_ua=2800000` 仅记录 DTS 值。
+  - `power`：PON bootloader/recovery spare magic 已按 DTS `mode-bootloader=0x2`/`mode-recovery=0x1` 落入 `protocol/power-policy`（T-M1-03，纯策略）；T-M1-10 已把 mainline `pm8941-pwrkey.c`（PON_REV2/PS_HOLD_RST_CTL/CTL2/类型掩码与 1/4/7/100..1000us）、`qcom-pon.c`（spare 0x8f 与 shift 1）和 `rtc-pm8xxx.c`（RTC ctrl/write/read/alarm_ctrl 偏移、4 字节与 bit7）转录进 `board.toml [power]` 与 `soc/sm8150/platform`，来源随字段登记；仍待取证：PS_HOLD 写序列与 100..1000us 间隔/gpio 实际行为、normal restart spare 清理语义、warm reset 触发路径、IMEM magic（pins 无固定来源）、重置/关机触发后端（PSCI 或等价路径，由后续 boot/CPU 集成提供回调）、RTC 直接写与 NVMEM offset/`allow-set-time` 策略差异与 alarm 功能、SPMI PMIC arbiter 硬件传输（T-M1-11 时钟/RPMh 之后）、充电 step/温控/电池曲线与 fuel gauge 校准（M2）；`usb_icl_ua=2800000` 仅记录 DTS 值。
   - `keys`：音量上使用 `pm8150_gpios 6`（active-low/debounce 15 ms），音量下来自 PM8150 PON RESIN；长按复位/PON 组合语义待真机验证。
   - `usb`：`usb2_phy0` 的 `param-override-seq` 未写入 board.toml；Type-C/extcon 角色检测与 CDC-ECM gadget 细节待 M1 USB 子系统取证。
   - `wifi`：驱动要求的 5 个 supply 名（`vdd-0.8-cx-mx` 等）的板级 PMIC/GPIO 映射与上电时序未在固定 board DTS 中定位；固件加载/QMI 校准为私有输入，后续按 `firmware.toml`/模块阶段处理。
@@ -138,6 +139,15 @@
 - 测试与 smoke：新增 `tests/test_boot_integrate.py`（8 项合成 fixture，无私有输入/网络）：双构建字节一致、manifest/image/payload 哈希与字段校验、profile bootargs 组合/引号、未知/诊断 boot-arg、缺输入/坏 ADT/超尺寸/未知 profile/配置不匹配、tracked 路径私有输入/输出拒绝、真实仓库配置 + 合成输入构建；`./tools/check` 212 项全绿。本机私有输入 smoke（kernel artifact + 私有 ADT 仅作输入，不打印内容，产物只写 gitignored `artifacts/boot/daily/`）：`boot-raphael-daily-0.1.0.img` 13,725,696 B sha256 `652aa1d683ae52b39710658e8b2c793ac6a2453b9abde935b055bab2237f9215`、`boot-manifest.json` sha256 `24e494f162d72663cfddace34d6d8b2b195e8a4784b94a79cb6a6b73afaf333e`，双次构建字节一致，`boot/pack validate` 与 manifest 校验通过（boot id sha1 `b5b542cf9c8cd74f5fec1ed2f6f3711e8445bb75`）；证据 `调试记录/2026-12-28-boot-integrate-smoke/`。
 - 未测/遗留：boot v2 load addresses 暂留 0（board.toml/真机尚无 ABL/RAM 加载地址取证，不臆造数字）；未加 AVB footer/签名，未做真机 RAM 启动（T-M1-16）；本任务不执行 fastboot/不写闪存、不构建 rootfs/发布包；`boot/integrate.py` 只记录启用模块在仓库配置/源码层面的哈希，不校验内核镜像内 marker（由 kernel/manifest.py 负责）。
 
+## platform 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，完成待主控验收）
+
+- 新增 `drivers/soc/sm8150/platform/{module.json,README.md,include/sm8150_platform.h,src/sm8150_platform.c,tests/test_platform.c}`：`module.json`（subsystem `platform`、依赖 `protocol/power-policy`、导出 `include/sm8150_platform.h`、host test `sm8150_platform_host`、link_check symbol `platform_reboot`/marker `raphael-ios18-sm8150-platform-module`）、可移植 C11 语义接口（无 MMIO/libc/锁/动态分配）：`platform_init`（绑定后端、探测 PON_REV2、按需启用 RTC）、`platform_spmi_read/write`（16-bit extended SPMI，1..8 字节，显式窗口白名单：PON 块只读、RTC 窗口读写；其它地址/跨边界/非白名单 USID 拒绝且不触达后端）、`platform_reboot(mode)`（消费 `power-policy` restart 计划）、`platform_halt/platform_poweroff`（消费 halt 计划，主 shutdown 触发失败才进入 fallback hard reset 触发）、`platform_rtc_get/set`（4 字节小端/RTC carry 重读与 alarm/RTC disable-write-restore 序列）。
+- 来源与常量：所有板级寄存器/位域/时序值写入 `boards/raphael/board.toml [power]` 并逐项附 `linux:` 来源与行号，`tests/test_platform_driver.py` 校验头文件 `PLATFORM_*` 与 board 值一致；`pins/linux-reference.toml` mainline 增补并核验 `drivers/rtc/rtc-pm8xxx.c`、`drivers/spmi/spmi.c`、`include/linux/spmi.h`、`drivers/base/regmap/regmap-spmi.c`、`drivers/mfd/qcom-spmi-pmic.c`（固定 commit `adc218676eef25575469234709c2d87185ca223a`，HTTP 200 raw 核验）；PS_HOLD 写序列/延迟依据 `pm8941-pwrkey.c:95-145`，spare 依据 `qcom-pon.c:15-18,37-40,88-95`，RTC 依据 `rtc-pm8xxx.c:121-150,188-237,429-437`。
+- 未臆造项：SoC reset/poweroff 触发路径在固定 Linux pin 中未定义，后端 `trigger` 回调留给后续 boot/CPU 集成（未绑定时程序写完 PON 返回 `PLATFORM_ERR_UNSUPPORTED`，不写猜测寄存器）；normal restart 不写 spare（`reboot-mode.c` magic 0 语义）；IMEM magic、warm requester、RTC alarm、NVMEM/`allow-set-time` 策略、SPMI PMIC arbiter MMIO 传输、充电/电量计均明确待取证/不在本任务，未新增诊断 boot-arg、重试或魔法延迟。
+- 接入与测试：`boards/raphael/modules.toml` 全 profile 启用 `protocol/power-policy` + `soc/sm8150/platform`；`kernel/subsystems/platform/manifest.toml` 登记两模块与 C/Python host tests；`tools/build drivers` 增加自动编译链接直接/传递依赖模块 `sources`（`drivers/README.md` 记录），`tests/test_drivers_build.py` 新增依赖源码链接回归；`tests/test_platform_driver.py`（9 项：board/header 常量一致、board 来源 pin 校验、pinned 路径/行号引用、模块 wiring、基线通过及 4 个 mutation：PON 公共写白名单放开、reset type 编码变化、PON enable 版本选择错误、RTC 写入顺序交换必须令 C 测试失败）；`tests/test_board.py` 增补新字段来源/类型/位域/delay 边界用例；`tests/test_module_contract.py`/`tests/test_kernel_manifest.py` 同步启用模块集合；`tests/test_check.py` fixture 同步 board 字段。
+- 验证：`./tools/build drivers`（3/3 模块、`sm8150_platform_host` + `power_policy_host` + `hello_host` 全通过）；`./tools/check` 223 项全绿；`kernel/ci_modules.py build-objects` 经本地 aarch64-none-elf clang wrapper 编译全部启用模块对象并校验 link_check symbol（`sm8150_platform.o` 6,768 B sha256 `802e8651c04b4647d967bee0f2388cdcdc4225d13a622268a34b1c8339b7bbf6`，`power_policy.o` 3,240 B sha256 `d6974e322f3911eef034d7c42f0bed7a31530a076ca869be2b4c133939e8fd2d`，marker 字节均存在）；无 macOS/kernel CI 实际构建与真机证据。
+- 未测/遗留：macOS kernel CI 编译链接（由主控验收后统一 push/运行）、SPMI PMIC arbiter 硬件后端与时钟/RPMh（T-M1-11）、reset/poweroff trigger 后端（PSCI 等后续集成）、真机 PON/RTC 行为与时间正确性（T-M1-16）、充电/电量计（M2）。
+
 ## 变更记录
 
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
@@ -160,6 +170,7 @@
 - 2026-12-28 T-M1-07：新增 `boot/uefi/{include/*.h,src/*.c,tests/test_uefi.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_uefi.py`（7 项）；实现内存图/设备路径/handle/只读块设备/FAT16+FAT32 只读加载/console+input+timer+runtime 回调最小环境，更新 `boot/README.md`、`pins/boot.toml` uefi 测试基线、`docs/STATUS.md` 待取证项；C host 测试、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 193 项全绿；验收 commit `aefddae`。
 - 2026-12-28 T-M1-08：新增 `boot/darwin/{include/darwin.h,include/darwin_arch.h,src/darwin.c,src/darwin_arch_glue.c,arch/aarch64/jump.S,config.py,tests/test_darwin.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_darwin.py`（11 项）；实现确定性 bootargs 组装/`boot/menu` 选择结果消费/内存图与保留区交接/ADT 基址大小校验传递/XNU 入口跳转封装与 `raphael_boot_config_t` 生成器；更新 `boot/README.md`、`pins/boot.toml` darwin-loader 测试基线、`docs/STATUS.md`/`docs/SUBSYSTEMS.md`；C host 测试、mutation、生成器负例、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 204 项全绿；验收 commit `410e91b`。
 - 2026-12-28 T-M1-09：新增 `boot/integrate.py` 与 `tools/build boot` 子命令（确定性引导链 tar payload + boot/pack boot v2 镜像 + `boot-manifest.json`、ADT/profile/子系统 bootargs/模块/尺寸/路径/敏感路径前置校验）；`boot/darwin/config.py` 增加 `profile_bootargs()`；新增 `tests/test_boot_integrate.py`（8 项合成 fixture）；更新 `boot/README.md`、`boot/pack/README.md`、`docs/SUBSYSTEMS.md`；`./tools/check` 212 项全绿；本机私有 ADT/kernel artifact smoke 双构建字节一致（image sha256 `652aa1d6…`、manifest sha256 `24e494f1…`，产物仅 gitignored `artifacts/boot/daily/`，证据 `调试记录/2026-12-28-boot-integrate-smoke/`）；验收 commit `7d28f36`。
+- 2026-12-28 T-M1-10（待主控验收）：新增 `drivers/soc/sm8150/platform`（SPMI/PMIC/PON/RTC 最小驱动、`platform_*` 语义接口、白名单与 PON 写边界、复用 `protocol/power-policy`）、board.toml power 寄存器/位域/时序来源与 pins Linux 路径核验、`tools/build drivers` 依赖源码自动链接、`tests/test_platform_driver.py`（9 项含 mutation）、manifest/modules 接入与 STATUS/SUBSYSTEMS 更新；`./tools/check` 223 项全绿、`./tools/build drivers` 3/3 通过、`kernel/ci_modules.py` aarch64 对象/符号检查通过；macOS kernel CI/真机未测。
 
 ## 已知限制/决定
 

@@ -112,8 +112,13 @@ class ModuleContractTest(unittest.TestCase):
     def test_repository_modules_valid_and_enabled(self) -> None:
         self.assertEqual(contract.validate_modules(ROOT), [])
         enabled = contract.enabled_module_specs(ROOT)
-        self.assertEqual([info.path for info in enabled], ["common/hello"])
+        self.assertEqual(
+            [info.path for info in enabled],
+            ["common/hello", "protocol/power-policy", "soc/sm8150/platform"],
+        )
         self.assertEqual(enabled[0].data["name"], "hello")
+        self.assertEqual(enabled[2].data["name"], "sm8150_platform")
+        self.assertIn("protocol/power-policy", enabled[2].data["depends"])
 
     def test_valid_two_module_fixture_passes(self) -> None:
         self._write_module(

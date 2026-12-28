@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "name": "sm8150_platform",
+  "subsystem": "platform",
+  "description": "Minimal SM8150/raphael SPMI/PMIC access, PON/restart and RTC platform semantics using portable power-policy plans and register translations.",
+  "sources": [
+    "src/sm8150_platform.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [
+    "protocol/power-policy"
+  ],
+  "exports": [
+    "include/sm8150_platform.h"
+  ],
+  "link_check": {
+    "symbol": "platform_reboot",
+    "marker": "raphael-ios18-sm8150-platform-module"
+  },
+  "tests": [
+    {
+      "name": "sm8150_platform_host",
+      "sources": [
+        "tests/test_platform.c",
+        "src/sm8150_platform.c"
+      ]
+    }
+  ]
+}

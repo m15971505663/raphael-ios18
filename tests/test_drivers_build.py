@@ -218,6 +218,54 @@ class DriversBuildTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("invalid JSON", err)
 
+    def test_host_test_links_dependency_module_sources(self) -> None:
+        self._module(
+            "protocol/dep",
+            name="dep",
+            include_dirs=["include"],
+            exports=["include/dep.h"],
+            files={
+                "src/module.c": (
+                    '#include "dep.h"\n'
+                    'const char marker[] = "raphael-dep-marker";\n'
+                    "int raphael_dep_probe(void) { return 0; }\n"
+                    "int dep_value(void) { return 42; }\n"
+                ),
+                "include/dep.h": "int dep_value(void);\n",
+            },
+        )
+        self._module(
+            "soc/consumer",
+            name="consumer",
+            sources=["src/consumer.c"],
+            include_dirs=["include"],
+            exports=["include/consumer.h"],
+            depends=["protocol/dep"],
+            tests=[
+                {
+                    "name": "consumer_host",
+                    "sources": ["tests/test_consumer.c", "src/consumer.c"],
+                }
+            ],
+            files={
+                "src/consumer.c": (
+                    '#include "consumer.h"\n'
+                    '#include "dep.h"\n'
+                    'const char raphael_consumer_marker[] = "raphael-consumer-marker";\n'
+                    "int raphael_consumer_probe(void) { return 0; }\n"
+                    "int consumer_check(void) { return dep_value() == 42; }\n"
+                ),
+                "include/consumer.h": "int consumer_check(void);\n",
+                "tests/test_consumer.c": (
+                    '#include "consumer.h"\n'
+                    "int main(void) { return consumer_check() ? 0 : 1; }\n"
+                ),
+            },
+        )
+        rc, out, err = self._run_drivers()
+        self.assertEqual(rc, 0, msg=f"stdout={out}\nstderr={err}")
+        self.assertIn("PASS soc/consumer:consumer_host", out)
+
     def test_cpp_host_test_resolves_dependency_exported_header(self) -> None:
         compiler = shutil.which("clang++") or shutil.which("g++")
         if compiler is None:
@@ -229,7 +277,7 @@ class DriversBuildTest(unittest.TestCase):
             exports=["include/dep.h"],
             files={
                 "src/module.c": (
-                    'const char marker[] = "raphael-dep-marker";\n'
+                    'const char raphael_dep_marker[] = "raphael-dep-marker";\n'
                     "int raphael_dep_probe(void) { return 0; }\n"
                 ),
                 "include/dep.h": "int dep_value(void);\n",
@@ -247,7 +295,7 @@ class DriversBuildTest(unittest.TestCase):
             ],
             files={
                 "src/module.c": (
-                    'const char marker[] = "raphael-consumer-marker";\n'
+                    'const char raphael_consumer_marker[] = "raphael-consumer-marker";\n'
                     "int raphael_consumer_probe(void) { return 0; }\n"
                 ),
                 "tests/test_consumer.cpp": (

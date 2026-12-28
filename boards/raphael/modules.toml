@@ -2,6 +2,6 @@
 schema_version = 1
 
 [profiles]
-daily = ["common/hello"]
-debug = ["common/hello"]
-recovery = ["common/hello"]
+daily = ["common/hello", "protocol/power-policy", "soc/sm8150/platform"]
+debug = ["common/hello", "protocol/power-policy", "soc/sm8150/platform"]
+recovery = ["common/hello", "protocol/power-policy", "soc/sm8150/platform"]

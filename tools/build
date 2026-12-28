@@ -277,6 +277,28 @@ def _compiler_command(cxx: bool) -> list[str]:
     )
 
 
+def _dependency_source_entries(info, all_modules: dict) -> list[tuple[object, str]]:
+    """Transitive dependency module sources (excluding test targets)."""
+    entries: list[tuple[object, str]] = []
+    seen_modules: set[str] = set()
+
+    def visit(module_path: str) -> None:
+        if module_path in seen_modules:
+            return
+        seen_modules.add(module_path)
+        dep = all_modules.get(module_path)
+        if dep is None:
+            return
+        for nested in dep.data.get("depends", []):
+            visit(nested)
+        for source_rel in dep.data.get("sources", []):
+            entries.append((dep, source_rel))
+
+    for dep_path in info.data.get("depends", []):
+        visit(dep_path)
+    return entries
+
+
 def _run_driver_target(
     root: Path,
     info,
@@ -285,22 +307,33 @@ def _run_driver_target(
     output: Path,
 ) -> tuple[bool, str]:
     name = target["name"]
-    sources = target["sources"]
-    include_dirs = MODULE_CONTRACT.module_include_dirs(info, all_modules)
-    include_flags = [f"-I{d}" for d in include_dirs]
     module_out = output / info.path.replace("/", "__") / name
     module_out.mkdir(parents=True, exist_ok=True)
 
+    compile_entries: list[tuple[object, str, Path]] = []
+    for source_rel in target["sources"]:
+        obj_path = module_out / (source_rel.replace("/", "__") + ".o")
+        compile_entries.append((info, source_rel, obj_path))
+    for dep_info, source_rel in _dependency_source_entries(info, all_modules):
+        obj_path = (
+            module_out
+            / "deps"
+            / dep_info.path.replace("/", "__")
+            / (source_rel.replace("/", "__") + ".o")
+        )
+        compile_entries.append((dep_info, source_rel, obj_path))
+
     objects: list[Path] = []
     needs_cxx = False
-    for source_rel in sources:
-        source_path = info.directory / source_rel
+    for owner, source_rel, obj_path in compile_entries:
+        source_path = owner.directory / source_rel
+        include_dirs = MODULE_CONTRACT.module_include_dirs(owner, all_modules)
+        include_flags = [f"-I{d}" for d in include_dirs]
         is_cxx = Path(source_rel).suffix in MODULE_CONTRACT.CXX_SUFFIXES
         needs_cxx = needs_cxx or is_cxx
         compiler = _compiler_command(is_cxx)
         flags = CXX_TEST_FLAGS if is_cxx else C_TEST_FLAGS
-        obj_rel = source_rel.replace("/", "__") + ".o"
-        obj_path = module_out / obj_rel
+        obj_path.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
             *compiler,
             *flags,
