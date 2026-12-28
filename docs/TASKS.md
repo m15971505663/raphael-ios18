@@ -1,7 +1,7 @@
 # 任务看板（TASKS）
 
 > 更新时间：2026-12-28
-> 当前阶段：**M0 工程底座**
+> 当前阶段：**M0 已验收关闭；M1 任务已拆分，待派发**
 > 架构依据：[`ARCHITECTURE.md`](ARCHITECTURE.md) 第 10 节；高层状态：[`STATUS.md`](STATUS.md)
 
 本文件是主控会话与执行会话之间的任务队列。高层进展仍写入 `docs/STATUS.md` / `docs/SUBSYSTEMS.md`，本文件只维护任务拆分、依赖、验收和派发状态。
@@ -26,7 +26,7 @@
 工作目录：/home/zengfan/文档/默认项目/k20pro/raphael-ios18
 先读 AGENTS.md、docs/ARCHITECTURE.md、docs/STATUS.md、docs/SUBSYSTEMS.md、docs/TASKS.md，并加载 skill raphael-ios18-dev。
 
-执行任务：<T-M0-xx 标题>
+执行任务：<T-Mx-xx 标题>
 只做 docs/TASKS.md 中该任务卡的范围；不修改 docs/TASKS.md 状态。
 完成后提交并 push，返回固定报告。
 ```
@@ -34,7 +34,7 @@
 ### 执行会话返回报告模板
 
 ```text
-任务：T-M0-xx
+任务：T-Mx-xx
 结果：完成 / 阻塞 / 失败
 提交：<commit sha>
 验证：<执行的命令与结果，例如 ./tools/check 全绿>
@@ -76,7 +76,7 @@
 
 ---
 
-## 3. 任务卡
+## 3. M0 任务卡
 
 ### T-M0-01 — 文档口径同步 + `VERSION`
 
@@ -264,7 +264,323 @@
 
 ---
 
-## 4. 待条件任务（不占 M0 首批执行位）
+## 4. M1 总看板
+
+> 阶段目标：**M1 引导与内核地基**（见 `docs/ARCHITECTURE.md` 第 10 节）：自研引导链最小链路、ADT、boot v2 打包、CPU 8 核/PSCI、platform 最小时钟/PMIC/PON/RTC、UFS + HFS+ 只读挂载、USB CDC-ECM + 内核日志/SSH、recovery profile。
+
+| ID | 任务 | 状态 | 依赖 | 主要交付 |
+| --- | --- | --- | --- | --- |
+| T-M1-01 | profiles/bootargs/子系统清单与校验规则 | todo | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试 |
+| T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | todo | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json` |
+| T-M1-03 | `power-policy` 可移植策略模块 | todo | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests |
+| T-M1-04 | `tools/device` 只读骨架 | todo | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests |
+| T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | todo | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests |
+| T-M1-06 | `boot/stage0` 最小入口 | todo | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests |
+| T-M1-07 | `boot/uefi` 最小环境 | todo | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests |
+| T-M1-08 | `boot/darwin` 最小交接 | todo | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests |
+| T-M1-09 | `tools/build boot` 与引导链集成打包 | todo | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest |
+| T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | todo | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接 |
+| T-M1-11 | `platform`：最小时钟/RPMh | todo | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests |
+| T-M1-12 | `cpu`：PSCI 8 核 bring-up | todo | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests |
+| T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | todo | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+） |
+| T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | todo | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
+| T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | todo | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
+| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | todo | T-M1-04, T-M1-09～15, T-M1-PRE-01 | fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
+| T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | blocked | 设备连接 | 只读设备基线；见第 6 节 |
+
+### M1 Gate 追踪（ARCHITECTURE 第 10 节）
+
+- [ ] profiles + 子系统 manifest + bootargs 登记/校验规则落地（T-M1-01）
+- [ ] 驱动模块框架 + 主机测试 + kernel CI 编译/链接所有启用模块（T-M1-02）
+- [ ] 自研引导链 `stage0`/`uefi`/`menu`/`darwin` 最小链路 + `tools/build boot` 确定性产物（T-M1-05～09）
+- [ ] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14）
+- [ ] 最小 recovery 诊断载荷可在 USB ECM 上提供日志/UDP 5140 与 SSH（T-M1-15）
+- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、USB 日志 + SSH、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16）
+
+---
+
+## 5. M1 任务卡
+
+### T-M1-01 — profiles/bootargs/子系统清单与校验规则
+
+- **状态**：todo
+- **依赖**：M0 Gate（`b89830e`）
+- **目标**：建立 M1 配置真相：`boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest，并把 schema/依赖/启动参数规则接入 `tools/check`。
+- **范围**：
+  - 新增 `boards/profiles/daily.toml`、`debug.toml`、`recovery.toml` 最小 schema：`schema_version = 1`、profile 名称/用途、已登记启动参数引用（M1 初始可为空）；不生成真实 XNU bootargs 字符串。
+  - 新增 `boards/raphael/modules.toml` 最小 schema（profile → 启用模块集合；初始可为空或仅放 M0 `common/hello` 链接验证项）。
+  - 新增 `kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`，按 `docs/ARCHITECTURE.md` A.2 最小字段：`schema_version`/`name`/`status`/`description`/`depends`/`modules`/`host_tests`（或 `protocol_tests`）/`device_smoke`/`boot_args`/`evidence`/`next_action`/`limits`；未实现的 M1 子系统状态为 `todo`/`porting`，不虚构证据。
+  - `tools/check` 增加规则（并加可失败测试）：manifest/schema 缺字段或坏类型失败；`depends` 引用存在且依赖图无环；模块引用存在；boot-arg 全局唯一、`kind ∈ {daily,debug-only,diagnostic-temp}`、`owner` 存在、`source` 非空；profile 只能引用已登记 boot-arg；`daily` 禁止 `debug-only`/`diagnostic-temp`；未知 profile/arg 失败。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md` 对应状态；不改 `docs/TASKS.md` 状态。
+- **非目标**：不写驱动/内核/引导实现；不填无来源的真实启动参数或硬件数字；不提交私有输入/密钥。
+- **验收**：
+  - `./tools/check` 全绿；新增测试能抓到重复 boot-arg、诊断参数进 daily、依赖环、缺 owner/source、坏 profile/manifest 等缺陷。
+  - `docs/STATUS.md` 已更新；无私有内容入库。
+- **证据**：验收后由主控回填 commit/测试输出。
+
+### T-M1-02 — 驱动模块框架与主机测试/CI 扩展
+
+- **状态**：todo
+- **依赖**：T-M1-01
+- **目标**：把 M0 的 hello spike 升级为可扩展的外部驱动模块框架：`module.json` 校验、主机测试入口、macOS CI 按模块清单编译/链接并生成通用 manifest。
+- **范围**：
+  - 定义并文档化 `module.json` v1 契约（字段：`schema_version`/`name`/`subsystem`/`description`/`sources`/`include_dirs`/`depends`/`exports`/`tests`/`link_check` 等），兼容现有 `drivers/common/hello/module.json`；新增/更新 `drivers/README.md` 说明模块边界和命名规则。
+  - `tools/check` 增加模块校验：名称唯一、subsystem manifest 存在、源码/导出头存在且在模块目录内、无路径穿越/绝对路径、依赖已声明且无环、未声明依赖引用失败；测试必须能在坏 fixture 上失败。
+  - 新增 `tools/build drivers`（或等价子命令）：发现 `drivers/**/module.json`，编译并运行声明的 host tests（C/C++ 用 clang/gcc `-Wall -Wextra -Werror` 或明确记录的 flags，输出到 gitignored 目录；失败非零）；不访问网络/私有输入。
+  - 更新 `.github/workflows/kernel.yml` 与 `kernel/manifest.py`/`tests/test_kernel_manifest.py`：从 `boards/raphael/modules.toml` + `module.json` 通用构建/链接启用模块（不再只硬编码 hello 路径），manifest 校验模块列表/hash/`link_check` marker；M1 阶段保留 hello 作为链接验证项，新增模块随任务加入。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md` 状态。
+- **非目标**：不实现真实硬件驱动；不引入 Kconfig/旧仓脚本/预编译对象；不修改已 pin 的 XNU 配置（DEVELOPMENT 问题不在此任务顺手改）。
+- **验收**：
+  - `./tools/check` 全绿；`./tools/build drivers` 通过且失败 fixture 能返回非零。
+  - `kernel.yml` 手动 dispatch 成功，`kernel-manifest.json` 校验通过且含启用模块；报告 CI run ID、kernel sha256。
+- **证据**：验收后由主控回填 commit/CI run/测试输出。
+
+### T-M1-03 — `power-policy` 可移植策略模块
+
+- **状态**：todo
+- **依赖**：T-M1-02
+- **目标**：实现 `drivers/protocol/power-policy` 纯逻辑模块，为 `platform` 提供 restart 类型、PON reset type/spare reason、halt/回退计划等可主机测试的策略。
+- **范围**：
+  - 新增 `drivers/protocol/power-policy/{module.json,README.md,src,include,tests}`；C11、无 MMIO/锁/IOKit/动态分配策略，带 SPDX 和来源注释。
+  - 输入/常量只使用 `boards/raphael/board.toml` 与 `pins/linux-reference.toml` 已固定来源的事实；缺失的 PON reset type/spare reason/PS_HOLD 细节不得臆造，明确登记为待取证并只实现已证实映射。
+  - host tests 覆盖：normal/bootloader/recovery 选择、非法/未知模式拒绝、PON reset type/spare reason 映射、halt/回退计划顺序；每个断言明确能抓到的错误。
+  - 更新 `docs/STATUS.md`/`kernel/subsystems/platform/manifest.toml` 的对应说明；不改 `docs/TASKS.md` 状态。
+- **非目标**：不写 SPMI/MMIO 胶水；不实现真实关机/重启；不新增 boot-arg/诊断开关。
+- **验收**：
+  - `./tools/check` 与 `./tools/build drivers` 通过；新测试在错误映射/错误优先级上失败。
+  - README 列出每个常量的来源与未取证项。
+- **证据**：验收后由主控回填 commit/测试输出。
+
+### T-M1-04 — `tools/device` 只读骨架
+
+- **状态**：todo
+- **依赖**：M0 Gate
+- **目标**：提供 M1 设备只读采集/观测入口：`state`、`preflight`、`logs`、`ssh`，可在无设备时安全失败，供 T-M1-PRE-01 与 T-M1-16 使用。
+- **范围**：
+  - 新增可执行 `tools/device`（Python，SPDX）：`state` 检测 fastboot/USB ECM SSH/离线状态；`preflight` 只读检查解锁/电量/当前 boot 与回退镜像记录/备份引用；`logs` 从 USB CDC-ECM UDP 5140 采集到绝对路径日志；`ssh -- <cmd>` USB 优先、Wi-Fi SSH（目标/身份路径由 CLI/环境/本机配置提供，不硬编码私有值）。
+  - 严格只读：不实现 `ram-boot`/`flash-boot`/`erase`/`overlay`/`reboot`/`shot`；未实现子命令明确报错，不伪装成功。
+  - 遵循红线：`fastboot getvar all` 输出重定向文件不接管道；不执行 `oem lock`/`fetch`；日志输出路径绝对化（避免 chdir 后写错）；命令有超时并给出恢复提示。
+  - 新增 `tests/test_device_tool.py`：用本地 mock fastboot/ssh/网络 fixture 覆盖状态分支、preflight 失败聚合、日志绝对路径、SSH 回退、无设备/超时失败；不访问真机/网络、不依赖私有输入。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md` 状态。
+- **非目标**：不写手机闪存、不改设备状态；不提交私钥/真实地址/MAC/序列号；不实现设备截图（归后续显示阶段）。
+- **验收**：
+  - `./tools/check` 全绿；`tools/device --help` 及各只读子命令在无设备时给出清晰非零/状态输出。
+  - 测试能抓到管道化 getvar、相对日志路径、SSH 回退顺序错误、私有默认路径泄漏等缺陷。
+- **证据**：验收后由主控回填 commit/测试输出。
+
+### T-M1-05 — Boot 交接契约与 `boot/menu` 选择器
+
+- **状态**：todo
+- **依赖**：T-M1-01
+- **目标**：为自研引导链定义共享 ABI/交接契约，并实现由 profile/子系统配置驱动的 `boot/menu` 启动选择逻辑（主机可测，不依赖真机）。
+- **范围**：
+  - 在 `boot/common/include/`（若新增目录同步更新 `docs/ARCHITECTURE.md` 目标目录树）定义 freestanding C 契约头：引导请求/一次性启动请求、boot entry/profile、内存图交接结构、bootargs/配置传递、ADT 位置/大小、结果/错误码、版本/对齐与编译期断言。
+  - 新增 `boot/README.md` 说明 stage0→UEFI→menu→DarwinLoader→内核数据流和所有权边界。
+  - `boot/menu/` 最小配置/选择器：默认 profile、一次性启动请求最高优先级、recovery/回退顺序、无效/未知 profile 明确失败；配置从 `boards/profiles/` 生成或由 host 工具提供，不复制板级常量。
+  - 新增 host 测试（C11，可独立编译）：优先级矩阵、默认/回退顺序、空配置/重复 entry/未知 profile/坏版本失败；测试必须能抓到错误优先级或静默 fallback。
+  - 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **非目标**：不实现 stage0/UEFI/darwin 具体入口（T-M1-06～08）；不改 `boot/pack` 现有格式；不引入上游引导代码。
+- **验收**：
+  - 共享头在 host 编译通过（含 C11 `-Wall -Wextra -Werror`）；`./tools/check` 全绿。
+  - 菜单测试覆盖所有负例；无魔法延迟/重试。
+- **证据**：验收后由主控回填 commit/测试输出。
+
+### T-M1-06 — `boot/stage0` 最小入口
+
+- **状态**：todo
+- **依赖**：T-M1-05
+- **目标**：实现 ABL 装载的自研早期入口 stage0：解析一次性启动请求/选择下一阶段，按契约交接给自研 UEFI 最小环境。
+- **范围**：
+  - `boot/stage0/` 源码/头/README：入口、严格边界检查、启动请求解析、内存图/交接参数构造、跳转到下一阶段入口；纯逻辑与 arch/asm 入口分层，便于 host 测试。
+  - freestanding 实现，不依赖 libc/OS；不复制/引用上游 Aloha/UniXNU/DarwinBoot 代码。
+  - 提供可重复的交叉编译方式（host clang `--target=aarch64-none-elf -ffreestanding` 或明确记录的等价 flags）产出对象/binary 到 gitignored 输出；不提交预编译二进制。
+  - host tests 覆盖：请求优先级、坏载荷/越界拒绝、交接结构字段/版本、失败不静默跳转；真机行为留待 T-M1-09/T-M1-16。
+  - 更新 `docs/STATUS.md`/`pins` 如需补充参考规范（不 pin 上游代码）；不改 `docs/TASKS.md`。
+- **非目标**：不做 UEFI 文件系统/块设备/显示；不做内核入口/jump；不写设备闪存。
+- **验收**：
+  - 交叉编译命令成功；host tests 通过；`./tools/check` 全绿。
+  - 测试能抓到请求优先级错误、越界/坏载荷接受、交接版本不检查等缺陷。
+- **证据**：验收后由主控回填 commit/测试/编译产物哈希（产物不入库）。
+
+### T-M1-07 — `boot/uefi` 最小环境
+
+- **状态**：todo
+- **依赖**：T-M1-05
+- **目标**：实现自研最小 UEFI-like 启动环境，支撑 M1 引导链：内存图、设备路径、块设备抽象、FAT 只读文件加载、最小运行时/按键/控制台。
+- **范围**：
+  - `boot/uefi/` 源码/头/README：freestanding 基础运行时、内存图构建/查询、设备路径/句柄最小模型、块设备接口、FAT16/32 只读解析与文件加载、最小控制台/按键/定时器（满足 menu/恢复选择与日志需要）。
+  - 块设备后端按 `board.toml`/固定 Linux 来源实现或留出有来源的最小适配；不得硬编码板级地址/时序，未知细节登记待取证；不依赖完整 EDK2/上游 UEFI 实现。
+  - host tests：内存图合并/越界、设备路径解析、FAT 目录/链读取/坏镜像/截断、块设备错误传播；提供合成 FAT fixture。
+  - 交叉编译产出对象/binary 到 gitignored 输出；不提交预编译二进制。更新 `docs/STATUS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不实现完整 UEFI Shell/网络/OS loader 协议；不做显示面板驱动（除非 M1 菜单最小输入必需且已单独立项说明）；不实现内核驱动。
+- **验收**：
+  - 交叉编译成功；host tests 通过；`./tools/check` 全绿。
+  - 测试能抓到坏 FAT/越界读/内存页错误/错误指针泄漏等缺陷。
+- **证据**：验收后由主控回填 commit/测试/产物哈希。
+
+### T-M1-08 — `boot/darwin` 最小交接
+
+- **状态**：todo
+- **依赖**：T-M1-05
+- **目标**：实现自研 DarwinLoader/DarwinBoot 最小交接：按 profile/子系统登记组装 bootargs、构造内存交接、传递 ADT、跳转到 XNU 入口。
+- **范围**：
+  - `boot/darwin/` 源码/头/README：确定性 bootargs 组装（顺序、转义/引号、去重规则按契约）、profile/一次性请求选择、内存图/保留区交接、ADT 基址/大小/校验传递、XNU 入口跳转封装。
+  - 只消费登记过的 boot-arg/配置，不发明诊断开关；参数顺序/编码固定并由测试锁定；不含硬件重试/延迟启发式。
+  - 新逻辑纯函数化并 host tests：正常/空/重复/非法字符/未知 profile/坏 ADT 指针或长度/内存重叠失败；freestanding 编译；不提交二进制。
+  - 更新 `docs/STATUS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不改 XNU 内核/补丁；不实现 UEFI 内存/块设备；不在本任务做真机启动（T-M1-09/T-M1-16）。
+- **验收**：
+  - host tests 通过，交叉编译成功；`./tools/check` 全绿。
+  - bootargs 输出与 profile/manifest 组合可复现；未知参数拒绝；测试能抓到转义/顺序/长度缺陷。
+- **证据**：验收后由主控回填 commit/测试/产物哈希。
+
+### T-M1-09 — `tools/build boot` 与引导链集成打包
+
+- **状态**：todo
+- **依赖**：T-M1-06, T-M1-07, T-M1-08
+- **目标**：把自研引导链组件、内核、ADT、profile bootargs 集成为确定性 Android boot v2 镜像与 manifest，供 RAM 启动使用。
+- **范围**：
+  - `tools/build boot` 子命令：输入 kernel artifact、stage0/UEFI/DarwinLoader 产物、`boot/adt` 生成结果、profile + 子系统 bootargs；调用 `boot/pack` 打包；输出到 `--output`/gitignored `artifacts/`；不在仓库保存 Apple 文件或私有输入。
+  - 生成 `boot-manifest.json`（或等价）：commit、profile、board hash、kernel sha256/大小、ADT sha256/大小、各引导组件 sha256、bootargs 数组、启用模块 hash、构建环境与时间策略；输出文件名确定性。
+  - 前置校验失败即停：缺输入、profile/客户端不匹配、未知 boot-arg、ADT 校验失败、镜像超出 board `boot_size_bytes`、私有文件误入仓库路径。
+  - host tests（不依赖私有输入）：合成 kernel/ADT/payload fixture 双构建字节一致、manifest 字段校验、缺输入/坏 ADT/超尺寸/未知 profile 失败；本机有私有 ADT/kernel artifact 时可做本地 smoke（不打印私有内容，产物不入库）。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不执行 `fastboot`/不写闪存；不构建完整 rootfs/发布包；不改 `boot/pack` 兼容旧格式。
+- **验收**：
+  - `./tools/check` 全绿；host tests 通过；两次构建同输入 sha256 一致。
+  - `boot-manifest.json` 校验通过；无私有/敏感内容入库。
+- **证据**：验收后由主控回填 commit/测试输出（如有本地 smoke 记录哈希但不入库存产物）。
+
+### T-M1-10 — `platform`：SPMI/PMIC/PON/RTC 最小驱动
+
+- **状态**：todo
+- **依赖**：T-M1-02, T-M1-03
+- **目标**：实现 M1 platform 最小驱动与 platform 语义接口：SPMI/PMIC 访问、PON/RTC/restart 语义；复用 `power-policy`，保证其它模块不直接写 PON/PS_HOLD。
+- **范围**：
+  - 在 `drivers/soc/sm8150/` 与/或 `drivers/board/raphael/` 新增模块（`module.json`/源码/README/tests），依赖 `drivers/protocol/power-policy` 与 `drivers/common/include/` 公开头；寄存器/常量全部来自 `board.toml`/固定 Linux pin 并注明行号。
+  - 实现 `platform_reboot(mode)`/`platform_poweroff()`/`platform_halt()`/`platform_rtc_get/set()` 及受白名单约束的 SPMI read/write 最小语义；PON 只允许 platform 模块写。
+  - 未取证的 reset type/spare reason/PS_HOLD/充电语义不得硬填；README/STATUS 记录待取证；不写真关机 workaround。
+  - host tests 覆盖可移植编码/状态/错误路径；`kernel.yml` 编译并链接模块；manifest 登记模块与测试。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/platform/manifest.toml`；不改 `docs/TASKS.md`。
+- **非目标**：不实现充电/电量计完整策略（M2）；不实现时钟（T-M1-11）与 CPU/存储/USB；不新增诊断 boot-arg。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 platform 模块/符号。
+  - host tests 能抓到未授权 PON 写入、错误 mode 映射、RTC 边界/错误传播等缺陷。
+- **证据**：验收后由主控回填 commit/CI run/产物哈希；真机 PON/RTC 证据归 T-M1-16。
+
+### T-M1-11 — `platform`：最小时钟/RPMh
+
+- **状态**：todo
+- **依赖**：T-M1-10
+- **目标**：提供 M1 UFS/USB/CPU bring-up 所需的最小时钟与 RPMh resource/vote 模块，数据有来源、可主机测试、可在 kernel CI 链接。
+- **范围**：
+  - 新增 clock/RPMh 最小模块（`module.json`/源码/README/tests），资源/寄存器/时钟名全部来自 `board.toml`/固定 Linux pin；不复制常量、不写魔法延迟。
+  - 实现最小 enable/rate/vote 接口与错误传播，供 storage/usb/cpu 模块调用；未确认的时钟/电压域只记录待取证，不伪造。
+  - host tests 覆盖映射/参数校验/错误路径/资源释放（如适用）；kernel CI 编译链接。
+  - 若发现 GCC 与 RPMh 任一超出单任务范围，停下报告主控拆分，不硬塞。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/platform manifest；不改 `docs/TASKS.md`。
+- **非目标**：不实现完整时钟树/DVFS/温控/显示或 GPU 时钟；不新增无来源设备树属性。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含新模块。
+  - README/STATUS 列明来源与未取证资源。
+- **证据**：验收后由主控回填 commit/CI run/产物哈希。
+
+### T-M1-12 — `cpu`：PSCI 8 核 bring-up
+
+- **状态**：todo
+- **依赖**：T-M1-10, T-M1-11
+- **目标**：实现 SM8150/raphael 的 PSCI 8 核启动与拓扑最小支持，接入 platform 最小环境。
+- **范围**：
+  - 新增 CPU 模块（`module.json`/源码/README/tests），实现 PSCI 调用封装/CPU_ON/拓扑（MPIDR/affinity/核数）与启动序列；来源写入 README，缺失值登记待取证。
+  - 最小 cpufreq/DVFS 仅在来源与最小安全路径明确时纳入；否则登记后续任务，不硬填频率表。
+  - host tests 覆盖 PSCI 编码/拓扑映射/参数校验/非法核号拒绝；kernel CI 编译链接；与 platform/clock 依赖在 manifest 声明且无环。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/cpu/manifest.toml`；不改 `docs/TASKS.md`。
+- **非目标**：不做 thermal/能效策略/完整 cpufreq governor；不做真机验证（T-M1-16）。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 CPU 模块。
+  - 测试能抓到拓扑/亲和性映射错误或非法核号启动。
+- **证据**：验收后由主控回填 commit/CI run/产物哈希；8 核实机证据归 T-M1-16。
+
+### T-M1-13 — `storage`：UFS + HFS+ 只读根卷
+
+- **状态**：todo
+- **依赖**：T-M1-10, T-M1-11
+- **目标**：实现 M1 最小 UFS 块设备驱动并将 `userdata` HFS+ 根卷只读挂载（复用 XNU 现有 HFS+ 实现，不重写文件系统）。
+- **范围**：
+  - 新增 UFS 模块（`drivers/soc/sm8150/ufs/` 或按架构落位）：控制器最小初始化、块读写（只读路径优先）、分区/LBA 几何从 `board.toml` 读取并校验，不复制常量；写路径默认拒绝/只读锁定。
+  - 复用 XNU HFS+ 代码完成只读根卷挂载与 `root_fs` 约束验证；不写自定义文件系统解析器替代 XNU。
+  - host tests 覆盖几何校验、越界/非法分区拒绝、只读保护、错误传播；kernel CI 编译链接。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/storage/manifest.toml`；不改 `docs/TASKS.md`。
+- **非目标**：不实现写/flush/durability/恢复 journal（后续）；不构建完整 rootfs 镜像（M2）；不碰 boot 以外分区。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 storage 模块。
+  - 测试能抓到越界 LBA、写保护绕过、错误块大小/几何问题。
+- **证据**：验收后由主控回填 commit/CI run/产物哈希；真机只读挂载证据归 T-M1-16。
+
+### T-M1-14 — `usb`：DWC3 device + CDC-ECM + 内核日志 UDP
+
+- **状态**：todo
+- **依赖**：T-M1-10, T-M1-11
+- **目标**：实现 M1 最小 USB DWC3 device + CDC-ECM 链路与内核日志 UDP 5140 传输，为日志采集与 T-M1-15 SSH 提供网络通道。
+- **范围**：
+  - 新增 DWC3 device/PHY/时钟适配与 CDC-ECM gadget 模块（按架构落位），控制器基址/速度/PHY/外设配置来自 `board.toml`/固定 Linux pin。
+  - 实现主机 `192.168.7.1`/手机 `192.168.7.2` 的 ECM 链路及内核日志 UDP 5140 发送/最小接收配置（仅按项目文档；不硬编码真实 MAC/密钥，使用可溯源本机地址策略或私有 lock 运行时注入）。
+  - 协议/描述符/日志封包等可移植部分加 host tests（描述符边界、ECM 帧、日志包长度/截断/错误传播）；kernel CI 编译链接。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/usb/manifest.toml`；不改 `docs/TASKS.md`。
+- **非目标**：不实现 SSH server（T-M1-15）；不做 USB host/mass storage/Wi-Fi；不写无来源重试/延时。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 usb 模块。
+  - 测试能抓到描述符长度错误、ECM 帧边界/对齐错误、日志包截断/越界问题。
+- **证据**：验收后由主控回填 commit/CI run/产物哈希；真机枚举/UDP 5140 证据归 T-M1-16。
+
+### T-M1-15 — M1 最小 recovery 诊断载荷（init/网络/SSH）
+
+- **状态**：todo
+- **依赖**：T-M1-13, T-M1-14
+- **目标**：提供最小 recovery 诊断载荷，使 M1 Gate 可在 RAM 启动后经 USB ECM 完成日志采集与 SSH 观测；不构建完整 iOS 根文件系统。
+- **范围**：
+  - 在 `image/recovery/`（如与架构目标不同需同步更新 `docs/ARCHITECTURE.md`）新增最小 recovery 载荷构建：`init`、网络配置（192.168.7.2/24 + 默认路由/DNS 最小配置）、ssh server 与日志通道；输出确定性镜像/目录 + manifest 到 gitignored 产物目录。
+  - sshd 必须从固定 pin 源码构建（如需新增上游来源，更新 `pins/*.toml` 并核验 commit/hash/许可/`Origin`）或使用可溯源的系统/项目源码；禁止来源不明的预编译二进制/旧仓脚本。
+  - 用户公钥/身份文件只放 gitignored 本机输入，不写入仓库/日志；脚本幂等、日志轻量。
+  - host tests 覆盖构建确定性、配置/脚本校验、缺输入/坏 pin/私有内容检测；不依赖私有输入或网络。
+  - 如 rootfs/SSH 范围在单任务内过大，执行会话立即停下报告主控拆成“最小载荷构建”和“网络+SSH”子任务。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不构建完整 iOS 18 base rootfs/launchd/SpringBoard（M2）；不做 overlay 安装/回滚；不写手机闪存。
+- **验收**：
+  - `./tools/check` 全绿；host tests 通过；构建产物/清单可重复且无私有文件/密钥入库。
+  - 如本机可构建，记录产物 sha256（产物不入库）；真机 SSH/log 验证归 T-M1-16。
+- **证据**：验收后由主控回填 commit/测试输出/产物哈希。
+
+### T-M1-16 — M1 RAM 启动冒烟与 Gate 证据
+
+- **状态**：todo
+- **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-15, T-M1-PRE-01
+- **目标**：在真机上用 `fastboot boot` 临时启动完成 M1 Gate 验证并归档证据：自研引导链进入 XNU 内核日志、USB 日志/UDP 5140 + SSH、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic。
+- **范围**：
+  - 先做 `tools/device preflight` 与只读基线，记录当前持久 boot/回退镜像/备份引用；使用 `fastboot boot <image>` 临时启动，**不写闪存**；不执行 `oem lock`/`fetch`。
+  - 一次只变一个变量；每轮先写假设、预期判决、停止条件与回退镜像；失败先分类再下一步，不连续盲刷；按需要加载救砖流程。
+  - 用 `tools/device logs` 抓 UDP 5140、`tools/device ssh` 检查内核/设备状态；摄像头单帧抓拍仅在需要时使用（默认不常驻）。
+  - 证据归档到 `调试记录/<YYYY-MM-DD>-m1-ram-smoke/`：`README.md`/`结论.md`、脱敏 `commands.txt`、`logs/`、`evidence.json`（含镜像/内核/ADT/bootargs sha256 与检查项）；大文件不入库。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不做持久 `fastboot flash`/overlay 安装/正式 release（需后续显式用户确认与 L6 流程）；不做完整 UI/Safari/Wi-Fi/BT。
+- **验收**：
+  - M1 Gate 追踪各项有对应日志/SSH/`evidence.json` 证据；recovery/回退镜像经 RAM 启动验证可恢复；无 panic/崩溃循环。
+  - 报告镜像/内核/ADT/bootargs sha256、CI run ID、证据路径与未测项。
+- **证据**：验收后由主控回填 commit/证据路径。
+
+---
+
+### M1 待决/风险登记
+
+- **设备未连接**：`T-M1-PRE-01` 为 `blocked`；`T-M1-16` 依赖设备只读基线与用户确认后的 RAM 启动，设备恢复连接后先补基线。
+- **M1 Gate 的 SSH 载荷**：`T-M1-15` 需要给出可溯源的最小 sshd/init 构建路径；若来源/许可/构建无法在单任务内闭合，先停下由主控补 ADR/拆任务。
+- **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
+- **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
+- **不做持久写入**：M1 Gate 全程只用 `fastboot boot`；任何写 `boot`/overlay/分区操作必须另行用户确认、有回退镜像与发布 manifest。
+
+---
+
+## 6. 待条件任务（不占 M0 首批执行位）
 
 ### T-M1-PRE-01 — 设备只读基线与 `device.lock.toml` 补全
 
