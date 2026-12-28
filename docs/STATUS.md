@@ -31,14 +31,15 @@
 - 文档口径同步与 `VERSION`（`0.1.0`，T-M0-01，验收 commit `a3bebb4`）：按 ADR-0003/0004/0005 修正 STATUS/SUBSYSTEMS/AGENTS/ARCHITECTURE/README 中与自研引导链、自研 TurnipMetal 式 GPU、mainline mac80211 + wpa_supplicant Wi-Fi 冲突的表述；`AGENTS.md`/`README.md`/`docs/STATUS.md` 均指向 [`docs/TASKS.md`](TASKS.md)。
 - 源锁定 `pins/*.toml`（T-M0-02，验收 commit `c3be5b4`）：新增 `pins/{xnu,boot,linux-reference,wifi,gpu-userland,tooling}.toml`，锁定 XNU `xnu-11215.81.4`（annotated tag/deref commit）、darwin-xnu-build、macOS runner 记录、自研引导链参考规范/Apple D22AP 输入声明、Linux/raphael DTS 参考、mainline cfg80211/mac80211 + wpa_supplicant 2.11、Mesa 24.3.0/LLVM 19.1.0、ldid `v2.1.5-procursus8` 与 Python 依赖/主机工具基线；新增 `tests/test_pins.py` 校验 pin 完整性、格式与私有路径泄漏。
 - `boards/raphael/board.toml` 核心 schema（T-M0-03，验收 commit `f85929a`）：`schema_version = 1`，覆盖 `project`（name/device/soc）、`adt`（D22AP 逻辑模板引用与模型/兼容/产品名/crypto-hash 等身份字段）、`memory`（bootloader 上报物理 RAM、XNU owned window 基线）、`storage`（UFS、`boot`/`userdata` 分区、LBA/大小/HFS+ 根卷）；每个关键数字带 `sources` 引用（`linux:` 固定 pin 路径+行号、`apple:` 模板逻辑属性、`spec:` 仓库规范、`evidence:` 工作区证据）；`tools/check` 扩展校验 section/`schema_version`/类型/来源格式/存储几何自洽/私有值泄漏，新增 `tests/test_board.py` 覆盖缺 section、缺来源、坏来源、非法类型、几何不一致、私有 MAC/路径泄漏等失败用例；取证记录 `调试记录/2026-12-28-board-toml/`。
+- `boards/raphael/board.toml` 外设最小事实与来源（T-M0-04）：新增 `display`（Visionox R66456 F11 1080×2340 AMOLED 命令模式面板/DSI/DCS 0x51、0x11、0x29、0x28、0x10 与 vddio/vcie/复位/TE 来源）、`touch`（GT9886/`goodix,gt9889`/qupv3_se19 I2C 0x5d/GPIO 54/122/98/100/配置与固件文件名来源）、`power`（PM8150 PON/RTC、PM8150B SMB5 充电/USB ICL 2.8A/USB_IN ADC、FG gen4 来源）、`keys`（KPDPWR 电源键、PM8150 GPIO6 音量上、RESIN 音量下）、`usb`（DWC3 0xa600000 high-speed、CDC-ECM）、`wifi`（WCN3990 SNOC/基址/`wlan_mem`/时钟/驱动供电名）、`bluetooth`（WCN3990 UART `qupv3_se12_2uart`/H4BC/PM8150 LDO 供电）最小字段；每个字段附固定 commit `linux:` 或仓库 `spec:` 来源。`pins/linux-reference.toml` 同步登记经核验的 7 个 raphael-dts 新路径与 mainline `hci_qca.c`；`tools/check` 扩展 board schema 校验，`tests/test_board.py` 新增外设 section 缺失/缺来源/类型/格式/地址范围失败用例。取证记录 `调试记录/2026-12-28-board-peripherals/`。
 
 ## 待办（M0）
 
 - [x] `VERSION`（`0.1.0`）与文档口径同步（T-M0-01，验收 commit `a3bebb4`）。
 - [x] `boards/raphael/board.toml` 核心 schema（身份/ADT/内存/存储，含来源引用）（T-M0-03，验收 commit `f85929a`）。
-- [ ] `boards/raphael/board.toml` 外设字段（display/touch/platform power/keys/usb/wifi/bt 等，T-M0-04）。
+- [x] `boards/raphael/board.toml` 外设字段（display/touch/platform power/keys/usb/wifi/bt 等，T-M0-04）。
 - [x] `pins/*.toml`：自研引导链参考规范/测试基线、XNU、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明（T-M0-02，验收 commit `c3be5b4`）。
-- [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展（已含 T-M0-03 board schema 校验）。
+- [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展（已含 T-M0-03/T-M0-04 board schema 校验）。
 - [ ] `tools/xnu-tree` sync/verify/export 原型 + 主机测试。
 - [ ] `pins/` 下载校验工具 `tools/fetch-inputs`。
 - [ ] `tools/build` preflight + runtime 最小骨架。
@@ -49,7 +50,14 @@
 
 - `[memory].xnu_owned_size = 0xbe000000` 目前仅采用 `docs/ARCHITECTURE.md` 附录 A.1 的架构基线；未在新仓流程中从真机/ADT 重新测量，待 M1 引导链/ADT 真机冒烟时复测并更新 `board.toml` 来源。
 - ADT 生成所需其余 `/chosen` 身份/安全字段（`chip-id`、`unique-chip-id` 实际值、`display-scale`、`osenvironment` 等）待 T-M0-10 前按 Apple 模板/真机证据补齐。
-- 外设事实（display/touch/power/usb/wifi/bt 等）按任务划分留给 T-M0-04，不在本任务填。
+- 外设待取证项（T-M0-04 只落有来源的最小字段，详细时序/寄存器/校准不硬填）：
+  - `display`：装机面板具体供应商型号（共享 overlay 同时配置 Visionox R66456 F11 与 Samsung EA8076 F1 系列命令面板）需真机 DSI panel ID/探测确认；完整 on/off 命令负载、reset 上电时序、ESD/亮度曲线留待显示驱动阶段取证。
+  - `touch`：`goodix_gt9886_cfg_f11.bin`/`goodix_gt9886_fw_f11.bin` 及 limit 文件为私有固件输入，其内容/长度/校验和未写入 board.toml；逐 GPIO 上电/复位时序需真机或驱动证据。
+  - `power`：PON reset type/spare reason/PS_HOLD 具体寄存器与关机/重启语义、充电 step/温控/电池曲线与 fuel gauge 校准均未从固定 DTS 取得，待 PMIC 规格书/真机证据；`usb_icl_ua=2800000` 仅记录 DTS 值。
+  - `keys`：音量上使用 `pm8150_gpios 6`（active-low/debounce 15 ms），音量下来自 PM8150 PON RESIN；长按复位/PON 组合语义待真机验证。
+  - `usb`：`usb2_phy0` 的 `param-override-seq` 未写入 board.toml；Type-C/extcon 角色检测与 CDC-ECM gadget 细节待 M1 USB 子系统取证。
+  - `wifi`：驱动要求的 5 个 supply 名（`vdd-0.8-cx-mx` 等）的板级 PMIC/GPIO 映射与上电时序未在固定 board DTS 中定位；固件加载/QMI 校准为私有输入，后续按 `firmware.toml`/模块阶段处理。
+  - `bluetooth`：UART 基址/时钟与三条 BT LDO 供电已记录；UART 波特率/流控/唤醒 GPIO 与 H4BC 传输细节待 M3 蓝牙阶段取证。
 
 ## 私有输入准备（仓库外/`inputs/`，不入库）
 
@@ -71,6 +79,7 @@
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
 - 2026-12-28 T-M0-02：新增 `pins/*.toml` 源锁定与 `tests/test_pins.py` 主机测试；更新 pins 待办为已完成；验收 commit `c3be5b4`。
 - 2026-12-28 T-M0-03：新增 `boards/raphael/board.toml`（核心 schema + `sources`）与 `tests/test_board.py`；`tools/check` 增加 board schema/来源/几何/敏感值校验；登记 `xnu_owned_size` 等待取证项；验收 commit `f85929a`。
+- 2026-12-28 T-M0-04：补全 `boards/raphael/board.toml` 外设（display/touch/power/keys/usb/wifi/bluetooth）最小事实与 `sources`；扩展 `pins/linux-reference.toml` 路径、`tools/check` schema 与 `tests/test_board.py` 失败用例；登记外设待取证项；取证记录 `调试记录/2026-12-28-board-peripherals/`。
 
 ## 已知限制/决定
 

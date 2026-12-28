@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-# raphael board facts: core schema (identity / ADT / memory / storage).
-# Peripheral sections (display / touch / power / keys / usb / wifi / bt / ...)
-# are owned by T-M0-04.
+# raphael board facts: identity / ADT / memory / storage and M0 peripheral facts.
+# Peripheral sections record only source-backed minimum facts; detailed
+# timings/registers/calibration are tracked in docs/STATUS.md until sourced.
 #
 # Source reference forms (validated by tools/check):
 #   linux:<pin>:<path>:<line>[-<endline>]  pinned Linux reference (pins/linux-reference.toml)
@@ -82,3 +82,212 @@ root_lba_start = "evidence:2026-12-28-board-toml"
 root_lba_end = "evidence:2026-12-28-board-toml"
 root_size_bytes = "evidence:2026-12-28-board-toml"
 sector_size = "evidence:2026-12-28-board-toml"
+
+
+[display]
+# raphael/F11 command-mode AMOLED panel (Visionox R66456 F11) from the pinned
+# raphael DTS overlay; full on/off command sequence is intentionally not stored here.
+panel = "visionox-r66456-f11-cmd"
+panel_model = "VISIONOX FHD R66456 CMD PANEL"
+panel_type = "AMOLED"
+mode = "dsi_cmd_mode"
+resolution = [1080, 2340]
+bpp = 24
+dsi_lanes = 4
+# External AMOLED supply pair applied to this panel by the raphael overlay.
+vddio_uv = 1800000
+vcie_uv = 3000000
+reset_gpio = 6
+te_gpio = 8
+# Minimum DCS opcode facts; full command payloads stay in evidence/driver work.
+dcs_brightness = "0x51"
+dcs_sleep_out = "0x11"
+dcs_display_on = "0x29"
+dcs_display_off = "0x28"
+dcs_sleep_in = "0x10"
+
+[display.sources]
+panel = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:20-23"
+panel_model = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:23"
+panel_type = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:348-357"
+mode = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:25"
+resolution = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:72-73"
+bpp = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:28"
+dsi_lanes = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:36-39"
+vddio_uv = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/sm8150-sde-display.dtsi:54-62"
+vcie_uv = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/sm8150-sde-display.dtsi:64-73"
+reset_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:356"
+te_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:355"
+dcs_brightness = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:102-103"
+dcs_sleep_out = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:104-105"
+dcs_display_on = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:106-107"
+dcs_display_off = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:108-109"
+dcs_sleep_in = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:108-110"
+
+[touch]
+ic = "GT9886"
+compatible = "goodix,gt9889"
+i2c_bus = "qupv3_se19_i2c"
+i2c_base = "0xc88000"
+i2c_addr = 0x5d
+reset_gpio = 54
+irq_gpio = 122
+vdd_gpio = 98
+avdd_gpio = 100
+panel_max_x = 1079
+panel_max_y = 2339
+cfg_name = "goodix_gt9886_cfg_f11.bin"
+fw_name = "goodix_gt9886_fw_f11.bin"
+power_on_delay_us = 300000
+power_off_delay_us = 5000
+
+[touch.sources]
+ic = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:320"
+compatible = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:294-296"
+i2c_bus = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:292-296"
+i2c_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:1627-1637"
+i2c_addr = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:294-296"
+reset_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:306"
+irq_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:307"
+vdd_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:308"
+avdd_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:309"
+panel_max_x = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:312"
+panel_max_y = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:313"
+cfg_name = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:320"
+fw_name = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:328"
+power_on_delay_us = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:318"
+power_off_delay_us = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:319"
+
+[power]
+spmi_controller = "qcom,spmi-pmic-arb"
+pmic = "pm8150"
+pmic_spmi_usid = 0
+pon_compatible = "qcom,pm8998-pon"
+pon_reg = "0x800"
+pon_bootloader_mode = "0x2"
+pon_recovery_mode = "0x1"
+pon_debounce_us = 15625
+rtc_compatible = "qcom,pm8941-rtc"
+rtc_reg = "0x6000"
+rtc_alarm_reg = "0x6100"
+charger_pmic = "pm8150b"
+charger_spmi_usid = 2
+charger_compatible = "qcom,qpnp-smb5"
+usb_icl_ua = 2800000
+usb_in_voltage_adc = "ADC_USB_IN_V_16"
+usb_in_current_adc = "ADC_USB_IN_I"
+fuel_gauge_compatible = "qcom,fg-gen4"
+
+[power.sources]
+spmi_controller = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4195-4201"
+pmic = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:43-45"
+pmic_spmi_usid = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:43-45"
+pon_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:49-53"
+pon_reg = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:49-51"
+pon_bootloader_mode = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:52"
+pon_recovery_mode = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:53"
+pon_debounce_us = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:55-60"
+rtc_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:121-126"
+rtc_reg = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:121-125"
+rtc_alarm_reg = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:123-124"
+charger_pmic = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150b.dtsi:42-45"
+charger_spmi_usid = "linux:mainline:arch/arm64/boot/dts/qcom/pm8150b.dtsi:42-45"
+charger_compatible = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150b.dtsi:175-187"
+usb_icl_ua = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:40-42"
+usb_in_voltage_adc = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:90-106"
+usb_in_current_adc = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:90-106"
+fuel_gauge_compatible = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150b.dtsi:381-387"
+
+[keys]
+power_source = "pm8150_pon_kpdpwr"
+power_code = "KEY_POWER"
+volume_up_source = "pm8150_gpio6"
+volume_up_active_low = true
+volume_up_debounce_ms = 15
+volume_up_code = "KEY_VOLUMEUP"
+volume_down_source = "pm8150_pon_resin"
+volume_down_code = "KEY_VOLUMEDOWN"
+
+[keys.sources]
+power_source = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150.dtsi:41-56"
+power_code = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150.dtsi:41-56"
+volume_up_source = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:74-80"
+volume_up_active_low = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:74-80"
+volume_up_debounce_ms = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:74-80"
+volume_up_code = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:74-80"
+volume_down_source = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150.dtsi:58-62"
+volume_down_code = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150.dtsi:58-62"
+
+[usb]
+controller = "qcom,sm8150-dwc3"
+dwc3_compatible = "snps,dwc3"
+dwc3_base = "0xa600000"
+mode = "device"
+max_speed = "high-speed"
+phys = ["usb2_phy0", "usb_nop_phy"]
+gadget = "cdc-ecm"
+
+[usb.sources]
+controller = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3609-3611"
+dwc3_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3654-3655"
+dwc3_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3654-3656"
+mode = "spec:docs/ARCHITECTURE.md#3.2"
+max_speed = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:219-224"
+phys = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:219-224"
+gadget = "spec:docs/ARCHITECTURE.md#3.2"
+
+[wifi]
+chip = "WCN3990"
+transport = "snoc"
+compatible = "qcom,wcn3990-wifi"
+base = "0x18800000"
+memory_region = "wlan_mem"
+memory_base = "0x8bc00000"
+memory_size = "0x180000"
+clocks = ["cxo_ref_clk_pin", "qdss"]
+supplies = ["vdd-0.8-cx-mx", "vdd-1.8-xo", "vdd-1.3-rfa", "vdd-3.3-ch0", "vdd-3.3-ch1"]
+firmware_group = "wifi"
+
+[wifi.sources]
+chip = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4576-4580"
+transport = "linux:mainline:drivers/net/wireless/ath/ath10k/snoc.c:1705-1709"
+compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4576-4580"
+base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4576-4579"
+memory_region = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:735-738"
+memory_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:735-738"
+memory_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:735-738"
+clocks = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4581-4582"
+supplies = "linux:mainline:drivers/net/wireless/ath/ath10k/snoc.c:45-50"
+firmware_group = "spec:docs/ARCHITECTURE.md#A.1"
+
+[bluetooth]
+chip = "WCN3990"
+bus = "qupv3_se12_2uart"
+transport = "h4bc"
+compatible = "qca,wcn3990"
+driver_compatible = "qcom,wcn3990-bt"
+uart_base = "0xa90000"
+uart_clock = "GCC_QUPV3_WRAP1_S4_CLK"
+core_supply = "pm8150_l7"
+core_supply_uv = 1800000
+pa_supply = "pm8150l_l2"
+pa_supply_uv = 1304000
+ldo_supply = "pm8150l_l11"
+ldo_supply_uv = 3312000
+firmware_group = "bt"
+
+[bluetooth.sources]
+chip = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:26-27"
+bus = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:21-23"
+transport = "spec:docs/ARCHITECTURE.md#A.1"
+compatible = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:26-27"
+driver_compatible = "linux:mainline:drivers/bluetooth/hci_qca.c:2687-2695"
+uart_base = "linux:raphael-dts:arch/arm64/boot/dts/qcom/sm8150-qupv3.dtsi:418-432"
+uart_clock = "linux:raphael-dts:arch/arm64/boot/dts/qcom/sm8150-qupv3.dtsi:422-425"
+core_supply = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:28-33"
+core_supply_uv = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:28-33"
+pa_supply = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:29-33"
+pa_supply_uv = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:29-33"
+ldo_supply = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:30-34"
+ldo_supply_uv = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:30-34"
+firmware_group = "spec:docs/ARCHITECTURE.md#A.1"

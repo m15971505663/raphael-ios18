@@ -1,8 +1,9 @@
 """Host tests for boards/raphael/board.toml schema and source validation.
 
-These tests catch missing core sections, missing or malformed source
-references, wrong field types, inconsistent storage geometry, invalid
-schema_version, and private-value leakage in board.toml.
+These tests catch missing core/peripheral sections, missing or malformed
+source references, wrong field types, invalid peripheral field formats,
+inconsistent storage geometry, invalid schema_version, and private-value
+leakage in board.toml.
 """
 from __future__ import annotations
 
@@ -144,6 +145,100 @@ class BoardSchemaTest(unittest.TestCase):
         data["adt"]["template_lock_entry"] = "inputs/apple/d22ap/base-d22ap.adt"
         errors = self.validate(data)
         self.assertTrue(any("private input path must not appear" in e for e in errors))
+
+
+    def test_missing_peripheral_section_fails(self) -> None:
+        for section in ("display", "touch", "power", "keys", "usb", "wifi", "bluetooth"):
+            data = copy.deepcopy(self.data)
+            data.pop(section, None)
+            errors = self.validate(data)
+            self.assertTrue(any(f"missing table [{section}]" in e for e in errors))
+
+    def test_peripheral_missing_source_fails(self) -> None:
+        cases = (
+            ("display", "resolution"),
+            ("touch", "cfg_name"),
+            ("power", "pon_reg"),
+            ("keys", "volume_up_active_low"),
+            ("usb", "gadget"),
+            ("wifi", "supplies"),
+            ("bluetooth", "core_supply_uv"),
+        )
+        for section, field in cases:
+            data = copy.deepcopy(self.data)
+            del data[section]["sources"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(f"[{section}.sources] missing source for {field}" in e for e in errors),
+                (section, field, errors),
+            )
+
+    def test_peripheral_sources_table_missing_fails(self) -> None:
+        for section in ("display", "touch", "power", "keys", "usb", "wifi", "bluetooth"):
+            data = copy.deepcopy(self.data)
+            del data[section]["sources"]
+            errors = self.validate(data)
+            self.assertTrue(any(f"missing table [{section}.sources]" in e for e in errors))
+
+    def test_peripheral_malformed_source_fails(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["display"]["sources"]["panel"] = (
+            "linux:raphael-dts:arch/arm64/boot/dts/qcom/not-in-pins.dtsi:1"
+        )
+        errors = self.validate(data)
+        self.assertTrue(any("Linux path not listed in pins/linux-reference.toml" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["wifi"]["sources"]["supplies"] = "not-a-source"
+        errors = self.validate(data)
+        self.assertTrue(any("invalid source reference format" in e for e in errors))
+
+    def test_peripheral_wrong_types_fail(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["display"]["resolution"] = [1080]
+        errors = self.validate(data)
+        self.assertTrue(any("[display].resolution must be a list of two positive integers" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["display"]["bpp"] = "24"
+        errors = self.validate(data)
+        self.assertTrue(any("[display].bpp must be a non-negative integer" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["touch"]["i2c_addr"] = "0x5d"
+        errors = self.validate(data)
+        self.assertTrue(any("[touch].i2c_addr must be a non-negative integer" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["keys"]["volume_up_active_low"] = 1
+        errors = self.validate(data)
+        self.assertTrue(any("[keys].volume_up_active_low must be a boolean" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["wifi"]["supplies"] = "vdd-1.8-xo"
+        errors = self.validate(data)
+        self.assertTrue(any("[wifi].supplies must be a non-empty list" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["usb"]["phys"] = []
+        errors = self.validate(data)
+        self.assertTrue(any("[usb].phys must be a non-empty list" in e for e in errors))
+
+    def test_peripheral_bad_hex_and_addr_fail(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["display"]["dcs_brightness"] = "51"
+        errors = self.validate(data)
+        self.assertTrue(any("[display].dcs_brightness must be a hex string (0x...)" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["power"]["pon_reg"] = 0x800
+        errors = self.validate(data)
+        self.assertTrue(any("[power].pon_reg must be a hex string (0x...)" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["touch"]["i2c_addr"] = 0x80
+        errors = self.validate(data)
+        self.assertTrue(any("[touch].i2c_addr out of 7-bit range" in e for e in errors))
 
     def test_invalid_toml_file_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

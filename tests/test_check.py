@@ -125,6 +125,210 @@ root_lba_start = "spec:docs/ARCHITECTURE.md#fixture"
 root_lba_end = "spec:docs/ARCHITECTURE.md#fixture"
 root_size_bytes = "spec:docs/ARCHITECTURE.md#fixture"
 sector_size = "spec:docs/ARCHITECTURE.md#fixture"
+
+[display]
+panel = "fixture-panel"
+panel_model = "FIXTURE PANEL"
+panel_type = "AMOLED"
+mode = "dsi_cmd_mode"
+resolution = [1080, 2340]
+bpp = 24
+dsi_lanes = 4
+vddio_uv = 1800000
+vcie_uv = 3000000
+reset_gpio = 6
+te_gpio = 8
+dcs_brightness = "0x51"
+dcs_sleep_out = "0x11"
+dcs_display_on = "0x29"
+dcs_display_off = "0x28"
+dcs_sleep_in = "0x10"
+
+[display.sources]
+panel = "spec:docs/ARCHITECTURE.md#fixture"
+panel_model = "spec:docs/ARCHITECTURE.md#fixture"
+panel_type = "spec:docs/ARCHITECTURE.md#fixture"
+mode = "spec:docs/ARCHITECTURE.md#fixture"
+resolution = "spec:docs/ARCHITECTURE.md#fixture"
+bpp = "spec:docs/ARCHITECTURE.md#fixture"
+dsi_lanes = "spec:docs/ARCHITECTURE.md#fixture"
+vddio_uv = "spec:docs/ARCHITECTURE.md#fixture"
+vcie_uv = "spec:docs/ARCHITECTURE.md#fixture"
+reset_gpio = "spec:docs/ARCHITECTURE.md#fixture"
+te_gpio = "spec:docs/ARCHITECTURE.md#fixture"
+dcs_brightness = "spec:docs/ARCHITECTURE.md#fixture"
+dcs_sleep_out = "spec:docs/ARCHITECTURE.md#fixture"
+dcs_display_on = "spec:docs/ARCHITECTURE.md#fixture"
+dcs_display_off = "spec:docs/ARCHITECTURE.md#fixture"
+dcs_sleep_in = "spec:docs/ARCHITECTURE.md#fixture"
+
+[touch]
+ic = "GT9886"
+compatible = "goodix,gt9889"
+i2c_bus = "qupv3_se19_i2c"
+i2c_base = "0xc88000"
+i2c_addr = 0x5d
+reset_gpio = 54
+irq_gpio = 122
+vdd_gpio = 98
+avdd_gpio = 100
+panel_max_x = 1079
+panel_max_y = 2339
+cfg_name = "goodix_gt9886_cfg_f11.bin"
+fw_name = "goodix_gt9886_fw_f11.bin"
+power_on_delay_us = 300000
+power_off_delay_us = 5000
+
+[touch.sources]
+ic = "spec:docs/ARCHITECTURE.md#fixture"
+compatible = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_bus = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_base = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_addr = "spec:docs/ARCHITECTURE.md#fixture"
+reset_gpio = "spec:docs/ARCHITECTURE.md#fixture"
+irq_gpio = "spec:docs/ARCHITECTURE.md#fixture"
+vdd_gpio = "spec:docs/ARCHITECTURE.md#fixture"
+avdd_gpio = "spec:docs/ARCHITECTURE.md#fixture"
+panel_max_x = "spec:docs/ARCHITECTURE.md#fixture"
+panel_max_y = "spec:docs/ARCHITECTURE.md#fixture"
+cfg_name = "spec:docs/ARCHITECTURE.md#fixture"
+fw_name = "spec:docs/ARCHITECTURE.md#fixture"
+power_on_delay_us = "spec:docs/ARCHITECTURE.md#fixture"
+power_off_delay_us = "spec:docs/ARCHITECTURE.md#fixture"
+
+[power]
+spmi_controller = "qcom,spmi-pmic-arb"
+pmic = "pm8150"
+pmic_spmi_usid = 0
+pon_compatible = "qcom,pm8998-pon"
+pon_reg = "0x800"
+pon_bootloader_mode = "0x2"
+pon_recovery_mode = "0x1"
+pon_debounce_us = 15625
+rtc_compatible = "qcom,pm8941-rtc"
+rtc_reg = "0x6000"
+rtc_alarm_reg = "0x6100"
+charger_pmic = "pm8150b"
+charger_spmi_usid = 2
+charger_compatible = "qcom,qpnp-smb5"
+usb_icl_ua = 2800000
+usb_in_voltage_adc = "ADC_USB_IN_V_16"
+usb_in_current_adc = "ADC_USB_IN_I"
+fuel_gauge_compatible = "qcom,fg-gen4"
+
+[power.sources]
+spmi_controller = "spec:docs/ARCHITECTURE.md#fixture"
+pmic = "spec:docs/ARCHITECTURE.md#fixture"
+pmic_spmi_usid = "spec:docs/ARCHITECTURE.md#fixture"
+pon_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+pon_reg = "spec:docs/ARCHITECTURE.md#fixture"
+pon_bootloader_mode = "spec:docs/ARCHITECTURE.md#fixture"
+pon_recovery_mode = "spec:docs/ARCHITECTURE.md#fixture"
+pon_debounce_us = "spec:docs/ARCHITECTURE.md#fixture"
+rtc_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+rtc_reg = "spec:docs/ARCHITECTURE.md#fixture"
+rtc_alarm_reg = "spec:docs/ARCHITECTURE.md#fixture"
+charger_pmic = "spec:docs/ARCHITECTURE.md#fixture"
+charger_spmi_usid = "spec:docs/ARCHITECTURE.md#fixture"
+charger_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+usb_icl_ua = "spec:docs/ARCHITECTURE.md#fixture"
+usb_in_voltage_adc = "spec:docs/ARCHITECTURE.md#fixture"
+usb_in_current_adc = "spec:docs/ARCHITECTURE.md#fixture"
+fuel_gauge_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+
+[keys]
+power_source = "pm8150_pon_kpdpwr"
+power_code = "KEY_POWER"
+volume_up_source = "pm8150_gpio6"
+volume_up_active_low = true
+volume_up_debounce_ms = 15
+volume_up_code = "KEY_VOLUMEUP"
+volume_down_source = "pm8150_pon_resin"
+volume_down_code = "KEY_VOLUMEDOWN"
+
+[keys.sources]
+power_source = "spec:docs/ARCHITECTURE.md#fixture"
+power_code = "spec:docs/ARCHITECTURE.md#fixture"
+volume_up_source = "spec:docs/ARCHITECTURE.md#fixture"
+volume_up_active_low = "spec:docs/ARCHITECTURE.md#fixture"
+volume_up_debounce_ms = "spec:docs/ARCHITECTURE.md#fixture"
+volume_up_code = "spec:docs/ARCHITECTURE.md#fixture"
+volume_down_source = "spec:docs/ARCHITECTURE.md#fixture"
+volume_down_code = "spec:docs/ARCHITECTURE.md#fixture"
+
+[usb]
+controller = "qcom,sm8150-dwc3"
+dwc3_compatible = "snps,dwc3"
+dwc3_base = "0xa600000"
+mode = "device"
+max_speed = "high-speed"
+phys = ["usb2_phy0", "usb_nop_phy"]
+gadget = "cdc-ecm"
+
+[usb.sources]
+controller = "spec:docs/ARCHITECTURE.md#fixture"
+dwc3_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+dwc3_base = "spec:docs/ARCHITECTURE.md#fixture"
+mode = "spec:docs/ARCHITECTURE.md#fixture"
+max_speed = "spec:docs/ARCHITECTURE.md#fixture"
+phys = "spec:docs/ARCHITECTURE.md#fixture"
+gadget = "spec:docs/ARCHITECTURE.md#fixture"
+
+[wifi]
+chip = "WCN3990"
+transport = "snoc"
+compatible = "qcom,wcn3990-wifi"
+base = "0x18800000"
+memory_region = "wlan_mem"
+memory_base = "0x8bc00000"
+memory_size = "0x180000"
+clocks = ["cxo_ref_clk_pin", "qdss"]
+supplies = ["vdd-0.8-cx-mx", "vdd-1.8-xo"]
+firmware_group = "wifi"
+
+[wifi.sources]
+chip = "spec:docs/ARCHITECTURE.md#fixture"
+transport = "spec:docs/ARCHITECTURE.md#fixture"
+compatible = "spec:docs/ARCHITECTURE.md#fixture"
+base = "spec:docs/ARCHITECTURE.md#fixture"
+memory_region = "spec:docs/ARCHITECTURE.md#fixture"
+memory_base = "spec:docs/ARCHITECTURE.md#fixture"
+memory_size = "spec:docs/ARCHITECTURE.md#fixture"
+clocks = "spec:docs/ARCHITECTURE.md#fixture"
+supplies = "spec:docs/ARCHITECTURE.md#fixture"
+firmware_group = "spec:docs/ARCHITECTURE.md#fixture"
+
+[bluetooth]
+chip = "WCN3990"
+bus = "qupv3_se12_2uart"
+transport = "h4bc"
+compatible = "qca,wcn3990"
+driver_compatible = "qcom,wcn3990-bt"
+uart_base = "0xa90000"
+uart_clock = "GCC_QUPV3_WRAP1_S4_CLK"
+core_supply = "pm8150_l7"
+core_supply_uv = 1800000
+pa_supply = "pm8150l_l2"
+pa_supply_uv = 1304000
+ldo_supply = "pm8150l_l11"
+ldo_supply_uv = 3312000
+firmware_group = "bt"
+
+[bluetooth.sources]
+chip = "spec:docs/ARCHITECTURE.md#fixture"
+bus = "spec:docs/ARCHITECTURE.md#fixture"
+transport = "spec:docs/ARCHITECTURE.md#fixture"
+compatible = "spec:docs/ARCHITECTURE.md#fixture"
+driver_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+uart_base = "spec:docs/ARCHITECTURE.md#fixture"
+uart_clock = "spec:docs/ARCHITECTURE.md#fixture"
+core_supply = "spec:docs/ARCHITECTURE.md#fixture"
+core_supply_uv = "spec:docs/ARCHITECTURE.md#fixture"
+pa_supply = "spec:docs/ARCHITECTURE.md#fixture"
+pa_supply_uv = "spec:docs/ARCHITECTURE.md#fixture"
+ldo_supply = "spec:docs/ARCHITECTURE.md#fixture"
+ldo_supply_uv = "spec:docs/ARCHITECTURE.md#fixture"
+firmware_group = "spec:docs/ARCHITECTURE.md#fixture"
 """
 
     def _make_repo(self, root: Path) -> None:

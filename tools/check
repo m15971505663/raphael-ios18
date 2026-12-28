@@ -42,6 +42,19 @@ BOARD_PRIVATE_PATTERNS = (
     ("MAC address", re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")),
 )
 
+BOARD_REQUIRED_SECTIONS = (
+    "project",
+    "adt",
+    "memory",
+    "storage",
+    "display",
+    "touch",
+    "power",
+    "keys",
+    "usb",
+    "wifi",
+    "bluetooth",
+)
 BOARD_STRING_FIELDS = {
     "project": ("name", "device", "soc"),
     "adt": (
@@ -55,6 +68,79 @@ BOARD_STRING_FIELDS = {
     ),
     "memory": ("physical_ram", "xnu_owned_size"),
     "storage": ("medium", "controller", "boot_partition", "root_partition", "root_fs"),
+    "display": ("panel", "panel_model", "panel_type", "mode"),
+    "touch": ("ic", "compatible", "i2c_bus", "cfg_name", "fw_name"),
+    "power": (
+        "spmi_controller",
+        "pmic",
+        "pon_compatible",
+        "rtc_compatible",
+        "charger_pmic",
+        "charger_compatible",
+        "usb_in_voltage_adc",
+        "usb_in_current_adc",
+        "fuel_gauge_compatible",
+    ),
+    "keys": (
+        "power_source",
+        "power_code",
+        "volume_up_source",
+        "volume_up_code",
+        "volume_down_source",
+        "volume_down_code",
+    ),
+    "usb": ("controller", "dwc3_compatible", "mode", "max_speed", "gadget"),
+    "wifi": ("chip", "transport", "compatible", "memory_region", "firmware_group"),
+    "bluetooth": (
+        "chip",
+        "bus",
+        "transport",
+        "compatible",
+        "driver_compatible",
+        "uart_clock",
+        "core_supply",
+        "pa_supply",
+        "ldo_supply",
+        "firmware_group",
+    ),
+}
+BOARD_INT_FIELDS = {
+    "display": ("bpp", "dsi_lanes", "vddio_uv", "vcie_uv", "reset_gpio", "te_gpio"),
+    "touch": (
+        "i2c_addr",
+        "reset_gpio",
+        "irq_gpio",
+        "vdd_gpio",
+        "avdd_gpio",
+        "panel_max_x",
+        "panel_max_y",
+        "power_on_delay_us",
+        "power_off_delay_us",
+    ),
+    "power": ("pmic_spmi_usid", "pon_debounce_us", "charger_spmi_usid", "usb_icl_ua"),
+    "keys": ("volume_up_debounce_ms",),
+    "bluetooth": ("core_supply_uv", "pa_supply_uv", "ldo_supply_uv"),
+}
+BOARD_HEX_STRING_FIELDS = {
+    "display": (
+        "dcs_brightness",
+        "dcs_sleep_out",
+        "dcs_display_on",
+        "dcs_display_off",
+        "dcs_sleep_in",
+    ),
+    "touch": ("i2c_base",),
+    "power": ("pon_reg", "pon_bootloader_mode", "pon_recovery_mode", "rtc_reg", "rtc_alarm_reg"),
+    "usb": ("dwc3_base",),
+    "wifi": ("base", "memory_base", "memory_size"),
+    "bluetooth": ("uart_base",),
+}
+BOARD_BOOL_FIELDS = {
+    "keys": ("volume_up_active_low",),
+}
+BOARD_STRING_LIST_FIELDS = {
+    "usb": ("phys",),
+    "wifi": ("clocks", "supplies"),
 }
 BOARD_REQUIRED_SOURCES = {
     "project": ("device", "soc"),
@@ -80,6 +166,108 @@ BOARD_REQUIRED_SOURCES = {
         "root_lba_end",
         "root_size_bytes",
         "sector_size",
+    ),
+    "display": (
+        "panel",
+        "panel_model",
+        "panel_type",
+        "mode",
+        "resolution",
+        "bpp",
+        "dsi_lanes",
+        "vddio_uv",
+        "vcie_uv",
+        "reset_gpio",
+        "te_gpio",
+        "dcs_brightness",
+        "dcs_sleep_out",
+        "dcs_display_on",
+        "dcs_display_off",
+        "dcs_sleep_in",
+    ),
+    "touch": (
+        "ic",
+        "compatible",
+        "i2c_bus",
+        "i2c_base",
+        "i2c_addr",
+        "reset_gpio",
+        "irq_gpio",
+        "vdd_gpio",
+        "avdd_gpio",
+        "panel_max_x",
+        "panel_max_y",
+        "cfg_name",
+        "fw_name",
+        "power_on_delay_us",
+        "power_off_delay_us",
+    ),
+    "power": (
+        "spmi_controller",
+        "pmic",
+        "pmic_spmi_usid",
+        "pon_compatible",
+        "pon_reg",
+        "pon_bootloader_mode",
+        "pon_recovery_mode",
+        "pon_debounce_us",
+        "rtc_compatible",
+        "rtc_reg",
+        "rtc_alarm_reg",
+        "charger_pmic",
+        "charger_spmi_usid",
+        "charger_compatible",
+        "usb_icl_ua",
+        "usb_in_voltage_adc",
+        "usb_in_current_adc",
+        "fuel_gauge_compatible",
+    ),
+    "keys": (
+        "power_source",
+        "power_code",
+        "volume_up_source",
+        "volume_up_active_low",
+        "volume_up_debounce_ms",
+        "volume_up_code",
+        "volume_down_source",
+        "volume_down_code",
+    ),
+    "usb": (
+        "controller",
+        "dwc3_compatible",
+        "dwc3_base",
+        "mode",
+        "max_speed",
+        "phys",
+        "gadget",
+    ),
+    "wifi": (
+        "chip",
+        "transport",
+        "compatible",
+        "base",
+        "memory_region",
+        "memory_base",
+        "memory_size",
+        "clocks",
+        "supplies",
+        "firmware_group",
+    ),
+    "bluetooth": (
+        "chip",
+        "bus",
+        "transport",
+        "compatible",
+        "driver_compatible",
+        "uart_base",
+        "uart_clock",
+        "core_supply",
+        "core_supply_uv",
+        "pa_supply",
+        "pa_supply_uv",
+        "ldo_supply",
+        "ldo_supply_uv",
+        "firmware_group",
     ),
 }
 
@@ -269,7 +457,7 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         errors.append(f"{rel}: schema_version must be integer 1")
 
     sections: dict[str, dict | None] = {}
-    for name in ("project", "adt", "memory", "storage"):
+    for name in BOARD_REQUIRED_SECTIONS:
         value = data.get(name)
         if not isinstance(value, dict):
             errors.append(f"{rel}: missing table [{name}]")
@@ -284,6 +472,55 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         for field in fields:
             if not _is_nonempty_str(table.get(field)):
                 errors.append(f"{rel}: [{name}].{field} must be a non-empty string")
+
+    for name in BOARD_REQUIRED_SECTIONS:
+        table = sections.get(name)
+        if table is None:
+            continue
+        for field in BOARD_INT_FIELDS.get(name, ()):
+            value = table.get(field)
+            if not _is_int(value) or value < 0:
+                errors.append(
+                    f"{rel}: [{name}].{field} must be a non-negative integer, got {value!r}"
+                )
+        for field in BOARD_HEX_STRING_FIELDS.get(name, ()):
+            value = table.get(field)
+            if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+                errors.append(
+                    f"{rel}: [{name}].{field} must be a hex string (0x...), got {value!r}"
+                )
+        for field in BOARD_BOOL_FIELDS.get(name, ()):
+            value = table.get(field)
+            if type(value) is not bool:
+                errors.append(f"{rel}: [{name}].{field} must be a boolean, got {value!r}")
+        for field in BOARD_STRING_LIST_FIELDS.get(name, ()):
+            value = table.get(field)
+            if (
+                not isinstance(value, list)
+                or not value
+                or not all(_is_nonempty_str(item) for item in value)
+            ):
+                errors.append(
+                    f"{rel}: [{name}].{field} must be a non-empty list of non-empty strings"
+                )
+
+    display = sections.get("display")
+    if display is not None:
+        resolution = display.get("resolution")
+        if (
+            not isinstance(resolution, list)
+            or len(resolution) != 2
+            or not all(_is_int(item) and item > 0 for item in resolution)
+        ):
+            errors.append(
+                f"{rel}: [display].resolution must be a list of two positive integers, got {resolution!r}"
+            )
+
+    touch = sections.get("touch")
+    if touch is not None:
+        addr = touch.get("i2c_addr")
+        if _is_int(addr) and not 0 <= addr <= 0x7F:
+            errors.append(f"{rel}: [touch].i2c_addr out of 7-bit range: {addr:#x}")
 
     adt = sections.get("adt")
     if adt is not None:
@@ -353,7 +590,7 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
                         f"(root_lba_end - root_lba_start + 1) * sector_size ({hex(expected)})"
                     )
 
-    for name in ("project", "adt", "memory", "storage"):
+    for name in BOARD_REQUIRED_SECTIONS:
         table = sections.get(name)
         if table is None:
             continue
