@@ -1,0 +1,80 @@
+# boot/
+
+Self-developed boot chain for raphael-ios18 (ADR-0003, `docs/ARCHITECTURE.md`
+4.2). No upstream boot-chain code is imported; board/hardware facts stay in
+`boards/raphael/board.toml` and profile truth stays in `boards/profiles/`.
+
+## Data flow
+
+```text
+ABL (stock, Android boot image v2 from boot/pack)
+  └─▶ boot/stage0
+        - ABL entry, payload bounds, one-shot boot request parsing
+        - builds initial handoff block (raphael_boot_handoff_t)
+        └─▶ boot/uefi (minimal runtime/memory map/block/FAT/console/keys)
+              └─▶ boot/menu
+                    - validates generated/host-provided menu config
+                    - selects profile: one-shot request > default profile
+                      > ordered fallback candidates (recovery first when
+                      configured); unknown profile fails explicitly
+                    └─▶ boot/darwin (DarwinLoader/DarwinBoot)
+                          - assembles registered bootargs for the selected
+                            profile, populates memory-map/ADT/bootargs fields
+                            of the handoff block, transfers control to XNU
+                            └─▶ XNU kernel + kernel.adt + bootargs
+```
+
+`boot/adt` (Python host tool) generates `kernel.adt` from `board.toml` plus
+the local private D22AP template; `boot/pack` (Python host tool) creates the
+Android boot v2 image that ABL loads. Neither runs on device.
+
+## Contract and ownership boundaries
+
+- `boot/common/include/raphael_boot_contract.h`: shared freestanding C11
+  ABI contract used by every boot stage:
+  - ABI/contract version (`RAPHAEL_BOOT_CONTRACT_VERSION`), error/result codes
+    (`raphael_boot_result_t`), fixed structural bounds and compile-time layout
+    assertions;
+  - one-shot boot request (`raphael_boot_request_t`);
+  - boot profile entry (`raphael_boot_profile_t`);
+  - memory-map handoff regions (`raphael_boot_memory_region_t`,
+    `raphael_boot_memory_map_t`);
+  - bootargs/config passing (`raphael_boot_bootargs_t`,
+    `raphael_boot_config_t`);
+  - ADT location/size (`raphael_boot_adt_region_t`);
+  - final handoff block (`raphael_boot_handoff_t`, version + exact
+    `struct_size` + alignment check).
+- `boot/stage0/` owns the ABL entry, payload parsing and one-shot request
+  creation; it never reads files or hardware itself (T-M1-06).
+- `boot/uefi/` owns memory-map discovery, block devices, FAT read-only
+  loading, console/keys/timer runtime (T-M1-07).
+- `boot/menu/` owns menu configuration validation and profile/candidate
+  selection only (T-M1-05); it performs no hardware access, no bootargs
+  assembly and no silent fallback.
+- `boot/darwin/` owns deterministic bootargs assembly, memory handoff, ADT
+  transfer and the XNU entry jump (T-M1-08).
+- `boot/adt/` and `boot/pack/` own host-side ADT generation and boot v2
+  packaging (T-M0-09/T-M0-10).
+- `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
+  the menu C initializer from those profiles plus `boot/menu/menu.toml`
+  (selection policy only). Board hardware constants are never copied into
+  `boot/`.
+
+## Failure semantics
+
+Every stage returns explicit `raphael_boot_result_t` failures for malformed
+payloads/configs; there is no silent fallback to another profile/image and no
+timing/retry heuristic in the boot contracts. One-shot requests are consumed
+for a single boot attempt and are never persisted.
+
+## Host tests (T-M1-05)
+
+- Standalone C11 selector/contract test:
+  `./boot/menu/run_tests.sh [output-dir]` (default gitignored
+  `artifacts/boot-menu/`), equivalent to:
+  `cc -std=c11 -Wall -Wextra -Werror -O2 -Iboot/common/include -Iboot/menu/include boot/menu/src/boot_menu.c boot/menu/tests/test_boot_menu.c -o /tmp/boot_menu_host && /tmp/boot_menu_host`.
+- Python regression suite (also run by `./tools/check`):
+  `python3 -m unittest tests/test_boot_menu.py -v` — covers C selector pass,
+  freestanding header/implementation compile, mutation checks that fail on
+  wrong priority/fallback order/silent fallback, and the host config
+  generator (`boot/menu/config.py`) against `boards/profiles/`.

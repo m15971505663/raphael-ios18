@@ -1,0 +1,7 @@
+# Boot menu selection policy (docs/ARCHITECTURE.md 4.2, T-M1-05).
+# Profile entries are derived from boards/profiles/<name>.toml by
+# boot/menu/config.py; this file only declares the default profile and the
+# recovery/fallback order. It must not duplicate board hardware constants.
+schema_version = 1
+default_profile = "daily"
+fallback_order = ["recovery"]

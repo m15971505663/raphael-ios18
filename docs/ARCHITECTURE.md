@@ -159,9 +159,11 @@ raphael-ios18/
 │   ├── gpu-userland.toml            # 自研 TurnipMetal 式 GPU 栈所需第三方/参考源码/工具链锁定（ADR-0004，优先源码构建）
 │   └── tooling.toml                 # ldid、lzfse、mtools 等工具/版本/校验
 ├── boot/
+│   ├── common/
+│   │   └── include/                 # 跨阶段 freestanding C 契约头（请求/profile/内存图/ADT/bootargs/错误码）
 │   ├── stage0/                      # ABL 装载的早期入口/启动选择 + tests
 │   ├── uefi/                        # 自研 SM8150 UEFI（存储/FAT/显示/按键/基础运行时）
-│   ├── menu/                        # 自研启动菜单与配置
+│   ├── menu/                        # 自研启动菜单与配置（选择器 + 配置生成 + tests）
 │   ├── darwin/                      # 自研 DarwinLoader/DarwinBoot（内存表/参数/ADT 交接）
 │   ├── adt/                         # board.toml + Apple 模板 → ADT 生成器 + tests
 │   ├── pack/                        # Android boot v2 打包器（内核/ADT/bootargs/FAT payload）+ tests
@@ -256,7 +258,7 @@ raphael-ios18/
 
 - **`boot/stage0/`**：ABL 装载的早期入口与启动选择；读取一次性启动请求/按键，把控制权交给自研 UEFI/菜单；主机测试覆盖参数块/选择逻辑。
 - **`boot/uefi/`**：自研 SM8150 UEFI 环境（UFS/FAT、显示、按键、最小运行时与设备树/内存信息传递）；不引入上游 Aloha UEFI/UniXNU/DarwinBoot 代码。
-- **`boot/menu/`**：自研启动菜单与配置（profile/默认启动项/回退入口）；配置由 `board.toml`/profile 生成，带主机测试。
+- **`boot/menu/`**：自研启动菜单与配置（profile/默认启动项/回退入口）；配置由 `boards/profiles/` 与 `boot/menu/menu.toml` 经 host 工具生成、不复制板级常量，一次性启动请求最高优先级，未知/坏配置明确失败，带主机测试；跨阶段 ABI/交接契约在 `boot/common/include/`。
 - **`boot/darwin/`**：自研 DarwinLoader/DarwinBoot（启动参数注入、内存信息交接、Apple 设备树/ADT 传递、启动健康/回退标记的可选实现）；可参考公开规范与 `onepluspad` 接口设计，导入任何第三方代码按来源规则记录 `Origin`。
 - **`boot/adt/`**：`board.toml` + Apple D22AP 模板（用户自备，不入库）→ ADT 二进制；主机测试（字段/哈希/结构校验）；禁止随意用未验证 ADT 覆盖基线。
 - **`boot/pack/`**：Android boot v2 镜像打包器（复现 `boot` 分区格式与 ABL/AVB 尾部约束；内核、ADT、bootargs、FAT payload）；主机测试覆盖头/对齐/大小/哈希。
