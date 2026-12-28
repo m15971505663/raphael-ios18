@@ -44,8 +44,11 @@ Android boot v2 image that ABL loads. Neither runs on device.
   - ADT location/size (`raphael_boot_adt_region_t`);
   - final handoff block (`raphael_boot_handoff_t`, version + exact
     `struct_size` + alignment check).
-- `boot/stage0/` owns the ABL entry, payload parsing and one-shot request
-  creation; it never reads files or hardware itself (T-M1-06).
+- `boot/stage0/` owns the ABL entry, exact payload bounds/field parsing,
+  one-shot request forwarding, initial handoff construction
+  (`raphael_stage0_context_t`: contract handoff + request + next entry) and
+  the aarch64 freestanding jump to the next-stage entry; it never reads files
+  or hardware itself (T-M1-06, see `boot/stage0/README.md`).
 - `boot/uefi/` owns memory-map discovery, block devices, FAT read-only
   loading, console/keys/timer runtime (T-M1-07).
 - `boot/menu/` owns menu configuration validation and profile/candidate
@@ -65,7 +68,9 @@ Android boot v2 image that ABL loads. Neither runs on device.
 Every stage returns explicit `raphael_boot_result_t` failures for malformed
 payloads/configs; there is no silent fallback to another profile/image and no
 timing/retry heuristic in the boot contracts. One-shot requests are consumed
-for a single boot attempt and are never persisted.
+for a single boot attempt and are never persisted. stage0 leaves caller
+storage untouched on failure and never invokes the next-stage jump; the asm
+entry halts in a `wfe` loop instead.
 
 ## Host tests (T-M1-05)
 
@@ -78,3 +83,17 @@ for a single boot attempt and are never persisted.
   freestanding header/implementation compile, mutation checks that fail on
   wrong priority/fallback order/silent fallback, and the host config
   generator (`boot/menu/config.py`) against `boards/profiles/`.
+
+## Host tests and cross-compile (T-M1-06)
+
+- C11 stage0 tests: `./boot/stage0/run_tests.sh [output-dir]` (default
+  gitignored `artifacts/boot-stage0/`).
+- Cross-compile: `./boot/stage0/build.sh [output-dir]` builds freestanding
+  `aarch64-none-elf` objects, linked ELF and raw binary into gitignored
+  `artifacts/boot-stage0/` (flags, payload format and next-stage ABI are
+  documented in `boot/stage0/README.md`; outputs are never committed).
+- Python regression suite (also run by `./tools/check`):
+  `python3 -m unittest tests/test_boot_stage0.py -v` — stage0 payload
+  bounds/overlap/request priority/handoff version/failure-no-jump tests,
+  freestanding no-libc checks, mutation tests, reproducible cross-compile
+  checks and stage0->menu one-shot request priority.

@@ -102,6 +102,13 @@
 - Python 回归（`./tools/check` 自动执行）：`python3 -m unittest tests/test_boot_menu.py -v`（13 项）。
 - 菜单配置生成（确定性 C initializer）：`python3 boot/menu/config.py generate --root . --output artifacts/boot-menu/menu_config.h`；校验 `boards/profiles/*.toml` + `boot/menu/menu.toml`，未知/重复 profile、坏版本、越界均非零失败。
 
+## 引导 stage0 入口（T-M1-06，待主控验收）
+
+- 新增 `boot/stage0/`：`include/stage0.h`（freestanding C11 payload/context ABI、`RAPHAEL_STAGE0_PAYLOAD_MAGIC = 0x31305352`、`RAPHAEL_STAGE0_FORMAT_VERSION = 1`、72 B header/104 B context 编译期布局断言）、`src/stage0.c`（纯逻辑：按字节小端读取、严格 payload 边界/长度/标志/保留字段、region 非零/类型/属性/溢出/两两重叠（`OVERLAP`）检查、`next_entry` 4 字节对齐且落在 USABLE/RESERVED/BOOTLOADER 区域、ADT 非零且完整落在 ADT 类型区域、一次性请求规范化校验并原样转发、构造 `raphael_boot_handoff_t` version/struct_size/memory_map/ADT 与 `request`/`next_entry`；失败不改调用方存储且不跳转）、`src/stage0_main.c`（.bss context + `raphael_stage0_enter` 胶水）、`arch/aarch64/entry.S`（ABL `x0=payload base`/`x1=payload size` 入口、4 KiB 静态栈、失败 `wfe` 停住、`raphael_stage0_arch_jump` 以 `x0=handoff`/`x1=request` 跳转下一阶段）、`arch/aarch64/linker.ld`（LMA 0、PC 相对可重定位布局）、`build.sh`、`run_tests.sh`、`tests/test_stage0.c`、`README.md`；更新 `boot/README.md` 与 `pins/boot.toml` stage0 测试基线（不 pin 上游代码）。
+- host tests：C11 `./boot/stage0/run_tests.sh` 覆盖合法 NONE/PROFILE payload、请求原样转发/优先级、参数/NULL/对齐失败、截断/坏 magic/格式与请求/合同版本/header_size/total_size/flags/reserved/请求 kind 与 profile 规范化/region 数量/零尺寸/未知 kind/属性/溢出/重叠/`next_entry`/ADT 全部失败路径、失败不跳转且输出不变、最大 32 region 与端点边界接受、交接字段/版本/struct_size/reserved 清零；Python `tests/test_boot_stage0.py`（9 项，接入 `./tools/check`）覆盖 C 测试、freestanding 无 libc include/无未定义符号、mutation（请求降级/边界与重叠/版本与交接版本/失败仍跳转必须失败）、stage0→menu 一次性 PROFILE 请求优先于默认 profile 且未知 profile 明确失败、aarch64-none-elf 交叉编译双次字节一致/ELF AArch64/无未定义符号。
+- 交叉编译（产物仅输出 gitignored `artifacts/boot-stage0/`，不入库）：`./boot/stage0/build.sh [output-dir]`，显式 flags 为 `clang --target=aarch64-none-elf -std=c11 -Wall -Wextra -Werror -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only` + `ld.lld -m aarch64elf --no-undefined --fatal-warnings -T boot/stage0/arch/aarch64/linker.ld -e raphael_stage0_entry` + `llvm-objcopy -O binary`；本机验证见本轮报告（对象/ELF/bin 哈希由主控回填）。
+- 未测/遗留：ABL payload/加载地址集成与 `tools/build boot` 打包归 T-M1-09；UEFI 入口/运行时归 T-M1-07；DarwinLoader/XNU 入口/内核 jump 归 T-M1-08；真机 RAM 行为归 T-M1-16；无内核入口/jump 实现。
+
 ## 变更记录
 
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
@@ -120,6 +127,7 @@
 - 2026-12-28 T-M1-03 修正：`pins/linux-reference.toml` mainline paths 增加 `drivers/input/misc/pm8941-pwrkey.c`、`drivers/power/reset/qcom-pon.c`、`drivers/power/reset/reboot-mode.c`（固定 commit `adc218676eef25575469234709c2d87185ca223a`，raw 核验）；`power_policy_pon_reset_type_for_restart` 的 hard 语义映射与 halt 主/回退 reset type 按 `pm8941-pwrkey.c:116-128` 引用（`:117-120` SHUTDOWN、`:121-127` SYS_RESTART 非 REBOOT_WARM HARD），spare/normal 语义引用 `qcom-pon.c:15-18,30-40,88-94` 与 `reboot-mode.c:22-39,42-53`；更新 README/headers/comments 与 `tests/test_power_policy.py`（4 项，新增 pin/行号引用回归）；`./tools/check` 143 项通过、`./tools/build drivers` 2/2 通过。
 - 2026-12-28 T-M1-04：新增可执行 `tools/device`（只读 `state`/`preflight`/`logs`/`ssh`；未实现子命令明确拒绝）与 `tests/test_device_tool.py`（21 项，mock fastboot/ssh/loopback UDP fixture）；更新 `docs/HOST-SETUP.md` 使用说明与 `docs/SUBSYSTEMS.md` 设备只读观测入口说明；`./tools/check` 164 项通过；验收 commit `43951a3`。
 - 2026-12-28 T-M1-05：新增 `boot/common/include/raphael_boot_contract.h`、`boot/README.md`、`boot/menu/{menu.toml,config.py,include/boot_menu.h,src/boot_menu.c,tests/test_boot_menu.c,run_tests.sh,README.md}` 与 `tests/test_boot_menu.py`（13 项）；`docs/ARCHITECTURE.md` 目标树补 `boot/common/include/`、`docs/SUBSYSTEMS.md` 记录引导契约与菜单状态；`./tools/check` 177 项通过、`./boot/menu/run_tests.sh` 通过、生成器确定性；验收 commit `71cd8ef`。
+- 2026-12-28 T-M1-06（待主控验收）：新增 `boot/stage0/{include/stage0.h,include/stage0_arch.h,include/stage0_arch_defs.h,src/stage0.c,src/stage0_main.c,arch/aarch64/entry.S,arch/aarch64/linker.ld,tests/test_stage0.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_stage0.py`（9 项）；更新 `boot/README.md`、`pins/boot.toml` stage0 测试基线；`./boot/stage0/run_tests.sh` 通过、`./boot/stage0/build.sh` aarch64-none-elf 交叉编译双次字节一致且无未定义符号、`./tools/check` 186 项通过。
 
 ## 已知限制/决定
 

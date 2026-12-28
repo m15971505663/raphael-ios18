@@ -41,7 +41,7 @@ validation = [
 name = "stage0"
 owner = "boot/stage0"
 external_source = false
-test_baseline = "Host tests for Android boot v2 entry payload handling and one-shot boot request selection."
+test_baseline = "Host tests for exact stage0 payload bounds, one-shot boot request priority/forwarding, handoff construction and failure no-jump behavior, plus reproducible aarch64-none-elf freestanding cross-compile."
 
 [[components]]
 name = "uefi"
