@@ -58,7 +58,8 @@ Android boot v2 image that ABL loads. Neither runs on device.
   selection only (T-M1-05); it performs no hardware access, no bootargs
   assembly and no silent fallback.
 - `boot/darwin/` owns deterministic bootargs assembly, memory handoff, ADT
-  transfer and the XNU entry jump (T-M1-08).
+  transfer, the XNU arm64 `boot_args` mapping and the XNU entry jump
+  (T-M1-08/T-M1-18).
 - `boot/adt/` and `boot/pack/` own host-side ADT generation and boot v2
   packaging (T-M0-09/T-M0-10).
 - `boot/integrate.py` owns T-M1-09 host-side boot-chain integration/packaging
@@ -133,9 +134,10 @@ entry halts in a `wfe` loop instead.
   unregistered/diagnostic-in-daily/duplicate/invalid entries and emits a C
   initializer for `raphael_boot_config_t` (output gitignored, never committed).
 - Cross-compile: `./boot/darwin/build.sh [output-dir]` builds freestanding
-  `aarch64-none-elf` objects (`darwin.o`, `darwin_arch_glue.o`, `jump.o`) plus
-  partial-linked `raphael_darwin.o` into gitignored `artifacts/boot-darwin/`
-  and verifies there are no undefined symbols.
+  `aarch64-none-elf` objects (`darwin.o`, `darwin_xnu.o`,
+  `darwin_arch_glue.o`, `jump.o`) plus partial-linked `raphael_darwin.o` into
+  gitignored `artifacts/boot-darwin/` and verifies there are no undefined
+  symbols.
 - Python regression suite (also run by `./tools/check`):
   `python3 -m unittest tests/test_boot_darwin.py -v` — bootargs
   order/quoting/escaping/capacity/duplicate/illegal-char/token-count defects,
@@ -144,6 +146,42 @@ entry halts in a `wfe` loop instead.
   failure untouched outputs/no-jump, generator determinism/rejection, mutation
   tests and reproducible cross-compile checks; full contract is in
   `boot/darwin/README.md`.
+
+## XNU `boot_args` mapping and entry ABI (T-M1-18)
+
+- Pinned XNU source verification (`pins/xnu.toml` `[xnu].commit`
+  `d4514f0bc1d3f944c22d92e68b646ac3fb40d452`, `[boot_args]` citations; no XNU
+  source copied): arm64 entry receives `boot_args *` in `x0`
+  (`osfmk/arm64/start.s:229-232,460-472,481-486,795-797`); arm64
+  `struct boot_args` layout is `pexpert/pexpert/arm64/boot.h:25,31-38,46,52-55,57-71`
+  (`sizeof=1152`, `align=8`, `BOOT_LINE_LENGTH=1024`), with generated offsets
+  in `osfmk/arm64/genassym.c:349-353`; field semantics from
+  `osfmk/arm64/arm_vm_init.c:1513-1538,1599-1601,1863-1864,1879,1881,1899,1976`,
+  `pexpert/arm/pe_init.c:412-424`, `pexpert/arm/pe_bootargs.c:7-12` and
+  `bsd/kern/bsd_init.c:1222-1226`.
+- `boot/darwin/include/xnu_boot_args.h` + `src/darwin_xnu.c` implement the
+  freestanding C11 mapping/preparation (`raphael_darwin_xnu_prepare/enter`,
+  `raphael_xnu_boot_args_t`, `raphael_xnu_boot_params_t`,
+  `raphael_darwin_xnu_prepared_t`): deterministic Revision/Version=2,
+  virtBase/physBase/memSize/topOfKernelData/memSizeActual/bootFlags pass-through
+  from validated caller window params, ADT physical range mapped to KVA
+  `deviceTreeP` + `deviceTreeLength`, canonical bootargs copied inline into
+  `CommandLine[1024]` (max 1023 chars) with zero padding, unmapped Video/
+  machineType zeroed; validates window/extents/entry/ADT/length/capacity and
+  leaves outputs/buffer untouched and never jumps on failure. Device memory
+  window facts and Video/display evidence remain pending T-M1-16.
+- `boot/darwin/arch/aarch64/jump.S` now uses the XNU entry ABI
+  (`x0 = boot_args` before branching to entry) through
+  `raphael_darwin_arch_jump_xnu`; `raphael_darwin_boot` device glue uses
+  `raphael_darwin_xnu_enter`. The T-M1-08 shared handoff staging C ABI
+  (`raphael_darwin_prepare/enter`) is retained for host E2E compatibility.
+- Tests: `./boot/darwin/run_tests.sh` (C layout/offsets/endianness/fields/
+  CommandLine/capacity/bad-input/no-jump/failure-untouched and layout asserts),
+  aarch64-none-elf cross-compile with no undefined symbols, and
+  `tests/test_boot_darwin.py` (source pin/citation, jump.S ABI machine-code
+  negative fixture, T-M1-18 mutation checks, reproducible cross-compile).
+  `boot/integrate.py`/`tools/build boot` remain deterministic and unchanged in
+  private-input policy; full contract is in `boot/darwin/README.md`.
 
 ## Boot integration and Android boot v2 packaging (T-M1-09)
 

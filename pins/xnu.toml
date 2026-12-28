@@ -49,3 +49,14 @@ verified_with = "GitHub Actions macOS 15 runner image 20261215.0925.1; xnu-11215
 # the open-source-toolchain UBSan verifier and need an explicit follow-up fix.
 kernel_config = "RELEASE"
 target_arch = "arm64"
+
+[boot_args]
+# T-M1-18 source references verified against [xnu].commit
+# (d4514f0bc1d3f944c22d92e68b646ac3fb40d452); line numbers refer to that commit.
+entry_register = "x0"
+entry_source = "osfmk/arm64/start.s:229-232,460-472,481-486,795-797"
+layout_source = "pexpert/pexpert/arm64/boot.h:25,31-38,46,52-55,57-71"
+field_offsets_source = "osfmk/arm64/genassym.c:349-353"
+entry_impl_source = "osfmk/arm/arm_init.c:353-357,368-369,382; osfmk/conf/files.arm64:51,63; pexpert/conf/files.arm64:1,5"
+field_semantics_source = "osfmk/arm64/arm_vm_init.c:1513-1538,1599-1601,1863-1864,1879,1881,1899,1976; pexpert/arm/pe_init.c:412-424; pexpert/arm/pe_bootargs.c:7-12; bsd/kern/bsd_init.c:1222-1226"
+sptm_note = "osfmk/arm64/sptm/start_sptm.s:54-90 uses an x0 sentinel and x1 boot_args under CONFIG_SPTM; target config_pmap_ppl path uses osfmk/arm64/start.s"

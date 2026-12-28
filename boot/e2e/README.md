@@ -59,8 +59,10 @@ Coverage includes:
 
 - No real UEFI hardware backend (memory map discovery, block/FAT, console,
   keys, timer) and no device flash access.
-- No XNU kernel `boot_args` bridge or kernel-side patches (later device glue
-  task); the XNU entry is a host callback only.
+- No XNU kernel-side patches (later device glue task) and no kernel
+  execution; `boot/darwin` provides the host-tested XNU arm64 `boot_args`
+  mapping/entry ABI (T-M1-18), while this harness still records the T-M1-08
+  shared staging handoff callback via `raphael_darwin_enter`.
 - The stage0 payload layout used by `boot/integrate.py` is a documented
   host-contract placeholder (synthetic fixture addresses), not a device
   memory map; real ABL/RAM addresses remain pending T-M1-16 evidence.

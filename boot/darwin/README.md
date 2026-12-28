@@ -1,27 +1,41 @@
 # boot/darwin
 
 Minimal self-developed DarwinLoader/DarwinBoot handoff for the boot chain
-(T-M1-08, `docs/ARCHITECTURE.md` 4.2, ADR-0003). It consumes the profile
-selection produced by `boot/menu`, assembles deterministic canonical bootargs
-from registered profile/subsystem configuration, validates the memory
-map/reserved regions, transfers the ADT location/size, builds the shared
-`raphael_boot_handoff_t` block and wraps the jump to the XNU entry.
+(T-M1-08; XNU `boot_args` mapping/entry ABI T-M1-18; `docs/ARCHITECTURE.md`
+4.2, ADR-0003). It consumes the profile selection produced by `boot/menu`,
+assembles deterministic canonical bootargs from registered profile/subsystem
+configuration, validates the memory map/reserved regions, transfers the ADT
+location/size, builds the shared `raphael_boot_handoff_t` block, maps the
+handoff/ADT/bootargs into Apple's arm64 `boot_args` minimal subset and wraps
+the jump to the XNU entry using the XNU register ABI.
 
 No upstream DarwinBoot/UniXNU code is imported. All C sources are freestanding
 C11 with no libc calls, heap allocation, MMIO, hardware retries or timing
-heuristics. XNU kernel sources/patches are not modified here.
+heuristics. XNU kernel sources/patches are not modified here, and no XNU
+source file is copied into this repository.
 
 ## Files
 
 - `include/darwin.h`: freestanding C11 request/prepared structures, bootargs
-  encoding contract, error semantics and compile-time layout assertions.
-- `include/darwin_arch.h`: `raphael_darwin_arch_jump_xnu` declaration.
+  encoding contract, error semantics and compile-time layout assertions for
+  the shared T-M1-08 staging handoff.
+- `include/xnu_boot_args.h`: T-M1-18 arm64 XNU `boot_args` ABI-layout mirror,
+  kernel-window parameter struct, XNU prepared state/jump callback contract,
+  source citations and compile-time layout assertions.
+- `include/darwin_arch.h`: `raphael_darwin_arch_jump_xnu` (XNU arm64 entry
+  ABI) and `raphael_darwin_boot` device glue declarations.
 - `src/darwin.c`: pure logic (`raphael_darwin_assemble_bootargs`,
-  `raphael_darwin_prepare`, `raphael_darwin_enter`).
+  `raphael_darwin_prepare`, `raphael_darwin_enter`) for the shared staging
+  handoff contract.
+- `src/darwin_xnu.c`: pure logic (`raphael_darwin_xnu_prepare`,
+  `raphael_darwin_xnu_enter`) validating the XNU kernel-managed window /
+  ADT / kernel entry / CommandLine bounds and deterministically filling the
+  `raphael_xnu_boot_args_t` subset.
 - `src/darwin_arch_glue.c`: `raphael_darwin_boot` device glue connecting
-  `raphael_darwin_enter` to the aarch64 asm jump.
-- `arch/aarch64/jump.S`: `raphael_darwin_arch_jump_xnu` register shuffle and
-  branch to the validated XNU entry; never returns.
+  `raphael_darwin_xnu_enter` to the aarch64 asm jump.
+- `arch/aarch64/jump.S`: `raphael_darwin_arch_jump_xnu` C-to-XNU entry ABI
+  adapter (`x0 = boot_args`) and branch to the validated XNU entry; never
+  returns.
 - `config.py`: host generator from `boards/profiles/<name>.toml` + subsystem
   manifests `[[boot_args]]` to a deterministic `raphael_boot_config_t`
   initializer header (no board/profile data copied into C code).
@@ -114,31 +128,87 @@ deterministic; generated headers are never committed.
   `reserved[]`. Prepared output carries the canonical bootargs (pointing into
   the caller buffer), token count, validated entry and zeroed reserved field.
 
-## XNU jump wrapper (arch/asm split)
+## XNU arm64 `boot_args` mapping and entry ABI (T-M1-18)
 
-`raphael_darwin_enter` prepares into local storage and only copies/writes the
-prepared block and output buffer on success; failures never invoke the jump
-callback. On device `raphael_darwin_boot` calls
-`raphael_darwin_arch_jump_xnu` (`arch/aarch64/jump.S`):
+Source verification is against pinned XNU `xnu-11215.81.4` commit
+`d4514f0bc1d3f944c22d92e68b646ac3fb40d452` (`pins/xnu.toml` `[xnu].commit` and
+`[boot_args]` table; no XNU source copied):
 
-```text
-C:   raphael_darwin_arch_jump_xnu(entry=x0, handoff=x1, bootargs=x2, size=x3)
-ASM: branch to entry with
-       x0 = const raphael_boot_handoff_t *handoff
-       x1 = const char *canonical bootargs
-       x2 = uint32_t bootargs_size
-```
+- Entry register convention (target `config_pmap_ppl`):
+  `osfmk/arm64/start.s:229-232` (`_start` branches to `start_first_cpu`),
+  `osfmk/arm64/start.s:460-472` (comment `x0 - Boot args`, `mov x20, x0`),
+  `osfmk/arm64/start.s:481-486` (pre-MMU loads from `x20`), and
+  `osfmk/arm64/start.s:795-797` (KVA of boot_args moved to `x0` before
+  `arm_init`). Compiled arm64 files are listed in
+  `osfmk/conf/files.arm64:51,63` and `pexpert/conf/files.arm64:1,5`.
+  `CONFIG_SPTM` has a different `osfmk/arm64/sptm/start_sptm.s:54-90` trampoline
+  (x0 sentinel, x1 boot args) and is not the mapped target.
+- Layout: `pexpert/pexpert/arm64/boot.h:25` (`BOOT_LINE_LENGTH = 1024`),
+  `:31-38` (`struct Boot_Video`), `:46` (`kBootFlagsDarkBoot = 1ULL << 0`),
+  `:52-55` (`kBootArgsRevision2=2`, `kBootArgsVersion2=2`) and `:57-71`
+  (`struct boot_args`). `osfmk/arm64/genassym.c:349-353` confirms generated
+  assembly offsets for `virtBase`/`physBase`/`memSize`/`topOfKernelData`/
+  `bootFlags`. The mirror fixes `sizeof=1152`, `align=8` and every field
+  offset with compile-time assertions.
+- Field semantics: `osfmk/arm64/arm_vm_init.c:1863-1864` (virtBase/physBase),
+  `:1879` (`physBase + memSize` extent), `:1881` (`memSizeActual` fallback to
+  `memSize` when zero), `:1899,1976` (`topOfKernelData` physical boundary),
+  `:1513-1538,1599-1601` (device tree sits in the KVA window ending at
+  `topOfKernelData` and is slid by `PE_slide_devicetree`),
+  `pexpert/arm/pe_init.c:412-424` (`deviceTreeP`/`deviceTreeLength` consumed
+  directly), `pexpert/arm/pe_bootargs.c:7-12` (`CommandLine` returned to
+  `PE_parse_boot_argn`) and `bsd/kern/bsd_init.c:1222-1226` (`bootFlags`
+  honored from revision 2).
 
-This is the boot-chain staging ABI for the entry jump. Mapping the handoff to
-Apple's `struct boot_args` / XNU kernel-side adaptation (deviceTreeP/
-deviceTreeLength/CommandLine and any kernel changes) is deferred to kernel
-integration tasks; T-M1-08 deliberately does not modify XNU sources/patches.
+Mapping rules (`raphael_darwin_xnu_prepare`):
+
+- Validates `raphael_xnu_boot_params_t`: non-zero `virt_base`/`phys_base`/
+  `mem_size`, no `phys_base + mem_size` or `virt_base + mem_size` overflow,
+  `top_of_kernel_data` inside `[phys_base, phys_base + mem_size]`, and
+  non-zero `mem_size_actual >= mem_size` (zero is XNU's fallback sentinel).
+- Validates the shared request through `raphael_darwin_prepare` using a
+  bounded local canonical buffer so over-long bootargs / small caller capacity
+  cannot touch caller outputs; requires `CommandLine` length <= 1023
+  characters (1024-byte array including NUL), `deviceTreeLength` <= UINT32_MAX,
+  ADT physical range inside `[phys_base, top_of_kernel_data]`, and
+  `kernel_entry` inside `[phys_base, top_of_kernel_data)` (plus the shared
+  KERNEL-region/alignment checks).
+- Fills `raphael_xnu_boot_args_t` deterministically: `Revision = 2`,
+  `Version = 2`; copies caller `virtBase`/`physBase`/`memSize`/
+  `topOfKernelData`/`memSizeActual`/`bootFlags`; maps `deviceTreeP =
+  adt_phys - phys_base + virt_base` (XNU arm64 uses a KVA pointer, see
+  `arm_vm_physmap_slide`/`PE_slide_devicetree`) and `deviceTreeLength =
+  adt.size`; copies canonical bootargs inline into `CommandLine` with zero
+  padding; zeroes all other bytes/padding.
+- Fields not derivable from the current shared contract are deterministically
+  zeroed and tracked as pending evidence: `Video.*` (display boot video
+  evidence) and `machineType` (not used on arm64). `raphael_xnu_boot_params_t`
+  window values are caller/platform-supplied; device memory facts (virt/phys
+  window, `topOfKernelData`, `memSizeActual`) remain pending T-M1-16 and are
+  not guessed here.
+- All failures leave `*out_prepared`/`*prepared_storage` and the caller
+  bootargs buffer untouched and never invoke the jump callback.
+
+XNU entry ABI and staging compatibility:
+
+- `raphael_darwin_arch_jump_xnu` (`arch/aarch64/jump.S`) now implements the
+  XNU arm64 entry ABI: C `(entry=x0, boot_args=x1)` branches to `entry` with
+  `x0 = boot_args` (machine code `mov x2,x0; mov x0,x1; br x2`). On device
+  `raphael_darwin_boot(request, boot_params, prepared_storage)` prepares via
+  `raphael_darwin_xnu_enter` and jumps through this wrapper; XNU reads
+  `boot_args` in `x0`.
+- The T-M1-08 shared handoff staging ABI (`raphael_darwin_prepare/enter` and
+  the x0=handoff/x1=bootargs/x2=size jump callback) is retained in
+  `include/darwin.h`/`src/darwin.c` for host E2E compatibility (T-M1-17) and
+  as the shared handoff contract; device entry uses the T-M1-18 XNU
+  `boot_args` path above.
 
 ## Error semantics
 
 All failures return a negative `raphael_boot_result_t` and leave
-`*out_prepared`, `*out_bootargs`, `*out_count` and the caller bootargs buffer
-untouched (see `include/darwin.h` for the complete mapping):
+`*out_prepared`, `*prepared_storage`, `*out_bootargs`, `*out_count` and the
+caller bootargs buffer untouched (see `include/darwin.h` and
+`include/xnu_boot_args.h` for the complete mapping):
 
 - `INVALID_ARGUMENT`: NULL required pointer/fields, NULL ADT base.
 - `BAD_VERSION`: menu config/selection/boot config/memory map version != 1.
@@ -150,7 +220,8 @@ untouched (see `include/darwin.h` for the complete mapping):
 - `OVERLAP`: overlapping memory-map regions.
 - `INVALID_CONFIG`: malformed config/bootarg entries, count/blob mismatch,
   memory-map bounds/kind/attributes, ADT bounds/containment, entry outside a
-  `KERNEL` region, or canonical bootargs not fitting caller capacity.
+  `KERNEL` region, canonical bootargs not fitting caller capacity, or XNU
+  window/ADT/length/entry bounds failures listed above.
 
 ## Build and tests
 
@@ -161,8 +232,9 @@ python3 -m unittest tests/test_boot_darwin.py -v
 ```
 
 `run_tests.sh` compiles with `-std=c11 -Wall -Wextra -Werror -O2
--fno-builtin` and links `boot/menu/src/boot_menu.c` for selection fixtures.
-`build.sh` compiles `darwin.c`, `darwin_arch_glue.c` and `jump.S` with
+-fno-builtin` and links `boot/menu/src/boot_menu.c` plus `darwin.c` and
+`darwin_xnu.c` for selection/mapping fixtures. `build.sh` compiles `darwin.c`,
+`darwin_xnu.c`, `darwin_arch_glue.c` and `jump.S` with
 `clang --target=aarch64-none-elf -std=c11 -Wall -Wextra -Werror -O2
 -ffreestanding -fno-builtin -fno-stack-protector
 -fno-asynchronous-unwind-tables -mgeneral-regs-only`, partial-links with
@@ -175,16 +247,21 @@ length expansion, duplicate/illegal characters, malformed token/blob count,
 unknown profile, menu-selection integration, memory-map versions/overlap/
 reserved pass-through, ADT pointer/size/alignment/region containment, XNU
 entry validation, failure untouched outputs, no-jump-on-failure, jump payload
-and contract layout. `tests/test_boot_darwin.py` additionally runs mutation
-checks (escaping, separator, capacity, duplicates, overlap, ADT containment,
-entry kind, selection priority, handoff version, failure jump), generator
-tests (deterministic repository/fixture headers, generated config driving
-bootargs and handoff, invalid profile/manifest rejection, CLI failure), and
-reproducible cross-compile checks.
+and contract layout; T-M1-18 adds `raphael_xnu_boot_args_t` layout/offset/
+alignment/endianness assertions, field mapping, inline CommandLine copy,
+zero-padding, exact 1023-character/1024-byte capacity boundaries, window/ADT/
+entry/bad-input failures with untouched outputs, enter no-jump/failure
+isolation, and deterministic repeated mapping. `tests/test_boot_darwin.py`
+additionally runs mutation checks (including T-M1-18 mutation checks for ADT
+top containment, entry window, memSizeActual, deviceTreeP translation,
+Revision, zeroing, CommandLine limit, failure jump/output mutation), source
+pin/citation checks, jump.S machine-code ABI checks with old-staging negative
+fixture, generator tests and reproducible cross-compile checks.
 
 ## Not in this task
 
 - UEFI memory discovery/block/FAT (already in `boot/uefi`) and boot v2
   packaging/loading (`boot/pack`, `tools/build boot` T-M1-09).
-- XNU kernel changes/patches and Apple `boot_args` bridging.
+- XNU kernel changes/patches, real-device `boot_args`/memory window facts
+  (pending T-M1-16), `Video`/display video info, or SPTM trampoline support.
 - Real-device RAM boot and runtime evidence (T-M1-09/T-M1-16).

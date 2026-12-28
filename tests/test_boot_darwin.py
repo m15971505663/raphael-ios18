@@ -28,6 +28,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -137,6 +138,35 @@ def _elf_header(path: Path) -> tuple[bool, bool, int, int]:
     return (elf_class == 2, elf_data == 1, e_type, e_machine)
 
 
+def _elf_section_bytes(path: Path, section_name: str) -> bytes:
+    data = path.read_bytes()
+    assert data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1
+    e_shoff = struct.unpack_from("<Q", data, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", data, 58)
+    assert e_shentsize >= 64 and e_shnum > 0 and e_shstrndx < e_shnum
+
+    def section_header(index: int) -> tuple[int, ...]:
+        return struct.unpack_from(
+            "<IIQQQQIIQQ", data, e_shoff + index * e_shentsize
+        )
+
+    string_header = section_header(e_shstrndx)
+    string_table = data[
+        string_header[4] : string_header[4] + string_header[5]
+    ]
+    for index in range(e_shnum):
+        header = section_header(index)
+        name_offset = header[0]
+        name_end = string_table.find(b"\0", name_offset)
+        name = string_table[name_offset:name_end].decode("ascii")
+        if name == section_name:
+            return data[header[4] : header[4] + header[5]]
+    raise AssertionError(f"section {section_name} not found in {path.name}")
+
+
+XNU_JUMP_ABI_WORDS = (0xAA0003E2, 0xAA0103E0, 0xD61F0040)  # x2=x0; x0=x1; br x2
+
+
 def _c_string(text: str) -> str:
     escaped = (
         text.replace("\\", "\\\\")
@@ -218,7 +248,12 @@ class BootDarwinCTest(unittest.TestCase):
                     MENU_INCLUDE,
                     DARWIN_INCLUDE,
                 ],
-                [MENU_SOURCE, DARWIN_SRC / "darwin.c", DARWIN_TEST],
+                [
+                    MENU_SOURCE,
+                    DARWIN_SRC / "darwin.c",
+                    DARWIN_SRC / "darwin_xnu.c",
+                    DARWIN_TEST,
+                ],
                 work / "darwin_host",
             )
             self.assertEqual(
@@ -259,7 +294,9 @@ class BootDarwinCTest(unittest.TestCase):
         files = [
             DARWIN_INCLUDE / "darwin.h",
             DARWIN_INCLUDE / "darwin_arch.h",
+            DARWIN_INCLUDE / "xnu_boot_args.h",
             DARWIN_SRC / "darwin.c",
+            DARWIN_SRC / "darwin_xnu.c",
             DARWIN_SRC / "darwin_arch_glue.c",
         ]
         for path in files:
@@ -285,6 +322,7 @@ class BootDarwinCTest(unittest.TestCase):
             ]
             for source, output in (
                 (DARWIN_SRC / "darwin.c", work / "darwin.o"),
+                (DARWIN_SRC / "darwin_xnu.c", work / "darwin_xnu.o"),
                 (DARWIN_SRC / "darwin_arch_glue.c", work / "darwin_arch_glue.o"),
             ):
                 cmd = [
@@ -307,10 +345,18 @@ class BootDarwinCTest(unittest.TestCase):
                 set(),
                 msg="darwin.c must not reference libc/OS symbols",
             )
+            xnu_undefined = _undefined_symbols(nm_tool, work / "darwin_xnu.o")
+            self.assertEqual(
+                xnu_undefined,
+                {"raphael_darwin_prepare"},
+                msg=f"darwin_xnu.c unexpected undefined symbols: {xnu_undefined}",
+            )
+            self.assertNotIn("memset", xnu_undefined)
+            self.assertNotIn("memcpy", xnu_undefined)
             glue_undefined = _undefined_symbols(nm_tool, work / "darwin_arch_glue.o")
             self.assertEqual(
                 glue_undefined,
-                {"raphael_darwin_enter", "raphael_darwin_arch_jump_xnu"},
+                {"raphael_darwin_xnu_enter", "raphael_darwin_arch_jump_xnu"},
                 msg=f"darwin_arch_glue.c unexpected undefined symbols: {glue_undefined}",
             )
             self.assertNotIn("memset", glue_undefined)
@@ -340,6 +386,7 @@ class BootDarwinCTest(unittest.TestCase):
                     f"-I{DARWIN_INCLUDE}",
                     str(MENU_SOURCE),
                     str(mutated),
+                    str(DARWIN_SRC / "darwin_xnu.c"),
                     str(DARWIN_TEST),
                     "-o",
                     str(exe),
@@ -473,6 +520,262 @@ class BootDarwinCTest(unittest.TestCase):
         for target, replacement, defect in cases:
             with self.subTest(defect=defect):
                 self._run_mutation(target, replacement, defect)
+
+    def _run_xnu_mutation(self, target: str, replacement: str, defect: str) -> None:
+        compiler = _compiler()
+        if compiler is None:
+            self.skipTest("no host C compiler available")
+        source = (DARWIN_SRC / "darwin_xnu.c").read_text(encoding="utf-8")
+        self.assertEqual(
+            source.count(target),
+            1,
+            msg=f"mutation target not unique: {defect}",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            mutated = work / "darwin_xnu.c"
+            mutated.write_text(source.replace(target, replacement, 1), encoding="utf-8")
+            exe = work / "darwin_xnu_mutated"
+            built = subprocess.run(
+                [
+                    compiler,
+                    *_base_flags(),
+                    f"-I{ROOT / 'boot' / 'common' / 'include'}",
+                    f"-I{MENU_INCLUDE}",
+                    f"-I{DARWIN_INCLUDE}",
+                    str(MENU_SOURCE),
+                    str(DARWIN_SRC / "darwin.c"),
+                    str(mutated),
+                    str(DARWIN_TEST),
+                    "-o",
+                    str(exe),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(
+                built.returncode,
+                0,
+                msg=f"mutated darwin_xnu must still compile ({defect}):\n{built.stderr}",
+            )
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertNotEqual(
+                result.returncode,
+                0,
+                msg=f"darwin_host must fail when {defect}",
+            )
+            self.assertIn("FAIL:", result.stderr)
+
+    def test_xnu_mapping_mutations_fail(self) -> None:
+        cases = [
+            (
+                "    if (adt_end > params->top_of_kernel_data || adt_end > phys_end) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "    if (adt_end > phys_end) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "ADT range crossing top_of_kernel_data is accepted",
+            ),
+            (
+                "    if (request->kernel_entry < params->phys_base ||\n"
+                "        request->kernel_entry >= params->top_of_kernel_data) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "    if (0) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "kernel_entry outside the kernel-managed window is accepted",
+            ),
+            (
+                "    if (params->mem_size_actual != 0u &&\n"
+                "        params->mem_size_actual < params->mem_size) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "    if (params->mem_size_actual != 0u &&\n"
+                "        params->mem_size_actual < params->mem_size && 0u) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "memSizeActual smaller than memSize is accepted",
+            ),
+            (
+                "    adt_kva = params->virt_base + offset;\n",
+                "    adt_kva = params->virt_base + offset + 8u;\n",
+                "deviceTreeP is not the exact ADT physical-to-KVA mapping",
+            ),
+            (
+                "    out_prepared->boot_args.Revision = RAPHAEL_XNU_BOOT_ARGS_USE_REVISION;\n",
+                "    out_prepared->boot_args.Revision = 1u;\n",
+                "boot_args Revision is not set to bootFlags-capable revision 2",
+            ),
+            (
+                "    darwin_xnu_zero(out_prepared, (uint64_t)sizeof *out_prepared);\n",
+                "    darwin_xnu_zero(out_prepared, 0u);\n",
+                "prepared output is not deterministically zeroed before field fill",
+            ),
+            (
+                "    if (staging.bootargs.size > RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE ||\n",
+                "    if (0u ||\n",
+                "CommandLine length limit of 1023 characters is not enforced",
+            ),
+            (
+                "    status = raphael_darwin_xnu_prepare(request, boot_params, &local);\n"
+                "    if (status != RAPHAEL_BOOT_OK) {\n"
+                "        return status;\n"
+                "    }\n"
+                "    darwin_xnu_copy(prepared_storage, &local, (uint64_t)sizeof local);\n",
+                "    status = raphael_darwin_xnu_prepare(request, boot_params, &local);\n"
+                "    if (status != RAPHAEL_BOOT_OK) {\n"
+                "        jump(0u, NULL);\n"
+                "        return status;\n"
+                "    }\n"
+                "    darwin_xnu_copy(prepared_storage, &local, (uint64_t)sizeof local);\n",
+                "failure path still invokes the XNU jump callback",
+            ),
+            (
+                "    if (request->menu_config == NULL || request->selection == NULL ||\n"
+                "        request->boot_config == NULL || request->memory_map == NULL ||\n"
+                "        request->bootargs_buffer == NULL) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;\n"
+                "    }\n",
+                "    darwin_xnu_zero(out_prepared, (uint64_t)sizeof *out_prepared);\n"
+                "    if (request->menu_config == NULL || request->selection == NULL ||\n"
+                "        request->boot_config == NULL || request->memory_map == NULL ||\n"
+                "        request->bootargs_buffer == NULL) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;\n"
+                "    }\n",
+                "failed xnu_prepare clears caller output storage",
+            ),
+        ]
+        for target, replacement, defect in cases:
+            with self.subTest(defect=defect):
+                self._run_xnu_mutation(target, replacement, defect)
+
+
+class BootDarwinXnuSourceTest(unittest.TestCase):
+    def test_xnu_boot_args_sources_are_pinned_and_cited(self) -> None:
+        pins = tomllib.loads((ROOT / "pins" / "xnu.toml").read_text(encoding="utf-8"))
+        commit = pins["xnu"]["commit"]
+        self.assertRegex(commit, r"^[0-9a-f]{40}$")
+        boot_args = pins.get("boot_args")
+        self.assertIsInstance(boot_args, dict)
+        for key in (
+            "entry_register",
+            "entry_source",
+            "layout_source",
+            "field_offsets_source",
+            "entry_impl_source",
+            "field_semantics_source",
+            "sptm_note",
+        ):
+            self.assertIsInstance(boot_args.get(key), str)
+            self.assertTrue(
+                boot_args[key].strip(),
+                msg=f"pins/xnu.toml [boot_args].{key} must be non-empty",
+            )
+        self.assertEqual(boot_args["entry_register"], "x0")
+        header = (DARWIN_INCLUDE / "xnu_boot_args.h").read_text(encoding="utf-8")
+        readme = (DARWIN_DIR / "README.md").read_text(encoding="utf-8")
+        for text, label in (
+            (header, "boot/darwin/include/xnu_boot_args.h"),
+            (readme, "boot/darwin/README.md"),
+        ):
+            self.assertIn(
+                commit,
+                text,
+                msg=f"{label} must cite pinned XNU commit {commit}",
+            )
+        for path in (
+            "pexpert/pexpert/arm64/boot.h",
+            "osfmk/arm64/start.s",
+            "osfmk/arm64/genassym.c",
+            "osfmk/arm64/arm_vm_init.c",
+            "osfmk/arm/arm_init.c",
+            "pexpert/arm/pe_init.c",
+            "pexpert/arm/pe_bootargs.c",
+            "bsd/kern/bsd_init.c",
+        ):
+            self.assertIn(
+                path,
+                header,
+                msg=f"xnu_boot_args.h missing pinned source path {path}",
+            )
+        self.assertIn("57-71", header)
+        self.assertIn("BOOT_LINE_LENGTH", header)
+        self.assertNotIn("@APPLE_OSREFERENCE_LICENSE_HEADER_START@", header)
+        self.assertNotIn("Copyright (c) 2007", header)
+
+
+class BootDarwinJumpAbiTest(unittest.TestCase):
+    def _tools(self) -> tuple[str, str, str] | None:
+        clang = shutil.which("clang") or shutil.which("clang-18")
+        ld_lld = (
+            shutil.which("ld.lld")
+            or shutil.which("ld.lld-18")
+            or shutil.which("lld")
+        )
+        nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
+        if not (clang and ld_lld and nm_tool):
+            return None
+        return clang, ld_lld, nm_tool
+
+    def _assemble_words(self, clang: str, assembly: str, work: Path) -> tuple[int, ...]:
+        source = work / "jump.S"
+        obj = work / "jump.o"
+        source.write_text(assembly, encoding="utf-8")
+        result = subprocess.run(
+            [
+                clang,
+                "--target=aarch64-none-elf",
+                "-fno-asynchronous-unwind-tables",
+                "-c",
+                str(source),
+                "-o",
+                str(obj),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        section = _elf_section_bytes(obj, ".text.jump")
+        self.assertEqual(len(section) % 4, 0)
+        return struct.unpack(f"<{len(section) // 4}I", section)
+
+    def test_jump_asm_uses_xnu_x0_boot_args_abi(self) -> None:
+        tools = self._tools()
+        if tools is None:
+            self.skipTest("clang for aarch64-none-elf not available")
+        clang, _ld, _nm = tools
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            assembly = (
+                DARWIN_DIR / "arch" / "aarch64" / "jump.S"
+            ).read_text(encoding="utf-8")
+            words = self._assemble_words(clang, assembly, work)
+            self.assertEqual(
+                words,
+                XNU_JUMP_ABI_WORDS,
+                msg="jump.S must branch to entry with x0 = boot_args (XNU arm64 ABI)",
+            )
+            old_staging = (
+                '    .section .text.jump, "ax", %progbits\n'
+                "    .balign 4\n"
+                "    .globl raphael_darwin_arch_jump_xnu\n"
+                "    .type raphael_darwin_arch_jump_xnu, %function\n"
+                "raphael_darwin_arch_jump_xnu:\n"
+                "    mov x4, x0\n"
+                "    mov x0, x1\n"
+                "    mov x1, x2\n"
+                "    mov x2, x3\n"
+                "    br x4\n"
+                "    .size raphael_darwin_arch_jump_xnu, . - raphael_darwin_arch_jump_xnu\n"
+            )
+            old_words = self._assemble_words(clang, old_staging, work)
+            self.assertNotEqual(
+                old_words,
+                XNU_JUMP_ABI_WORDS,
+                msg="old staging ABI must not satisfy the XNU entry ABI check",
+            )
 
 
 class BootDarwinGeneratorTest(unittest.TestCase):
@@ -907,6 +1210,7 @@ class BootDarwinCrossCompileTest(unittest.TestCase):
                 )
             output_names = (
                 "darwin.o",
+                "darwin_xnu.o",
                 "darwin_arch_glue.o",
                 "jump.o",
                 "raphael_darwin.o",
@@ -929,11 +1233,19 @@ class BootDarwinCrossCompileTest(unittest.TestCase):
                 set(),
                 msg="combined boot/darwin object must not have undefined symbols",
             )
+            jump_section = _elf_section_bytes(first / "jump.o", ".text.jump")
+            self.assertEqual(
+                struct.unpack(f"<{len(jump_section) // 4}I", jump_section),
+                XNU_JUMP_ABI_WORDS,
+                msg="jump.o must encode x0 = boot_args before branching to entry",
+            )
             defined = _all_symbols(nm_tool, first / "raphael_darwin.o")
             for symbol in (
                 "raphael_darwin_assemble_bootargs",
                 "raphael_darwin_prepare",
                 "raphael_darwin_enter",
+                "raphael_darwin_xnu_prepare",
+                "raphael_darwin_xnu_enter",
                 "raphael_darwin_boot",
                 "raphael_darwin_arch_jump_xnu",
             ):

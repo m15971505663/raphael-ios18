@@ -25,6 +25,7 @@
 #include "boot_menu.h"
 #include "darwin.h"
 #include "raphael_boot_contract.h"
+#include "xnu_boot_args.h"
 
 static int failures;
 
@@ -1342,6 +1343,748 @@ static void test_enter_jump_and_failure(void)
     }
 }
 
+/*
+ * T-M1-18 XNU arm64 boot_args layout/mapping tests. Synthetic fixture
+ * addresses are contract-shaped values, not device memory facts (device
+ * window facts remain pending T-M1-16).
+ */
+#define XNU_TEST_ADT_BASE ((uint64_t)0x91000000u)
+#define XNU_TEST_ADT_SIZE ((uint64_t)0x20000u)
+#define XNU_TEST_ADT_REGION_SIZE ((uint64_t)0x40000u)
+#define XNU_TEST_KERNEL_BASE ((uint64_t)0x92000000u)
+#define XNU_TEST_KERNEL_SIZE ((uint64_t)0x200000u)
+#define XNU_TEST_KERNEL_ENTRY ((uint64_t)0x92000100u)
+#define XNU_TEST_PHYS_BASE ((uint64_t)0x80000000u)
+#define XNU_TEST_MEM_SIZE ((uint64_t)0x20000000u)
+#define XNU_TEST_TOP_OF_KERNEL_DATA ((uint64_t)0x94000000u)
+#define XNU_TEST_VIRT_BASE ((uint64_t)0xfffffff007004000ull)
+#define XNU_TEST_MEM_SIZE_ACTUAL ((uint64_t)0x20000000u)
+
+typedef struct xnu_context {
+    char bootargs_buffer[128];
+    raphael_boot_menu_config_t menu;
+    raphael_boot_menu_selection_t selection;
+    boot_fixture_t boot;
+    raphael_boot_memory_region_t regions[2];
+    raphael_boot_memory_map_t map;
+    raphael_boot_adt_region_t adt;
+    raphael_darwin_request_t request;
+    raphael_xnu_boot_params_t params;
+} xnu_context_t;
+
+static void xnu_context_init(xnu_context_t *context)
+{
+    memset(context, 0, sizeof *context);
+    memset(context->bootargs_buffer, 0xEE, sizeof context->bootargs_buffer);
+    menu_default(&context->menu);
+    context->selection = select_profile(&context->menu, NULL);
+    boot_fixture_default(&context->boot);
+    context->regions[0].base = XNU_TEST_KERNEL_BASE;
+    context->regions[0].size = XNU_TEST_KERNEL_SIZE;
+    context->regions[0].kind = RAPHAEL_BOOT_MEMORY_KERNEL;
+    context->regions[1].base = XNU_TEST_ADT_BASE;
+    context->regions[1].size = XNU_TEST_ADT_REGION_SIZE;
+    context->regions[1].kind = RAPHAEL_BOOT_MEMORY_ADT;
+    context->map.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    context->map.region_count = 2u;
+    context->map.regions = context->regions;
+    context->adt.base = (const void *)(uintptr_t)XNU_TEST_ADT_BASE;
+    context->adt.size = XNU_TEST_ADT_SIZE;
+    context->request.menu_config = &context->menu;
+    context->request.selection = &context->selection;
+    context->request.boot_config = &context->boot.config;
+    context->request.memory_map = &context->map;
+    context->request.adt = context->adt;
+    context->request.kernel_entry = XNU_TEST_KERNEL_ENTRY;
+    context->request.bootargs_buffer = context->bootargs_buffer;
+    context->request.bootargs_capacity = sizeof context->bootargs_buffer;
+    context->params.virt_base = XNU_TEST_VIRT_BASE;
+    context->params.phys_base = XNU_TEST_PHYS_BASE;
+    context->params.mem_size = XNU_TEST_MEM_SIZE;
+    context->params.mem_size_actual = XNU_TEST_MEM_SIZE_ACTUAL;
+    context->params.top_of_kernel_data = XNU_TEST_TOP_OF_KERNEL_DATA;
+    context->params.boot_flags = 0u;
+}
+
+typedef struct xnu_jump_record {
+    uint32_t calls;
+    uint64_t entry;
+    const raphael_xnu_boot_args_t *boot_args;
+    raphael_xnu_boot_args_t copy;
+} xnu_jump_record_t;
+
+static xnu_jump_record_t *current_xnu_jump_record;
+
+static void recording_xnu_jump(uint64_t entry,
+                               const raphael_xnu_boot_args_t *boot_args)
+{
+    xnu_jump_record_t *record = current_xnu_jump_record;
+
+    record->calls++;
+    record->entry = entry;
+    record->boot_args = boot_args;
+    if (boot_args != NULL) {
+        memcpy(&record->copy, boot_args, sizeof record->copy);
+    } else {
+        memset(&record->copy, 0, sizeof record->copy);
+    }
+}
+
+static uint64_t xnu_expected_device_tree_p(void)
+{
+    return XNU_TEST_VIRT_BASE + (XNU_TEST_ADT_BASE - XNU_TEST_PHYS_BASE);
+}
+
+static void check_le64_at(const uint8_t *raw, size_t offset, uint64_t value,
+                          const char *defect)
+{
+    uint32_t index;
+
+    for (index = 0u; index < 8u; index++) {
+        check(raw[offset + index] == (uint8_t)(value >> (8u * index)),
+              defect);
+    }
+}
+
+static void check_u32_le_at(const uint8_t *raw, size_t offset,
+                            uint32_t value, const char *defect)
+{
+    uint32_t index;
+
+    for (index = 0u; index < 4u; index++) {
+        check(raw[offset + index] == (uint8_t)(value >> (8u * index)),
+              defect);
+    }
+}
+
+static void expect_xnu_prepare_failure(const xnu_context_t *context,
+                                      raphael_boot_result_t expected,
+                                      const char *defect)
+{
+    _Alignas(8) raphael_darwin_xnu_prepared_t prepared;
+    _Alignas(8) raphael_darwin_xnu_prepared_t snapshot;
+    char buffer_snapshot[128];
+    uint64_t copy_count = context->request.bootargs_capacity;
+    raphael_boot_result_t status;
+
+    if (context->request.bootargs_buffer == NULL) {
+        copy_count = 0u;
+    }
+    if (copy_count > sizeof buffer_snapshot) {
+        copy_count = sizeof buffer_snapshot;
+    }
+    if (copy_count > 0u) {
+        memcpy(buffer_snapshot, context->request.bootargs_buffer,
+               (size_t)copy_count);
+    }
+    memset(&prepared, 0xA5, sizeof prepared);
+    snapshot = prepared;
+    status = raphael_darwin_xnu_prepare(&context->request, &context->params,
+                                        &prepared);
+    check(status == expected, defect);
+    check(memcmp(&prepared, &snapshot, sizeof prepared) == 0,
+          "failed xnu prepare must leave out_prepared untouched");
+    if (copy_count > 0u) {
+        check(memcmp(context->request.bootargs_buffer, buffer_snapshot,
+                     (size_t)copy_count) == 0,
+              "failed xnu prepare must leave bootargs buffer untouched");
+    }
+}
+
+static void expect_xnu_enter_failure(const xnu_context_t *context,
+                                     raphael_boot_result_t expected,
+                                     const char *defect)
+{
+    _Alignas(8) raphael_darwin_xnu_prepared_t prepared;
+    _Alignas(8) raphael_darwin_xnu_prepared_t snapshot;
+    char buffer_snapshot[128];
+    uint64_t copy_count = context->request.bootargs_capacity;
+    xnu_jump_record_t record;
+    raphael_boot_result_t status;
+
+    if (context->request.bootargs_buffer == NULL) {
+        copy_count = 0u;
+    }
+    if (copy_count > sizeof buffer_snapshot) {
+        copy_count = sizeof buffer_snapshot;
+    }
+    if (copy_count > 0u) {
+        memcpy(buffer_snapshot, context->request.bootargs_buffer,
+               (size_t)copy_count);
+    }
+    memset(&prepared, 0xA5, sizeof prepared);
+    snapshot = prepared;
+    memset(&record, 0, sizeof record);
+    current_xnu_jump_record = &record;
+    status = raphael_darwin_xnu_enter(&context->request, &context->params,
+                                      &prepared, recording_xnu_jump);
+    check(status == expected, defect);
+    check(record.calls == 0u,
+          "failed xnu enter must not invoke the jump callback");
+    check(memcmp(&prepared, &snapshot, sizeof prepared) == 0,
+          "failed xnu enter must leave prepared storage untouched");
+    if (copy_count > 0u) {
+        check(memcmp(context->request.bootargs_buffer, buffer_snapshot,
+                     (size_t)copy_count) == 0,
+              "failed xnu enter must leave bootargs buffer untouched");
+    }
+}
+
+static void long_boot_config(raphael_boot_profile_t *profile,
+                             raphael_boot_config_t *config,
+                             char *blob,
+                             uint32_t value_len)
+{
+    uint32_t index;
+
+    memset(profile, 0, sizeof *profile);
+    set_text(profile->name, sizeof profile->name, "daily");
+    profile->bootargs_count = 1u;
+    blob[0] = 'a';
+    blob[1] = '=';
+    for (index = 0u; index < value_len; index++) {
+        blob[2u + index] = 'b';
+    }
+    blob[2u + value_len] = '\0';
+    memset(config, 0, sizeof *config);
+    config->version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    config->profile_count = 1u;
+    config->profiles = profile;
+    config->bootargs.data = blob;
+    config->bootargs.size = value_len + 3u;
+    config->bootargs.reserved = 0u;
+}
+
+static void test_xnu_boot_args_layout(void)
+{
+    raphael_darwin_xnu_prepared_t prepared;
+
+    check(sizeof(raphael_xnu_boot_video_t) == 48u &&
+              _Alignof(raphael_xnu_boot_video_t) == 8u,
+          "XNU Boot_Video ABI mirror size/alignment mismatch");
+    check(sizeof(raphael_xnu_boot_args_t) == 1152u &&
+              _Alignof(raphael_xnu_boot_args_t) == 8u &&
+              RAPHAEL_XNU_BOOT_ARGS_SIZE == 1152u &&
+              RAPHAEL_XNU_BOOT_ARGS_ALIGN == 8u,
+          "XNU boot_args ABI mirror size/alignment mismatch");
+    check(offsetof(raphael_xnu_boot_args_t, Revision) == 0u &&
+              offsetof(raphael_xnu_boot_args_t, Version) == 2u &&
+              offsetof(raphael_xnu_boot_args_t, virtBase) == 8u &&
+              offsetof(raphael_xnu_boot_args_t, physBase) == 16u &&
+              offsetof(raphael_xnu_boot_args_t, memSize) == 24u &&
+              offsetof(raphael_xnu_boot_args_t, topOfKernelData) == 32u &&
+              offsetof(raphael_xnu_boot_args_t, Video) == 40u &&
+              offsetof(raphael_xnu_boot_args_t, machineType) == 88u &&
+              offsetof(raphael_xnu_boot_args_t, deviceTreeP) == 96u &&
+              offsetof(raphael_xnu_boot_args_t, deviceTreeLength) == 104u &&
+              offsetof(raphael_xnu_boot_args_t, CommandLine) == 108u &&
+              offsetof(raphael_xnu_boot_args_t, bootFlags) == 1136u &&
+              offsetof(raphael_xnu_boot_args_t, memSizeActual) == 1144u,
+          "XNU boot_args field offsets mismatch");
+    check(offsetof(raphael_xnu_boot_video_t, v_baseAddr) == 0u &&
+              offsetof(raphael_xnu_boot_video_t, v_display) == 8u &&
+              offsetof(raphael_xnu_boot_video_t, v_rowBytes) == 16u &&
+              offsetof(raphael_xnu_boot_video_t, v_width) == 24u &&
+              offsetof(raphael_xnu_boot_video_t, v_height) == 32u &&
+              offsetof(raphael_xnu_boot_video_t, v_depth) == 40u,
+          "XNU Boot_Video field offsets mismatch");
+    check(RAPHAEL_XNU_BOOT_LINE_LENGTH == 1024u &&
+              RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE == 1023u &&
+              RAPHAEL_XNU_BOOT_ARGS_USE_REVISION == 2u &&
+              RAPHAEL_XNU_BOOT_ARGS_USE_VERSION == 2u &&
+              RAPHAEL_XNU_BOOT_FLAG_DARK_BOOT == 1u,
+          "XNU boot_args constants mismatch pinned boot.h");
+    check(sizeof(raphael_xnu_boot_params_t) == 48u &&
+              _Alignof(raphael_xnu_boot_params_t) == 8u &&
+              offsetof(raphael_xnu_boot_params_t, virt_base) == 0u &&
+              offsetof(raphael_xnu_boot_params_t, top_of_kernel_data) == 32u &&
+              offsetof(raphael_xnu_boot_params_t, boot_flags) == 40u,
+          "XNU boot params layout mismatch");
+    check(sizeof(raphael_darwin_xnu_prepared_t) == 1168u &&
+              _Alignof(raphael_darwin_xnu_prepared_t) == 8u &&
+              offsetof(raphael_darwin_xnu_prepared_t, boot_args) == 0u &&
+              offsetof(raphael_darwin_xnu_prepared_t, kernel_entry) == 1152u &&
+              offsetof(raphael_darwin_xnu_prepared_t, bootargs_length) ==
+                  1160u &&
+              offsetof(raphael_darwin_xnu_prepared_t, reserved) == 1164u,
+          "XNU prepared layout mismatch");
+    check(&prepared.boot_args ==
+              (raphael_xnu_boot_args_t *)(void *)&prepared,
+          "prepared.boot_args must sit at offset 0 for x0 entry ABI");
+}
+
+static void test_xnu_mapping_fields_and_bytes(void)
+{
+    xnu_context_t context;
+    _Alignas(8) raphael_darwin_xnu_prepared_t prepared;
+    _Alignas(8) raphael_darwin_xnu_prepared_t second;
+    char second_buffer[128];
+    const char *daily_expected = "z=1 flag label=\"a b\\\"c\\\\d\"";
+    const uint8_t *raw = (const uint8_t *)(const void *)&prepared;
+    uint32_t index;
+    raphael_boot_result_t status;
+
+    xnu_context_init(&context);
+    context.params.boot_flags = RAPHAEL_XNU_BOOT_FLAG_DARK_BOOT;
+    memset(&prepared, 0xA5, sizeof prepared);
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_OK,
+          "valid XNU boot_args mapping must succeed");
+    if (status == RAPHAEL_BOOT_OK) {
+        check(prepared.boot_args.Revision ==
+                      RAPHAEL_XNU_BOOT_ARGS_USE_REVISION &&
+                  prepared.boot_args.Version ==
+                      RAPHAEL_XNU_BOOT_ARGS_USE_VERSION,
+              "boot_args revision/version must use revision2/version2");
+        check(prepared.boot_args.virtBase == XNU_TEST_VIRT_BASE &&
+                  prepared.boot_args.physBase == XNU_TEST_PHYS_BASE &&
+                  prepared.boot_args.memSize == XNU_TEST_MEM_SIZE &&
+                  prepared.boot_args.topOfKernelData ==
+                      XNU_TEST_TOP_OF_KERNEL_DATA &&
+                  prepared.boot_args.memSizeActual ==
+                      XNU_TEST_MEM_SIZE_ACTUAL &&
+                  prepared.boot_args.bootFlags ==
+                      RAPHAEL_XNU_BOOT_FLAG_DARK_BOOT,
+              "kernel window/bootFlags fields must map caller params");
+        check(prepared.boot_args.Video.v_baseAddr == 0u &&
+                  prepared.boot_args.Video.v_display == 0u &&
+                  prepared.boot_args.Video.v_rowBytes == 0u &&
+                  prepared.boot_args.Video.v_width == 0u &&
+                  prepared.boot_args.Video.v_height == 0u &&
+                  prepared.boot_args.Video.v_depth == 0u &&
+                  prepared.boot_args.machineType == 0u,
+              "unmapped Video/machineType fields must be zero");
+        check(prepared.boot_args.deviceTreeP ==
+                      xnu_expected_device_tree_p(),
+              "deviceTreeP must be ADT physical range mapped to KVA");
+        check(prepared.boot_args.deviceTreeLength == XNU_TEST_ADT_SIZE,
+              "deviceTreeLength must equal ADT size");
+        check(strcmp(prepared.boot_args.CommandLine, daily_expected) == 0 &&
+                  prepared.bootargs_length == strlen(daily_expected),
+              "CommandLine must copy canonical selected bootargs");
+        check(prepared.kernel_entry == XNU_TEST_KERNEL_ENTRY &&
+                  prepared.reserved == 0u &&
+                  strcmp(context.bootargs_buffer, daily_expected) == 0,
+              "prepared entry/reserved/caller bootargs mismatch");
+        check((const uint8_t *)(const void *)&prepared.boot_args == raw &&
+                  (const void *)&prepared.boot_args.CommandLine ==
+                      (const void *)(raw + 108u),
+              "prepared boot_args/CommandLine pointer offsets mismatch");
+        for (index = (uint32_t)strlen(daily_expected) + 1u;
+             index < RAPHAEL_XNU_BOOT_LINE_LENGTH; index++) {
+            check(prepared.boot_args.CommandLine[index] == '\0',
+                  "CommandLine tail after NUL must be zero-padded");
+        }
+        check(raw[0] == 0x02u && raw[1] == 0x00u &&
+                  raw[2] == 0x02u && raw[3] == 0x00u &&
+                  raw[4] == 0x00u && raw[5] == 0x00u &&
+                  raw[6] == 0x00u && raw[7] == 0x00u,
+              "boot_args revision/version/padding little-endian bytes wrong");
+        check_le64_at(raw, 8u, XNU_TEST_VIRT_BASE,
+                      "virtBase little-endian bytes wrong");
+        check_le64_at(raw, 16u, XNU_TEST_PHYS_BASE,
+                      "physBase little-endian bytes wrong");
+        check_le64_at(raw, 24u, XNU_TEST_MEM_SIZE,
+                      "memSize little-endian bytes wrong");
+        check_le64_at(raw, 32u, XNU_TEST_TOP_OF_KERNEL_DATA,
+                      "topOfKernelData little-endian bytes wrong");
+        for (index = 40u; index < 96u; index++) {
+            check(raw[index] == 0u,
+                  "unmapped Video/machineType/padding bytes must be zero");
+        }
+        check_le64_at(raw, 96u, xnu_expected_device_tree_p(),
+                      "deviceTreeP little-endian bytes wrong");
+        check_u32_le_at(raw, 104u, (uint32_t)XNU_TEST_ADT_SIZE,
+                        "deviceTreeLength little-endian bytes wrong");
+        check(memcmp(raw + 108u, daily_expected,
+                     strlen(daily_expected)) == 0 &&
+                  raw[108u + strlen(daily_expected)] == 0u,
+              "CommandLine inline bytes mismatch");
+        check_le64_at(raw, 1136u, RAPHAEL_XNU_BOOT_FLAG_DARK_BOOT,
+                      "bootFlags little-endian bytes wrong");
+        check_le64_at(raw, 1144u, XNU_TEST_MEM_SIZE_ACTUAL,
+                      "memSizeActual little-endian bytes wrong");
+        check(raw[108u + RAPHAEL_XNU_BOOT_LINE_LENGTH - 1u] == 0u,
+              "CommandLine last byte must be zero");
+    }
+
+    memset(context.bootargs_buffer, 0x11, sizeof context.bootargs_buffer);
+    memset(&second, 0x5A, sizeof second);
+    context.request.bootargs_buffer = second_buffer;
+    context.request.bootargs_capacity = sizeof second_buffer;
+    memset(second_buffer, 0x22, sizeof second_buffer);
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &second);
+    check(status == RAPHAEL_BOOT_OK &&
+              memcmp(&prepared, &second, sizeof prepared) == 0 &&
+              strcmp(second_buffer, daily_expected) == 0,
+          "identical inputs must produce byte-identical boot_args output");
+
+    /* CommandLine is inline: changing the caller buffer cannot alter it. */
+    memset(second_buffer, 'X', sizeof second_buffer);
+    check(strcmp(second.boot_args.CommandLine, daily_expected) == 0,
+          "CommandLine must be copied inline, not referenced from buffer");
+
+    /* Empty recovery profile -> empty NUL-terminated CommandLine. */
+    xnu_context_init(&context);
+    context.selection = select_profile(&context.menu, "recovery");
+    memset(&prepared, 0xA5, sizeof prepared);
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_OK &&
+              prepared.bootargs_length == 0u &&
+              context.bootargs_buffer[0] == '\0',
+          "empty profile must map to empty CommandLine");
+    if (status == RAPHAEL_BOOT_OK) {
+        for (index = 0u; index < RAPHAEL_XNU_BOOT_LINE_LENGTH; index++) {
+            check(prepared.boot_args.CommandLine[index] == '\0',
+                  "empty CommandLine must be all zero bytes");
+        }
+        check(prepared.boot_args.deviceTreeP ==
+                  xnu_expected_device_tree_p(),
+              "empty profile must still map ADT deviceTreeP");
+    }
+
+    /* memSizeActual == 0 is XNU's fallback sentinel (arm_vm_init.c:1881). */
+    xnu_context_init(&context);
+    context.params.mem_size_actual = 0u;
+    memset(&prepared, 0xA5, sizeof prepared);
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_OK &&
+              prepared.boot_args.memSizeActual == 0u,
+          "zero memSizeActual fallback sentinel must map unchanged");
+}
+
+static void test_xnu_commandline_limits_and_capacity(void)
+{
+    xnu_context_t context;
+    raphael_boot_profile_t profile;
+    raphael_boot_config_t config;
+    char blob[1100];
+    char buffer[1100];
+    char snapshot[1100];
+    _Alignas(8) raphael_darwin_xnu_prepared_t prepared;
+    _Alignas(8) raphael_darwin_xnu_prepared_t prepared_snapshot;
+    raphael_boot_result_t status;
+
+    xnu_context_init(&context);
+    context.request.bootargs_buffer = buffer;
+    context.request.bootargs_capacity = sizeof buffer;
+
+    /* Longest CommandLine accepted by char CommandLine[1024]: 1023 chars. */
+    long_boot_config(&profile, &config, blob, 1021u);
+    context.request.boot_config = &config;
+    memset(buffer, 0xCC, sizeof buffer);
+    memset(&prepared, 0xA5, sizeof prepared);
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_OK &&
+              prepared.bootargs_length ==
+                  RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE &&
+              strlen(prepared.boot_args.CommandLine) ==
+                  RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE &&
+              prepared.boot_args.CommandLine[1023] == '\0' &&
+              strcmp(buffer, prepared.boot_args.CommandLine) == 0,
+          "exact 1023-char CommandLine must fit boot_args");
+
+    /* 1024 chars must fail before touching output/buffer. */
+    long_boot_config(&profile, &config, blob, 1022u);
+    context.request.boot_config = &config;
+    memset(buffer, 0xCC, sizeof buffer);
+    memcpy(snapshot, buffer, sizeof buffer);
+    memset(&prepared, 0xA5, sizeof prepared);
+    prepared_snapshot = prepared;
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "1024-char CommandLine must fail INVALID_CONFIG");
+    check(memcmp(buffer, snapshot, sizeof buffer) == 0 &&
+              memcmp(&prepared, &prepared_snapshot, sizeof prepared) == 0,
+          "over-long CommandLine failure must leave outputs untouched");
+
+    /* Caller capacity must include the trailing NUL. */
+    long_boot_config(&profile, &config, blob, 1021u);
+    context.request.boot_config = &config;
+    context.request.bootargs_capacity =
+        RAPHAEL_XNU_BOOT_LINE_LENGTH - 1u; /* needs 1024 */
+    memset(buffer, 0xCC, sizeof buffer);
+    memcpy(snapshot, buffer, sizeof buffer);
+    memset(&prepared, 0xA5, sizeof prepared);
+    prepared_snapshot = prepared;
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG &&
+              memcmp(buffer, snapshot, sizeof buffer) == 0 &&
+              memcmp(&prepared, &prepared_snapshot, sizeof prepared) == 0,
+          "capacity excluding NUL must fail untouched");
+
+    context.request.bootargs_capacity = RAPHAEL_XNU_BOOT_LINE_LENGTH;
+    memset(buffer, 0xCC, sizeof buffer);
+    memset(&prepared, 0xA5, sizeof prepared);
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_OK &&
+              prepared.bootargs_length ==
+                  RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE,
+          "exact 1024-byte caller capacity must fit max CommandLine");
+
+    /* Zero capacity must not accept even an empty bootargs string. */
+    xnu_context_init(&context);
+    context.selection = select_profile(&context.menu, "recovery");
+    context.request.bootargs_capacity = 0u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "zero bootargs capacity must fail");
+    context.request.bootargs_capacity = 1u;
+    memset(&prepared, 0xA5, sizeof prepared);
+    status = raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                        &prepared);
+    check(status == RAPHAEL_BOOT_OK && prepared.bootargs_length == 0u &&
+              context.bootargs_buffer[0] == '\0',
+          "single-byte capacity must accept empty CommandLine");
+}
+
+static void test_xnu_window_and_bad_input_failures(void)
+{
+    xnu_context_t context;
+    _Alignas(8) raphael_darwin_xnu_prepared_t prepared;
+    _Alignas(8) raphael_darwin_xnu_prepared_t snapshot;
+    char buffer_snapshot[128];
+    raphael_boot_result_t status;
+    xnu_jump_record_t record;
+    uint8_t misaligned_storage[sizeof(raphael_darwin_xnu_prepared_t) + 8];
+    uint8_t *misaligned = misaligned_storage;
+
+    xnu_context_init(&context);
+    context.request.bootargs_buffer = NULL;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                               "NULL caller bootargs buffer must fail");
+    xnu_context_init(&context);
+    context.request.menu_config = NULL;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                               "NULL menu_config must fail");
+    xnu_context_init(&context);
+    context.request.selection = NULL;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                               "NULL selection must fail");
+    xnu_context_init(&context);
+    context.request.boot_config = NULL;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                               "NULL boot_config must fail");
+    xnu_context_init(&context);
+    context.request.memory_map = NULL;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                               "NULL memory_map must fail");
+
+    xnu_context_init(&context);
+    check(raphael_darwin_xnu_prepare(NULL, &context.params, &prepared) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL request in xnu_prepare must fail");
+    check(raphael_darwin_xnu_prepare(&context.request, NULL, &prepared) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL boot params in xnu_prepare must fail");
+    check(raphael_darwin_xnu_prepare(&context.request, &context.params, NULL) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL output in xnu_prepare must fail");
+
+    while ((((uintptr_t)misaligned) & 7u) == 0u) {
+        misaligned++;
+    }
+    {
+        _Alignas(8) raphael_darwin_xnu_prepared_t before;
+        memset(&before, 0x5C, sizeof before);
+        memcpy(misaligned_storage, &before, sizeof before);
+        status = raphael_darwin_xnu_prepare(
+            &context.request, &context.params,
+            (raphael_darwin_xnu_prepared_t *)(void *)misaligned);
+        check(status == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+              "misaligned xnu_prepare output must fail BAD_ALIGNMENT");
+        check(memcmp(misaligned_storage, &before, sizeof before) == 0,
+              "misaligned xnu_prepare output must stay untouched");
+    }
+
+    xnu_context_init(&context);
+    context.params.virt_base = 0u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "zero virt_base must fail");
+    xnu_context_init(&context);
+    context.params.phys_base = 0u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "zero phys_base must fail");
+    xnu_context_init(&context);
+    context.params.mem_size = 0u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "zero mem_size must fail");
+    xnu_context_init(&context);
+    context.params.phys_base = 0xfffffffffffff000ull;
+    context.params.mem_size = 0x2000u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "phys_base+mem_size overflow must fail");
+    xnu_context_init(&context);
+    context.params.virt_base = 0xfffffffffffff000ull;
+    context.params.mem_size = 0x2000u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "virt_base+mem_size overflow must fail");
+    xnu_context_init(&context);
+    context.params.top_of_kernel_data = XNU_TEST_PHYS_BASE - 1u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "top_of_kernel_data below phys_base must fail");
+    xnu_context_init(&context);
+    context.params.top_of_kernel_data =
+        XNU_TEST_PHYS_BASE + XNU_TEST_MEM_SIZE + 1u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "top_of_kernel_data past phys extent must fail");
+    xnu_context_init(&context);
+    context.params.mem_size_actual = XNU_TEST_MEM_SIZE - 1u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "nonzero mem_size_actual < mem_size must fail");
+    xnu_context_init(&context);
+    context.regions[0].base = XNU_TEST_PHYS_BASE - 0x1000u;
+    context.regions[0].size = 0x1000u;
+    context.request.kernel_entry = XNU_TEST_PHYS_BASE - 0x100u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "kernel_entry in KERNEL region but below phys_base must fail");
+    xnu_context_init(&context);
+    context.regions[0].base = XNU_TEST_TOP_OF_KERNEL_DATA;
+    context.regions[0].size = 0x1000u;
+    context.request.kernel_entry = XNU_TEST_TOP_OF_KERNEL_DATA + 0x100u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "kernel_entry in KERNEL region at top_of_kernel_data must fail");
+    xnu_context_init(&context);
+    context.regions[1].base = XNU_TEST_PHYS_BASE - 0x1000u;
+    context.regions[1].size = 0x2000u;
+    context.request.adt.base =
+        (const void *)(uintptr_t)(XNU_TEST_PHYS_BASE - 0x1000u);
+    context.request.adt.size = 0x1000u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "ADT base below phys_base must fail");
+    xnu_context_init(&context);
+    context.regions[0].base = 0x90000000u;
+    context.regions[0].size = 0x100000u;
+    context.request.kernel_entry = 0x90000100u;
+    context.params.top_of_kernel_data = XNU_TEST_ADT_BASE + 0x1000u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "ADT range crossing top_of_kernel_data must fail");
+    xnu_context_init(&context);
+    context.request.adt.size = 0x100000000ull;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "ADT size beyond uint32 deviceTreeLength must fail");
+    xnu_context_init(&context);
+    context.request.adt.base = NULL;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                               "NULL ADT base must fail");
+    xnu_context_init(&context);
+    context.request.adt.size = 0u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "zero ADT size must fail");
+
+    /* Shared darwin contract failures propagate with untouched outputs. */
+    xnu_context_init(&context);
+    context.request.kernel_entry = XNU_TEST_KERNEL_ENTRY + 2u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+                               "misaligned kernel_entry must fail");
+    xnu_context_init(&context);
+    context.regions[1].base = XNU_TEST_KERNEL_BASE + 0x1000u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_OVERLAP,
+                               "overlapping map regions must fail");
+    xnu_context_init(&context);
+    context.selection = select_profile(&context.menu, "debug");
+    {
+        boot_fixture_t single;
+        boot_fixture_single(&single, NULL, 0u);
+        context.boot = single;
+        context.request.boot_config = &context.boot.config;
+    }
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
+                               "unknown selected profile must fail");
+
+    /* Enter failures: no jump, no output/buffer mutation. */
+    xnu_context_init(&context);
+    context.params.phys_base = 0u;
+    expect_xnu_enter_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                             "enter with bad params must fail without jump");
+    xnu_context_init(&context);
+    context.request.adt.size = 0u;
+    expect_xnu_enter_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                             "enter with bad ADT must fail without jump");
+    xnu_context_init(&context);
+    context.request.bootargs_capacity = 2u;
+    expect_xnu_enter_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                             "enter with small capacity must fail without jump");
+
+    xnu_context_init(&context);
+    memset(&prepared, 0xA5, sizeof prepared);
+    snapshot = prepared;
+    memcpy(buffer_snapshot, context.bootargs_buffer,
+           sizeof buffer_snapshot);
+    memset(&record, 0, sizeof record);
+    current_xnu_jump_record = &record;
+    check(raphael_darwin_xnu_enter(&context.request, &context.params,
+                                   &prepared, NULL) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT &&
+              record.calls == 0u,
+          "NULL xnu jump callback must fail without calling");
+    check(raphael_darwin_xnu_enter(NULL, &context.params, &prepared,
+                                   recording_xnu_jump) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL enter request must fail");
+    check(raphael_darwin_xnu_enter(&context.request, NULL, &prepared,
+                                   recording_xnu_jump) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL enter params must fail");
+    check(raphael_darwin_xnu_enter(&context.request, &context.params, NULL,
+                                   recording_xnu_jump) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL enter prepared storage must fail");
+    check(memcmp(&prepared, &snapshot, sizeof prepared) == 0 &&
+              memcmp(context.bootargs_buffer, buffer_snapshot,
+                     sizeof buffer_snapshot) == 0,
+          "NULL enter arg failures must leave outputs untouched");
+
+    memset(misaligned_storage, 0x5C, sizeof misaligned_storage);
+    {
+        _Alignas(8) raphael_darwin_xnu_prepared_t before;
+        memset(&before, 0x5C, sizeof before);
+        memcpy(misaligned_storage, &before, sizeof before);
+        memset(&record, 0, sizeof record);
+        current_xnu_jump_record = &record;
+        check(raphael_darwin_xnu_enter(
+                  &context.request, &context.params,
+                  (raphael_darwin_xnu_prepared_t *)(void *)misaligned,
+                  recording_xnu_jump) == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT &&
+                  record.calls == 0u,
+              "misaligned enter storage must fail without jump");
+        check(memcmp(misaligned_storage, &before, sizeof before) == 0,
+              "misaligned enter storage must stay untouched");
+    }
+
+    /* Successful enter populates storage and jumps once with boot_args. */
+    xnu_context_init(&context);
+    context.params.boot_flags = RAPHAEL_XNU_BOOT_FLAG_DARK_BOOT;
+    memset(&prepared, 0xA5, sizeof prepared);
+    memset(&record, 0, sizeof record);
+    current_xnu_jump_record = &record;
+    status = raphael_darwin_xnu_enter(&context.request, &context.params,
+                                      &prepared, recording_xnu_jump);
+    check(status == RAPHAEL_BOOT_OK && record.calls == 1u &&
+              record.entry == XNU_TEST_KERNEL_ENTRY &&
+              record.boot_args == &prepared.boot_args &&
+              record.boot_args == (const raphael_xnu_boot_args_t *)(const void *)&prepared &&
+              memcmp(&record.copy, &prepared.boot_args,
+                     sizeof prepared.boot_args) == 0,
+          "xnu_enter must jump once with entry and prepared boot_args pointer");
+    if (status == RAPHAEL_BOOT_OK) {
+        _Alignas(8) raphael_darwin_xnu_prepared_t expected;
+        check(raphael_darwin_xnu_prepare(&context.request, &context.params,
+                                         &expected) == RAPHAEL_BOOT_OK &&
+                  memcmp(&prepared, &expected, sizeof prepared) == 0 &&
+                  strcmp(prepared.boot_args.CommandLine,
+                         "z=1 flag label=\"a b\\\"c\\\\d\"") == 0,
+              "xnu_enter prepared state must equal xnu_prepare output");
+    }
+}
+
 int main(void)
 {
     test_contract_layout();
@@ -1350,6 +2093,10 @@ int main(void)
     test_bootargs_failure_paths();
     test_memory_map_adt_entry_failures();
     test_enter_jump_and_failure();
+    test_xnu_boot_args_layout();
+    test_xnu_mapping_fields_and_bytes();
+    test_xnu_commandline_limits_and_capacity();
+    test_xnu_window_and_bad_input_failures();
 
     if (failures != 0) {
         fprintf(stderr, "darwin_host: FAIL (%d failure(s))\n", failures);

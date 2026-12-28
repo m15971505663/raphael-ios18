@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-# Repeatable aarch64-none-elf freestanding build for boot/darwin (T-M1-08).
+# Repeatable aarch64-none-elf freestanding build for boot/darwin (T-M1-08/T-M1-18).
 # Outputs go to a gitignored directory (default artifacts/boot-darwin).
 set -eu
 
@@ -65,6 +65,12 @@ mkdir -p "$out_dir"
     -fno-asynchronous-unwind-tables -mgeneral-regs-only \
     -I"$root/boot/common/include" -I"$root/boot/menu/include" \
     -I"$root/boot/darwin/include" \
+    -c "$root/boot/darwin/src/darwin_xnu.c" -o "$out_dir/darwin_xnu.o"
+"$cc_bin" --target=aarch64-none-elf -std=c11 -Wall -Wextra -Werror -O2 \
+    -ffreestanding -fno-builtin -fno-stack-protector \
+    -fno-asynchronous-unwind-tables -mgeneral-regs-only \
+    -I"$root/boot/common/include" -I"$root/boot/menu/include" \
+    -I"$root/boot/darwin/include" \
     -c "$root/boot/darwin/src/darwin_arch_glue.c" \
     -o "$out_dir/darwin_arch_glue.o"
 "$cc_bin" --target=aarch64-none-elf -fno-asynchronous-unwind-tables \
@@ -73,7 +79,8 @@ mkdir -p "$out_dir"
 
 # Partial link into one relocatable object for later boot-chain integration.
 "$ld_bin" -m aarch64elf -r --fatal-warnings \
-    "$out_dir/darwin.o" "$out_dir/darwin_arch_glue.o" "$out_dir/jump.o" \
+    "$out_dir/darwin.o" "$out_dir/darwin_xnu.o" \
+    "$out_dir/darwin_arch_glue.o" "$out_dir/jump.o" \
     -o "$out_dir/raphael_darwin.o"
 
 undefined=$("$nm_bin" --undefined-only "$out_dir/raphael_darwin.o" 2>/dev/null || true)
@@ -84,6 +91,7 @@ if [ -n "$undefined" ]; then
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$out_dir/darwin.o" "$out_dir/darwin_arch_glue.o" \
-        "$out_dir/jump.o" "$out_dir/raphael_darwin.o"
+    sha256sum "$out_dir/darwin.o" "$out_dir/darwin_xnu.o" \
+        "$out_dir/darwin_arch_glue.o" "$out_dir/jump.o" \
+        "$out_dir/raphael_darwin.o"
 fi

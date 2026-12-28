@@ -28,6 +28,7 @@ exe="$out_dir/darwin_host"
     -I"$root/boot/darwin/include" \
     "$root/boot/menu/src/boot_menu.c" \
     "$root/boot/darwin/src/darwin.c" \
+    "$root/boot/darwin/src/darwin_xnu.c" \
     "$root/boot/darwin/tests/test_darwin.c" \
     -o "$exe"
 "$exe"

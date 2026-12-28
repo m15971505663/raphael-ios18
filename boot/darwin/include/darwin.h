@@ -137,8 +137,9 @@ typedef struct raphael_darwin_prepared {
 } raphael_darwin_prepared_t;
 
 /*
- * Jump callback. On device raphael_darwin_arch_jump_xnu is implemented in
- * arch/aarch64/jump.S and never returns; host tests record the call.
+ * Staging jump callback (T-M1-08 shared handoff contract, retained for host
+ * E2E compatibility). The final XNU arm64 entry ABI (x0 = boot_args pointer)
+ * lives in include/xnu_boot_args.h and arch/aarch64/jump.S (T-M1-18).
  *   entry        = validated XNU kernel entry address
  *   handoff      = shared handoff block (x0 to the entry point)
  *   bootargs     = canonical NUL-terminated bootargs string (x1)
@@ -208,12 +209,9 @@ raphael_darwin_enter(const raphael_darwin_request_t *request,
                      raphael_darwin_jump_fn jump);
 
 /*
- * Device glue (src/darwin_arch_glue.c): prepare + jump via
- * raphael_darwin_arch_jump_xnu (aarch64 asm wrapper).
+ * Device glue (src/darwin_arch_glue.c) is declared in darwin_arch.h and uses
+ * the T-M1-18 XNU arm64 boot_args entry ABI.
  */
-raphael_boot_result_t
-raphael_darwin_boot(const raphael_darwin_request_t *request,
-                    raphael_darwin_prepared_t *prepared_storage);
 
 #ifdef __cplusplus
 }
