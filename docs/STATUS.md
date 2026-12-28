@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-29
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-21 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-22 启动序列 host 集成执行中；T-M1-16 阻塞待真机胶水）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-21 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-22 启动序列 host 集成实现完成待主控验收；T-M1-16 阻塞待真机胶水）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -81,7 +81,7 @@
 - [x] `T-M1-19` 真机 boot/ABL 布局只读取证（验收 commit `9f0d2d7`；设备 fastboot 只读 + 备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml [boot]` 来源化 + `tools/check` schema/测试；证据 `调试记录/2026-12-29-boot-layout/`；未写闪存）。
 - [x] `T-M1-20` `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费（验收 commit `ebe83c4`，`./tools/check` 311 项全绿；ABL 对 v2 的接受度仍待 T-M1-16）。
 - [x] `T-M1-21` `tools/device` 受控 `ram-boot`（验收 commit `c5c06b4`；在完整提交 `docs: accept T-M1-21 and start T-M1-22` 后推送；`./tools/check` 325 项全绿；仅 mock 测试，真机 `fastboot boot` 留 T-M1-16）。
-- [ ] `T-M1-22` M1 启动初始化序列 host 集成测试（platform/clock/CPU/UFS/USB 后端串接）：执行中。
+- [x] `T-M1-22` M1 启动初始化序列 host 集成测试（platform/clock/CPU/UFS/USB 后端串接）：实现完成待主控验收（见下节）。
 
 ## 待取证项（board.toml）
 
@@ -246,8 +246,18 @@
 - 测试：`tests/test_device_tool.py` 增至 35 项（新增 14 项 mock/synthetic fixture，不访问真机/网络/私有输入）：v2 stderr OKAY 成功 + JSON + 日志绝对/0600/脱敏 + 索引字节不变 + fastboot 调用仅 `devices`/`boot <abs>`；v0 成功与人类可读输出；镜像缺失/非法/不可读/超 boot 分区；无设备/非 fastboot/缺 fastboot；超时杀进程组（子进程 PID 死亡）与恢复提示；fastboot 失败/rc=0 无 OKAY；写命令/非法参数 argparse 拒绝与 `_assert_ram_boot_only` 守卫单元测试；回退索引缺失/非法不改写；`ram-boot --help` RAM-only。
 - 验证：`./tools/check` 325 项全绿（`tests/test_device_tool.py` 35 项）；未执行真机 `fastboot boot`（设备保持当前状态，留 T-M1-16 用户确认后执行）；未改 `boot/pack`、`boards/raphael/board.toml`、`docs/TASKS.md`；无私有内容入库。
 
+## M1 启动初始化序列 host 集成测试（T-M1-22，实现完成待主控验收）
+
+- 新增 `drivers/soc/sm8150/tests/{m1_bringup_host.c,run_tests.sh,README.md}` 与 `tests/test_m1_bringup.py`：host-only C11 集成 harness 将已验收的 `protocol/power-policy`、`soc/sm8150/clock-rpmh`、`soc/sm8150/platform`、`soc/sm8150/cpu`、`soc/sm8150/ufs`、`soc/sm8150/usb` 源文件与同一套合成后端（cmd-db、GCC/DWC3 MMIO、SPMI/PMIC 寄存器、PSCI 回调、UFS controller/read/mount、USB reset/PHY、统一事件日志）编译链接，不改任何已验收模块 API/行为与 `boards/raphael/board.toml`。
+- 主序列严格按任务卡：`clock-rpmh init`（解析 `xo.lvl`，不触达后端）→ `platform init`（PON rev read + RTC ctrl enable，RTC 读取/写入序列）→ `CPU init/version/topology` + `prepare CPUSS clocks`（+ secondary cores 1..7 启动）→ `UFS init`（controller 配置校验/一次调用）+ `prepare clocks`（8 GCC 分支按 DT 顺序 + ref_clk RPMh CXO vote）+ 根卷首/尾 LBA 读取 + 只读 HFS+ 挂载 → `USB init`（reset → mock_utmi/master rate → 6 GCC 分支 → PHY → DWC3 device/high-speed/event-buffer/EP0/RunStop）→ `ECM init`（descriptors/config/data alt/notify/class request）→ UDP 5140 Ethernet+IPv4+UDP 日志帧构建/解析/ECM TX。事件日志校验跨模块调用顺序、预期 GCC 写入序列表（CPUSS/UFS/USB）与全部 board 事实参数（PON/RTC 地址、UFS controller/root 几何、USB PHY/网络通道、CPU 拓扑、RPMh CXO 地址/值/等待标志）。
+- 失败/负例覆盖：预初始化各模块 API 拒绝且不触达后端；clock-rpmh 参数/坏 cmd-db/缺失或零地址资源/截断头/无效 vote/RPMh 传输失败不重试；platform PON/RTC 各步 SPMI 传输失败、PON 公共写拒绝、无 trigger 返回 `UNSUPPORTED`、RTC 输出不变；CPU HVC/缺回调/PSCI 传输失败/负版本/<0.2、CPUSS 时钟写失败即停并可恢复、secondary 启动部分 mask 与首次失败即停；UFS controller 失败、时钟失败不越过 CXO/后续时钟、越界/跨端/零扇区/空指针/小缓冲/无效分区在调用后端前拒绝、无条件写保护、读/mount 传输失败不重试；USB reset/rate/branch clock/PHY/MMIO read+write/delay 失败、未知 GSNPSID/host 模式/soft-reset 超时（1000×1us）、EP 命令错误均按契约传播且失败后保持未初始化；ECM identity/状态/过滤/ZLP/帧边界/checksum/截断/输出不变；USB log payload 0/1/1472/1473、容量、错误期望 IP/端口、校验和损坏。
+- 跨模块恢复上下文：UFS `prepare_clocks` ref_clk 的真实 RPMh CXO sleep/wake/active vote；bring-up 后 CXO release（3×data=0）、RPMh send 失败回滚（通过 CXO_A peer 聚合只发 WAKE/ACTIVE 验证状态已回滚）、重试恢复与 `sm8150_rpmh_vote`；`platform_reboot("bootloader")`/`halt`/`poweroff` 经 `sm8150_cpu_platform_trigger` 调用 PSCI `SYSTEM_RESET`/`SYSTEM_OFF`（含 100..1000us 延时、PON spare/reset/enable 写序列、主 SYSTEM_OFF 失败后 fallback hard reset、PSCI reset 失败传播 `PLATFORM_ERR_TRIGGER`、SPMI 失败在 trigger 前停止）。
+- 验证：`./drivers/soc/sm8150/tests/run_tests.sh`（`m1_bringup_host: all checks passed`）；`python3 -m unittest tests.test_m1_bringup -v`（12 项：脚本入口、基线编译运行、预期时钟写入表与 board.toml 同步、board 事实宏/字符串同步、8 个模块源码 mutation 必须失败——RPMh rollback 移除、platform RTC enable 失败吞掉、CPU 时钟失败吞掉、UFS 时钟顺序交换、UFS 写锁放开、UFS mount read_only 丢失、USB reset 失败吞掉、USB log payload 上限放开）；`./tools/check` 337 项全绿；`./tools/build drivers` 7/7 保持通过。
+- 未测/遗留：本测试为 host 合成后端，不实现/不声称真机 bring-up 通过；XNU/IOKit 胶水、真实 GCC/RPMh RSC/TCS/SPMI PMIC arbiter 传输、PSCI SMC/ATF、UFSHCI/QMP PHY 与 XNU HFS+ VFS 挂载绑定、DWC3 HS PHY 寄存器/TRB/事件引擎、运行时 MAC 注入、中断/固件/rootfs 与真机 USB 枚举/UDP 5140 证据均留 T-M1-16/后续真机胶水任务；未改 `docs/TASKS.md`、未写设备/未接触闪存、未引入私有输入/旧仓代码。
+
 ## 变更记录
 
+- 2026-12-29 T-M1-22：新增 `drivers/soc/sm8150/tests/{m1_bringup_host.c,run_tests.sh,README.md}` 与 `tests/test_m1_bringup.py`（12 项，含 8 个模块源码 mutation）；将 `clock-rpmh`/`platform`/`cpu`/`ufs`/`usb` 可移植核心按 M1 启动顺序串接在同一合成后端上，覆盖跨模块顺序/board 参数/失败传播/只读保护/USB 日志帧边界/RPMh 投票恢复/platform↔CPU PSCI trigger；`./tools/check` 337 项全绿、`./drivers/soc/sm8150/tests/run_tests.sh` 通过、`./tools/build drivers` 7/7 通过；未改模块 API/行为、`boards/raphael/board.toml`、`docs/TASKS.md`；未接触设备/未写闪存；真机胶水留 T-M1-16。
 - 2026-12-29 T-M1-21：`tools/device` 新增受控 RAM-only `ram-boot --image <img>`（验收 commit `c5c06b4`）（镜像存在/可读 + `boot/pack` v0/v2 解析 + board boot 分区大小校验 + fastboot 设备检查 + 回退索引只读记录不覆盖 + 仅 `fastboot boot <abs-image>` + stdout/stderr 合并识别 OKAY + 绝对日志/脱敏 + 进程组超时杀与恢复提示 + `--json`），`tests/test_device_tool.py` 增至 35 项（14 项新增 mock 测试）、`./tools/check` 325 项全绿；更新 `docs/HOST-SETUP.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；未执行真机 `fastboot boot`/未写设备、未改 `boot/pack`/`boards/raphael/board.toml`/`docs/TASKS.md`。
 - 2026-12-29 T-M1-20：扩展 `boot/pack/{bootimg.py,pack.py}` 支持 Android boot v0（验收 commit `ebe83c4`）（1632 B 头/kernel/ramdisk/second/v0 id 公式）与 v2（1660 B 头/recovery_dtbo/dtb），`inspect`/`validate` 自动识别 0/2，消费 `board.toml [boot]` 默认页大小/header_version/加载地址与 `[storage].boot_size_bytes` + `partition_lba_start/end × sector_size` 一致性校验，拒绝 v1/坏页/地址溢出/段越界/v0 携带 dtb 或 recovery_dtbo；`boot/integrate.py` 显式传 v2；`tests/test_boot_pack.py` 增至 20 项、`./tools/check` 311 项全绿、双次 pack 字节一致；更新 `boot/pack/README.md`、`boot/README.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；证据 `调试记录/2026-12-29-tm1-20-boot-pack/`；未改 `boards/raphael/board.toml`、未写设备、未改 `docs/TASKS.md`。
 - 2026-12-29 T-M1-19：设备 fastboot 只读与备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml` 新增来源化 `[boot]` 事实（stock v0 header、加载地址/页大小、boot/vbmeta 分区 LBA/大小、无 AVB footer、vbmeta sha256 boot hash descriptor）；`tools/check` 增加 `[boot]` schema/来源/LBA 自洽校验，`tests/test_board.py` 增加 6 项负例；文档/证据归档 `调试记录/2026-12-29-boot-layout/`；未写闪存、未改 `docs/TASKS.md`。
