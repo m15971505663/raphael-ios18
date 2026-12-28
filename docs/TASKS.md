@@ -274,8 +274,8 @@
 | T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | done | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json`（已验收 `9da98ec`） |
 | T-M1-03 | `power-policy` 可移植策略模块 | done | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests（已验收 `3e4849b`） |
 | T-M1-04 | `tools/device` 只读骨架 | done | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests（已验收 `43951a3`） |
-| T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | doing | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests |
-| T-M1-06 | `boot/stage0` 最小入口 | todo | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests |
+| T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | done | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests（已验收 `71cd8ef`） |
+| T-M1-06 | `boot/stage0` 最小入口 | doing | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests |
 | T-M1-07 | `boot/uefi` 最小环境 | todo | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests |
 | T-M1-08 | `boot/darwin` 最小交接 | todo | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests |
 | T-M1-09 | `tools/build boot` 与引导链集成打包 | todo | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest |
@@ -370,7 +370,7 @@
 
 ### T-M1-05 — Boot 交接契约与 `boot/menu` 选择器
 
-- **状态**：doing
+- **状态**：done（验收 commit `71cd8ef`）
 - **依赖**：T-M1-01
 - **目标**：为自研引导链定义共享 ABI/交接契约，并实现由 profile/子系统配置驱动的 `boot/menu` 启动选择逻辑（主机可测，不依赖真机）。
 - **范围**：
@@ -381,13 +381,13 @@
   - 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
 - **非目标**：不实现 stage0/UEFI/darwin 具体入口（T-M1-06～08）；不改 `boot/pack` 现有格式；不引入上游引导代码。
 - **验收**：
-  - 共享头在 host 编译通过（含 C11 `-Wall -Wextra -Werror`）；`./tools/check` 全绿。
-  - 菜单测试覆盖所有负例；无魔法延迟/重试。
-- **证据**：验收后由主控回填 commit/测试输出。
+  - [x] 共享头在 host 编译通过（含 C11 `-Wall -Wextra -Werror`）；`./tools/check` 全绿。
+  - [x] 菜单测试覆盖所有负例；无魔法延迟/重试。
+- **证据**：commit `71cd8ef`；`./tools/check`（177 项主机测试全绿，新增 `tests/test_boot_menu.py` 13 项）、`./boot/menu/run_tests.sh`（`boot_menu_host: PASS`）；契约头 `boot/common/include/raphael_boot_contract.h`、`boot/menu/` 选择器与确定性配置生成器；无上游引导代码。
 
 ### T-M1-06 — `boot/stage0` 最小入口
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-05
 - **目标**：实现 ABL 装载的自研早期入口 stage0：解析一次性启动请求/选择下一阶段，按契约交接给自研 UEFI 最小环境。
 - **范围**：
