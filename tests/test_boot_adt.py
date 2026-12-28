@@ -1,0 +1,356 @@
+"""Host tests for boot/adt (T-M0-10).
+
+These tests catch ADT binary framing errors (truncation/trailing bytes/
+bad lengths/duplicate properties), missing required nodes/properties,
+non-deterministic or wrong identity overlay generation, missing manifest
+hashes, private lock resolution/hash mismatches, and CLI failures.
+Fixtures are synthetic ADTs — no Apple private template is used or required.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ADT_DIR = ROOT / "boot" / "adt"
+ADT_CLI = ADT_DIR / "adt.py"
+sys.path.insert(0, str(ADT_DIR))
+import adtlib  # noqa: E402
+
+
+def _prop(key: str, value: bytes, flag: int = 0) -> bytes:
+    key_raw = key.encode("utf-8") + b"\0"
+    key_raw = key_raw.ljust(32, b"\0")
+    raw_len = len(value) | (flag << 31)
+    return key_raw + struct.pack("<I", raw_len) + value + b"\0" * ((-len(value)) & 3)
+
+
+def _node(props: list[tuple[str, bytes, int]], children: list[bytes]) -> bytes:
+    out = struct.pack("<II", len(props), len(children))
+    for key, value, flag in props:
+        out += _prop(key, value, flag)
+    return out + b"".join(children)
+
+
+def _s(value: str) -> bytes:
+    return value.encode("utf-8") + b"\0"
+
+
+def synthetic_template() -> bytes:
+    product = _node(
+        [
+            ("name", _s("product"), 0),
+            ("product-name", _s("iPhone X"), 0),
+            ("product-description", _s("iPhone X"), 0),
+        ],
+        [],
+    )
+    chosen = _node(
+        [
+            ("name", _s("chosen"), 0),
+            ("crypto-hash-method", _s("sha2-384"), 0),
+            ("unique-chip-id", b"\0" * 8, 0),
+            ("chip-id", b"\0" * 4, 0),
+            ("osenvironment", b"\0" * 32, 0),
+        ],
+        [],
+    )
+    root = _node(
+        [
+            ("name", _s("device-tree"), 0),
+            ("model", _s("iPhone10,3"), 0),
+            ("target-type", _s("D22"), 0),
+            ("target-sub-type", _s("D22AP"), 0),
+            ("compatible", _s("D22AP") + _s("iPhone10,3") + _s("AppleARM"), 0),
+            ("#address-cells", struct.pack("<I", 2), 0),
+            ("#size-cells", struct.pack("<I", 2), 0),
+            ("device_type", _s("bootrom"), 0),
+            ("ref-prop", _s("syscfg/example"), 1),
+        ],
+        [product, chosen],
+    )
+    return root
+
+
+def board_data(**overrides) -> dict:
+    adt = {
+        "model": "iPhone10,3",
+        "target_type": "D22",
+        "target_sub_type": "D22AP",
+        "compatible": ["D22AP", "iPhone10,3", "AppleARM"],
+        "product_name": "iPhone X",
+        "crypto_hash_method": "sha2-384",
+        "unique_chip_id": "required",
+    }
+    adt.update(overrides)
+    return {"adt": adt}
+
+
+def board_toml_text(**overrides) -> str:
+    adt = board_data(**overrides)["adt"]
+    lines = ["schema_version = 1", "", "[adt]"]
+    for key in (
+        "model",
+        "target_type",
+        "target_sub_type",
+        "product_name",
+        "crypto_hash_method",
+        "unique_chip_id",
+    ):
+        lines.append(f'{key} = "{adt[key]}"')
+    compat = ", ".join(f'"{x}"' for x in adt["compatible"])
+    lines.append(f"compatible = [{compat}]")
+    return "\n".join(lines) + "\n"
+
+
+class AdtFormatTest(unittest.TestCase):
+    def test_parse_serialize_roundtrip_byte_identical(self) -> None:
+        template = synthetic_template()
+        root = adtlib.parse_adt(template)
+        self.assertEqual(adtlib.serialize_adt(root), template)
+        counts = adtlib.tree_counts(root)
+        self.assertEqual(counts.nodes, 3)
+        self.assertEqual(counts.properties, 17)
+        self.assertEqual(root.name, "device-tree")
+        self.assertEqual(root.child("product").name, "product")
+        # High-bit property flag is preserved.
+        ref = root.require("ref-prop", "/")
+        self.assertEqual(ref.flag, 1)
+        self.assertEqual(adtlib.serialize_adt(root), template)
+
+    def test_parse_rejects_malformed_adt(self) -> None:
+        good = synthetic_template()
+        cases = {
+            "short": b"\x00\x00",
+            "truncated": good[:-1],
+            "trailing": good + b"\x00",
+            "duplicate-prop": _node(
+                [
+                    ("name", _s("device-tree"), 0),
+                    ("model", _s("iPhone10,3"), 0),
+                    ("model", _s("iPhone10,3"), 0),
+                ],
+                [],
+            ),
+            "unterminated-key": struct.pack("<II", 1, 0)
+            + b"A" * 32
+            + struct.pack("<I", 0),
+            "empty-key": struct.pack("<II", 1, 0)
+            + b"\0" * 32
+            + struct.pack("<I", 0),
+            "value-overflow": struct.pack("<II", 1, 0)
+            + _s("name").ljust(32, b"\0")
+            + struct.pack("<I", 999),
+        }
+        for name, data in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(adtlib.AdtError):
+                    adtlib.parse_adt(data)
+
+    def test_parse_rejects_missing_root_name(self) -> None:
+        data = _node([("model", _s("iPhone10,3"), 0)], [])
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.parse_adt(data)
+        self.assertIn("missing 'name'", str(ctx.exception))
+
+
+class AdtGenerateTest(unittest.TestCase):
+    def test_generate_applies_identity_and_preserves_other_properties(self) -> None:
+        template = synthetic_template()
+        board = board_data(
+            model="iPhone11,8",
+            target_type="N104",
+            target_sub_type="D22AP",
+            compatible=["D22AP", "iPhone11,8", "AppleARM"],
+            product_name="iPhone XR",
+            crypto_hash_method="sha2-384",
+        )
+        out, manifest = adtlib.generate_adt(adtlib.parse_adt(template), board)
+        self.assertNotEqual(out, template)
+        image = adtlib.parse_adt(out)
+        self.assertEqual(image.require("model", "/").value, _s("iPhone11,8"))
+        self.assertEqual(image.require("target-type", "/").value, _s("N104"))
+        self.assertEqual(image.require("target-sub-type", "/").value, _s("D22AP"))
+        self.assertEqual(
+            image.require("compatible", "/").value,
+            _s("D22AP") + _s("iPhone11,8") + _s("AppleARM"),
+        )
+        product = image.child("product")
+        self.assertEqual(product.require("product-name", "/product").value, _s("iPhone XR"))
+        self.assertEqual(
+            product.require("product-description", "/product").value,
+            _s("iPhone X"),
+        )
+        chosen = image.child("chosen")
+        self.assertEqual(
+            chosen.require("crypto-hash-method", "/chosen").value,
+            _s("sha2-384"),
+        )
+        self.assertEqual(image.require("device_type", "/").value, _s("bootrom"))
+        self.assertEqual(image.require("ref-prop", "/").flag, 1)
+        self.assertEqual(manifest["required_fields_present"], True)
+        self.assertIn("/model", manifest["updated_properties"])
+        self.assertIn("/compatible", manifest["updated_properties"])
+        self.assertIn("/product/product-name", manifest["updated_properties"])
+        self.assertNotIn("/chosen/crypto-hash-method", manifest["updated_properties"])
+
+        # Same board on a fresh tree is byte-deterministic.
+        out2, _ = adtlib.generate_adt(adtlib.parse_adt(template), board)
+        self.assertEqual(out, out2)
+
+        validated = adtlib.validate_adt(out, board)
+        self.assertEqual(validated["sha256"], hashlib.sha256(out).hexdigest())
+        self.assertTrue(validated["identity_matches_board"])
+        with self.assertRaises(adtlib.AdtError):
+            adtlib.validate_adt(out, board_data())
+
+    def test_generate_rejects_missing_required_structure(self) -> None:
+        template = synthetic_template()
+        root = adtlib.parse_adt(template)
+        root.children = [c for c in root.children if c.name != "product"]
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.generate_adt(root, board_data())
+        self.assertIn("missing required child node 'product'", str(ctx.exception))
+
+        root = adtlib.parse_adt(template)
+        root.properties = [p for p in root.properties if p.key != "model"]
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.generate_adt(root, board_data())
+        self.assertIn("missing required property 'model'", str(ctx.exception))
+
+    def test_invalid_board_adt_fields_rejected(self) -> None:
+        template = adtlib.parse_adt(synthetic_template())
+        for overrides in (
+            {"model": ""},
+            {"target_type": "D22\0x"},
+            {"compatible": []},
+            {"compatible": "D22AP"},
+            {"compatible": ["D22AP", ""]},
+            {"product_name": 123},
+            {"crypto_hash_method": ""},
+            {"unique_chip_id": ""},
+        ):
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(adtlib.AdtError):
+                    adtlib.generate_adt(adtlib.parse_adt(synthetic_template()), board_data(**overrides))
+
+
+class AdtPrivateLockTest(unittest.TestCase):
+    def test_resolve_template_from_firmware_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "boards" / "raphael").mkdir(parents=True)
+            (root / "inputs" / "apple" / "d22ap").mkdir(parents=True)
+            template = root / "inputs" / "apple" / "d22ap" / "base.adt"
+            template.write_bytes(synthetic_template())
+            digest = hashlib.sha256(template.read_bytes()).hexdigest()
+            (root / "boards" / "raphael" / "board.toml").write_text(
+                board_toml_text() + 'template_lock_entry = "apple.d22ap"\n',
+                encoding="utf-8",
+            )
+            lock = root / "boards" / "raphael" / "firmware.lock.toml"
+            lock.write_text(
+                "schema_version = 1\n\n[apple.d22ap]\n"
+                'adt = "inputs/apple/d22ap/base.adt"\n'
+                f'adt_sha256 = "{digest}"\n',
+                encoding="utf-8",
+            )
+            path, sha = adtlib.resolve_template_from_lock(root)
+            self.assertEqual(path, template)
+            self.assertEqual(sha, digest)
+
+            template.write_bytes(template.read_bytes() + b"X")
+            with self.assertRaises(adtlib.AdtError) as ctx:
+                adtlib.resolve_template_from_lock(root)
+            self.assertIn("sha256 mismatch", str(ctx.exception))
+
+            lock.unlink()
+            with self.assertRaises(adtlib.AdtError) as ctx:
+                adtlib.resolve_template_from_lock(root)
+            self.assertIn("lock not found", str(ctx.exception))
+
+
+class AdtCliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.template = self.root / "template.adt"
+        self.template.write_bytes(synthetic_template())
+        self.board = self.root / "board.toml"
+        self.board.write_text(board_toml_text(), encoding="utf-8")
+        self.out = self.root / "out" / "kernel.adt"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(ADT_CLI), *args], capture_output=True, text=True
+        )
+
+    def test_cli_generate_and_validate(self) -> None:
+        cp = self.run_cli(
+            "generate",
+            "--template", str(self.template),
+            "--board", str(self.board),
+            "--output", str(self.out),
+        )
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        self.assertTrue(self.out.is_file())
+        manifest_path = self.out.with_name(self.out.name + ".manifest.json")
+        self.assertTrue(manifest_path.is_file())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["output_sha256"], hashlib.sha256(self.out.read_bytes()).hexdigest())
+        self.assertEqual(manifest["template_sha256"], hashlib.sha256(self.template.read_bytes()).hexdigest())
+        self.assertEqual(manifest["board_sha256"], hashlib.sha256(self.board.read_bytes()).hexdigest())
+        self.assertEqual(manifest["identity"]["unique_chip_id"], "required")
+
+        cp = self.run_cli("validate", str(self.out), "--board", str(self.board), "--json")
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        payload = json.loads(cp.stdout)
+        self.assertTrue(payload["identity_matches_board"])
+        self.assertEqual(payload["sha256"], manifest["output_sha256"])
+
+        # Changing board identity without regenerating must fail validation.
+        self.board.write_text(board_toml_text(model="iPhone11,8"), encoding="utf-8")
+        cp = self.run_cli("validate", str(self.out), "--board", str(self.board))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("FAIL:", cp.stderr)
+
+    def test_cli_generate_failures(self) -> None:
+        cp = self.run_cli(
+            "generate",
+            "--template", str(self.root / "missing.adt"),
+            "--board", str(self.board),
+            "--output", str(self.out),
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("adt generate: FAIL:", cp.stderr)
+
+        bad_board = self.root / "bad-board.toml"
+        bad_board.write_text("schema_version = 1\n[adt]\nmodel = ''\n", encoding="utf-8")
+        cp = self.run_cli(
+            "generate",
+            "--template", str(self.template),
+            "--board", str(bad_board),
+            "--output", str(self.out),
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("adt generate: FAIL:", cp.stderr)
+
+    def test_cli_validate_rejects_corrupt_adt(self) -> None:
+        bad = self.root / "bad.adt"
+        bad.write_bytes(synthetic_template()[:-1])
+        cp = self.run_cli("validate", str(bad), "--board", str(self.board))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("adt validate: FAIL:", cp.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
