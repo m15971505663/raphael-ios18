@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Host environment preflight for raphael-ios18 development."""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+# (command, purpose, required)
+COMMANDS = [
+    ("python3", "tooling", True),
+    ("git", "repository", True),
+    ("clang", "C/C++ host builds", True),
+    ("make", "build helper", False),
+    ("ldid", "ad-hoc signing", True),
+    ("mtools", "FAT image manipulation", True),
+    ("mcopy", "file copy into FAT images", True),
+    ("mkfs.hfsplus", "HFS+ image creation", True),
+    ("fsck.hfsplus", "HFS+ image check", True),
+    ("lzfse", "Apple lzfse decompression", True),
+    ("zstd", "rootfs/input compression", True),
+    ("unzip", "IPSW zip handling", True),
+    ("qemu-system-x86_64", "rootfs build VM", True),
+    ("qemu-img", "VM disk images", True),
+    ("docker", "containerized tools", False),
+    ("fastboot", "device flashing/RAM boot", False),
+    ("adb", "device ADB", False),
+]
+
+PYTHON_MODULES = [
+    ("tomllib", True),
+    ("lzfse", False),
+]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true", help="print machine-readable result")
+    args = parser.parse_args(argv)
+
+    failures: list[str] = []
+    warnings: list[str] = []
+    ok: list[str] = []
+
+    if sys.version_info < (3, 12):
+        failures.append(f"python >= 3.12 required, got {sys.version.split()[0]}")
+    else:
+        ok.append(f"python {sys.version.split()[0]}")
+
+    for mod, required in PYTHON_MODULES:
+        try:
+            __import__(mod)
+            ok.append(f"python module {mod}")
+        except Exception as exc:  # noqa: BLE001
+            msg = f"python module {mod} missing: {exc}"
+            (failures if required else warnings).append(msg)
+
+    for cmd, purpose, required in COMMANDS:
+        path = shutil.which(cmd)
+        if path:
+            ok.append(f"{cmd} ({purpose})")
+        else:
+            msg = f"missing {cmd} ({purpose})"
+            (failures if required else warnings).append(msg)
+
+    if Path("/dev/kvm").exists():
+        if os.access("/dev/kvm", os.R_OK | os.W_OK):
+            ok.append("/dev/kvm readable+writable")
+        else:
+            failures.append("/dev/kvm not readable/writable by current user")
+    else:
+        failures.append("/dev/kvm missing")
+
+    if shutil.which("docker"):
+        try:
+            cp = subprocess.run(
+                ["docker", "info", "--format", "{{.ServerVersion}}"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if cp.returncode == 0:
+                ok.append(f"docker daemon {cp.stdout.strip()}")
+            else:
+                warnings.append(f"docker daemon unavailable: {cp.stderr.strip()[:120]}")
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"docker daemon check failed: {exc}")
+
+    if shutil.which("ldid"):
+        cp = subprocess.run(["ldid"], capture_output=True, text=True)
+        first = (cp.stdout or cp.stderr).splitlines()[0] if (cp.stdout or cp.stderr) else ""
+        if first:
+            ok.append(f"ldid: {first}")
+
+    usage = shutil.disk_usage(Path(__file__).resolve().parent.parent)
+    free_gib = usage.free / (1024 ** 3)
+    if free_gib < 50:
+        warnings.append(f"free disk only {free_gib:.1f} GiB (rootfs builds want >= 50 GiB)")
+    else:
+        ok.append(f"free disk {free_gib:.1f} GiB")
+
+    if args.json:
+        import json
+        print(json.dumps({"ok": ok, "warnings": warnings, "failures": failures}, ensure_ascii=False, indent=2))
+    else:
+        for line in ok:
+            print(f"OK:   {line}")
+        for line in warnings:
+            print(f"WARN: {line}")
+        for line in failures:
+            print(f"FAIL: {line}", file=sys.stderr)
+        print(f"preflight: {'OK' if not failures else f'{len(failures)} failure(s)'}")
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

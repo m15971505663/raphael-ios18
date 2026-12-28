@@ -1,0 +1,21 @@
+name: macos-probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain probe
+        run: |
+          set -x
+          sw_vers
+          uname -a
+          xcode-select -p
+          xcodebuild -version
+          clang --version
+          python3 --version
+          df -h /
+          sysctl -n hw.memsize hw.ncpu
