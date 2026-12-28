@@ -283,8 +283,8 @@
 | T-M1-11 | `platform`：最小时钟/RPMh | done | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests（已验收 `57317fe`） |
 | T-M1-12 | `cpu`：PSCI 8 核 bring-up | done | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests（已验收 `61e2f94`） |
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
-| T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | doing | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
-| T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | todo | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
+| T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
+| T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | doing | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | todo | T-M1-04, T-M1-09～15, T-M1-PRE-01 | fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
@@ -519,7 +519,7 @@
 
 ### T-M1-14 — `usb`：DWC3 device + CDC-ECM + 内核日志 UDP
 
-- **状态**：doing
+- **状态**：done（验收 commit `a01be3f`）
 - **依赖**：T-M1-10, T-M1-11
 - **目标**：实现 M1 最小 USB DWC3 device + CDC-ECM 链路与内核日志 UDP 5140 传输，为日志采集与 T-M1-15 SSH 提供网络通道。
 - **范围**：
@@ -529,13 +529,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/usb/manifest.toml`；不改 `docs/TASKS.md`。
 - **非目标**：不实现 SSH server（T-M1-15）；不做 USB host/mass storage/Wi-Fi；不写无来源重试/延时。
 - **验收**：
-  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 usb 模块。
-  - 测试能抓到描述符长度错误、ECM 帧边界/对齐错误、日志包截断/越界问题。
-- **证据**：验收后由主控回填 commit/CI run/产物哈希；真机枚举/UDP 5140 证据归 T-M1-16。
+  - [x] `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 usb 模块。
+  - [x] 测试能抓到描述符长度错误、ECM 帧边界/对齐错误、日志包截断/越界问题。
+- **证据**：commit `a01be3f`；`./tools/check`（280 项主机测试全绿，新增 `tests/test_usb_driver.py` 12 项含 18 个 mutation）、`./tools/build drivers` 7/7 通过（`soc/sm8150/usb:sm8150_usb_host`）；macOS kernel CI run `52317516075` 成功（`vanilla-xnu-modules`，host CI run `52317516074` 成功），`kernel.macho` sha256 `c61674fd61ffbd70cb48dda10f573bb66e0da6c97657b109ac6916139c3d04c0`（13,501,720 B，`modules_built/modules_linked=true`，7 个模块 marker 全部命中）；真机枚举/UDP 5140 证据归 T-M1-16。
 
 ### T-M1-15 — M1 最小 recovery 诊断载荷（init/网络/SSH）
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-13, T-M1-14
 - **目标**：提供最小 recovery 诊断载荷，使 M1 Gate 可在 RAM 启动后经 USB ECM 完成日志采集与 SSH 观测；不构建完整 iOS 根文件系统。
 - **范围**：
