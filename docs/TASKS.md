@@ -53,8 +53,8 @@
 | T-M0-03 | `board.toml` 核心 schema 与校验 | done | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验（已验收 `f85929a`） |
 | T-M0-04 | `board.toml` 外设字段与来源 | done | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处（已验收 `5f93f77`） |
 | T-M0-05 | `tools/xnu-tree` 原型 | done | T-M0-02 | `sync`/`verify`/`export` + 主机测试（已验收 `ba12ecf`） |
-| T-M0-06 | `tools/fetch-inputs` | doing | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试 |
-| T-M0-07 | `tools/build` preflight + runtime 骨架 | todo | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试 |
+| T-M0-06 | `tools/fetch-inputs` | done | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试（已验收 `ca37de0`） |
+| T-M0-07 | `tools/build` preflight + runtime 骨架 | doing | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试 |
 | T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | todo | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功 |
 | T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | todo | T-M0-04 | pack/validate + 主机测试 |
 | T-M0-10 | `boot/adt` 最小 ADT 生成器 | todo | T-M0-03, T-M0-04 | `board.toml + 模板 → ADT` + 校验/测试 |
@@ -68,7 +68,7 @@
 - [x] `VERSION` 与文档口径同步（T-M0-01，验收 commit `a3bebb4`）
 - [x] `pins/*.toml` 源锁定（T-M0-02，验收 commit `c3be5b4`）
 - [x] `boards/raphael/board.toml` 最小 schema 与来源引用（T-M0-03 验收 `f85929a`、T-M0-04 验收 `5f93f77`）
-- [ ] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05, T-M0-06）
+- [x] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05 验收 `ba12ecf`、T-M0-06 验收 `ca37de0`）
 - [ ] `tools/build` preflight/runtime 骨架（T-M0-07）
 - [ ] macOS CI 从 pin 构建 `kernel.macho`（含 hello 外部模块）与 `kernel-manifest.json`（T-M0-08）
 - [ ] `boot/pack`、`boot/adt` 生成/校验/测试（T-M0-09, T-M0-10）
@@ -181,7 +181,7 @@
 
 ### T-M0-06 — `tools/fetch-inputs`
 
-- **状态**：doing
+- **状态**：done（验收 commit `ca37de0`）
 - **依赖**：T-M0-02
 - **目标**：按 `pins/*.toml` 下载/校验上游源码与受限输入，做到缺失/不一致一次列全，供构建 preflight 使用。
 - **范围**：
@@ -190,14 +190,14 @@
   - 更新 `docs/STATUS.md`。
 - **非目标**：不把 Apple 私有输入搬进仓库；不实现完整 rootfs 构建。
 - **验收**：
-  - [ ] `./tools/check` 全绿；测试覆盖缺失/不匹配失败。
-  - [ ] 对缺失 pin 一次列出全部问题且返回非零；无硬编码口令/私有路径。
-  - [ ] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
-- **证据**：工具、测试、示例输出。
+  - [x] `./tools/check` 全绿；测试覆盖缺失/不匹配失败。
+  - [x] 对缺失 pin 一次列出全部问题且返回非零；无硬编码口令/私有路径。
+  - [x] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `ca37de0`、`./tools/check` 输出（64 项主机测试全绿）、CI run `52234267370` 成功。
 
 ### T-M0-07 — `tools/build` preflight + runtime 最小骨架
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-02
 - **目标**：提供统一构建入口的最小骨架和可复现 runtime 构建基础，供后续 T-M0-08/M1 扩展。
 - **范围**：
