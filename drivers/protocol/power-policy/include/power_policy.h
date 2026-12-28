@@ -6,22 +6,31 @@
  * kernel headers. The platform glue (T-M1-10) performs the actual SPMI/PON
  * register accesses and owns PS_HOLD.
  *
- * Fixed facts used by this module:
+ * Fixed facts used by this module (mainline commit
+ * adc218676eef25575469234709c2d87185ca223a, pinned in
+ * pins/linux-reference.toml):
  *   - boards/raphael/board.toml [power].pon_bootloader_mode = "0x2"
  *     and [power].pon_recovery_mode = "0x1"; those values are sourced from
  *     Linux arch/arm64/boot/dts/qcom/pm8150.dtsi lines 52-53
- *     (mode-bootloader = <0x2>, mode-recovery = <0x1>) at the mainline commit
- *     pinned in pins/linux-reference.toml.
+ *     (mode-bootloader = <0x2>, mode-recovery = <0x1>).
+ *   - Spare-reason write semantics: drivers/power/reset/qcom-pon.c lines
+ *     15-18, 30-40 and 88-94 (qcom,pm8998-pon writes the reboot-mode magic
+ *     into PON_SOFT_RB_SPARE using GEN2_REASON_SHIFT); lines 22-39, 42-53 of
+ *     drivers/power/reset/reboot-mode.c treat normal/unknown mode as magic 0
+ *     and skip the write.
+ *   - Restart/halt reset-type semantics: drivers/input/misc/pm8941-pwrkey.c:116-128
+ *     (SYS_HALT/SYS_POWER_OFF -> PON_PS_HOLD_TYPE_SHUTDOWN;
+ *     SYS_RESTART without REBOOT_WARM -> PON_PS_HOLD_TYPE_HARD_RESET; lines
+ *     121-127).
  *   - docs/ARCHITECTURE.md sections 5.3 and 5.5 define the policy surface:
  *     restart mode selection (normal/bootloader/recovery), PON reset type
  *     (warm/shutdown/hard), PON spare reason, and the halt/fallback plan.
  *
- * Deliberately not encoded here (pending evidence; see README.md and
- * docs/STATUS.md "待取证项"):
- *   - Numeric PON reset-type register offsets/bitfields.
- *   - Numeric PON spare-reason register offset/bitfield/shift and clearing rules.
- *   - PS_HOLD reset-control register offsets/bit positions and timing.
  * The semantic enum values below are NOT hardware register encodings.
+ * Numeric register offsets/bitfields from pm8941-pwrkey.c lines 39-45 and
+ * qcom-pon.c lines 15-18 are intentionally left to the T-M1-10 platform glue
+ * (transcription into board.toml/driver and on-device validation are still
+ * pending; see README.md and docs/STATUS.md "待取证项").
  */
 #ifndef RAPHAEL_POWER_POLICY_H
 #define RAPHAEL_POWER_POLICY_H
@@ -66,8 +75,9 @@ enum power_policy_restart_mode {
 };
 
 /*
- * Abstract PON reset types (docs/ARCHITECTURE.md section 5.5). Register
- * encodings are pending evidence and must be supplied by T-M1-10.
+ * Abstract PON reset types (docs/ARCHITECTURE.md section 5.5). Semantic
+ * mapping follows pinned drivers/input/misc/pm8941-pwrkey.c lines 116-128;
+ * register encodings (lines 39-45) are owned by the T-M1-10 platform glue.
  */
 enum power_policy_pon_reset_type {
     POWER_POLICY_PON_RESET_WARM = 0,
@@ -122,8 +132,10 @@ power_policy_restart_mode_name(enum power_policy_restart_mode mode);
 
 /*
  * Map a restart mode to the PON reboot-mode spare reason value:
- *   normal -> POWER_POLICY_PON_REASON_NONE (0, no magic requested)
- *   bootloader -> 0x2, recovery -> 0x1 (board.toml [power])
+ *   normal -> POWER_POLICY_PON_REASON_NONE (0, no magic write requested;
+ *             pinned reboot-mode.c lines 22-39, 42-53 skip magic 0)
+ *   bootloader -> 0x2, recovery -> 0x1 (board.toml [power], pm8150.dtsi:52-53;
+ *             pinned qcom-pon.c lines 15-18, 30-40, 88-94 define the write)
  * On failure *out_reason is left untouched.
  */
 enum power_policy_status
@@ -131,8 +143,11 @@ power_policy_pon_spare_reason(enum power_policy_restart_mode mode,
                               uint32_t *out_reason);
 
 /*
- * Map a restart mode to the semantic PON reset type (hard for all M1 restart
- * modes). On failure *out_type is left untouched.
+ * Map a restart mode to the semantic PON reset type. Pinned Linux
+ * pm8941-pwrkey.c lines 121-127 map SYS_RESTART without REBOOT_WARM to
+ * PON_PS_HOLD_TYPE_HARD_RESET; M1 has no warm-requester mode, so all three
+ * restart modes map to POWER_POLICY_PON_RESET_HARD. On failure *out_type is
+ * left untouched.
  */
 enum power_policy_status
 power_policy_pon_reset_type_for_restart(enum power_policy_restart_mode mode,

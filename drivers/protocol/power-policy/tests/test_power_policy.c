@@ -5,7 +5,9 @@
  * Each check prints the defect it catches:
  *   - accepting/aliasing an invalid restart mode or mutating out params on error;
  *   - swapped or wrong PON spare reason values (bootloader 0x2 / recovery 0x1);
- *   - wrong semantic PON reset type mapping or accepting invalid reset types;
+ *   - wrong semantic PON reset type mapping or accepting invalid reset types
+ *     (pinned pm8941-pwrkey.c:116-128 expects SYS_RESTART non-warm -> HARD and
+ *     SYS_HALT/SYS_POWER_OFF -> SHUTDOWN);
  *   - wrong restart plan step order or a spurious spare-reason write for normal;
  *   - halt/fallback priority errors (fallback reset before primary shutdown);
  *   - NULL argument handling and uninitialized unused plan slots.
@@ -134,7 +136,9 @@ static void test_pon_reset_type(void)
                   POWER_POLICY_OK,
               "valid restart mode must map to a PON reset type");
         check(type == POWER_POLICY_PON_RESET_HARD,
-              "restart modes must map to the semantic hard reset type");
+              "restart modes must map to semantic hard reset per pinned pm8941-pwrkey.c:121-127 (SYS_RESTART non-REBOOT_WARM)");
+        check(type != POWER_POLICY_PON_RESET_WARM && type != POWER_POLICY_PON_RESET_SHUTDOWN,
+              "restart modes must not select warm/shutdown reset types without a requester/source");
     }
     type = (enum power_policy_pon_reset_type)99;
     check(power_policy_pon_reset_type_for_restart((enum power_policy_restart_mode)99, &type) ==
@@ -258,7 +262,7 @@ static void test_halt_plan(void)
     check(plan.steps[0].kind == POWER_POLICY_STEP_SET_PON_RESET_TYPE &&
               plan.steps[0].reset_type == POWER_POLICY_PON_RESET_SHUTDOWN &&
               !plan.steps[0].fallback,
-          "halt plan must set shutdown reset type first as primary phase");
+          "halt plan must set shutdown reset type first as primary phase per pinned pm8941-pwrkey.c:117-120");
     check(plan.steps[1].kind == POWER_POLICY_STEP_TRIGGER_PON_RESET &&
               plan.steps[1].reset_type == POWER_POLICY_PON_RESET_SHUTDOWN &&
               !plan.steps[1].fallback,
@@ -266,7 +270,7 @@ static void test_halt_plan(void)
     check(plan.steps[2].kind == POWER_POLICY_STEP_SET_PON_RESET_TYPE &&
               plan.steps[2].reset_type == POWER_POLICY_PON_RESET_HARD &&
               plan.steps[2].fallback,
-          "halt plan fallback must set hard reset type after primary shutdown");
+          "halt plan fallback must set hard reset type after primary shutdown per pinned pm8941-pwrkey.c:121-127");
     check(plan.steps[3].kind == POWER_POLICY_STEP_TRIGGER_PON_RESET &&
               plan.steps[3].reset_type == POWER_POLICY_PON_RESET_HARD &&
               plan.steps[3].fallback,

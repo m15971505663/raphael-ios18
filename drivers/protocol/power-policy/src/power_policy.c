@@ -127,10 +127,14 @@ power_policy_pon_reset_type_for_restart(enum power_policy_restart_mode mode,
         return POWER_POLICY_ERR_UNKNOWN_MODE;
     }
     /*
-     * All three M1 restart modes request the hard-reset semantic type.
-     * Linux reference pwrkey semantics treat a plain restart as a hard reset;
-     * the warm-reset path has no requester in M1 and its PON encoding is
-     * pending evidence, so it is not selected here.
+     * Pinned Linux mainline adc21867... (pins/linux-reference.toml)
+     * drivers/input/misc/pm8941-pwrkey.c:116-128:
+     *   SYS_HALT / SYS_POWER_OFF -> PON_PS_HOLD_TYPE_SHUTDOWN (lines 117-120)
+     *   SYS_RESTART / default:
+     *     reboot_mode == REBOOT_WARM -> PON_PS_HOLD_TYPE_WARM_RESET
+     *     otherwise -> PON_PS_HOLD_TYPE_HARD_RESET (lines 121-127)
+     * M1 restart modes are non-warm SYS_RESTART requests and no M1 input
+     * selects REBOOT_WARM, so all three map to the semantic hard reset type.
      */
     *out_type = POWER_POLICY_PON_RESET_HARD;
     return POWER_POLICY_OK;
@@ -197,6 +201,12 @@ power_policy_plan_halt(struct power_policy_plan *out_plan)
 
     clear_plan(&plan);
     plan.kind = POWER_POLICY_PLAN_HALT;
+    /*
+     * Primary shutdown follows pinned pm8941-pwrkey.c:117-120
+     * (SYS_HALT/SYS_POWER_OFF -> PON_PS_HOLD_TYPE_SHUTDOWN); the fallback
+     * hard reset follows lines 121-127 (SYS_RESTART non-REBOOT_WARM ->
+     * PON_PS_HOLD_TYPE_HARD_RESET).
+     */
     append_step(&plan, POWER_POLICY_STEP_SET_PON_RESET_TYPE,
                 POWER_POLICY_PON_RESET_SHUTDOWN, POWER_POLICY_PON_REASON_NONE, false);
     append_step(&plan, POWER_POLICY_STEP_TRIGGER_PON_RESET,

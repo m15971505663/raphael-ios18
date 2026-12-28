@@ -83,6 +83,32 @@ class PowerPolicyConstantsTest(unittest.TestCase):
         )
         self.assertEqual(reasons.get("NONE"), 0)
 
+    def test_reset_type_mapping_source_is_pinned_and_cited(self) -> None:
+        pins = tomllib.loads(
+            (ROOT / "pins" / "linux-reference.toml").read_text(encoding="utf-8")
+        )
+        mainline = pins["mainline"]
+        self.assertEqual(
+            mainline["commit"], "adc218676eef25575469234709c2d87185ca223a"
+        )
+        for rel in (
+            "drivers/input/misc/pm8941-pwrkey.c",
+            "drivers/power/reset/qcom-pon.c",
+            "drivers/power/reset/reboot-mode.c",
+        ):
+            self.assertIn(
+                rel,
+                mainline["paths"],
+                msg=f"missing pinned Linux reset/PON source path: {rel}",
+            )
+        for path in (HEADER, SOURCE, MODULE_DIR / "README.md"):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(
+                "pm8941-pwrkey.c:116-128",
+                text,
+                msg=f"{path.relative_to(ROOT)} must cite pinned pm8941-pwrkey.c:116-128 reset-type mapping",
+            )
+
     def test_host_test_fails_on_swapped_reason_mapping(self) -> None:
         compiler = _compiler()
         if compiler is None:

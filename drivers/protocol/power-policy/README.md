@@ -51,26 +51,34 @@ in `pins/linux-reference.toml` (mainline `v6.12`, commit
 
 | Constant / policy value | Value | Source |
 | --- | --- | --- |
-| `POWER_POLICY_PON_REASON_BOOTLOADER` | `0x2` | `boards/raphael/board.toml` `[power].pon_bootloader_mode = "0x2"` <- `linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:52` (`mode-bootloader = <0x2>`) |
-| `POWER_POLICY_PON_REASON_RECOVERY` | `0x1` | `boards/raphael/board.toml` `[power].pon_recovery_mode = "0x1"` <- `linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:53` (`mode-recovery = <0x1>`) |
-| `POWER_POLICY_PON_REASON_NONE` | `0x0` | Policy sentinel for "request no reboot-mode magic"; not a board/register value, no write is planned for normal restart |
-| `POWER_POLICY_PON_RESET_WARM` / `SHUTDOWN` / `HARD` | enum only (no numeric register value) | Semantic types from `docs/ARCHITECTURE.md` sections 5.3/5.5; restart modes use `hard`, halt primary/fallback use `shutdown`/`hard`; register encoding is pending evidence |
+| `POWER_POLICY_PON_REASON_BOOTLOADER` | `0x2` | `boards/raphael/board.toml` `[power].pon_bootloader_mode = "0x2"` <- `linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:52` (`mode-bootloader = <0x2>`); spare write modeled by pinned `drivers/power/reset/qcom-pon.c:15-18,30-40,88-94` (`qcom,pm8998-pon` -> `GEN2_REASON_SHIFT=1` into `PON_SOFT_RB_SPARE`) |
+| `POWER_POLICY_PON_REASON_RECOVERY` | `0x1` | `boards/raphael/board.toml` `[power].pon_recovery_mode = "0x1"` <- `linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:53` (`mode-recovery = <0x1>`); same pinned `qcom-pon.c` write path |
+| `POWER_POLICY_PON_REASON_NONE` | `0x0` | Policy sentinel for "request no reboot-mode magic"; pinned `drivers/power/reset/reboot-mode.c:22-39,42-53` defaults normal/unknown mode to magic 0 and skips `reboot->write` when magic is 0, so no write is planned for normal restart |
+| `POWER_POLICY_PON_RESET_WARM` / `SHUTDOWN` / `HARD` | enum only (no numeric register value) | Semantic types from `docs/ARCHITECTURE.md` sections 5.3/5.5; restarts map to `hard` and halt primary/fallback map to `shutdown`/`hard` per pinned `drivers/input/misc/pm8941-pwrkey.c:116-128`: `SYS_HALT`/`SYS_POWER_OFF` -> `PON_PS_HOLD_TYPE_SHUTDOWN` (`:117-120`), `SYS_RESTART`/default without `REBOOT_WARM` -> `PON_PS_HOLD_TYPE_HARD_RESET` (`:121-127`); numeric values at `:39-45` are reserved for T-M1-10 glue |
 | `POWER_POLICY_MAX_PLAN_STEPS` | `4` | Structural bound for the 2-step primary + 2-step fallback halt plan (not hardware) |
 
-## Pending evidence (deliberately not encoded)
+## Pending integration / evidence (deliberately not encoded)
 
-The following details are missing from `boards/raphael/board.toml` and the
-pinned path list in `pins/linux-reference.toml`; they must not be guessed here
-and are tracked in `docs/STATUS.md` ("待取证项") for `T-M1-10`:
+The source semantics above are now pinned in `pins/linux-reference.toml`
+(mainline commit `adc218676eef25575469234709c2d87185ca223a`, paths
+`drivers/input/misc/pm8941-pwrkey.c`, `drivers/power/reset/qcom-pon.c`,
+`drivers/power/reset/reboot-mode.c`), but the following remain pending for
+`T-M1-10` / device evidence and are not guessed in this policy module:
 
-- Numeric PON reset-type register offsets/bitfields for `warm`/`shutdown`/`hard`.
-- PON spare-reason register offset/bitfield/shift and whether the spare bits
-  must be cleared/masked (including normal-restart clearing semantics).
-- PS_HOLD reset-control register offsets, enable bit/register revision rules,
-  and required write sequencing/timing.
-- Warm-reset trigger path (`warm` is represented semantically only; M1 has no
-  requester) and any IMEM magic value mentioned by
-  `docs/ARCHITECTURE.md` section 5.5.
+- Transcribing numeric PON reset-type register offsets/bitfields from pinned
+  `pm8941-pwrkey.c:39-45` (`PON_PS_HOLD_RST_CTL`/`CTL2`, enable bit, type mask
+  and `warm`/`shutdown`/`hard` values 1/4/7) into the platform driver and/or
+  `board.toml`, and validating the PS_HOLD write sequence at `:95-141`
+  (clear enable, sleep cycles, update type, re-enable) on device.
+- Transcribing the PON spare-reason register offset/shift from pinned
+  `qcom-pon.c:15-18,37-40` (`PON_SOFT_RB_SPARE = 0x8f`, `GEN2_REASON_SHIFT = 1`
+  for `qcom,pm8998-pon` at `:88-94`) and validating whether spare bits are
+  cleared/masked on normal restart on device.
+- Warm-reset trigger path: pinned `pm8941-pwrkey.c:121-127` selects
+  `PON_PS_HOLD_TYPE_WARM_RESET` only when `reboot_mode == REBOOT_WARM`; M1 has
+  no warm requester mode/input, so `warm` is exposed as a semantic type only.
+- IMEM magic mentioned by `docs/ARCHITECTURE.md` section 5.5 has no fixed
+  source path/value in this repository yet; it is not implemented.
 - Register-level shutdown vs reset behavior and timeout/fallback timing; the
   platform glue must not add unsourced delays or retry loops.
 
@@ -79,8 +87,10 @@ and are tracked in `docs/STATUS.md` ("待取证项") for `T-M1-10`:
 - `./tools/build drivers` compiles and runs `power_policy_host` with
   `-std=c11 -Wall -Wextra -Werror -O2`; the test prints the specific defect
   caught for every check (mode rejection, mapping, step order, fallback
-  priority).
+  priority), with reset-type expectations tied to pinned
+  `pm8941-pwrkey.c:116-128`.
 - `tests/test_power_policy.py` verifies the header constants against
-  `boards/raphael/board.toml` and mutates the module in a temporary copy to
-  prove `power_policy_host` fails on swapped bootloader/recovery mappings or
-  fallback-before-primary halt ordering.
+  `boards/raphael/board.toml`, verifies the reset/PON driver paths and
+  `pm8941-pwrkey.c:116-128` citations stay pinned, and mutates the module in a
+  temporary copy to prove `power_policy_host` fails on swapped
+  bootloader/recovery mappings or fallback-before-primary halt ordering.
