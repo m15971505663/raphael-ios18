@@ -272,8 +272,8 @@
 | --- | --- | --- | --- | --- |
 | T-M1-01 | profiles/bootargs/子系统清单与校验规则 | done | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试（已验收 `0c49448`） |
 | T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | done | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json`（已验收 `9da98ec`） |
-| T-M1-03 | `power-policy` 可移植策略模块 | doing | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests |
-| T-M1-04 | `tools/device` 只读骨架 | todo | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests |
+| T-M1-03 | `power-policy` 可移植策略模块 | done | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests（已验收 `3e4849b`） |
+| T-M1-04 | `tools/device` 只读骨架 | doing | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests |
 | T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | todo | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests |
 | T-M1-06 | `boot/stage0` 最小入口 | todo | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests |
 | T-M1-07 | `boot/uefi` 最小环境 | todo | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests |
@@ -337,7 +337,7 @@
 
 ### T-M1-03 — `power-policy` 可移植策略模块
 
-- **状态**：doing
+- **状态**：done（验收 commit `3e4849b`，实现 `024bd77`）
 - **依赖**：T-M1-02
 - **目标**：实现 `drivers/protocol/power-policy` 纯逻辑模块，为 `platform` 提供 restart 类型、PON reset type/spare reason、halt/回退计划等可主机测试的策略。
 - **范围**：
@@ -347,13 +347,13 @@
   - 更新 `docs/STATUS.md`/`kernel/subsystems/platform/manifest.toml` 的对应说明；不改 `docs/TASKS.md` 状态。
 - **非目标**：不写 SPMI/MMIO 胶水；不实现真实关机/重启；不新增 boot-arg/诊断开关。
 - **验收**：
-  - `./tools/check` 与 `./tools/build drivers` 通过；新测试在错误映射/错误优先级上失败。
-  - README 列出每个常量的来源与未取证项。
-- **证据**：验收后由主控回填 commit/测试输出。
+  - [x] `./tools/check` 与 `./tools/build drivers` 通过；新测试在错误映射/错误优先级上失败。
+  - [x] README 列出每个常量的来源与未取证项。
+- **证据**：实现 commit `024bd77`、来源补全 commit `3e4849b`；`./tools/check`（143 项主机测试全绿）、`./tools/build drivers`（2/2 模块通过，`protocol/power-policy:power_policy_host`）；`pins/linux-reference.toml` 新增 mainline `pm8941-pwrkey.c`/`qcom-pon.c`/`reboot-mode.c` 路径，`pm8941-pwrkey.c:116-128` 锁定 restart→HARD、halt→SHUTDOWN 语义，寄存器编码与 PS_HOLD 仍登记待取证。
 
 ### T-M1-04 — `tools/device` 只读骨架
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：M0 Gate
 - **目标**：提供 M1 设备只读采集/观测入口：`state`、`preflight`、`logs`、`ssh`，可在无设备时安全失败，供 T-M1-PRE-01 与 T-M1-16 使用。
 - **范围**：

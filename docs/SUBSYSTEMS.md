@@ -8,7 +8,7 @@
 | 子系统 | 状态 | 关键模块/职责 | 依赖 | 已归档证据 | 下一步 |
 | --- | --- | --- | --- | --- | --- |
 | `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace、驱动模块框架（`module.json` v1 / `tools/build drivers` / 通用 kernel CI manifest） | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello marker（commit `27d8dc5`）；CI run `52252872999`：通用模块框架 CI 成功，`kernel.macho` sha256 `ded2bcff…` 含 hello marker（T-M1-02，验收 commit `9da98ec`） | M1：保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案；后续模块按 `module.json` 接入 |
-| `platform` | porting | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义；可移植策略模块 `protocol/power-policy`（restart/PON/halt 纯逻辑） | core-kernel | 主机测试：`drivers/protocol/power-policy` `power_policy_host` 与 `tests/test_power_policy.py` 通过（T-M1-03，待主控验收）；尚无内核/真机证据 | M1：T-M1-10/11 最小 SPMI/PMIC/PON/RTC（复用 `power-policy`，补齐 PON reset type/spare reason/PS_HOLD 寄存器取证）与时钟/RPMh |
+| `platform` | porting | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义；可移植策略模块 `protocol/power-policy`（restart/PON/halt 纯逻辑） | core-kernel | 主机测试：`drivers/protocol/power-policy` `power_policy_host` 与 `tests/test_power_policy.py` 通过（T-M1-03，验收 commit `3e4849b`；来源 `pins/linux-reference.toml` `pm8941-pwrkey.c:116-128`）；尚无内核/真机证据 | M1：T-M1-10/11 最小 SPMI/PMIC/PON/RTC（复用 `power-policy`，补齐 PON reset type/spare reason/PS_HOLD 寄存器取证）与时钟/RPMh |
 | `cpu` | todo | 8 核 PSCI、cpufreq/DVFS、拓扑 | platform | — | M1：T-M1-12 8 核 PSCI bring-up |
 | `storage` | todo | UFS、HFS+ root、flush/durability | platform | — | M1：T-M1-13 UFS + HFS+ 只读根卷挂载 |
 | `usb` | todo | DWC3 device、CDC-ECM、日志/SSH/控制 | platform | — | M1：T-M1-14 DWC3/CDC-ECM + 内核日志/SSH |
