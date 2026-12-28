@@ -642,3 +642,99 @@ rates = [{ freq_hz = 33333333, src_cfg = 6, pre_div = 17 }, { freq_hz = 66666667
 name = "usb30_prim_mock_utmi"
 source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1027-1032"
 rates = [{ freq_hz = 19200000, src_cfg = 0, pre_div = 1 }, { freq_hz = 20000000, src_cfg = 6, pre_div = 29 }, { freq_hz = 60000000, src_cfg = 6, pre_div = 9 }]
+
+[cpu]
+# SM8150/raphael PSCI 8-core topology (T-M1-12). Every value below is
+# transcribed from the pinned mainline sm8150.dtsi; the pinned raphael board
+# DTS files (base sm8150.dtsi and raphael-sm8150.dtsi overlay) contain no CPU,
+# PSCI or cpufreq overrides. Frequency-domain assignments are recorded for
+# future cpufreq work only; no frequency table is stored here (deferred until
+# the OSM hardware DVFS path and RPMh/LMH dependencies are specified).
+core_count = 8
+cluster_count = 1
+freq_domain_count = 3
+compatible = "qcom,kryo485"
+enable_method = "psci"
+psci_compatible = "arm,psci-1.0"
+psci_method = "smc"
+
+[cpu.sources]
+core_count = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:47-246"
+cluster_count = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:248-282"
+freq_domain_count = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4538-4550"
+compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:51-54"
+enable_method = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:56"
+psci_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:627-629"
+psci_method = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:627-629"
+
+[[cpu.core]]
+index = 0
+name = "cpu0"
+mpidr = "0x0"
+cluster = 0
+capacity_dmips_mhz = 488
+freq_domain = 0
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:51-78"
+
+[[cpu.core]]
+index = 1
+name = "cpu1"
+mpidr = "0x100"
+cluster = 0
+capacity_dmips_mhz = 488
+freq_domain = 0
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:80-102"
+
+[[cpu.core]]
+index = 2
+name = "cpu2"
+mpidr = "0x200"
+cluster = 0
+capacity_dmips_mhz = 488
+freq_domain = 0
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:104-126"
+
+[[cpu.core]]
+index = 3
+name = "cpu3"
+mpidr = "0x300"
+cluster = 0
+capacity_dmips_mhz = 488
+freq_domain = 0
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:128-150"
+
+[[cpu.core]]
+index = 4
+name = "cpu4"
+mpidr = "0x400"
+cluster = 0
+capacity_dmips_mhz = 1024
+freq_domain = 1
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:152-174"
+
+[[cpu.core]]
+index = 5
+name = "cpu5"
+mpidr = "0x500"
+cluster = 0
+capacity_dmips_mhz = 1024
+freq_domain = 1
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:176-198"
+
+[[cpu.core]]
+index = 6
+name = "cpu6"
+mpidr = "0x600"
+cluster = 0
+capacity_dmips_mhz = 1024
+freq_domain = 1
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:200-222"
+
+[[cpu.core]]
+index = 7
+name = "cpu7"
+mpidr = "0x700"
+cluster = 0
+capacity_dmips_mhz = 1024
+freq_domain = 2
+source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:224-246"

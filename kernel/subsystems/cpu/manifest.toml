@@ -1,14 +1,20 @@
 schema_version = 1
 name = "cpu"
-status = "todo"
-description = "8-core PSCI bring-up, cpufreq/DVFS and CPU topology"
+status = "porting"
+description = "SM8150/raphael 8-core PSCI bring-up and CPU topology; cpufreq/DVFS tracked as follow-up"
 depends = ["platform"]
-modules = []
-host_tests = []
+modules = ["soc/sm8150/cpu"]
+host_tests = [
+  "drivers/soc/sm8150/cpu/tests/test_cpu.c",
+  "tests/test_cpu_driver.py",
+]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-12: implement PSCI 8-core bring-up and topology with host tests"
+next_action = "T-M1-16: bind the PSCI SMC conduit glue and validate 8-core bring-up on device; schedule follow-up minimal cpufreq/DVFS once the qcom,cpufreq-hw OSM hardware DVFS path and RPMh/OPP/LMH dependencies are specified"
 limits = [
-  "No CPU driver implementation yet",
+  "Portable core only: kernel glue must provide the PSCI SMC call backend (DT method=smc), physical secondary entry point and clock/RPMh backend; no MMIO, SMC instruction or ATF interaction is implemented",
+  "PSCI version/CPU_ON/AFFINITY_INFO/SYSTEM_OFF/SYSTEM_RESET behavior of the actual raphael ATF firmware is unverified until T-M1-16; CPU_SUSPEND/CPU_OFF/MIGRATE/idle states and hotplug polling are out of scope",
+  "cpufreq/DVFS is not implemented: SM8150 uses qcom,cpufreq-hw hardware DVFS with three frequency domains, OPP tables and RPMh/LMH/thermal dependencies; no frequency table or voltage/performance-state register is hardcoded",
+  "No thermal/energy policy or cpufreq governor; topology frequency-domain assignments are recorded for future work only",
 ]

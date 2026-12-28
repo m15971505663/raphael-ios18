@@ -1,6 +1,6 @@
 # 驱动模块（drivers/）
 
-`drivers/` 存放可独立编译、主机可测、通过稳定链接 hook 链入 XNU 的外部驱动模块。`common/hello` 是 M0 链接验证模块，`protocol/power-policy` 是 M1 可移植策略模块，`soc/sm8150/platform` 是 `platform` 子系统最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10），`soc/sm8150/clock-rpmh` 是 UFS/USB/CPU bring-up 最小 GCC 时钟 + RPMh 资源投票模块（T-M1-11）；四者由 `boards/raphael/modules.toml` 在所有 profile 启用并进入内核 CI 链接，后续 M1 模块按任务卡逐项加入，不在此处手写硬件常量。
+`drivers/` 存放可独立编译、主机可测、通过稳定链接 hook 链入 XNU 的外部驱动模块。`common/hello` 是 M0 链接验证模块，`protocol/power-policy` 是 M1 可移植策略模块，`soc/sm8150/platform` 是 `platform` 子系统最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10），`soc/sm8150/clock-rpmh` 是 UFS/USB/CPU bring-up 最小 GCC 时钟 + RPMh 资源投票模块（T-M1-11），`soc/sm8150/cpu` 是 PSCI 8 核启动与拓扑最小模块（T-M1-12）；五者由 `boards/raphael/modules.toml` 在所有 profile 启用并进入内核 CI 链接，后续 M1 模块按任务卡逐项加入，不在此处手写硬件常量。
 
 ## 目录与边界
 

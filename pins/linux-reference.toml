@@ -16,6 +16,12 @@
 # drivers/clk/qcom/{clk-rcg,clk-branch,clk-regmap}.h, drivers/clk/clk.c,
 # include/dt-bindings/clock/qcom,gcc-sm8150.h and include/linux/clk-provider.h
 # were verified (HTTP 200) at the same pinned commits.
+# T-M1-12 additions (CPU/PSCI): arch/arm64/kernel/psci.c,
+# drivers/firmware/psci/psci.c, include/uapi/linux/psci.h and
+# include/linux/arm-smccc.h were verified (HTTP 200) at the same pinned
+# mainline commit; the already pinned raphael-dts base sm8150.dtsi and
+# raphael-sm8150.dtsi overlay were re-checked (HTTP 200) and contain no CPU,
+# PSCI or cpufreq overrides.
 schema_version = 1
 
 [mainline]
@@ -68,6 +74,10 @@ paths = [
   "drivers/clk/clk.c",
   "include/dt-bindings/clock/qcom,gcc-sm8150.h",
   "include/linux/clk-provider.h",
+  "arch/arm64/kernel/psci.c",
+  "drivers/firmware/psci/psci.c",
+  "include/uapi/linux/psci.h",
+  "include/linux/arm-smccc.h",
 ]
 
 [raphael-dts]

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "sm8150_cpu",
+  "subsystem": "cpu",
+  "description": "Minimal SM8150/raphael PSCI 8-core bring-up and CPU topology with CPUSS clock prerequisite and platform trigger adapter.",
+  "sources": [
+    "src/sm8150_cpu.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [
+    "soc/sm8150/clock-rpmh",
+    "soc/sm8150/platform"
+  ],
+  "exports": [
+    "include/sm8150_cpu.h"
+  ],
+  "link_check": {
+    "symbol": "sm8150_cpu_init",
+    "marker": "raphael-ios18-sm8150-cpu-module"
+  },
+  "tests": [
+    {
+      "name": "sm8150_cpu_host",
+      "sources": [
+        "tests/test_cpu.c",
+        "src/sm8150_cpu.c"
+      ]
+    }
+  ]
+}

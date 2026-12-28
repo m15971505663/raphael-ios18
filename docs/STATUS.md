@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-11 + T-M1-PRE-01 已验收，T-M1-12 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-11 + T-M1-PRE-01 已验收，T-M1-12 实现完成待主控验收）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -72,7 +72,8 @@
 - [x] `platform` 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，验收 commit `32d5319`，kernel CI run `52282925075`）。
 - [x] `platform` 最小时钟/RPMh（T-M1-11，验收 commit `57317fe`，kernel CI run `52292824571`）。
 - [x] 设备只读基线与 `device.lock.toml` 补全（T-M1-PRE-01，验收 commit `bf254e9` 已由主控回填，验收 commit `21476c9` 记录；未写闪存）。
-- [ ] 其余 M1 任务（T-M1-12～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-12`。
+- [x] `cpu` PSCI 8 核 bring-up 与拓扑（T-M1-12，本地实现完成，待主控验收与 macOS kernel CI；主机测试/本地 aarch64 对象检查通过）。
+- [ ] 其余 M1 任务（T-M1-13～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；下一步 T-M1-13。
 
 ## 待取证项（board.toml）
 
@@ -85,6 +86,7 @@
   - `keys`：音量上使用 `pm8150_gpios 6`（active-low/debounce 15 ms），音量下来自 PM8150 PON RESIN；长按复位/PON 组合语义待真机验证。
   - `usb`：`usb2_phy0` 的 `param-override-seq` 未写入 board.toml；Type-C/extcon 角色检测与 CDC-ECM gadget 细节待 M1 USB 子系统取证。
   - `clock`/RPMh（T-M1-11 已落有来源的最小集合）：GPLL0 main/even 实际频率未读取/未真机确认（rate 表按 Linux 父选择器/分频器编程，UFS/USB 实际输出频率与 min/max 约束留 T-M1-13/T-M1-14/T-M1-16）；RPMh RSC/TCS 寄存器/IRQ 硬件传输后端未实现（当前为回调接口）；其余 RPMh 时钟（LN_BB/RF/IPA/QPIC 等）、RPMh power domains（CX/MX 等 `rpmhpds`）、BCM 状态机、复位 BCR、PHY 时钟、UFS ICE 配置、分组 MND 分数分频、DFS/DVFS/温控/显示/GPU 时钟均待对应任务取证/实现。
+  - `cpu`/PSCI（T-M1-12 已落有来源的拓扑与 PSCI 封装）：DTS 声明 `arm,psci-1.0`、`method = "smc"` 与 8 核 MPIDR/容量/频域，但真实 raphael ATF/PSCI 固件版本、SMC 实际行为、CPU_ON 入口/context 契约与 8 核启动成功与否尚未真机取证（T-M1-16）；pins 无安全世界/ATF 源码 pin；`qcom,cpufreq-hw` OSM 硬件 DVFS（3 个频域、OPP 表、RPMh/LMH/温控依赖）未纳入本任务，未硬填频率/电压表，后续最小 cpufreq/DVFS 任务待主控拆卡取证。
   - `wifi`：驱动要求的 5 个 supply 名（`vdd-0.8-cx-mx` 等）的板级 PMIC/GPIO 映射与上电时序未在固定 board DTS 中定位；固件加载/QMI 校准为私有输入，后续按 `firmware.toml`/模块阶段处理。
   - `bluetooth`：UART 基址/时钟与三条 BT LDO 供电已记录；UART 波特率/流控/唤醒 GPIO 与 H4BC 传输细节待 M3 蓝牙阶段取证。
   - `boot/uefi` 硬件后端：UFS 块设备（控制器寄存器/时钟/供电与 FAT 逻辑扇区视图，T-M1-13 前取证并接入）、物理内存图发现来源（ABL/stage0 payload 与平台固件接口）、硬件单调定时器 tick/寄存器、按键 GPIO/PMIC 轮询与消抖、最小控制台物理输出后端均未在 T-M1-07 臆造，待对应任务以固定 Linux/规格书/真机证据接入。
@@ -160,6 +162,15 @@
 - 接入与测试：`boards/raphael/modules.toml` 全 profile 启用 `soc/sm8150/clock-rpmh`；`kernel/subsystems/platform/manifest.toml` 登记模块与 C/Python host tests 并更新 limits/next_action；`tests/test_clock_rpmh_driver.py`（14 项：board/schema 有效、公开常量/生成 facts 头与 board 同步、记录事实与 pin 校验、来源 pinned+citation、validator 8 类负例、模块接线，以及基线通过 + 6 个 C host test mutation：critical disable 放开/FSM 值错误/CXO_A mask 错误/RCG mode 位未清/cmd-db aux 边界移除/rate ceil 反向必须失败）；`tests/test_module_contract.py`/`tests/test_kernel_manifest.py` 同步启用模块集合。C host test 通过、`./tools/build drivers` 4/4 通过、`./tools/check` 240 项全绿；`kernel/ci_modules.py` 经本地 aarch64-none-elf clang wrapper 编译全部启用模块对象并校验符号/marker（`sm8150_clock_rpmh.o` 4,219 B text，sha256 `553ab752b913b65e50615ad16202da5c00715a3a95bb4a0c2fb82d23f05e5308`，`sm8150_rpmh_vote` 及 marker 均存在）。
 - 未测/遗留：macOS kernel CI 实际构建链接与 manifest 校验（由主控验收后统一 push/运行）；GCC/RPMh 硬件后端传输（MMIO/RSC/IRQ/cmd-db 映射）、GPLL0 实际频率与 UFS/USB 真机输出频率（T-M1-13/T-M1-14/T-M1-16）；其余 RPMh 资源/电源域/复位/PHY/分组 MND/DVFS/显示/GPU 时钟不在本任务。
 
+## cpu PSCI 8 核 bring-up 与拓扑（T-M1-12，待主控验收）
+
+- 新增 `drivers/soc/sm8150/cpu/{module.json,README.md,include/sm8150_cpu.h,include/sm8150_cpu_facts.h,src/sm8150_cpu.c,tests/test_cpu.c}`：可移植 C11 模块（无 MMIO/libc/锁/动态分配/SMC 指令），提供 `sm8150_cpu_init/deinit`（要求 DT 声明的 SMC conduit，探测 `PSCI_VERSION`，拒绝 <0.2 与负返回）、`sm8150_cpu_psci_version`、版本解码辅助、8 核拓扑与 MPIDR 双向映射（`sm8150_cpu_get_topology`/`index_to_mpidr`/`mpidr_to_index`）、`sm8150_cpu_prepare_clocks`（经 clock-rpmh 启用 CPUSS dvm_bus/gnoc/rbcpr 三时钟，失败即停）、`sm8150_cpu_start_core`/`start_secondaries`（原生 64 位 `PSCI_0_2_FN64_CPU_ON=0xC4000003`，拒绝 boot core 0/越界核号/零入口/空参数且不触达后端，按序启动 cores 1..7，失败立即传播并回报部分 started mask）、`sm8150_cpu_affinity_info`（`0xC4000004`，level 0）、`sm8150_cpu_system_off/reset` 与匹配 `struct platform_backend.trigger` 的 `sm8150_cpu_platform_trigger`；`module.json` link_check symbol `sm8150_cpu_init`/marker `raphael-ios18-sm8150-cpu-module`，depends `soc/sm8150/clock-rpmh` + `soc/sm8150/platform`（无环）。
+- 来源与配置：`boards/raphael/board.toml [cpu]` 记录 8 核拓扑、单 cluster0、3 频域、`qcom,kryo485`、`enable-method=psci`、`arm,psci-1.0`/`method=smc` 与逐核 `index/name/mpidr/cluster/capacity_dmips_mhz/freq_domain/source`（`sm8150.dtsi:47-246,248-282,627-629,4538-4550`；每核行号单独登记）；已核验 pinned raphael-dts base/overlay 无 CPU/PSCI/cpufreq 覆盖。`pins/linux-reference.toml` mainline 增补并核验 `arch/arm64/kernel/psci.c`、`drivers/firmware/psci/psci.c`、`include/uapi/linux/psci.h`、`include/linux/arm-smccc.h`（固定 commit `adc218676eef25575469234709c2d87185ca223a`，HTTP 200）。`tools/check` 新增 `[cpu]` 校验（字段类型/psci_method/来源表/逐核 source/核数一致/index/name/MPIDR 唯一/cluster 与 freq_domain 边界/hex 格式）。uapi/linux/psci.h:26-48（函数 ID）、89-92,125-135（亲和状态/返回码）、103-114（版本）、psci.c:35-42（64 位 native 选择）、270-306（conduit）、216-232（CPU_ON 参数）、252-256（AFFINITY_INFO）与 arch/arm64/kernel/psci.c:39-45,96-97 均写入头文件/README 引用。
+- 未纳入/待取证：真实 ATF/PSCI 固件版本、SMC 行为、CPU_ON 入口/context 与 8 核启动结果待 T-M1-16（pins 无 ATF/安全世界源码）；`CPU_SUSPEND`/`CPU_OFF`/`MIGRATE`/idle states/hotplug 轮询与 v1.1 `SYSTEM_RESET2` 不在本任务；`qcom,cpufreq-hw` OSM 硬件 DVFS（3 频域、OPP 表、RPMh/LMH/温控依赖）未实现、未硬填频率/电压表，后续最小 cpufreq/DVFS 任务待主控拆卡取证；无 thermal/能效策略/governor，无新增 boot-arg/重试/延迟。
+- 接入与测试：`boards/raphael/modules.toml` 全 profile 启用 `soc/sm8150/cpu`；`kernel/subsystems/cpu/manifest.toml` 登记模块、C/Python host tests、依赖 `["platform"]`、limits/next_action（status `porting`）；`drivers/README.md` 更新模块清单；`tests/test_module_contract.py`/`tests/test_kernel_manifest.py` 同步启用模块集合；`tests/test_cpu_driver.py`（14 项：board/schema、公开常量/facts 头与 board 同步、DTS 记录事实、来源 pinned+citation、16 类 validator 负例、模块/依赖/无环接线，以及基线通过 + 6 个 C host test mutation：MPIDR 映射/CPU_ON 函数 ID/非法 boot core 拒绝/PSCI <0.2 拒绝/DENIED 错误传播/CPUSS 时钟错误传播必须失败）。
+- 验证：`./tools/build drivers`（5/5 模块通过，含 `sm8150_cpu_host: all checks passed`）；`./tools/check` 254 项全绿；`kernel/ci_modules.py build-objects` 经本地 aarch64-none-elf clang wrapper 编译全部 5 个启用模块对象并校验 link_check symbol（`sm8150_cpu.o` 5,992 B / text 2,204 B，sha256 `5e05887f7be0f98475015e2561745d863d95d4a102d47aaa8a7279001c63484a`，`sm8150_cpu_init`/`sm8150_cpu_deinit`/`sm8150_cpu_start_secondaries` 符号与 marker 存在）；无 macOS/kernel CI 实际构建与真机证据。
+- 未测/遗留：macOS kernel CI 编译链接与 manifest（由主控验收后统一 push/运行）；PSCI SMC 调用内核胶水与入口点/CPUSS 时钟硬件后端绑定；真机 ATF 版本/SMC/8 核启动证据（T-M1-16）；最小 cpufreq/DVFS（后续任务）。
+
 ## 变更记录
 
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
@@ -187,6 +198,7 @@
 - 2026-12-28 T-M1-06 CI 修复：新增 `boot/stage0/elf2bin.py` 纯 Python ELF64 AArch64 loadable-section 提取器并让 `build.sh` 不再依赖 `objcopy`（解决 Ubuntu runner 无 `llvm-objcopy`/GNU objcopy 不识别 AArch64 的 host CI 失败）；最小 PATH/失败 objcopy 回归测试通过，`raphael_stage0.bin` 仍为 `28235d65…`；`./tools/check` 226 项全绿，`host.yml` run `52283714508` 成功；修复 commit `6a67d72`。
 - 2026-12-28 T-M1-PRE-01：设备 USB CDC-ECM + fastboot 只读基线完成（`调试记录/2026-12-28-device-baseline/`、`inputs/device/baseline-2026-12-28.json`、gitignored 0600 `boards/raphael/device.lock.toml` + `artifacts/boots/index.json`）；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json`（`ok=true`）真机通过；`./tools/inputs` 65 entries / `./tools/check` 通过；未写闪存；验收 commit `bf254e9`。
 - 2026-12-28 T-M1-11：新增 `drivers/soc/sm8150/clock-rpmh`（UFS/USB/CPUSS 最小 GCC 时钟 enable/rate + RPMh CXO/CXO_A/通用资源投票 + cmd-db/BCM 编解码），`board.toml [clock]` 来源化寄存器/rate 表、`tools/check` clock 校验、pins 路径核验、`tests/test_clock_rpmh_driver.py` 14 项（含 6 个 mutation）、modules/manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 240 项全绿、`./tools/build drivers` 4/4 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_clock_rpmh.o` sha256 `553ab752…`）；macOS kernel CI 手动 dispatch run `52292824571` 成功（首次 push run `52290304586` 被平台取消），`kernel.macho` sha256 `fd7b4df8638624d207e7807495f77edab5656ef82a5212967a7be68827bcf39a`（4 个模块 marker 全部命中）；host CI run `52290304777` 成功；验收 commit `57317fe`。
+- 2026-12-28 T-M1-12：新增 `drivers/soc/sm8150/cpu`（SM8150/raphael PSCI 8 核 bring-up：PSCI_VERSION/CPU_ON/AFFINITY_INFO/SYSTEM_OFF/SYSTEM_RESET 封装、MPIDR/核数/容量/频域拓扑、启动序列与参数/非法核号校验、CPUSS 时钟前置启用、platform trigger 适配器），`board.toml [cpu]` 来源化拓扑、`tools/check` cpu 校验、pins 新增核验 PSCI/SMCCC 路径、`tests/test_cpu_driver.py` 14 项（含 6 个 mutation）、modules/cpu manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 254 项全绿、`./tools/build drivers` 5/5 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_cpu.o` sha256 `5e05887f…`）；cpufreq/DVFS 未硬填并登记后续，待主控验收与 macOS kernel CI。
 
 ## 已知限制/决定
 

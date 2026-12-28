@@ -100,6 +100,15 @@ CLOCK_INT_FIELDS = (
 )
 CLOCK_SCALAR_FIELDS = CLOCK_STRING_FIELDS + CLOCK_HEX_FIELDS + CLOCK_INT_FIELDS
 CLOCK_HALT_CHECKS = ("halt", "halt_voted", "halt_delay", "halt_enable", "skip")
+CPU_STRING_FIELDS = (
+    "compatible",
+    "enable_method",
+    "psci_compatible",
+    "psci_method",
+)
+CPU_SCALAR_INT_FIELDS = ("core_count", "cluster_count", "freq_domain_count")
+CPU_SCALAR_FIELDS = CPU_STRING_FIELDS + CPU_SCALAR_INT_FIELDS
+CPU_PSCI_METHODS = ("smc", "hvc")
 BOARD_STRING_FIELDS = {
     "project": ("name", "device", "soc"),
     "adt": (
@@ -757,6 +766,8 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
 
     if "clock" in data:
         _validate_clock_section(root, data.get("clock"), errors)
+    if "cpu" in data:
+        _validate_cpu_section(root, data.get("cpu"), errors)
 
     for item_path, text in _walk_strings(data):
         for label, pattern in BOARD_PRIVATE_PATTERNS:
@@ -951,6 +962,106 @@ def _validate_clock_section(root: Path, clock: object, errors: list[str]) -> Non
                         f"{rel}.rate_table[{name}].rates[{rindex}].pre_div "
                         f"does not fit hid_width {hid}"
                     )
+
+
+def _validate_cpu_section(root: Path, cpu: object, errors: list[str]) -> None:
+    """Validate optional [cpu] facts (T-M1-12) and their pinned sources."""
+    rel = f"{BOARD_REL}: [cpu]"
+    if not isinstance(cpu, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field in CPU_STRING_FIELDS:
+        if not _is_nonempty_str(cpu.get(field)):
+            errors.append(f"{rel}.{field} must be a non-empty string")
+    for field in CPU_SCALAR_INT_FIELDS:
+        value = cpu.get(field)
+        if not _is_int(value) or value <= 0:
+            errors.append(f"{rel}.{field} must be a positive integer, got {value!r}")
+    method = cpu.get("psci_method")
+    if _is_nonempty_str(method) and method not in CPU_PSCI_METHODS:
+        errors.append(f"{rel}.psci_method unknown method {method!r}")
+    sources = cpu.get("sources")
+    if not isinstance(sources, dict):
+        errors.append(f"{rel}.sources must be a table")
+    else:
+        for field in CPU_SCALAR_FIELDS:
+            if field not in sources:
+                errors.append(f"{rel}.sources missing source for {field}")
+        for field, ref in sources.items():
+            if field not in CPU_SCALAR_FIELDS:
+                errors.append(f"{rel}.sources.{field} does not name a field in [cpu]")
+                continue
+            errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
+
+    cores = cpu.get("core")
+    core_count = cpu.get("core_count")
+    cluster_count = cpu.get("cluster_count")
+    freq_domain_count = cpu.get("freq_domain_count")
+    if not isinstance(cores, list) or not cores:
+        errors.append(f"{rel}.core must be a non-empty list of tables")
+        return
+    if _is_int(core_count) and len(cores) != core_count:
+        errors.append(
+            f"{rel}.core count ({len(cores)}) does not match core_count ({core_count})"
+        )
+    seen_index: set[int] = set()
+    seen_name: set[str] = set()
+    seen_mpidr: set[int] = set()
+    for index, entry in enumerate(cores):
+        where = f"{rel}.core[{index}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{where} must be a table")
+            continue
+        core_index = entry.get("index")
+        if not _is_int(core_index) or core_index < 0:
+            errors.append(f"{where}.index must be a non-negative integer")
+        elif _is_int(core_count) and core_index >= core_count:
+            errors.append(f"{where}.index out of range for core_count {core_count}")
+        elif core_index in seen_index:
+            errors.append(f"{where}.index duplicate core index {core_index}")
+        else:
+            seen_index.add(core_index)
+        name = entry.get("name")
+        if not _is_nonempty_str(name):
+            errors.append(f"{where}.name must be a non-empty string")
+        elif name in seen_name:
+            errors.append(f"{where}.name duplicate core name {name!r}")
+        else:
+            seen_name.add(name)
+        mpidr = entry.get("mpidr")
+        if not _is_nonempty_str(mpidr) or not HEX_STRING_RE.fullmatch(str(mpidr)):
+            errors.append(f"{where}.mpidr must be a hex string (0x...), got {mpidr!r}")
+        else:
+            mpidr_value = int(str(mpidr), 16)
+            if mpidr_value in seen_mpidr:
+                errors.append(f"{where}.mpidr duplicate MPIDR {mpidr!r}")
+            else:
+                seen_mpidr.add(mpidr_value)
+        cluster = entry.get("cluster")
+        if not _is_int(cluster) or cluster < 0:
+            errors.append(f"{where}.cluster must be a non-negative integer")
+        elif _is_int(cluster_count) and cluster >= cluster_count:
+            errors.append(f"{where}.cluster out of range for cluster_count {cluster_count}")
+        capacity = entry.get("capacity_dmips_mhz")
+        if not _is_int(capacity) or capacity <= 0:
+            errors.append(f"{where}.capacity_dmips_mhz must be a positive integer")
+        domain = entry.get("freq_domain")
+        if not _is_int(domain) or domain < 0:
+            errors.append(f"{where}.freq_domain must be a non-negative integer")
+        elif _is_int(freq_domain_count) and domain >= freq_domain_count:
+            errors.append(
+                f"{where}.freq_domain out of range for freq_domain_count {freq_domain_count}"
+            )
+        if "source" not in entry:
+            errors.append(f"{where}.source is required")
+        else:
+            errors.extend(check_board_source_ref(root, entry.get("source"), f"{where}.source"))
+    if _is_int(core_count):
+        missing = [
+            i for i in range(core_count) if i not in seen_index
+        ]
+        if missing and len(cores) == core_count:
+            errors.append(f"{rel}.core missing core index(es): {missing}")
 
 
 def validate_board(root: Path) -> list[str]:

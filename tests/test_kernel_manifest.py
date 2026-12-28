@@ -359,6 +359,7 @@ class KernelManifestTest(unittest.TestCase):
                     "protocol/power-policy",
                     "soc/sm8150/clock-rpmh",
                     "soc/sm8150/platform",
+                    "soc/sm8150/cpu",
                 ],
             )
             self.assertTrue(out.is_file())
