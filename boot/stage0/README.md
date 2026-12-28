@@ -27,7 +27,13 @@ devices, displays, the kernel entry or device flash.
 - `tests/test_stage0.c`: standalone C11 host tests (`stage0_host`).
 - `run_tests.sh`: host test entry (outputs to gitignored `artifacts/boot-stage0/`).
 - `build.sh`: repeatable aarch64-none-elf freestanding cross-compile entry
-  (outputs objects/ELF/raw binary to gitignored `artifacts/boot-stage0/`).
+  (outputs objects/ELF/raw binary to gitignored `artifacts/boot-stage0/`);
+  depends only on clang, lld and python3 (no objcopy dependency).
+- `elf2bin.py`: pure-Python deterministic ELF64 AArch64 loadable-section
+  extractor used by `build.sh`; validates ELF type/machine/section bounds/
+  overlap and rejects malformed input instead of writing a bad binary. Its
+  output matches `llvm-objcopy -O binary` byte-for-byte on the stage0 linked
+  image.
 
 ## Payload format (little-endian, 8-byte aligned, exact size)
 
@@ -112,7 +118,8 @@ minimum, not a timing/heuristic value.
 python3 -m unittest tests/test_boot_stage0.py -v
 ```
 
-`build.sh` runs (overridable via `CC`/`LD`/`OBJCOPY`/`NM`):
+`build.sh` runs (overridable via `CC`/`LD`/`PYTHON`/`NM`; only clang, lld and
+python3 are required):
 
 ```sh
 clang --target=aarch64-none-elf -std=c11 -Wall -Wextra -Werror -O2 \
@@ -132,17 +139,22 @@ ld.lld -m aarch64elf --no-undefined --fatal-warnings \
   -T boot/stage0/arch/aarch64/linker.ld -e raphael_stage0_entry \
   artifacts/boot-stage0/entry.o artifacts/boot-stage0/stage0.o \
   artifacts/boot-stage0/stage0_main.o -o artifacts/boot-stage0/raphael_stage0.elf
-llvm-objcopy -O binary artifacts/boot-stage0/raphael_stage0.elf \
+python3 boot/stage0/elf2bin.py artifacts/boot-stage0/raphael_stage0.elf \
   artifacts/boot-stage0/raphael_stage0.bin
 ```
 
-The script verifies there are no undefined symbols in the linked ELF and
-prints SHA256 hashes. Outputs are gitignored and never committed; two builds
-are byte-identical. `tests/test_boot_stage0.py` runs the C tests, freestanding
-no-libc/no-undefined-symbol checks, mutation checks (request priority dropped,
-bounds/overlap/version disabled, failure jumping, handoff version missing),
-aarch64-none-elf cross-compile reproducibility checks and the stage0->menu
-request priority probe; it is part of `./tools/check`.
+The raw binary is extracted by `elf2bin.py` (not objcopy), so the build works
+on Ubuntu runners that lack `llvm-objcopy` or where x86_64 GNU `objcopy`
+cannot read AArch64 ELF. The script verifies there are no undefined symbols in
+the linked ELF when `llvm-nm`/`nm` is available and prints SHA256 hashes when
+`sha256sum` is available. Outputs are gitignored and never committed; two
+builds are byte-identical. `tests/test_boot_stage0.py` runs the C tests,
+freestanding no-libc/no-undefined-symbol checks, mutation checks (request
+priority dropped, bounds/overlap/version disabled, failure jumping, handoff
+version missing), aarch64-none-elf cross-compile reproducibility checks,
+minimal-PATH/no-objcopy and failing-GNU-objcopy runner regressions,
+`elf2bin.py` extraction/malformed-input tests and the stage0->menu request
+priority probe; it is part of `./tools/check`.
 
 ## Not in this task
 

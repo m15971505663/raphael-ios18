@@ -2,9 +2,15 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 # Repeatable aarch64-none-elf freestanding build for boot/stage0 (T-M1-06).
 # Outputs go to a gitignored directory (default artifacts/boot-stage0).
+# Requires only clang, lld and python3 (no objcopy/nm dependency; nm check is
+# optional when available).
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+case "$0" in
+    */*) script_dir=${0%/*} ;;
+    *) script_dir=. ;;
+esac
+root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
 out_dir=${1:-"$root/artifacts/boot-stage0"}
 
 cc_bin=${CC:-}
@@ -35,21 +41,21 @@ if [ -z "$ld_bin" ]; then
     exit 2
 fi
 
-objcopy_bin=${OBJCOPY:-}
-if [ -z "$objcopy_bin" ]; then
-    for candidate in llvm-objcopy objcopy; do
+python_bin=${PYTHON:-}
+if [ -z "$python_bin" ]; then
+    for candidate in python3 python; do
         if command -v "$candidate" >/dev/null 2>&1; then
-            objcopy_bin=$candidate
+            python_bin=$candidate
             break
         fi
     done
 fi
-if [ -z "$objcopy_bin" ]; then
-    echo "boot/stage0: no objcopy found (tried llvm-objcopy, objcopy; set OBJCOPY)" >&2
+if [ -z "$python_bin" ]; then
+    echo "boot/stage0: no python interpreter found (tried python3, python; set PYTHON)" >&2
     exit 2
 fi
 
-mkdir -p "$out_dir"
+"$python_bin" -c 'import os, sys; os.makedirs(sys.argv[1], exist_ok=True)' "$out_dir"
 
 # Freestanding C flags: no libc/builtins, no stack protector, no unwind tables,
 # no FP/SIMD registers (ABL may enter with FP/SIMD unavailable), strict
@@ -73,8 +79,11 @@ mkdir -p "$out_dir"
     -e raphael_stage0_entry \
     "$out_dir/entry.o" "$out_dir/stage0.o" "$out_dir/stage0_main.o" \
     -o "$out_dir/raphael_stage0.elf"
-"$objcopy_bin" -O binary "$out_dir/raphael_stage0.elf" \
-    "$out_dir/raphael_stage0.bin"
+
+# Pure Python ELF loadable-section extraction avoids objcopy entirely: Ubuntu
+# runners may lack llvm-objcopy while x86_64 GNU objcopy cannot read AArch64.
+"$python_bin" "$root/boot/stage0/elf2bin.py" \
+    "$out_dir/raphael_stage0.elf" "$out_dir/raphael_stage0.bin"
 
 nm_bin=${NM:-}
 if [ -z "$nm_bin" ]; then

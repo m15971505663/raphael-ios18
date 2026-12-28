@@ -8,6 +8,12 @@ These tests catch:
   - cross-compilation regressions for aarch64-none-elf freestanding objects
     and linked image (undefined symbols, non-AArch64 output, non-reproducible
     artifacts);
+  - minimal-runner regressions where PATH only has clang/ld.lld/python3 or
+    where GNU objcopy exists but cannot read AArch64 ELF (the old build.sh
+    failed there); raw bin extraction must not depend on objcopy and must
+    never silently emit a bad binary;
+  - elf2bin.py malformed/overlapping/truncated ELF rejection and loadable
+    section extraction with zero-filled gaps;
   - mutations that drop the one-shot request, disable bounds/version/overlap
     checks, or jump on failure must make the C host test fail;
   - stage0-to-menu request priority (one-shot PROFILE request outranks the
@@ -20,6 +26,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +38,7 @@ STAGE0_MAIN = ROOT / "boot" / "stage0" / "src" / "stage0_main.c"
 STAGE0_TEST = ROOT / "boot" / "stage0" / "tests" / "test_stage0.c"
 STAGE0_RUN_TESTS = ROOT / "boot" / "stage0" / "run_tests.sh"
 STAGE0_BUILD = ROOT / "boot" / "stage0" / "build.sh"
+ELF2BIN = ROOT / "boot" / "stage0" / "elf2bin.py"
 MENU_HEADER_DIR = ROOT / "boot" / "menu" / "include"
 MENU_SOURCE = ROOT / "boot" / "menu" / "src" / "boot_menu.c"
 
@@ -127,6 +135,96 @@ def _elf_header(path: Path) -> tuple[bool, bool, int, int, int, int]:
     (e_type, e_machine) = struct.unpack_from("<HH", data, 16)
     e_entry = struct.unpack_from("<Q", data, 24)[0]
     return (elf_class == 2, elf_data == 1, e_type, e_machine, e_entry, len(data))
+
+
+def _loadable_bin_from_elf(path: Path) -> bytes:
+    """Independent test-side ELF64 loadable-section extraction."""
+    data = path.read_bytes()
+    assert data[:4] == b"\x7fELF"
+    e_shoff = struct.unpack_from("<Q", data, 40)[0]
+    e_shentsize, e_shnum = struct.unpack_from("<HH", data, 58)
+    chunks: list[tuple[int, int, int]] = []
+    for index in range(e_shnum):
+        offset = e_shoff + index * e_shentsize
+        sh_type, sh_flags, sh_addr, sh_offset, sh_size = struct.unpack_from(
+            "<IQQQQ", data, offset + 4
+        )
+        if (sh_flags & 0x2) == 0 or sh_type == 8 or sh_size == 0:
+            continue
+        chunks.append((sh_addr, sh_offset, sh_size))
+    assert chunks
+    chunks.sort()
+    base = chunks[0][0]
+    end = max(address + size for address, _offset, size in chunks)
+    image = bytearray(end - base)
+    for address, offset, size in chunks:
+        start = address - base
+        image[start:start + size] = data[offset:offset + size]
+    return bytes(image)
+
+
+def _synthetic_elf64(
+    sections: list[tuple[int, int, int, bytes | int]],
+) -> bytes:
+    """Build a minimal ELF64 little-endian AArch64 executable fixture.
+
+    Each section tuple is (sh_type, sh_flags, sh_addr, data_or_size); for
+    SHT_NOBITS the fourth item is the section size, otherwise raw bytes.
+    """
+    blob = bytearray(0x100)  # ELF header area + padding, data starts at 0x100
+    headers: list[tuple[int, int, int, int, int]] = [(0, 0, 0, 0, 0)]
+    cursor = 0x100
+    for sh_type, sh_flags, sh_addr, payload in sections:
+        if sh_type == 8:  # SHT_NOBITS
+            assert isinstance(payload, int)
+            headers.append((sh_type, sh_flags, sh_addr, 0, payload))
+            continue
+        assert isinstance(payload, bytes)
+        while len(blob) < cursor:
+            blob.append(0)
+        blob[cursor:cursor + len(payload)] = payload
+        headers.append((sh_type, sh_flags, sh_addr, cursor, len(payload)))
+        cursor += len(payload)
+    while len(blob) % 8:
+        blob.append(0)
+    shoff = len(blob)
+    for sh_type, sh_flags, sh_addr, sh_offset, sh_size in headers:
+        blob.extend(
+            struct.pack(
+                "<IIQQQQIIQQ",
+                0,
+                sh_type,
+                sh_flags,
+                sh_addr,
+                sh_offset,
+                sh_size,
+                0,
+                0,
+                1,
+                0,
+            )
+        )
+    ident = b"\x7fELF" + bytes([2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    blob[0:16] = ident
+    struct.pack_into(
+        "<HHIQQQIHHHHHH",
+        blob,
+        16,
+        2,  # ET_EXEC
+        183,  # EM_AARCH64
+        1,  # EV_CURRENT
+        0,  # e_entry
+        0,  # e_phoff
+        shoff,
+        0,
+        64,
+        0,
+        0,
+        64,
+        len(headers),
+        0,
+    )
+    return bytes(blob)
 
 
 class BootStage0CTest(unittest.TestCase):
@@ -412,32 +510,62 @@ class BootStage0CTest(unittest.TestCase):
 
 
 class BootStage0CrossCompileTest(unittest.TestCase):
-    def _tools(self) -> tuple[str, str, str, str] | None:
-        clang = (
-            shutil.which("clang")
-            or shutil.which("clang-18")
-        )
+    def _clang_lld(self) -> tuple[str, str] | None:
+        clang = shutil.which("clang") or shutil.which("clang-18")
         ld_lld = (
             shutil.which("ld.lld")
             or shutil.which("ld.lld-18")
             or shutil.which("lld")
         )
-        objcopy = shutil.which("llvm-objcopy") or shutil.which("objcopy")
-        nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
-        if not (clang and ld_lld and objcopy and nm_tool):
+        if not (clang and ld_lld):
             return None
-        return clang, ld_lld, objcopy, nm_tool
+        return clang, ld_lld
+
+    def _tools(self) -> tuple[str, str, str] | None:
+        tools = self._clang_lld()
+        nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
+        if tools is None or nm_tool is None:
+            return None
+        return tools[0], tools[1], nm_tool
+
+    def _assert_valid_stage0_build(self, out_dir: Path, nm_tool: str | None) -> None:
+        for name in (
+            "stage0.o",
+            "stage0_main.o",
+            "entry.o",
+            "raphael_stage0.elf",
+            "raphael_stage0.bin",
+        ):
+            self.assertTrue((out_dir / name).is_file(), msg=f"missing {name}")
+            self.assertTrue((out_dir / name).read_bytes(), msg=f"{name} must not be empty")
+        elf_path = out_dir / "raphael_stage0.elf"
+        bin_path = out_dir / "raphael_stage0.bin"
+        is_64, is_le, e_type, e_machine, _e_entry, _elf_size = _elf_header(elf_path)
+        self.assertTrue(is_64 and is_le)
+        self.assertEqual(e_type, 2, msg="linked image must be ELF executable")
+        self.assertEqual(e_machine, 183, msg="linked image must be AArch64")
+        self.assertEqual(
+            bin_path.read_bytes(),
+            _loadable_bin_from_elf(elf_path),
+            msg="raphael_stage0.bin must exactly match ELF loadable sections",
+        )
+        if nm_tool is not None:
+            self.assertEqual(
+                _undefined_symbols(nm_tool, elf_path),
+                set(),
+                msg="linked stage0 image must not have undefined symbols",
+            )
 
     def test_cross_compile_aarch64_none_elf_is_reproducible(self) -> None:
         tools = self._tools()
         if tools is None:
-            self.skipTest("clang/ld.lld/objcopy/nm for aarch64-none-elf not available")
-        clang, ld_lld, objcopy, nm_tool = tools
+            self.skipTest("clang/ld.lld/nm for aarch64-none-elf not available")
+        clang, ld_lld, nm_tool = tools
         env = dict(os.environ)
         env["CC"] = clang
         env["LD"] = ld_lld
-        env["OBJCOPY"] = objcopy
         env["NM"] = nm_tool
+        env["PYTHON"] = sys.executable
         with tempfile.TemporaryDirectory() as tmp:
             first = Path(tmp) / "first"
             second = Path(tmp) / "second"
@@ -476,13 +604,35 @@ class BootStage0CrossCompileTest(unittest.TestCase):
                 self.assertTrue(is_64 and is_le)
                 self.assertEqual(e_type, 1, msg=f"{obj_name} must be ELF relocatable")
                 self.assertEqual(e_machine, 183, msg=f"{obj_name} must be AArch64")
-            is_64, is_le, e_type, e_machine, e_entry, elf_size = _elf_header(
-                first / "raphael_stage0.elf"
-            )
-            self.assertTrue(is_64 and is_le)
-            self.assertEqual(e_type, 2, msg="linked image must be ELF executable")
-            self.assertEqual(e_machine, 183, msg="linked image must be AArch64")
-            self.assertGreater(elf_size, 0)
+            self._assert_valid_stage0_build(first, nm_tool)
+
+            # Where llvm-objcopy exists, the pure-Python fallback must produce
+            # byte-identical raw output (the accepted baseline image).
+            llvm_objcopy = shutil.which("llvm-objcopy")
+            if llvm_objcopy is not None:
+                reference = Path(tmp) / "llvm-objcopy.bin"
+                reference_result = subprocess.run(
+                    [
+                        llvm_objcopy,
+                        "-O",
+                        "binary",
+                        str(first / "raphael_stage0.elf"),
+                        str(reference),
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    reference_result.returncode,
+                    0,
+                    msg=f"llvm-objcopy reference failed:\n{reference_result.stderr}",
+                )
+                self.assertEqual(
+                    (first / "raphael_stage0.bin").read_bytes(),
+                    reference.read_bytes(),
+                    msg="elf2bin output must match llvm-objcopy -O binary",
+                )
+
             symbols = _all_symbols(nm_tool, first / "raphael_stage0.elf")
             for symbol in (
                 "raphael_stage0_entry",
@@ -493,15 +643,157 @@ class BootStage0CrossCompileTest(unittest.TestCase):
             ):
                 self.assertIn(symbol, symbols, msg=f"missing symbol {symbol}")
             self.assertEqual(
-                e_entry,
+                _elf_header(first / "raphael_stage0.elf")[4],
                 symbols["raphael_stage0_entry"],
                 msg="ELF entry point must be raphael_stage0_entry",
             )
-            self.assertEqual(
-                _undefined_symbols(nm_tool, first / "raphael_stage0.elf"),
-                set(),
-                msg="linked stage0 image must not have undefined symbols",
+
+    def test_build_succeeds_in_minimal_runner_path_without_objcopy(self) -> None:
+        tools = self._clang_lld()
+        if tools is None:
+            self.skipTest("clang/ld.lld for aarch64-none-elf not available")
+        clang, ld_lld = tools
+        python_bin = sys.executable
+        nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            tool_dir = work / "minimal-bin"
+            tool_dir.mkdir()
+            (tool_dir / "clang").symlink_to(clang)
+            (tool_dir / "ld.lld").symlink_to(ld_lld)
+            (tool_dir / "python3").symlink_to(python_bin)
+            env = {
+                "PATH": str(tool_dir),
+                "HOME": str(work),
+                "TMPDIR": str(work),
+                "LC_ALL": "C",
+            }
+
+            # Variant 1: no objcopy/nm/sha256sum/dirname/mkdir on PATH at all.
+            out_no_objcopy = work / "out-no-objcopy"
+            result = subprocess.run(
+                [str(STAGE0_BUILD), str(out_no_objcopy)],
+                capture_output=True,
+                text=True,
+                env=env,
             )
+            self.assertEqual(
+                result.returncode,
+                0,
+                msg="build.sh must succeed with only clang/ld.lld/python3 on PATH "
+                f"(no objcopy):\n{result.stderr}",
+            )
+            self._assert_valid_stage0_build(out_no_objcopy, nm_tool)
+
+            # Variant 2: x86_64 GNU objcopy on PATH fails on AArch64 (the
+            # Ubuntu runner failure); build.sh must ignore it and still work.
+            marker = work / "objcopy-called"
+            fake_objcopy = tool_dir / "objcopy"
+            fake_objcopy.write_text(
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"$*\" > '{marker}'\n"
+                "echo 'objcopy: Unable to recognise the format of the input file' >&2\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            fake_objcopy.chmod(0o755)
+            out_fake_objcopy = work / "out-fake-objcopy"
+            result = subprocess.run(
+                [str(STAGE0_BUILD), str(out_fake_objcopy)],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(
+                result.returncode,
+                0,
+                msg="build.sh must not depend on GNU objcopy for AArch64 ELF:\n"
+                f"{result.stderr}",
+            )
+            self.assertFalse(
+                marker.exists(),
+                msg="build.sh must not invoke objcopy in the AArch64 build",
+            )
+            self._assert_valid_stage0_build(out_fake_objcopy, nm_tool)
+
+
+class BootStage0Elf2BinTest(unittest.TestCase):
+    def _run_elf2bin(
+        self, work: Path, name: str, elf: bytes
+    ) -> tuple[subprocess.CompletedProcess, Path]:
+        input_path = work / f"{name}.elf"
+        output_path = work / f"{name}.bin"
+        input_path.write_bytes(elf)
+        result = subprocess.run(
+            [sys.executable, str(ELF2BIN), str(input_path), str(output_path)],
+            capture_output=True,
+            text=True,
+        )
+        return result, output_path
+
+    def test_extracts_loadable_sections_with_gap_and_deterministic(self) -> None:
+        elf = _synthetic_elf64(
+            [
+                (1, 0x2 | 0x4, 0x1000, b"\x11\x22\x33\x44"),  # .text alloc
+                (8, 0x2 | 0x1, 0x1010, 0x20),  # .bss NOBITS ignored
+                (1, 0x2, 0x1008, b"\xaa\xbb"),  # .rodata alloc after gap
+                (1, 0x0, 0x1000, b"IGNORED"),  # non-alloc ignored
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            result, output = self._run_elf2bin(work, "valid", elf)
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            expected = b"\x11\x22\x33\x44" + b"\x00" * 4 + b"\xaa\xbb"
+            self.assertEqual(output.read_bytes(), expected)
+            second_result, second_output = self._run_elf2bin(
+                work, "valid-second", elf
+            )
+            self.assertEqual(second_result.returncode, 0, msg=second_result.stderr)
+            self.assertEqual(second_output.read_bytes(), expected)
+
+    def test_rejects_invalid_elf_without_writing_output(self) -> None:
+        valid = _synthetic_elf64(
+            [
+                (1, 0x2 | 0x4, 0x1000, b"\x01\x02\x03\x04"),
+            ]
+        )
+        wrong_machine = bytearray(valid)
+        struct.pack_into("<H", wrong_machine, 18, 62)  # EM_X86_64
+        overlapping = _synthetic_elf64(
+            [
+                (1, 0x2 | 0x4, 0x1000, b"\x01\x02\x03\x04"),
+                (1, 0x2, 0x1002, b"\x05\x06"),
+            ]
+        )
+        no_loadable = _synthetic_elf64([(1, 0x0, 0x1000, b"SYMTAB")])
+        bad_offset = bytearray(valid)
+        # First real section header at e_shoff; sh_offset is at +24.
+        e_shoff = struct.unpack_from("<Q", valid, 40)[0]
+        struct.pack_into("<Q", bad_offset, e_shoff + 64 + 24, 0xFFFFFF00)
+        cases = {
+            "garbage": b"not an ELF",
+            "truncated": valid[:40],
+            "wrong-machine": bytes(wrong_machine),
+            "overlapping": overlapping,
+            "no-loadable": no_loadable,
+            "bad-offset": bytes(bad_offset),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name, elf in cases.items():
+                with self.subTest(case=name):
+                    result, output = self._run_elf2bin(work, name, elf)
+                    self.assertNotEqual(
+                        result.returncode,
+                        0,
+                        msg=f"{name} must be rejected",
+                    )
+                    self.assertIn("boot/stage0/elf2bin:", result.stderr)
+                    self.assertFalse(
+                        output.exists(),
+                        msg=f"{name} failure must not write a binary output",
+                    )
 
 
 class BootStage0MenuPriorityTest(unittest.TestCase):
