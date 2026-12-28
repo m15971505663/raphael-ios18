@@ -32,6 +32,7 @@
 - 源锁定 `pins/*.toml`（T-M0-02，验收 commit `c3be5b4`）：新增 `pins/{xnu,boot,linux-reference,wifi,gpu-userland,tooling}.toml`，锁定 XNU `xnu-11215.81.4`（annotated tag/deref commit）、darwin-xnu-build、macOS runner 记录、自研引导链参考规范/Apple D22AP 输入声明、Linux/raphael DTS 参考、mainline cfg80211/mac80211 + wpa_supplicant 2.11、Mesa 24.3.0/LLVM 19.1.0、ldid `v2.1.5-procursus8` 与 Python 依赖/主机工具基线；新增 `tests/test_pins.py` 校验 pin 完整性、格式与私有路径泄漏。
 - `boards/raphael/board.toml` 核心 schema（T-M0-03，验收 commit `f85929a`）：`schema_version = 1`，覆盖 `project`（name/device/soc）、`adt`（D22AP 逻辑模板引用与模型/兼容/产品名/crypto-hash 等身份字段）、`memory`（bootloader 上报物理 RAM、XNU owned window 基线）、`storage`（UFS、`boot`/`userdata` 分区、LBA/大小/HFS+ 根卷）；每个关键数字带 `sources` 引用（`linux:` 固定 pin 路径+行号、`apple:` 模板逻辑属性、`spec:` 仓库规范、`evidence:` 工作区证据）；`tools/check` 扩展校验 section/`schema_version`/类型/来源格式/存储几何自洽/私有值泄漏，新增 `tests/test_board.py` 覆盖缺 section、缺来源、坏来源、非法类型、几何不一致、私有 MAC/路径泄漏等失败用例；取证记录 `调试记录/2026-12-28-board-toml/`。
 - `boards/raphael/board.toml` 外设最小事实与来源（T-M0-04，验收 commit `5f93f77`）：新增 `display`（Visionox R66456 F11 1080×2340 AMOLED 命令模式面板/DSI/DCS 0x51、0x11、0x29、0x28、0x10 与 vddio/vcie/复位/TE 来源）、`touch`（GT9886/`goodix,gt9889`/qupv3_se19 I2C 0x5d/GPIO 54/122/98/100/配置与固件文件名来源）、`power`（PM8150 PON/RTC、PM8150B SMB5 充电/USB ICL 2.8A/USB_IN ADC、FG gen4 来源）、`keys`（KPDPWR 电源键、PM8150 GPIO6 音量上、RESIN 音量下）、`usb`（DWC3 0xa600000 high-speed、CDC-ECM）、`wifi`（WCN3990 SNOC/基址/`wlan_mem`/时钟/驱动供电名）、`bluetooth`（WCN3990 UART `qupv3_se12_2uart`/H4BC/PM8150 LDO 供电）最小字段；每个字段附固定 commit `linux:` 或仓库 `spec:` 来源。`pins/linux-reference.toml` 同步登记经核验的 7 个 raphael-dts 新路径与 mainline `hci_qca.c`；`tools/check` 扩展 board schema 校验，`tests/test_board.py` 新增外设 section 缺失/缺来源/类型/格式/地址范围失败用例。取证记录 `调试记录/2026-12-28-board-peripherals/`。
+- `tools/xnu-tree` sync/verify/export 原型（T-M0-05）：新增可执行 `tools/xnu-tree`（Python，SPDX BSD-2-Clause-Patent）：`sync <dir>` 按 `pins/xnu.toml` 固定 commit 经 gitignored 本地缓存 `research/xnu/` 检出 XNU 树并把 `darwin-xnu-build` 固定 commit 检出到缓存目录，建立 `work` 分支与 `refs/xnu-tree/{baseline,applied}`、`.git/xnu-tree/state.json`，再按 `kernel/patches/<version>/series` 逐补丁 `git am --no-3way` 提交（失败立即 abort/reset 回 pin，无 fuzz/skip/强制行号）；`export <dir>` 从 `area: summary` 提交主题按 area 生成确定性 `NNNN-*.patch` + `.patch.license`（APSL-2.0）+ `series` 并清理陈旧导出文件；`verify <dir>` 校验导出字节/陈旧文件并从 pin 在临时目录重建比对树哈希；新增 `kernel/patches/README.md` 与 `kernel/patches/xnu-11215.81.4/{series,core/.gitkeep,link/.gitkeep}` 空系列骨架；新增 `tests/test_xnu_tree.py`（12 项，本地临时 Git fixture、不访问外网）覆盖同步基线、导出/重建 roundtrip 与跨树确定性、重复导出字节一致、补丁应用失败中止回滚、缺 license 拒绝、verify 篡改/陈旧/unexported/脏树失败、缺失/畸形 pin 报错与 CLI 成功路径。原型仅检出 dxb 固定 commit，尚未应用 dxb 基线补丁或执行 `kernel/setup/` hook（T-M0-08 及后续）。
 
 ## 待办（M0）
 
@@ -40,7 +41,7 @@
 - [x] `boards/raphael/board.toml` 外设字段（display/touch/platform power/keys/usb/wifi/bt 等，T-M0-04，验收 commit `5f93f77`）。
 - [x] `pins/*.toml`：自研引导链参考规范/测试基线、XNU、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明（T-M0-02，验收 commit `c3be5b4`）。
 - [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展（已含 T-M0-03/T-M0-04 board schema 校验）。
-- [ ] `tools/xnu-tree` sync/verify/export 原型 + 主机测试。
+- [x] `tools/xnu-tree` sync/verify/export 原型 + 主机测试（T-M0-05）。
 - [ ] `pins/` 下载校验工具 `tools/fetch-inputs`。
 - [ ] `tools/build` preflight + runtime 最小骨架。
 - [ ] macOS CI：vanilla XNU 编译 + 最小外部模块链接 hook → `kernel-manifest.json`。
@@ -80,6 +81,7 @@
 - 2026-12-28 T-M0-02：新增 `pins/*.toml` 源锁定与 `tests/test_pins.py` 主机测试；更新 pins 待办为已完成；验收 commit `c3be5b4`。
 - 2026-12-28 T-M0-03：新增 `boards/raphael/board.toml`（核心 schema + `sources`）与 `tests/test_board.py`；`tools/check` 增加 board schema/来源/几何/敏感值校验；登记 `xnu_owned_size` 等待取证项；验收 commit `f85929a`。
 - 2026-12-28 T-M0-04：补全 `boards/raphael/board.toml` 外设（display/touch/power/keys/usb/wifi/bluetooth）最小事实与 `sources`；扩展 `pins/linux-reference.toml` 路径、`tools/check` schema 与 `tests/test_board.py` 失败用例；登记外设待取证项；取证记录 `调试记录/2026-12-28-board-peripherals/`；验收 commit `5f93f77`。
+- 2026-12-28 T-M0-05：新增 `tools/xnu-tree`（sync/export/verify 原型，本地缓存 + Git 提交式补丁导出/重建校验）、`tests/test_xnu_tree.py` 与 `kernel/patches/xnu-11215.81.4/` 空系列骨架；更新待办。
 
 ## 已知限制/决定
 

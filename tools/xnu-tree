@@ -1,0 +1,845 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Synchronize, export and verify the raphael-ios18 XNU patch series.
+
+The pinned upstream XNU and darwin-xnu-build trees are disposable local Git
+checkouts (default cache: gitignored research/xnu). The repository-owned
+series under kernel/patches/<xnu-version>/ is the authority:
+
+  sync   <dir>  check out the pinned XNU commit, fetch/checkout the pinned
+                darwin-xnu-build commit, then apply every patch in the series
+                as one Git commit. A failing patch aborts the whole sync.
+  export <dir>  export commits after the pinned baseline, grouped by the
+                `area: summary` commit subject, to kernel/patches/<version>/
+                <area>/NNNN-<slug>.patch plus .license and series.
+  verify <dir>  check that the exported series matches the working tree and
+                rebuild from the pin in a temporary checkout to compare tree
+                hashes.
+
+Patch application never uses fuzz, 3-way merge, skip or forced line numbers.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from collections import defaultdict
+from pathlib import Path
+from typing import NamedTuple
+
+# Patches modify Apple XNU, so the patch artifacts carry XNU's APSL-2.0
+# license; the tool itself is project code under BSD-2-Clause-Patent.
+PATCH_LICENSE = "APSL-2.0"
+PATCH_LICENSE_TEXT = f"SPDX-License-Identifier: {PATCH_LICENSE}\n".encode()
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+SUBJECT_RE = re.compile(r"^([a-z][a-z0-9_-]*):\s+(\S.*)$")
+MANAGED_PATCH_RE = re.compile(
+    r"^[a-z][a-z0-9_-]*/\d{4}-[a-z0-9][a-z0-9-]*\.patch$"
+)
+
+GIT_IDENTITY = (
+    "-c",
+    "user.name=raphael-ios18",
+    "-c",
+    "user.email=raphael-ios18@localhost",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.autocrlf=false",
+)
+
+
+class XnuTreeError(RuntimeError):
+    """A user-facing xnu-tree failure."""
+
+
+class Pin(NamedTuple):
+    xnu_url: str
+    xnu_version: str
+    xnu_tag: str
+    xnu_commit: str
+    dxb_url: str
+    dxb_ref: str
+    dxb_commit: str
+
+
+class ExportPlan(NamedTuple):
+    files: dict[str, bytes]
+    patches: list[str]
+    baseline: str
+    head: str
+
+
+class SyncResult(NamedTuple):
+    xnu_version: str
+    xnu_commit: str
+    dxb_commit: str
+    dxb_checkout: Path
+    baseline: str
+    head: str
+    patches: list[str]
+
+
+class ExportResult(NamedTuple):
+    patches_dir: Path
+    baseline: str
+    head: str
+    patches: list[str]
+
+
+class VerifyResult(NamedTuple):
+    tree_hash: str
+    patches: list[str]
+
+
+def _resolve_path(root: Path, value: Path | str | None, default: Path) -> Path:
+    if value is None:
+        return default
+    path = Path(value)
+    if not path.is_absolute():
+        path = root / path
+    return path
+
+
+def _display(root: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def load_pin(root: Path, pins_path: Path | str | None = None) -> Pin:
+    """Load and validate pins/xnu.toml."""
+    root = Path(root).resolve()
+    path = _resolve_path(root, pins_path, root / "pins" / "xnu.toml")
+    shown = _display(root, path)
+    if not path.is_file():
+        raise XnuTreeError(f"missing pin file: {shown}")
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report any parse failure
+        raise XnuTreeError(f"invalid TOML in pin file {shown}: {exc}") from exc
+
+    errors: list[str] = []
+    xnu = data.get("xnu")
+    dxb = data.get("darwin-xnu-build")
+    if not isinstance(xnu, dict):
+        errors.append("missing table [xnu]")
+        xnu = {}
+    if not isinstance(dxb, dict):
+        errors.append("missing table [darwin-xnu-build]")
+        dxb = {}
+
+    def require_str(table: dict, table_name: str, key: str) -> str | None:
+        value = table.get(key)
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"pin [{table_name}].{key}: missing or empty")
+            return None
+        return value
+
+    xnu_url = require_str(xnu, "xnu", "url")
+    xnu_version = require_str(xnu, "xnu", "version")
+    xnu_tag = require_str(xnu, "xnu", "tag")
+    xnu_commit = require_str(xnu, "xnu", "commit")
+    if xnu_version is not None and not VERSION_RE.fullmatch(xnu_version):
+        errors.append(
+            f"pin [xnu].version: must be a path-safe version string, got {xnu_version!r}"
+        )
+    if xnu_commit is not None and not COMMIT_RE.fullmatch(xnu_commit):
+        errors.append(
+            f"pin [xnu].commit: must be 40-char lowercase hex commit, got {xnu_commit!r}"
+        )
+
+    dxb_url = require_str(dxb, "darwin-xnu-build", "url")
+    dxb_commit = require_str(dxb, "darwin-xnu-build", "commit")
+    if dxb_commit is not None and not COMMIT_RE.fullmatch(dxb_commit):
+        errors.append(
+            "pin [darwin-xnu-build].commit: must be 40-char lowercase hex commit, "
+            f"got {dxb_commit!r}"
+        )
+    dxb_ref = dxb.get("ref", "main")
+    if not isinstance(dxb_ref, str) or not dxb_ref.strip():
+        errors.append("pin [darwin-xnu-build].ref: must be a non-empty string")
+
+    if errors:
+        raise XnuTreeError(
+            f"invalid pin file {shown}:\n  " + "\n  ".join(errors)
+        )
+    assert xnu_url is not None and xnu_version is not None and xnu_tag is not None
+    assert xnu_commit is not None and dxb_url is not None and dxb_commit is not None
+    assert isinstance(dxb_ref, str)
+    return Pin(
+        xnu_url=xnu_url,
+        xnu_version=xnu_version,
+        xnu_tag=xnu_tag,
+        xnu_commit=xnu_commit,
+        dxb_url=dxb_url,
+        dxb_ref=dxb_ref,
+        dxb_commit=dxb_commit,
+    )
+
+
+def series_text(pin: Pin, entries: list[str]) -> str:
+    lines = [
+        f"# SPDX-License-Identifier: {PATCH_LICENSE}",
+        f"# XNU patch series for {pin.xnu_version} (pin {pin.xnu_commit}).",
+        *entries,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _run_git(
+    args: list[str],
+    *,
+    cwd: Path | None = None,
+    check: bool = True,
+    binary: bool = False,
+):
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    cmd = ["git"]
+    if cwd is not None:
+        cmd += ["-C", str(cwd)]
+    cmd += args
+    cp = subprocess.run(cmd, capture_output=True, env=env, text=not binary)
+    if check and cp.returncode != 0:
+        stderr = cp.stderr if not binary else cp.stderr.decode("utf-8", "replace")
+        raise XnuTreeError(
+            f"git command failed ({' '.join(args[:3])}): {stderr.strip()}"
+        )
+    return cp
+
+
+def _git_out(args: list[str], *, cwd: Path) -> str:
+    return _run_git(args, cwd=cwd).stdout.strip()
+
+
+def _rev(tree: Path, rev: str) -> str | None:
+    cp = _run_git(
+        ["rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+        cwd=tree,
+        check=False,
+    )
+    if cp.returncode != 0:
+        return None
+    value = cp.stdout.strip()
+    return value or None
+
+
+def _tree_hash(tree: Path, rev: str = "HEAD") -> str:
+    value = _git_out(["rev-parse", f"{rev}^{{tree}}"], cwd=tree)
+    return value
+
+
+def _ensure_clean(tree: Path) -> None:
+    status = _git_out(["status", "--porcelain"], cwd=tree)
+    if status:
+        raise XnuTreeError(
+            f"{tree}: uncommitted changes; commit/export first or use a fresh directory"
+        )
+
+
+def _resolve_cache(root: Path, cache_dir: Path | str | None) -> Path:
+    return _resolve_path(root, cache_dir, root / "research" / "xnu")
+
+
+def _fetch_commit(
+    cache_repo: Path,
+    *,
+    url: str,
+    commit: str,
+    ref_names: list[str],
+    reference: Path | None,
+) -> None:
+    if cache_repo.exists():
+        if not cache_repo.is_dir():
+            raise XnuTreeError(f"{cache_repo}: cache path is not a directory")
+        if not (cache_repo / "HEAD").is_file() and not (cache_repo / ".git").exists():
+            raise XnuTreeError(f"{cache_repo}: not a git repository")
+    else:
+        cache_repo.parent.mkdir(parents=True, exist_ok=True)
+        _run_git(["init", "-q", "--bare", str(cache_repo)])
+
+    if _rev(cache_repo, commit) == commit:
+        return
+
+    remotes = _run_git(["remote"], cwd=cache_repo).stdout.splitlines()
+    if "origin" not in remotes:
+        _run_git(["remote", "add", "origin", url], cwd=cache_repo)
+
+    sources: list[str] = []
+    if reference is not None:
+        sources.append(str(Path(reference).resolve()))
+    sources.append(url)
+
+    last_error = ""
+    for source in sources:
+        attempts = [["fetch", "-q", "--depth", "1", source, commit]]
+        for ref_name in ref_names:
+            attempts.append(["fetch", "-q", "--depth", "1", source, ref_name])
+        for args in attempts:
+            cp = _run_git(args, cwd=cache_repo, check=False)
+            if cp.returncode == 0 and _rev(cache_repo, commit) == commit:
+                return
+            if cp.returncode != 0:
+                last_error = cp.stderr.strip()
+    raise XnuTreeError(
+        f"cannot fetch pinned commit {commit} from {url}"
+        + (f": {last_error}" if last_error else "")
+    )
+
+
+def _init_or_verify_checkout(path: Path, label: str) -> None:
+    if path.exists():
+        if not path.is_dir():
+            raise XnuTreeError(f"{path}: {label} path is not a directory")
+        if not (path / ".git").exists():
+            if any(path.iterdir()):
+                raise XnuTreeError(
+                    f"{path}: existing non-empty directory is not a Git checkout"
+                )
+            _run_git(["init", "-q", str(path)])
+    else:
+        path.mkdir(parents=True, exist_ok=True)
+        _run_git(["init", "-q", str(path)])
+
+
+def _checkout_pinned_aux(path: Path, cache_repo: Path, commit: str) -> None:
+    if path.exists() and (path / ".git").exists():
+        _ensure_clean(path)
+    else:
+        _init_or_verify_checkout(path, "darwin-xnu-build")
+    if _rev(path, commit) is None:
+        cp = _run_git(
+            ["fetch", "-q", "--depth", "1", str(cache_repo), commit],
+            cwd=path,
+            check=False,
+        )
+        if cp.returncode != 0 or _rev(path, commit) != commit:
+            raise XnuTreeError(
+                f"{path}: cannot fetch {commit} from local cache {cache_repo}: "
+                f"{cp.stderr.strip()}"
+            )
+    _run_git(["checkout", "-q", "--detach", commit], cwd=path)
+
+
+def _write_state(tree: Path, pin: Pin) -> None:
+    state_dir = tree / ".git" / "xnu-tree"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    state = {
+        "schema_version": 1,
+        "xnu": {
+            "version": pin.xnu_version,
+            "tag": pin.xnu_tag,
+            "commit": pin.xnu_commit,
+        },
+        "darwin_xnu_build": {"commit": pin.dxb_commit},
+        "baseline": pin.xnu_commit,
+    }
+    (state_dir / "state.json").write_text(
+        json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def _patches_dir(root: Path, pin: Pin) -> Path:
+    return root / "kernel" / "patches" / pin.xnu_version
+
+
+def _read_series(root: Path, patches_dir: Path) -> list[str]:
+    series_path = patches_dir / "series"
+    if not series_path.is_file():
+        raise XnuTreeError(f"missing patch series: {_display(root, series_path)}")
+    entries: list[str] = []
+    seen: set[str] = set()
+    for lineno, raw in enumerate(
+        series_path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        rel = Path(line)
+        if rel.is_absolute() or ".." in rel.parts or "\\" in line:
+            raise XnuTreeError(
+                f"{_display(root, series_path)}:{lineno}: invalid patch path: {line!r}"
+            )
+        if not line.endswith(".patch"):
+            raise XnuTreeError(
+                f"{_display(root, series_path)}:{lineno}: not a .patch file: {line!r}"
+            )
+        patch_path = (patches_dir / rel).resolve()
+        try:
+            patch_path.relative_to(patches_dir.resolve())
+        except ValueError as exc:
+            raise XnuTreeError(
+                f"{_display(root, series_path)}:{lineno}: patch escapes patches directory"
+            ) from exc
+        if not patch_path.is_file():
+            raise XnuTreeError(f"missing patch file: {_display(root, patch_path)}")
+        license_path = patch_path.with_name(patch_path.name + ".license")
+        if not license_path.is_file():
+            raise XnuTreeError(
+                f"missing license file: {_display(root, license_path)}"
+            )
+        license_text = license_path.read_text(encoding="utf-8", errors="replace")
+        if "SPDX-License-Identifier:" not in license_text:
+            raise XnuTreeError(
+                f"license file missing SPDX identifier: {_display(root, license_path)}"
+            )
+        if line in seen:
+            raise XnuTreeError(
+                f"{_display(root, series_path)}:{lineno}: duplicate patch entry: {line}"
+            )
+        seen.add(line)
+        entries.append(line)
+    return entries
+
+
+def _recover_failed_am(tree: Path, base: str) -> None:
+    _run_git([*GIT_IDENTITY, "am", "--abort"], cwd=tree, check=False)
+    _run_git(["reset", "--hard", base], cwd=tree, check=False)
+    _run_git(["update-ref", "refs/xnu-tree/applied", base], cwd=tree, check=False)
+
+
+def sync_tree(
+    root: Path,
+    tree: Path,
+    *,
+    pins_path: Path | str | None = None,
+    cache_dir: Path | str | None = None,
+    reference: Path | str | None = None,
+    dxb_reference: Path | str | None = None,
+) -> SyncResult:
+    """Check out pinned XNU + darwin-xnu-build and apply the patch series."""
+    root = Path(root).resolve()
+    tree = Path(tree).resolve()
+    pin = load_pin(root, pins_path)
+    cache = _resolve_cache(root, cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+
+    xnu_cache = cache / "xnu.git"
+    dxb_cache = cache / "darwin-xnu-build.git"
+    _fetch_commit(
+        xnu_cache,
+        url=pin.xnu_url,
+        commit=pin.xnu_commit,
+        ref_names=[f"refs/tags/{pin.xnu_tag}", pin.xnu_tag],
+        reference=Path(reference).resolve() if reference is not None else None,
+    )
+    _fetch_commit(
+        dxb_cache,
+        url=pin.dxb_url,
+        commit=pin.dxb_commit,
+        ref_names=[f"refs/heads/{pin.dxb_ref}", pin.dxb_ref],
+        reference=Path(dxb_reference).resolve() if dxb_reference is not None else None,
+    )
+
+    dxb_checkout = cache / "darwin-xnu-build"
+    _checkout_pinned_aux(dxb_checkout, dxb_cache, pin.dxb_commit)
+
+    if tree.exists() and (tree / ".git").exists():
+        _ensure_clean(tree)
+        head = _rev(tree, "HEAD")
+        baseline = _rev(tree, "refs/xnu-tree/baseline")
+        applied = _rev(tree, "refs/xnu-tree/applied")
+        allowed = {pin.xnu_commit, baseline, applied}
+        allowed.discard(None)
+        if head is not None and head not in allowed:
+            raise XnuTreeError(
+                f"{tree}: local commits not exported; run export first or use a fresh directory"
+            )
+        _init_or_verify_checkout(tree, "XNU")
+    else:
+        _init_or_verify_checkout(tree, "XNU")
+        if _run_git(["remote"], cwd=tree).stdout.find("origin") < 0:
+            _run_git(
+                ["remote", "add", "origin", pin.xnu_url], cwd=tree, check=False
+            )
+
+    if _rev(tree, pin.xnu_commit) != pin.xnu_commit:
+        cp = _run_git(
+            ["fetch", "-q", "--depth", "1", str(xnu_cache), pin.xnu_commit],
+            cwd=tree,
+            check=False,
+        )
+        if cp.returncode != 0 or _rev(tree, pin.xnu_commit) != pin.xnu_commit:
+            raise XnuTreeError(
+                f"{tree}: cannot fetch pinned XNU commit {pin.xnu_commit} "
+                f"from local cache {xnu_cache}: {cp.stderr.strip()}"
+            )
+
+    _run_git(["checkout", "-q", "-B", "work", pin.xnu_commit], cwd=tree)
+    _run_git(["update-ref", "refs/xnu-tree/baseline", pin.xnu_commit], cwd=tree)
+    _write_state(tree, pin)
+
+    patches_dir = _patches_dir(root, pin)
+    entries = _read_series(root, patches_dir)
+    applied_names: list[str] = []
+    for rel in entries:
+        patch_path = patches_dir / rel
+        cp = _run_git(
+            [
+                *GIT_IDENTITY,
+                "am",
+                "-q",
+                "--committer-date-is-author-date",
+                "--no-3way",
+                str(patch_path),
+            ],
+            cwd=tree,
+            check=False,
+        )
+        if cp.returncode != 0:
+            detail = (cp.stderr.strip() or cp.stdout.strip()).splitlines()
+            summary = " / ".join(detail[-4:]) if detail else "git am failed"
+            _recover_failed_am(tree, pin.xnu_commit)
+            raise XnuTreeError(
+                f"{_display(root, patch_path)}: patch failed to apply "
+                f"(aborted, no fuzz/skip): {summary}"
+            )
+        applied_names.append(rel)
+
+    head = _rev(tree, "HEAD")
+    assert head is not None
+    _run_git(["update-ref", "refs/xnu-tree/applied", head], cwd=tree)
+    return SyncResult(
+        xnu_version=pin.xnu_version,
+        xnu_commit=pin.xnu_commit,
+        dxb_commit=pin.dxb_commit,
+        dxb_checkout=dxb_checkout,
+        baseline=pin.xnu_commit,
+        head=head,
+        patches=applied_names,
+    )
+
+
+def _baseline(tree: Path, pin: Pin) -> str:
+    base = _rev(tree, "refs/xnu-tree/baseline")
+    if base is None:
+        raise XnuTreeError(f"{tree}: missing refs/xnu-tree/baseline; run sync first")
+    if base != pin.xnu_commit:
+        raise XnuTreeError(
+            f"{tree}: baseline {base} does not match pinned XNU commit {pin.xnu_commit}"
+        )
+    return base
+
+
+def _slugify(summary: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", summary.lower()).strip("-")
+    if len(slug) > 60:
+        slug = slug[:60].rstrip("-")
+    return slug or "patch"
+
+
+def plan_export(tree: Path, pin: Pin) -> ExportPlan:
+    """Compute deterministic patch series bytes from tree commits."""
+    tree = Path(tree).resolve()
+    if not tree.is_dir() or not (tree / ".git").exists():
+        raise XnuTreeError(f"{tree}: not a Git checkout")
+    _ensure_clean(tree)
+    base = _baseline(tree, pin)
+    head = _rev(tree, "HEAD")
+    if head is None:
+        raise XnuTreeError(f"{tree}: checkout has no HEAD commit")
+    ancestor = _run_git(
+        ["merge-base", "--is-ancestor", base, "HEAD"], cwd=tree, check=False
+    )
+    if ancestor.returncode != 0:
+        raise XnuTreeError(f"{tree}: pinned baseline {base} is not an ancestor of HEAD")
+    merges = _git_out(["rev-list", "--merges", f"{base}..HEAD"], cwd=tree)
+    if merges:
+        raise XnuTreeError(f"{tree}: merge commits are not supported in the patch series")
+    commits = _git_out(["rev-list", "--reverse", f"{base}..HEAD"], cwd=tree).splitlines()
+
+    counters: dict[str, int] = defaultdict(int)
+    files: dict[str, bytes] = {}
+    patches: list[str] = []
+    for sha in commits:
+        subject = _git_out(["show", "-s", "--format=%s", sha], cwd=tree)
+        match = SUBJECT_RE.fullmatch(subject)
+        if not match:
+            raise XnuTreeError(
+                f"{sha[:12]}: commit subject must be 'area: summary', got {subject!r}"
+            )
+        area = match.group(1)
+        summary = match.group(2)
+        counters[area] += 1
+        rel = f"{area}/{counters[area]:04d}-{_slugify(summary)}.patch"
+        patch_bytes = _run_git(
+            [
+                *GIT_IDENTITY,
+                "-c",
+                "core.abbrev=40",
+                "format-patch",
+                "-1",
+                "--stdout",
+                "--no-signature",
+                "--no-stat",
+                "--zero-commit",
+                "--full-index",
+                "--no-renames",
+                "--subject-prefix=PATCH",
+                "--no-ext-diff",
+                sha,
+            ],
+            cwd=tree,
+            binary=True,
+        ).stdout
+        assert isinstance(patch_bytes, bytes)
+        files[rel] = patch_bytes
+        files[rel + ".license"] = PATCH_LICENSE_TEXT
+        patches.append(rel)
+
+    files["series"] = series_text(pin, patches).encode("utf-8")
+    return ExportPlan(files=files, patches=patches, baseline=base, head=head)
+
+
+def export_tree(
+    root: Path,
+    tree: Path,
+    *,
+    pins_path: Path | str | None = None,
+) -> ExportResult:
+    """Export local commits to kernel/patches/<version>/ deterministically."""
+    root = Path(root).resolve()
+    tree = Path(tree).resolve()
+    pin = load_pin(root, pins_path)
+    plan = plan_export(tree, pin)
+    patches_dir = _patches_dir(root, pin)
+    patches_dir.mkdir(parents=True, exist_ok=True)
+
+    for path in sorted(patches_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(patches_dir).as_posix()
+        base_rel = rel[: -len(".license")] if rel.endswith(".license") else rel
+        if MANAGED_PATCH_RE.fullmatch(base_rel) and rel not in plan.files:
+            path.unlink()
+
+    for rel in sorted(plan.files):
+        path = patches_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(plan.files[rel])
+
+    _run_git(["update-ref", "refs/xnu-tree/applied", plan.head], cwd=tree)
+    return ExportResult(
+        patches_dir=patches_dir,
+        baseline=plan.baseline,
+        head=plan.head,
+        patches=plan.patches,
+    )
+
+
+def _check_state(tree: Path, pin: Pin) -> None:
+    state_path = tree / ".git" / "xnu-tree" / "state.json"
+    if not state_path.is_file():
+        raise XnuTreeError(f"{tree}: missing xnu-tree state; run sync first")
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report any parse failure
+        raise XnuTreeError(f"{state_path}: invalid JSON: {exc}") from exc
+    expected = (
+        state.get("baseline") == pin.xnu_commit
+        and isinstance(state.get("xnu"), dict)
+        and state["xnu"].get("version") == pin.xnu_version
+        and state["xnu"].get("commit") == pin.xnu_commit
+        and isinstance(state.get("darwin_xnu_build"), dict)
+        and state["darwin_xnu_build"].get("commit") == pin.dxb_commit
+    )
+    if not expected:
+        raise XnuTreeError(
+            f"{tree}: xnu-tree state does not match pins/xnu.toml; run sync again"
+        )
+
+
+def verify_tree(
+    root: Path,
+    tree: Path,
+    *,
+    pins_path: Path | str | None = None,
+    cache_dir: Path | str | None = None,
+    reference: Path | str | None = None,
+    dxb_reference: Path | str | None = None,
+) -> VerifyResult:
+    """Verify export bytes and rebuild the tree from the pin for hash comparison."""
+    root = Path(root).resolve()
+    tree = Path(tree).resolve()
+    pin = load_pin(root, pins_path)
+    if not tree.is_dir() or not (tree / ".git").exists():
+        raise XnuTreeError(f"{tree}: not a Git checkout")
+    _ensure_clean(tree)
+    _check_state(tree, pin)
+    _baseline(tree, pin)
+
+    plan = plan_export(tree, pin)
+    patches_dir = _patches_dir(root, pin)
+    errors: list[str] = []
+
+    for rel, data in sorted(plan.files.items()):
+        path = patches_dir / rel
+        if not path.is_file():
+            errors.append(f"missing exported file: {_display(root, path)}")
+        elif path.read_bytes() != data:
+            errors.append(f"export mismatch: {_display(root, path)}")
+
+    if patches_dir.is_dir():
+        for path in sorted(patches_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(patches_dir).as_posix()
+            base_rel = rel[: -len(".license")] if rel.endswith(".license") else rel
+            if MANAGED_PATCH_RE.fullmatch(base_rel) and rel not in plan.files:
+                errors.append(f"stale exported file: {_display(root, path)}")
+
+    target_tree = _tree_hash(tree, "HEAD")
+    rebuilt_tree: str | None = None
+    with tempfile.TemporaryDirectory(prefix="xnu-tree-verify-") as tmp:
+        rebuild = Path(tmp) / "xnu"
+        try:
+            sync_tree(
+                root,
+                rebuild,
+                pins_path=pins_path,
+                cache_dir=cache_dir,
+                reference=reference,
+                dxb_reference=dxb_reference,
+            )
+            rebuilt_tree = _tree_hash(rebuild, "HEAD")
+        except XnuTreeError as exc:
+            errors.append(f"rebuild from pin failed: {exc}")
+
+    if rebuilt_tree is not None and rebuilt_tree != target_tree:
+        errors.append(
+            f"tree hash mismatch: working tree {target_tree} != rebuilt {rebuilt_tree}"
+        )
+
+    if errors:
+        raise XnuTreeError("verify failed:\n  " + "\n  ".join(errors))
+    return VerifyResult(tree_hash=target_tree, patches=plan.patches)
+
+
+def _add_common_args(
+    target: argparse.ArgumentParser, *, suppress_default: bool
+) -> None:
+    default = argparse.SUPPRESS if suppress_default else None
+    target.add_argument(
+        "--root",
+        default=default,
+        help="repository root (default: repository containing this tool)",
+    )
+    target.add_argument(
+        "--pins",
+        default=default,
+        help="XNU pin TOML path relative to --root (default: pins/xnu.toml)",
+    )
+    target.add_argument(
+        "--cache",
+        default=default,
+        help="upstream checkout/cache directory relative to --root (default: research/xnu)",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _add_common_args(parser, suppress_default=False)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_sync = sub.add_parser(
+        "sync", help="check out pinned XNU + darwin-xnu-build and apply the series"
+    )
+    p_sync.add_argument("tree", type=Path)
+    p_sync.add_argument(
+        "--reference",
+        type=Path,
+        default=None,
+        help="local XNU Git repository to fetch the pinned commit from",
+    )
+    p_sync.add_argument(
+        "--dxb-reference",
+        type=Path,
+        default=None,
+        help="local darwin-xnu-build Git repository to fetch the pinned commit from",
+    )
+    _add_common_args(p_sync, suppress_default=True)
+
+    p_export = sub.add_parser(
+        "export", help="export commits after the pin to kernel/patches/<version>/"
+    )
+    p_export.add_argument("tree", type=Path)
+    _add_common_args(p_export, suppress_default=True)
+
+    p_verify = sub.add_parser(
+        "verify", help="verify exported series bytes and rebuilt tree hash"
+    )
+    p_verify.add_argument("tree", type=Path)
+    p_verify.add_argument(
+        "--reference",
+        type=Path,
+        default=None,
+        help="local XNU Git repository to fetch the pinned commit from",
+    )
+    p_verify.add_argument(
+        "--dxb-reference",
+        type=Path,
+        default=None,
+        help="local darwin-xnu-build Git repository to fetch the pinned commit from",
+    )
+    _add_common_args(p_verify, suppress_default=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    default_root = Path(__file__).resolve().parent.parent
+    root = Path(args.root).resolve() if args.root is not None else default_root
+    try:
+        if args.command == "sync":
+            result = sync_tree(
+                root,
+                args.tree,
+                pins_path=args.pins,
+                cache_dir=args.cache,
+                reference=args.reference,
+                dxb_reference=args.dxb_reference,
+            )
+            print(
+                f"sync: {Path(args.tree).resolve()}: xnu {result.xnu_version} "
+                f"{result.xnu_commit[:12]} + {len(result.patches)} patches; "
+                f"darwin-xnu-build {result.dxb_commit[:12]}"
+            )
+        elif args.command == "export":
+            result = export_tree(root, args.tree, pins_path=args.pins)
+            print(
+                f"export: {result.patches_dir}: {len(result.patches)} patches"
+            )
+        else:
+            result = verify_tree(
+                root,
+                args.tree,
+                pins_path=args.pins,
+                cache_dir=args.cache,
+                reference=args.reference,
+                dxb_reference=args.dxb_reference,
+            )
+            print(
+                f"verify: OK: {Path(args.tree).resolve()}: "
+                f"{len(result.patches)} patches, tree {result.tree_hash}"
+            )
+        return 0
+    except XnuTreeError as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
