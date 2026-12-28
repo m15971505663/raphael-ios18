@@ -1,6 +1,6 @@
 # 主机与 CI 环境准备
 
-> 更新时间：2026-12-28
+> 更新时间：2026-12-29
 > 主机：Ubuntu 24.04，x86_64，24 核 / 15 GiB RAM / 可用磁盘约 349 GiB
 > 检查入口：`./tools/preflight`
 
@@ -50,7 +50,7 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 仓库：`m15971505663/raphael-ios18`（私有）。
 - Actions：已启用；默认 `GITHUB_TOKEN` 权限 `read`。
 - Workflows：
-  - `host.yml`：Ubuntu 24.04，push/PR 运行 `./tools/check`（静态检查 + 当前 164 项主机测试）与 `./tools/build drivers`、`./tools/build runtime` 骨架构建。
+  - `host.yml`：Ubuntu 24.04，push/PR 运行 `./tools/check`（静态检查 + 325 项主机测试）与 `./tools/build drivers`、`./tools/build runtime` 骨架构建。
   - macOS 工具链探测（临时 `macos-probe`，run 52214468734；已记录后移除 workflow）：`macos-15-intel` 可用，runner image `macos-15` 20261215.0925.1 → **macOS 15.8.3 (24H241)**、**Xcode 16.4 (16F6)**、Apple clang 17.0.0、Python 3.14.7、15 GiB RAM / 4 vCPU、根卷可用约 104 GiB。`kernel.yml` 固定使用 `macos-15-intel`；xnu-11215.81.4 构建按 pins/xnu.toml 选用 runner 上的 **Xcode 16.2 (16C5032a)** 作为 era-matched 工具链（RELEASE VMAPPLE，run 52243104410 成功；DEVELOPMENT 的 UBSan verifier 需后续单独处理）。
   - `kernel.yml`（T-M0-08 / T-M1-02）：push 修改 pins/xnu、kernel/patches、kernel/module_contract.py、kernel/ci_modules.py、kernel/manifest.py、kernel/subsystems/**、drivers/**、boards/raphael/modules.toml、boards/profiles/**、tools/build 或 workflow 时触发，也可手动 `workflow_dispatch`；运行 driver 主机测试、按 `modules.toml` + `module.json` 通用编译/链接启用模块，产出 `kernel-macho` artifact（`kernel.macho` + `kernel-manifest.json`）。
   - `rootfs.yml` / `release.yml`：待 `image/`、`release` 工具落地后接入；Apple 文件/私有固件只放本地或私有 runner 缓存/secret，不入 artifact 公开分发。
@@ -61,9 +61,9 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 已完成（2026-12-28，T-M1-PRE-01，验收 commit `bf254e9`）：设备经 USB CDC-ECM SSH + fastboot 只读采集；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json` 真机通过（`ok=true`：unlocked yes、battery-voltage=4413、rollback 3 条、backup 引用存在，原始 getvar 重定向到 gitignored 0600 `inputs/device/getvar-all-20261228-194850.txt`）；`boards/raphael/device.lock.toml` 补齐 `wifi_mac` 与 `[baseline]`（chmod 600）、`artifacts/boots/index.json` 记录当前 boot `boot-opt4-0314-wifi18rates-release.img`（sha256 `25b785d2…`）与 3 个回退镜像；rootfs 来源镜像 `root-flash.simg` sha256 `48aab2f9…`；备份 `MANIFEST.sha256` 52/52；现场摘要写 `inputs/device/baseline-2026-12-28.json`，脱敏证据 `调试记录/2026-12-28-device-baseline/`。未写闪存。
 - 该步骤不阻塞 M0 主机/CI 开发，进入 M1 真机验证前完成。
 
-## 6. 设备只读观测入口（`tools/device`，T-M1-04）
+## 6. 设备观测与受控 RAM 启动入口（`tools/device`，T-M1-04 / T-M1-21）
 
-- 入口：`tools/device`（Python，SPDX BSD-2-Clause-Patent），当前只读骨架仅实现 `state`/`preflight`/`logs`/`ssh`；`ram-boot`/`flash-boot`/`erase`/`overlay`/`reboot`/`shot` 未实现，调用会明确非零报错，不伪装成功。
+- 入口：`tools/device`（Python，SPDX BSD-2-Clause-Patent）。已实现 `state`/`preflight`/`logs`/`ssh`（只读）与受控 RAM-only `ram-boot --image <img>`；`flash-boot`/`erase`/`overlay`/`reboot`/`shot` 未实现，调用会明确非零报错，不伪装成功。
 - 配置优先级：CLI > `RAPHAEL_DEVICE_*` 环境变量 > `--config` 指定的显式 TOML 文件；SSH 目标/身份无内置默认值。
   - 环境变量：`RAPHAEL_DEVICE_CONFIG`、`RAPHAEL_DEVICE_USB_TARGET`、`RAPHAEL_DEVICE_WIFI_TARGET`、`RAPHAEL_DEVICE_SSH_IDENTITY`、`RAPHAEL_DEVICE_BACKUP_REFERENCE`、`RAPHAEL_DEVICE_ROLLBACK_INDEX`。
   - 配置键：`usb_ssh_target`、`wifi_ssh_target`、`ssh_identity`、`backup_reference`、`rollback_index`（其它键忽略，不打印配置内容）。
@@ -71,12 +71,16 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
   ```sh
   tools/device state [--json]
   tools/device preflight --rollback-index <index.json> --backup-reference <backup-ref>
+  tools/device ram-boot --image <boot.img> [--board boards/raphael/board.toml] \
+    [--rollback-index artifacts/boots/index.json] [--log-out logs/ram-boot.log] [--json]
   tools/device logs --out logs/kernel.log --duration 10
   tools/device ssh -- <remote-command>
   ```
 - 行为约定：
   - `state`：无设备/未配置 SSH 目标时输出 `state: offline` 返回 0；fastboot 探测超时返回非零并提示杀挂起 fastboot 进程、长按电源+音量下 10–15 s 重进。
   - `preflight`：先探测 `fastboot devices`（无设备时快速失败、不等待 `getvar`），再把 `fastboot getvar all` 重定向到绝对 0600 常规文件（不接管道、不打印 serialno 等字段），解析 `unlocked` 与电量（`battery-voltage`/`battery-soc`）；检查回退索引（默认 `artifacts/boots/index.json`，schema `{"current":{"image","sha256"},"rollback":[{"image","sha256"}]}`）与已存在的备份引用文件；独立失败一次列全并返回非零。
+  - `ram-boot`（T-M1-21，**RAM-only，不写闪存**）：前置校验镜像存在/可读、经 `boot/pack` 自动识别 Android boot v0/v2 并校验结构/大小 ≤ `boards/raphael/board.toml [storage].boot_size_bytes`（`--board` 可覆盖）、设备处于 fastboot 模式、只读记录当前 boot/回退索引（current sha256/rollback 数量/索引 sha256，默认 `artifacts/boots/index.json` 或 `--rollback-index`，**绝不修改/覆盖索引**）；随后仅执行 `fastboot boot <绝对镜像路径>`，拒绝任何 `flash`/`erase`/`format`/`oem`/`fetch`/`reboot` 参数或命令。合并 stdout/stderr 捕获以识别可能出现在 stderr 的 `OKAY`（拒绝 `FAILED`、非零 rc、rc=0 无 `OKAY`）；默认命令超时 10 s，超时杀整个 fastboot 进程组并输出恢复提示（杀挂起 fastboot、长按电源+音量下 10–15 s 重进 fastboot、未写闪存）。日志始终写绝对路径（默认 `<root>/artifacts/logs/ram-boot-<UTC>.log`，mode 0600；相对 `--log-out` 按调用 cwd 绝对化），终端/日志/JSON 对 `serialno`/serial 与 MAC 脱敏，不打印 `fastboot devices` 原始行；`--json` 输出 `ok`/`mode=ram-only`/镜像 size+sha256/`header_version`/`page_size`/`board_boot_size_bytes`/回退记录/`fastboot_rc`/`timed_out`/`okay_seen`/脱敏 `fastboot_output`/绝对 `log`/`error`。**真机 `fastboot boot` 未在本任务执行**（留 T-M1-16 用户确认后 RAM 验证）。
   - `logs`：监听 USB CDC-ECM UDP 5140，写入日志的路径按调用 cwd 解析为绝对路径并打印；受 `--duration` 限制，无报文超时返回非零并提示检查 ECM/日志源。
   - `ssh`：USB ECM SSH 优先、Wi-Fi SSH 回退；仅 OpenSSH 连接失败（rc=255）或超时回退，连通后远端命令非零退出不重复执行；默认命令超时 10 s、ConnectTimeout 5 s（可由 `--command-timeout`/`--connect-timeout` 覆盖）。
-  - 只读红线：不 flash/erase/format/reboot，不执行 `oem lock`/`fetch`；测试用本地 mock fastboot/ssh/loopback UDP fixture（`tests/test_device_tool.py`），不访问真机/网络/私有输入。
+  - RAM 启动前置条件与证据约定：镜像须先经 `boot/integrate.py`/`boot/pack` 生成并通过本地校验；运行前应存在有效回退索引与关键分区备份引用（`preflight` 检查）；`ram-boot` 日志与 `--json` 结果保存在调用指定的绝对路径（默认 `<root>/artifacts/logs/`，gitignored），供 T-M1-16 归档 `调试记录/<日期>-ram-boot/`；任何持久写入（`flash-boot` 等）不在本工具实现范围。
+  - 红线：不 flash/erase/format/reboot，不执行 `oem lock`/`fetch`；测试用本地 mock fastboot/ssh/loopback UDP/synthetic boot 镜像 fixture（`tests/test_device_tool.py`，35 项），不访问真机/网络/私有输入。

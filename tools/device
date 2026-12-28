@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Read-only device observation tool for raphael-ios18 (T-M1-04).
+"""Device observation and controlled RAM-boot tool for raphael-ios18.
 
 Implemented commands:
   state      detect fastboot / USB-ECM SSH / Wi-Fi SSH / offline
   preflight  read-only checks: unlock, battery, boot/rollback record, backup ref
+  ram-boot   RAM-only `fastboot boot` with image/board/device preflight and log
   logs       capture USB CDC-ECM kernel logs from UDP 5140 to an absolute path
-  ssh        run a remote read-only command: USB ECM SSH first, Wi-Fi fallback
+  ssh        run a remote command: USB ECM SSH first, Wi-Fi fallback
 
-This tool is strictly read-only: it never writes device flash and never issues
-`fastboot oem lock` or `fastboot fetch`.  `fastboot getvar all` output is always
-redirected to an absolute regular file, never piped.  Not implemented commands
-(ram-boot, flash-boot, erase, overlay, reboot, shot) fail explicitly and never
-pretend to succeed.
+This tool never writes device flash: `ram-boot` only runs `fastboot boot <image>`
+and never invokes fastboot flash/erase/format/oem/fetch/reboot.  `fastboot
+getvar all` output is always redirected to an absolute regular file, never
+piped.  Not implemented commands (flash-boot, erase, overlay, reboot, shot) fail
+explicitly and never pretend to succeed.
 
 SSH targets and identity paths have no built-in private defaults; they come
 from CLI options, RAPHAEL_DEVICE_* environment variables, or an explicit local
@@ -21,6 +22,7 @@ TOML config file selected with --config / RAPHAEL_DEVICE_CONFIG.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -56,7 +58,6 @@ ENV_BACKUP_REFERENCE = "RAPHAEL_DEVICE_BACKUP_REFERENCE"
 ENV_ROLLBACK_INDEX = "RAPHAEL_DEVICE_ROLLBACK_INDEX"
 
 UNIMPLEMENTED_COMMANDS = (
-    "ram-boot",
     "flash-boot",
     "erase",
     "overlay",
@@ -67,6 +68,25 @@ UNIMPLEMENTED_COMMANDS = (
 FASTBOOT_TIMEOUT_HINT = (
     "recovery: kill any hung fastboot process, then hold Power + Volume Down "
     "for 10-15 s to re-enter fastboot (docs/ARCHITECTURE.md §8.1)"
+)
+RAM_BOOT_TIMEOUT_HINT = (
+    "recovery: kill any hung fastboot process, then hold Power + Volume Down "
+    "for 10-15 s to re-enter fastboot (docs/ARCHITECTURE.md §8.1); "
+    "ram-boot only issued `fastboot boot` and did not write flash"
+)
+RAM_BOOT_FORBIDDEN_SUBCOMMANDS = (
+    "flash",
+    "erase",
+    "format",
+    "oem",
+    "fetch",
+    "reboot",
+)
+RAM_BOOT_OKAY_RE = re.compile(r"(?m)(?:^|\s)OKAY(?:\s|\[|$)")
+RAM_BOOT_FAILED_RE = re.compile(r"(?m)\bFAILED\b")
+SERIAL_VALUE_RE = re.compile(r"(?i)\b(serialno|serial(?:\s+number)?)\s*[:=]?\s*\S+")
+MAC_VALUE_RE = re.compile(
+    r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])"
 )
 SSH_TIMEOUT_HINT = (
     "recovery: verify the USB CDC-ECM link or the configured Wi-Fi SSH "
@@ -123,6 +143,17 @@ class CapturedResult:
     stdout: str = ""
     stderr: str = ""
     error: str | None = None
+
+
+@dataclass
+class RollbackIndexInfo:
+    valid: bool
+    path: Path
+    current_image: str | None = None
+    current_sha256: str | None = None
+    rollback_count: int = 0
+    index_sha256: str | None = None
+    errors: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -200,13 +231,19 @@ def run_command_to_file(argv: list[str], out_path: Path, timeout: float) -> File
     return FileCommandResult(rc, False, True, None)
 
 
-def run_captured(argv: list[str], timeout: float) -> CapturedResult:
-    """Run argv with captured output and a bounded timeout (process-group kill)."""
+def run_captured(
+    argv: list[str], timeout: float, *, merge_output: bool = False
+) -> CapturedResult:
+    """Run argv with captured output and a bounded timeout (process-group kill).
+
+    With merge_output=True stderr is folded into stdout so callers can detect
+    fastboot status tokens such as OKAY regardless of which stream carried them.
+    """
     try:
         proc = subprocess.Popen(
             argv,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT if merge_output else subprocess.PIPE,
             stdin=subprocess.DEVNULL,
             text=True,
             errors="replace",
@@ -222,8 +259,12 @@ def run_captured(argv: list[str], timeout: float) -> CapturedResult:
             out, err = proc.communicate(timeout=1)
         except Exception:  # noqa: BLE001 - best-effort drain after kill
             out, err = "", ""
-        return CapturedResult(None, True, True, out or "", err or "")
-    return CapturedResult(proc.returncode, False, True, out or "", err or "")
+        return CapturedResult(
+            None, True, True, out or "", "" if merge_output else (err or "")
+        )
+    return CapturedResult(
+        proc.returncode, False, True, out or "", "" if merge_output else (err or "")
+    )
 
 
 def _temp_absolute_file(prefix: str, suffix: str) -> Path:
@@ -349,8 +390,13 @@ def _fastboot_devices_probe(timeout: float) -> FastbootProbe:
         return FastbootProbe(True, detail=res.error or "fastboot devices could not start")
     if res.rc != 0:
         return FastbootProbe(True, rc=res.rc, detail=f"fastboot devices failed rc={res.rc}")
-    has_device = any(line.strip() for line in text.splitlines())
-    return FastbootProbe(True, has_device=has_device, rc=res.rc)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    has_device = any(
+        len(line.split()) >= 2 and line.split()[-1].lower() == "fastboot"
+        for line in lines
+    )
+    detail = "device is not in fastboot mode" if lines and not has_device else ""
+    return FastbootProbe(True, has_device=has_device, rc=res.rc, detail=detail)
 
 
 def _ssh_argv(
@@ -538,33 +584,48 @@ def check_battery(values: dict[str, str]) -> tuple[str | None, str | None]:
     return None, f"battery: no positive battery reading ({detail})"
 
 
-def check_rollback_index(path_value: str | None, root: Path) -> tuple[str | None, list[str]]:
+def read_rollback_index(path_value: str | None, root: Path) -> RollbackIndexInfo:
     if path_value:
         path = absolute_path(path_value)
     else:
         path = absolute_path(root / "artifacts" / "boots" / "index.json")
     if not path.is_file():
-        return None, [f"rollback: missing rollback index file: {path}"]
+        return RollbackIndexInfo(
+            False, path, errors=[f"rollback: missing rollback index file: {path}"]
+        )
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001 - aggregate bad JSON as a check failure
-        return None, [f"rollback: invalid JSON in {path}: {exc}"]
+        return RollbackIndexInfo(
+            False, path, errors=[f"rollback: invalid JSON in {path}: {exc}"]
+        )
     if not isinstance(data, dict):
-        return None, [f"rollback: index root must be an object: {path}"]
+        return RollbackIndexInfo(
+            False, path, errors=[f"rollback: index root must be an object: {path}"]
+        )
     failures: list[str] = []
     current = data.get("current")
+    current_image: str | None = None
+    current_sha: str | None = None
     if not isinstance(current, dict):
         failures.append("rollback: missing 'current' boot record")
     else:
         if not isinstance(current.get("image"), str) or not current["image"].strip():
             failures.append("rollback: current boot record missing non-empty 'image'")
+        else:
+            current_image = current["image"]
         sha = current.get("sha256")
         if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
             failures.append("rollback: current boot record missing valid sha256")
+        else:
+            current_sha = sha
     rollback = data.get("rollback")
+    rollback_count = 0
     if not isinstance(rollback, list) or not rollback:
         failures.append("rollback: missing non-empty 'rollback' image record list")
     else:
+        rollback_count = len(rollback)
         for index, entry in enumerate(rollback):
             if not isinstance(entry, dict):
                 failures.append(f"rollback: rollback[{index}] is not an object")
@@ -575,9 +636,23 @@ def check_rollback_index(path_value: str | None, root: Path) -> tuple[str | None
             if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
                 failures.append(f"rollback: rollback[{index}] missing valid sha256")
     if failures:
-        return None, failures
+        return RollbackIndexInfo(False, path, errors=failures)
+    return RollbackIndexInfo(
+        True,
+        path,
+        current_image=current_image,
+        current_sha256=current_sha,
+        rollback_count=rollback_count,
+        index_sha256=hashlib.sha256(raw).hexdigest(),
+    )
+
+
+def check_rollback_index(path_value: str | None, root: Path) -> tuple[str | None, list[str]]:
+    info = read_rollback_index(path_value, root)
+    if not info.valid:
+        return None, info.errors
     return (
-        f"rollback: current={current['sha256'][:12]}… rollback_records={len(rollback)}",
+        f"rollback: current={info.current_sha256[:12]}… rollback_records={info.rollback_count}",
         [],
     )
 
@@ -832,6 +907,253 @@ def cmd_ssh(args: argparse.Namespace) -> int:
     return EXIT_FAIL
 
 
+def _bootimg_module():
+    pack_dir = Path(__file__).resolve().parent.parent / "boot" / "pack"
+    pack_dir_str = str(pack_dir)
+    if pack_dir_str not in sys.path:
+        sys.path.insert(0, pack_dir_str)
+    import bootimg
+
+    return bootimg
+
+
+def sanitize_fastboot_output(text: str) -> list[str]:
+    """Redact serial-like and MAC-like values before logging or printing."""
+    lines: list[str] = []
+    for raw_line in text.splitlines():
+        line = SERIAL_VALUE_RE.sub(lambda match: f"{match.group(1)}: <redacted>", raw_line)
+        line = MAC_VALUE_RE.sub("<redacted-mac>", line)
+        lines.append(line)
+    return lines
+
+
+def _assert_ram_boot_only(argv: list[str]) -> None:
+    """Allow exactly `fastboot boot <absolute-image>` and nothing else."""
+    if len(argv) < 2 or os.path.basename(argv[0]) != "fastboot":
+        raise DeviceError("ram-boot: refusing non-fastboot command", EXIT_FAIL)
+    subcommand = argv[1]
+    if subcommand in RAM_BOOT_FORBIDDEN_SUBCOMMANDS:
+        raise DeviceError(
+            f"ram-boot: refusing forbidden fastboot subcommand '{subcommand}'",
+            EXIT_FAIL,
+        )
+    if subcommand != "boot":
+        raise DeviceError(
+            f"ram-boot: only 'fastboot boot' is permitted, got '{subcommand}'",
+            EXIT_FAIL,
+        )
+    if (
+        len(argv) != 3
+        or not argv[2]
+        or argv[2].startswith("-")
+        or not os.path.isabs(argv[2])
+    ):
+        raise DeviceError(
+            "ram-boot: requires exactly: fastboot boot <absolute-image>", EXIT_FAIL
+        )
+
+
+def _write_ram_boot_log(path: Path, lines: list[str]) -> None:
+    if not path.is_absolute():
+        raise DeviceError(f"ram-boot: log path must be absolute: {path}", EXIT_USAGE)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def cmd_ram_boot(args: argparse.Namespace) -> int:
+    settings = resolve_settings(args)
+    image_path = absolute_path(args.image)
+    if args.board:
+        board_path = absolute_path(args.board)
+    else:
+        board_path = absolute_path(settings.root / "boards" / "raphael" / "board.toml")
+    if args.log_out:
+        log_path = absolute_path(args.log_out)
+    else:
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+        log_path = absolute_path(
+            settings.root / "artifacts" / "logs" / f"ram-boot-{stamp}.log"
+        )
+    if log_path.exists() and log_path.is_dir():
+        raise DeviceError(
+            f"--log-out must be a file path, got directory: {log_path}", EXIT_USAGE
+        )
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+    except OSError as exc:
+        raise DeviceError(
+            f"ram-boot: cannot open log file {log_path}: {exc}"
+        ) from exc
+
+    result: dict[str, object] = {
+        "ok": False,
+        "mode": "ram-only",
+        "image": str(image_path),
+        "image_sha256": None,
+        "image_size": None,
+        "header_version": None,
+        "page_size": None,
+        "board": str(board_path),
+        "board_boot_size_bytes": None,
+        "rollback_index": None,
+        "rollback_current_sha256": None,
+        "rollback_count": None,
+        "rollback_index_sha256": None,
+        "fastboot_rc": None,
+        "timed_out": False,
+        "okay_seen": False,
+        "log": str(log_path),
+        "error": None,
+        "fastboot_output": [],
+    }
+    error: str | None = None
+    hint: str | None = None
+    output_lines: list[str] = []
+    fastboot_bin: str | None = None
+
+    try:
+        if not image_path.is_file():
+            raise DeviceError(f"image not found: {image_path}")
+        bootimg = _bootimg_module()
+        try:
+            image_data = image_path.read_bytes()
+        except OSError as exc:
+            raise DeviceError(f"cannot read image {image_path}: {exc}") from exc
+        if not board_path.is_file():
+            raise DeviceError(f"board.toml not found: {board_path}")
+        try:
+            board_facts = bootimg.read_board_boot(board_path)
+        except bootimg.BootPackError as exc:
+            raise DeviceError(f"board.toml: {exc}") from exc
+        result["board_boot_size_bytes"] = board_facts.boot_size_bytes
+        if board_facts.boot_size_bytes is None:
+            raise DeviceError("board.toml is missing [storage].boot_size_bytes")
+        try:
+            image = bootimg.validate_boot_image(
+                image_data, max_size=board_facts.boot_size_bytes
+            )
+        except bootimg.BootPackError as exc:
+            raise DeviceError(
+                f"invalid boot image {image_path}: {exc}"
+            ) from exc
+        result["image_size"] = len(image_data)
+        result["image_sha256"] = hashlib.sha256(image_data).hexdigest()
+        result["header_version"] = image.header_version
+        result["page_size"] = image.page_size
+    except DeviceError as exc:
+        error = str(exc)
+
+    if error is None:
+        info = read_rollback_index(settings.rollback_index, settings.root)
+        result["rollback_index"] = str(info.path)
+        if not info.valid:
+            error = "; ".join(info.errors)
+        else:
+            result["rollback_current_sha256"] = info.current_sha256
+            result["rollback_count"] = info.rollback_count
+            result["rollback_index_sha256"] = info.index_sha256
+
+    if error is None:
+        fastboot_bin = shutil.which("fastboot")
+        if not fastboot_bin:
+            error = "fastboot not found in PATH"
+        else:
+            probe = _fastboot_devices_probe(settings.command_timeout)
+            if probe.timed_out:
+                error = f"fastboot devices timed out after {settings.command_timeout}s"
+                hint = FASTBOOT_TIMEOUT_HINT
+            elif not probe.available:
+                error = probe.detail or "fastboot unavailable"
+            elif not probe.has_device:
+                error = f"fastboot: {probe.detail or 'no device in fastboot mode'}"
+
+    if error is None:
+        assert fastboot_bin is not None
+        argv = [fastboot_bin, "boot", str(image_path)]
+        try:
+            _assert_ram_boot_only(argv)
+        except DeviceError as exc:
+            error = str(exc)
+        else:
+            res = run_captured(argv, settings.command_timeout, merge_output=True)
+            merged = res.stdout or ""
+            output_lines = sanitize_fastboot_output(merged)
+            result["fastboot_output"] = output_lines
+            if res.timed_out:
+                result["timed_out"] = True
+                error = f"fastboot boot timed out after {settings.command_timeout}s"
+                hint = RAM_BOOT_TIMEOUT_HINT
+            elif not res.started:
+                error = f"fastboot boot could not start: {res.error}"
+            else:
+                result["fastboot_rc"] = res.rc
+                okay_seen = bool(RAM_BOOT_OKAY_RE.search(merged))
+                result["okay_seen"] = okay_seen
+                if res.rc != 0:
+                    error = f"fastboot boot failed rc={res.rc}"
+                elif RAM_BOOT_FAILED_RE.search(merged):
+                    error = "fastboot boot reported FAILED"
+                elif not okay_seen:
+                    error = "fastboot boot returned rc=0 without OKAY"
+                else:
+                    result["ok"] = True
+
+    if error is not None:
+        result["error"] = error
+    log_lines = [
+        "ram-boot log",
+        f"time_utc={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
+        "mode=ram-only (fastboot boot only; no flash/erase/format/reboot)",
+        f"image={image_path}",
+        f"image_size={result['image_size']}",
+        f"image_sha256={result['image_sha256']}",
+        f"header_version={result['header_version']}",
+        f"page_size={result['page_size']}",
+        f"board={board_path}",
+        f"board_boot_size_bytes={result['board_boot_size_bytes']}",
+        f"rollback_index={result['rollback_index']}",
+        f"rollback_current_sha256={result['rollback_current_sha256']}",
+        f"rollback_count={result['rollback_count']}",
+        f"rollback_index_sha256={result['rollback_index_sha256']}",
+        f"status={'success' if result['ok'] else 'failure'}",
+        f"fastboot_rc={result['fastboot_rc']}",
+        f"timed_out={'true' if result['timed_out'] else 'false'}",
+        f"okay_seen={'true' if result['okay_seen'] else 'false'}",
+        f"error={result['error']}",
+        "fastboot_output:",
+    ]
+    log_lines.extend(f"  {line}" for line in output_lines)
+    try:
+        _write_ram_boot_log(log_path, log_lines)
+    except OSError as exc:
+        raise DeviceError(f"ram-boot: cannot write log file {log_path}: {exc}") from exc
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        if result["ok"]:
+            print(
+                f"ram-boot: OK (RAM-only fastboot boot; header "
+                f"v{result['header_version']}, {result['image_size']} bytes, "
+                f"sha256 {str(result['image_sha256'])[:12]}…)"
+            )
+            print(f"image: {image_path}")
+            for line in output_lines:
+                print(line)
+            print(f"log: {log_path}")
+        else:
+            print(f"ram-boot: FAIL: {error}", file=sys.stderr)
+            for line in output_lines:
+                print(line, file=sys.stderr)
+            if hint:
+                print(hint, file=sys.stderr)
+            print(f"log: {log_path}", file=sys.stderr)
+    return EXIT_OK if result["ok"] else EXIT_FAIL
+
+
 def _common_base_parser(default_root: Path) -> argparse.ArgumentParser:
     base = argparse.ArgumentParser(add_help=False)
     base.add_argument("--root", default=str(default_root), help="repository root")
@@ -883,12 +1205,17 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Read-only skeleton: only state, preflight, logs and ssh are implemented. "
-            "ram-boot, flash-boot, erase, overlay, reboot and shot are intentionally "
-            "not implemented and fail with a clear error."
+            "RAM-only safety: ram-boot validates a boot v0/v2 image against the "
+            "board boot partition size, then runs only `fastboot boot <image>` "
+            "(never writes flash, erases, formats, reboots, locks or fetches). "
+            "state, preflight, logs and ssh are read-only. "
+            "flash-boot, erase, overlay, reboot and shot are not implemented and "
+            "fail with a clear error."
         ),
     )
-    sub = parser.add_subparsers(dest="command", metavar="{state,preflight,logs,ssh}")
+    sub = parser.add_subparsers(
+        dest="command", metavar="{state,preflight,ram-boot,logs,ssh}"
+    )
 
     state_p = sub.add_parser(
         "state",
@@ -918,6 +1245,42 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
         default=None,
         help=f"existing backup reference file (or {ENV_BACKUP_REFERENCE}/config)",
     )
+
+    ram_boot_p = sub.add_parser(
+        "ram-boot",
+        parents=[base, timeout_parent],
+        help="RAM-only boot via `fastboot boot` (never writes flash)",
+        description=(
+            "Controlled RAM-only boot (never writes flash): validate image "
+            "exists/readable and parses as Android boot v0/v2 within the board "
+            "boot partition size, require a fastboot device, record current "
+            "boot/rollback metadata without modifying the rollback index, then "
+            "run only `fastboot boot <image>`."
+        ),
+    )
+    ram_boot_p.add_argument("--image", required=True, help="boot v0/v2 image path")
+    ram_boot_p.add_argument(
+        "--board",
+        default=None,
+        help="board.toml path (default: <root>/boards/raphael/board.toml)",
+    )
+    ram_boot_p.add_argument(
+        "--rollback-index",
+        default=None,
+        help=(
+            "rollback index JSON to record read-only (or env/config; "
+            "default: <root>/artifacts/boots/index.json)"
+        ),
+    )
+    ram_boot_p.add_argument(
+        "--log-out",
+        default=None,
+        help=(
+            "log output path; resolved to an absolute path "
+            "(default: <root>/artifacts/logs/ram-boot-<UTC>.log)"
+        ),
+    )
+    ram_boot_p.add_argument("--json", action="store_true", help="print JSON result")
 
     logs_p = sub.add_parser(
         "logs",
@@ -982,6 +1345,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_state(args)
         if args.command == "preflight":
             return cmd_preflight(args)
+        if args.command == "ram-boot":
+            return cmd_ram_boot(args)
         if args.command == "logs":
             return cmd_logs(args)
         if args.command == "ssh":

@@ -1,12 +1,19 @@
-"""Host tests for the tools/device read-only M1 skeleton (T-M1-04).
+"""Host tests for the tools/device tool (T-M1-04, T-M1-21).
 
 These tests catch: piped `fastboot getvar all` output, preflight stopping after
 the first failure, relative log output paths, wrong SSH fallback order or
 re-running a connected remote command, missing timeouts/recovery hints,
-spoofed unimplemented commands, and hardcoded private defaults.
+spoofed unimplemented commands, hardcoded private defaults, and for ram-boot:
+accepting missing/invalid/oversized images, bypassing fastboot-mode checks,
+missing OKAY carried on stderr, leaking serial/MAC values, modifying the
+rollback index, calling any fastboot flash/erase/format/oem/fetch/reboot
+command, leaking child processes on timeout, or writing non-absolute logs.
 """
 from __future__ import annotations
 
+import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -21,6 +28,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEVICE = ROOT / "tools" / "device"
+BOARD = ROOT / "boards" / "raphael" / "board.toml"
+BOOT_PACK_DIR = ROOT / "boot" / "pack"
+if str(BOOT_PACK_DIR) not in sys.path:
+    sys.path.insert(0, str(BOOT_PACK_DIR))
+from bootimg import pack_boot_image  # noqa: E402
+
 FIXTURE_CURRENT_SHA = "a" * 64
 FIXTURE_ROLLBACK_SHA = "b" * 64
 
@@ -33,6 +46,19 @@ case "$cmd" in
     if [ -n "$FASTBOOT_DEVICES_OUT" ]; then printf '%s\n' "$FASTBOOT_DEVICES_OUT"; fi
     exit "${FASTBOOT_DEVICES_RC:-0}"
     ;;
+  boot)
+    if [ -n "$FASTBOOT_BOOT_SLEEP" ]; then
+      /bin/sleep "$FASTBOOT_BOOT_SLEEP" &
+      child=$!
+      if [ -n "$FASTBOOT_BOOT_CHILD_PID_FILE" ]; then
+        printf '%s\n' "$child" > "$FASTBOOT_BOOT_CHILD_PID_FILE"
+      fi
+      wait "$child"
+    fi
+    if [ -n "$FASTBOOT_BOOT_STDOUT" ]; then printf '%s\n' "$FASTBOOT_BOOT_STDOUT"; fi
+    if [ -n "$FASTBOOT_BOOT_STDERR" ]; then printf '%s\n' "$FASTBOOT_BOOT_STDERR" >&2; fi
+    exit "${FASTBOOT_BOOT_RC:-0}"
+    ;;
   getvar)
     if [ -n "$FASTBOOT_GETVAR_SLEEP" ]; then /bin/sleep "$FASTBOOT_GETVAR_SLEEP"; fi
     if [ "${FASTBOOT_CHECKS_REGULAR_STDOUT:-0}" = "1" ]; then
@@ -43,6 +69,10 @@ case "$cmd" in
     fi
     if [ -n "$FASTBOOT_GETVAR_FIXTURE" ]; then /bin/cat "$FASTBOOT_GETVAR_FIXTURE"; fi
     exit "${FASTBOOT_GETVAR_RC:-0}"
+    ;;
+  flash|erase|format|oem|fetch|reboot)
+    if [ -n "$FASTBOOT_FORBIDDEN_MARKER" ]; then printf '%s\n' "$*" >> "$FASTBOOT_FORBIDDEN_MARKER"; fi
+    exit 7
     ;;
   *)
     exit 8
@@ -144,6 +174,77 @@ class DeviceToolTest(unittest.TestCase):
         path = self.root / "backup-reference.txt"
         path.write_text("fixture backup reference\n", encoding="utf-8")
         return path
+
+    def _boot_image(self, version: int, name: str = "fixture-boot.img") -> Path:
+        if version == 0:
+            data = pack_boot_image(
+                kernel=b"\x01" * 64,
+                ramdisk=b"\x02" * 32,
+                header_version=0,
+                kernel_addr=0x8000,
+                ramdisk_addr=0x0,
+                tags_addr=0x100,
+                page_size=4096,
+                name="raphael-fixture",
+                cmdline="fixture=1",
+            )
+        else:
+            data = pack_boot_image(
+                kernel=b"\x01" * 64,
+                ramdisk=b"\x02" * 32,
+                dtb=b"\x03" * 48,
+                header_version=2,
+                kernel_addr=0x8000,
+                ramdisk_addr=0x1000000,
+                tags_addr=0x100,
+                dtb_addr=0x2000000,
+                page_size=4096,
+                name="raphael-fixture",
+                cmdline="fixture=1",
+            )
+        path = self.root / name
+        path.write_bytes(data)
+        return path
+
+    def _small_board(self, boot_size: str = "0x1000") -> Path:
+        path = self.root / "small-board.toml"
+        path.write_text(
+            "[storage]\n"
+            f'boot_size_bytes = "{boot_size}"\n'
+            "sector_size = 4096\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def _wait_process_dead(self, pid: int, timeout: float = 1.5) -> bool:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                pass
+            stat_path = Path(f"/proc/{pid}/stat")
+            if stat_path.exists():
+                fields = stat_path.read_text(encoding="utf-8").split()
+                if len(fields) > 2 and fields[2] == "Z":
+                    return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+
+    def _ram_boot_env(self, **extra: str) -> dict[str, str]:
+        env = {
+            "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+            "FASTBOOT_BOOT_STDERR": (
+                "Sending 'boot.img' (8 KB)                         OKAY [  0.001s]\n"
+                "Booting                                            OKAY [  0.002s]\n"
+                "Finished. Total time: 0.003s"
+            ),
+        }
+        env.update(extra)
+        return env
 
     def test_state_fastboot_branch(self) -> None:
         ssh_log = self.root / "ssh.log"
@@ -587,7 +688,7 @@ class DeviceToolTest(unittest.TestCase):
         self.assertIn("verify the USB CDC-ECM link", cp.stderr)
 
     def test_unimplemented_commands_fail_explicitly(self) -> None:
-        for command in ("ram-boot", "flash-boot", "erase", "overlay", "reboot", "shot"):
+        for command in ("flash-boot", "erase", "overlay", "reboot", "shot"):
             cp = self._run([command])
             self.assertEqual(cp.returncode, 2, msg=command)
             self.assertIn("not implemented", cp.stderr)
@@ -596,8 +697,9 @@ class DeviceToolTest(unittest.TestCase):
     def test_help_lists_read_only_commands_without_private_defaults(self) -> None:
         cp = self._run(["--help"])
         self.assertEqual(cp.returncode, 0)
-        for command in ("state", "preflight", "logs", "ssh"):
+        for command in ("state", "preflight", "ram-boot", "logs", "ssh"):
             self.assertIn(command, cp.stdout)
+        self.assertIn("RAM-only", cp.stdout)
         source = DEVICE.read_text(encoding="utf-8")
         for forbidden in (
             "/home/",
@@ -613,6 +715,491 @@ class DeviceToolTest(unittest.TestCase):
         self.assertIsNone(
             re.search(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])", source)
         )
+
+
+    def test_ram_boot_v2_success_okay_on_stderr_json_log_redacted(self) -> None:
+        image = self._boot_image(2)
+        rollback = self._rollback_index()
+        rollback_before = rollback.read_bytes()
+        fastboot_log = self.root / "fastboot.log"
+        forbidden_marker = self.root / "forbidden.log"
+        secret = "fixture-not-real-serial"
+        mac = "aa:bb:cc:dd:ee:ff"
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                "fixture-boot.img",
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(rollback),
+                "--log-out",
+                "logs/ram-boot.log",
+                "--json",
+            ],
+            self._ram_boot_env(
+                FASTBOOT_BOOT_STDERR=(
+                    f"serialno: {secret}\n"
+                    "Sending 'boot.img' (8 KB)   OKAY [  0.001s]\n"
+                    f"link mac {mac}\n"
+                    "Booting                     OKAY [  0.002s]\n"
+                    "Finished. Total time: 0.003s"
+                ),
+                FASTBOOT_LOG=str(fastboot_log),
+                FASTBOOT_FORBIDDEN_MARKER=str(forbidden_marker),
+            ),
+        )
+        self.assertEqual(cp.returncode, 0, msg=f"stdout={cp.stdout}\nstderr={cp.stderr}")
+        data = json.loads(cp.stdout)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["mode"], "ram-only")
+        self.assertEqual(data["header_version"], 2)
+        self.assertEqual(data["page_size"], 4096)
+        self.assertEqual(data["image_size"], image.stat().st_size)
+        self.assertEqual(
+            data["image_sha256"], hashlib.sha256(image.read_bytes()).hexdigest()
+        )
+        self.assertEqual(data["board_boot_size_bytes"], 0x8000000)
+        self.assertTrue(data["okay_seen"])
+        self.assertEqual(data["fastboot_rc"], 0)
+        self.assertFalse(data["timed_out"])
+        self.assertEqual(data["rollback_current_sha256"], FIXTURE_CURRENT_SHA)
+        self.assertEqual(data["rollback_count"], 1)
+        self.assertEqual(
+            data["rollback_index_sha256"], hashlib.sha256(rollback_before).hexdigest()
+        )
+        expected_log = (self.root / "logs" / "ram-boot.log").resolve()
+        self.assertEqual(data["log"], str(expected_log))
+        joined_output = "\n".join(data["fastboot_output"])
+        self.assertIn("OKAY", joined_output)
+        self.assertIn("<redacted>", joined_output)
+        self.assertIn("<redacted-mac>", joined_output)
+        log_text = expected_log.read_text(encoding="utf-8")
+        self.assertNotIn(secret, cp.stdout + cp.stderr + log_text)
+        self.assertNotIn(mac, cp.stdout + cp.stderr + log_text)
+        self.assertTrue(expected_log.is_file())
+        self.assertEqual(stat.S_IMODE(expected_log.stat().st_mode), 0o600)
+        self.assertIn("mode=ram-only", log_text)
+        self.assertIn(f"rollback_current_sha256={FIXTURE_CURRENT_SHA}", log_text)
+        self.assertIn("rollback_count=1", log_text)
+        self.assertIn("status=success", log_text)
+        self.assertIn("okay_seen=true", log_text)
+        self.assertEqual(rollback.read_bytes(), rollback_before)
+        self.assertEqual(
+            fastboot_log.read_text(encoding="utf-8").splitlines(),
+            ["devices", f"boot {image.resolve()}"],
+        )
+        self.assertFalse(forbidden_marker.exists())
+
+    def test_ram_boot_v0_success_human_output_and_absolute_log(self) -> None:
+        image = self._boot_image(0)
+        rollback = self._rollback_index()
+        fastboot_log = self.root / "fastboot.log"
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(image),
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(rollback),
+                "--log-out",
+                "nested/ram.log",
+            ],
+            self._ram_boot_env(
+                FASTBOOT_LOG=str(fastboot_log),
+                FASTBOOT_BOOT_STDOUT="Booting OKAY [  0.001s]",
+                FASTBOOT_BOOT_STDERR="",
+            ),
+        )
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        expected_log = (self.root / "nested" / "ram.log").resolve()
+        self.assertIn("ram-boot: OK", cp.stdout)
+        self.assertIn("RAM-only", cp.stdout)
+        self.assertIn(f"log: {expected_log}", cp.stdout)
+        self.assertIn("Booting OKAY", cp.stdout)
+        self.assertTrue(expected_log.is_file())
+        log_text = expected_log.read_text(encoding="utf-8")
+        self.assertIn("header_version=0", log_text)
+        self.assertIn("status=success", log_text)
+        self.assertEqual(
+            fastboot_log.read_text(encoding="utf-8").splitlines(),
+            ["devices", f"boot {image.resolve()}"],
+        )
+
+    def test_ram_boot_missing_image_fails_before_fastboot(self) -> None:
+        fastboot_log = self.root / "fastboot.log"
+        log_out = self.root / "ram.log"
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                "does-not-exist.img",
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(self._rollback_index()),
+                "--log-out",
+                str(log_out),
+            ],
+            {
+                "FASTBOOT_LOG": str(fastboot_log),
+                "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+            },
+        )
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("image not found", cp.stderr)
+        self.assertIn(f"log: {log_out}", cp.stderr)
+        self.assertFalse(fastboot_log.exists())
+        self.assertTrue(log_out.is_file())
+        self.assertIn("status=failure", log_out.read_text(encoding="utf-8"))
+
+    def test_ram_boot_invalid_image_rejected_with_json(self) -> None:
+        bad = self.root / "bad.img"
+        bad.write_bytes(b"not a boot image")
+        rollback = self._rollback_index()
+        fastboot_log = self.root / "fastboot.log"
+        log_out = self.root / "ram-invalid.log"
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(bad),
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(rollback),
+                "--log-out",
+                str(log_out),
+                "--json",
+            ],
+            {
+                "FASTBOOT_LOG": str(fastboot_log),
+                "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+            },
+        )
+        self.assertNotEqual(cp.returncode, 0)
+        data = json.loads(cp.stdout)
+        self.assertFalse(data["ok"])
+        self.assertIn("invalid boot image", data["error"])
+        self.assertEqual(data["log"], str(log_out.resolve()))
+        self.assertIn("status=failure", log_out.read_text(encoding="utf-8"))
+        self.assertFalse(fastboot_log.exists())
+
+    def test_ram_boot_oversized_image_rejected_by_board_boot_size(self) -> None:
+        image = self._boot_image(0)
+        board = self._small_board("0x1000")
+        fastboot_log = self.root / "fastboot.log"
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(image),
+                "--board",
+                str(board),
+                "--rollback-index",
+                str(self._rollback_index()),
+                "--log-out",
+                str(self.root / "ram-size.log"),
+            ],
+            {
+                "FASTBOOT_LOG": str(fastboot_log),
+                "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+            },
+        )
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("invalid boot image", cp.stderr)
+        self.assertIn("exceeds max size", cp.stderr)
+        self.assertFalse(fastboot_log.exists())
+
+    def test_ram_boot_unreadable_image_rejected(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root can read mode-000 fixture")
+        image = self._boot_image(0)
+        image.chmod(0)
+        fastboot_log = self.root / "fastboot.log"
+        try:
+            cp = self._run(
+                [
+                    "ram-boot",
+                    "--image",
+                    str(image),
+                    "--board",
+                    str(BOARD),
+                    "--rollback-index",
+                    str(self._rollback_index()),
+                    "--log-out",
+                    str(self.root / "ram-unreadable.log"),
+                ],
+                {
+                    "FASTBOOT_LOG": str(fastboot_log),
+                    "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+                },
+            )
+        finally:
+            image.chmod(0o644)
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("cannot read image", cp.stderr)
+        self.assertFalse(fastboot_log.exists())
+
+    def test_ram_boot_requires_fastboot_device(self) -> None:
+        image = self._boot_image(2)
+        rollback = self._rollback_index()
+        cases = (
+            ("", "no device in fastboot mode"),
+            ("fixture-device\tadb", "device is not in fastboot mode"),
+        )
+        for index, (devices_out, expected) in enumerate(cases):
+            with self.subTest(expected=expected):
+                fastboot_log = self.root / f"fastboot-device-{index}.log"
+                cp = self._run(
+                    [
+                        "ram-boot",
+                        "--image",
+                        str(image),
+                        "--board",
+                        str(BOARD),
+                        "--rollback-index",
+                        str(rollback),
+                        "--log-out",
+                        str(self.root / f"ram-device-{index}.log"),
+                    ],
+                    {
+                        "FASTBOOT_DEVICES_OUT": devices_out,
+                        "FASTBOOT_LOG": str(fastboot_log),
+                    },
+                )
+                self.assertNotEqual(cp.returncode, 0)
+                self.assertIn(expected, cp.stderr)
+                self.assertNotIn("fixture-device", cp.stdout + cp.stderr)
+                self.assertEqual(
+                    fastboot_log.read_text(encoding="utf-8").splitlines(),
+                    ["devices"],
+                )
+
+    def test_ram_boot_fastboot_missing_fails(self) -> None:
+        image = self._boot_image(2)
+        empty_bin = self.root / "empty-bin"
+        empty_bin.mkdir()
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(image),
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(self._rollback_index()),
+                "--log-out",
+                str(self.root / "ram-nofastboot.log"),
+            ],
+            {"PATH": str(empty_bin)},
+        )
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("fastboot not found in PATH", cp.stderr)
+
+    def test_ram_boot_timeout_kills_process_group_and_gives_recovery_hint(self) -> None:
+        image = self._boot_image(2)
+        rollback = self._rollback_index()
+        pidfile = self.root / "boot-child.pid"
+        log_out = self.root / "timeout.log"
+        start = time.monotonic()
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(image),
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(rollback),
+                "--log-out",
+                str(log_out),
+                "--command-timeout",
+                "0.2",
+            ],
+            {
+                "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+                "FASTBOOT_BOOT_SLEEP": "5",
+                "FASTBOOT_BOOT_CHILD_PID_FILE": str(pidfile),
+            },
+        )
+        elapsed = time.monotonic() - start
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertLess(elapsed, 3.0)
+        self.assertIn("timed out", cp.stderr)
+        self.assertIn("Power + Volume Down", cp.stderr)
+        self.assertIn("10-15", cp.stderr)
+        self.assertIn("did not write flash", cp.stderr)
+        pid = int(pidfile.read_text(encoding="utf-8").strip())
+        self.assertTrue(
+            self._wait_process_dead(pid), f"child {pid} survived timeout kill"
+        )
+        log_text = log_out.read_text(encoding="utf-8")
+        self.assertIn("timed_out=true", log_text)
+        self.assertIn("status=failure", log_text)
+
+    def test_ram_boot_rejects_fastboot_failure_and_missing_okay(self) -> None:
+        image = self._boot_image(2)
+        rollback = self._rollback_index()
+        cases = (
+            (
+                "FAILED (remote: 'fixture failure')",
+                "1",
+                "fastboot boot failed rc=1",
+            ),
+            (
+                "Sending 'boot.img' (8 KB)\nFinished. Total time: 0.100s",
+                "0",
+                "without OKAY",
+            ),
+        )
+        for index, (output, rc, expected) in enumerate(cases):
+            with self.subTest(expected=expected):
+                cp = self._run(
+                    [
+                        "ram-boot",
+                        "--image",
+                        str(image),
+                        "--board",
+                        str(BOARD),
+                        "--rollback-index",
+                        str(rollback),
+                        "--log-out",
+                        str(self.root / f"ram-failure-{index}.log"),
+                    ],
+                    self._ram_boot_env(
+                        FASTBOOT_BOOT_STDOUT="",
+                        FASTBOOT_BOOT_STDERR=output,
+                        FASTBOOT_BOOT_RC=rc,
+                    ),
+                )
+                self.assertNotEqual(cp.returncode, 0)
+                self.assertIn(expected, cp.stderr)
+                self.assertNotIn("ram-boot: OK", cp.stdout)
+
+    def test_ram_boot_rejects_write_and_illegal_arguments(self) -> None:
+        image = self._boot_image(2)
+        rollback = self._rollback_index()
+        fastboot_log = self.root / "fastboot.log"
+        for extra in ("--flash", "--erase", "--format", "--reboot", "--oem", "--fetch"):
+            with self.subTest(extra=extra):
+                cp = self._run(
+                    [
+                        "ram-boot",
+                        "--image",
+                        str(image),
+                        "--board",
+                        str(BOARD),
+                        "--rollback-index",
+                        str(rollback),
+                        extra,
+                    ],
+                    {"FASTBOOT_LOG": str(fastboot_log)},
+                )
+                self.assertEqual(cp.returncode, 2, msg=extra)
+                self.assertFalse(fastboot_log.exists(), msg=extra)
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(image),
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(rollback),
+                "boot",
+                "flash",
+            ],
+            {"FASTBOOT_LOG": str(fastboot_log)},
+        )
+        self.assertEqual(cp.returncode, 2)
+        self.assertFalse(fastboot_log.exists())
+
+    def test_ram_boot_only_guard_rejects_forbidden_fastboot_argv(self) -> None:
+        loader = importlib.machinery.SourceFileLoader(
+            "raphael_device_tool_guard_test", str(DEVICE)
+        )
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[loader.name] = module
+        loader.exec_module(module)
+        module._assert_ram_boot_only(["/usr/bin/fastboot", "boot", "/abs/boot.img"])
+        for argv in (
+            ["/usr/bin/fastboot", "flash", "boot", "/abs/boot.img"],
+            ["/usr/bin/fastboot", "erase", "boot"],
+            ["/usr/bin/fastboot", "format", "userdata"],
+            ["/usr/bin/fastboot", "oem", "lock"],
+            ["/usr/bin/fastboot", "fetch", "boot"],
+            ["/usr/bin/fastboot", "reboot"],
+            ["/usr/bin/fastboot", "boot", "relative.img"],
+            ["/usr/bin/fastboot", "boot", "/abs/boot.img", "extra"],
+            ["/usr/bin/fastboot", "boot", "--image"],
+            ["/bin/sh", "boot", "/abs/boot.img"],
+        ):
+            with self.assertRaises(module.DeviceError, msg=str(argv)):
+                module._assert_ram_boot_only(argv)
+
+    def test_ram_boot_rollback_index_missing_or_invalid_not_overwritten(self) -> None:
+        image = self._boot_image(2)
+        fastboot_log = self.root / "fastboot.log"
+        missing = self.root / "missing-index.json"
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(image),
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(missing),
+                "--log-out",
+                str(self.root / "ram-missing-index.log"),
+            ],
+            {
+                "FASTBOOT_LOG": str(fastboot_log),
+                "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+            },
+        )
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("rollback: missing rollback index file", cp.stderr)
+        self.assertFalse(missing.exists())
+        self.assertFalse(fastboot_log.exists())
+
+        bad = self.root / "bad-index.json"
+        bad.write_text("{not valid json", encoding="utf-8")
+        bad_before = bad.read_bytes()
+        cp = self._run(
+            [
+                "ram-boot",
+                "--image",
+                str(image),
+                "--board",
+                str(BOARD),
+                "--rollback-index",
+                str(bad),
+                "--log-out",
+                str(self.root / "ram-bad-index.log"),
+            ],
+            {
+                "FASTBOOT_LOG": str(fastboot_log),
+                "FASTBOOT_DEVICES_OUT": "fixture-device\tfastboot",
+            },
+        )
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("rollback: invalid JSON", cp.stderr)
+        self.assertEqual(bad.read_bytes(), bad_before)
+        self.assertFalse(fastboot_log.exists())
+
+    def test_ram_boot_help_is_ram_only(self) -> None:
+        cp = self._run(["ram-boot", "--help"])
+        self.assertEqual(cp.returncode, 0)
+        self.assertIn("--image", cp.stdout)
+        self.assertIn("RAM-only", cp.stdout)
+        self.assertIn("fastboot boot", cp.stdout)
+        self.assertIn("never writes flash", cp.stdout)
 
 
 if __name__ == "__main__":
