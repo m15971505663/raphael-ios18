@@ -353,6 +353,10 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
             )
         self.assertGreater(manifest["components"]["menu_config"]["size"], 0)
         self.assertGreater(manifest["components"]["darwin_config"]["size"], 0)
+        self.assertEqual(
+            manifest["components"]["stage0_payload"]["payload_path"],
+            "boot/stage0/raphael_stage0_payload.bin",
+        )
 
         self.assertEqual(len(manifest["enabled_modules"]), 1)
         module = manifest["enabled_modules"][0]
@@ -420,6 +424,7 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
                 set(names),
                 {
                     "boot/stage0/raphael_stage0.bin",
+                    "boot/stage0/raphael_stage0_payload.bin",
                     "boot/uefi/raphael_uefi.o",
                     "boot/darwin/raphael_darwin.o",
                     "boot/config/menu_config.h",
@@ -449,6 +454,24 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
                 tar.extractfile("boot/darwin/raphael_darwin.o").read(),
                 self.darwin_bytes,
             )
+            stage0_payload = tar.extractfile(
+                "boot/stage0/raphael_stage0_payload.bin"
+            ).read()
+            self.assertEqual(
+                hashlib.sha256(stage0_payload).hexdigest(),
+                manifest["components"]["stage0_payload"]["sha256"],
+            )
+            self.assertEqual(
+                len(stage0_payload), manifest["components"]["stage0_payload"]["size"]
+            )
+            parsed_payload = integrate.STAGE0_PAYLOAD.parse_payload(stage0_payload)
+            self.assertEqual(
+                parsed_payload.request_kind,
+                integrate.STAGE0_PAYLOAD.REQUEST_PROFILE,
+            )
+            self.assertEqual(parsed_payload.request_profile, "daily")
+            self.assertEqual(parsed_payload.adt_size, len(self.adt_bytes))
+            self.assertEqual(len(parsed_payload.regions), 4)
             darwin_header = tar.extractfile("boot/config/darwin_config.h").read()
             self.assertIn(b"raphael_boot_mode=quiet mode", darwin_header)
             self.assertEqual(
@@ -469,6 +492,9 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
             "kernel-hash",
             "adt-size",
             "component-hash",
+            "stage0-payload-hash",
+            "stage0-payload-missing",
+            "stage0-payload-profile",
             "modules-hash",
             "image-hash",
             "build-env",
@@ -484,6 +510,12 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
                 bad["adt"]["size"] += 1
             elif label == "component-hash":
                 bad["components"]["stage0"]["sha256"] = "0" * 64
+            elif label == "stage0-payload-hash":
+                bad["components"]["stage0_payload"]["sha256"] = "0" * 64
+            elif label == "stage0-payload-missing":
+                del bad["components"]["stage0_payload"]
+            elif label == "stage0-payload-profile":
+                bad["profile"] = "debug"
             elif label == "modules-hash":
                 bad["enabled_modules_sha256"] = "0" * 64
             elif label == "image-hash":
@@ -513,6 +545,22 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
         self.assertEqual(cp.returncode, 0, msg=cp.stderr)
         manifest = json.loads((debug_out / "boot-manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["bootargs"], ["console=ttyS0", "raphael_debug=1"])
+        with tarfile.open(
+            fileobj=io.BytesIO(
+                bootimg.validate_boot_image(
+                    (debug_out / manifest["image"]["file"]).read_bytes()
+                ).ramdisk
+            ),
+            mode="r:",
+        ) as tar:
+            debug_payload = tar.extractfile(
+                "boot/stage0/raphael_stage0_payload.bin"
+            ).read()
+        parsed_debug = integrate.STAGE0_PAYLOAD.parse_payload(debug_payload)
+        self.assertEqual(
+            parsed_debug.request_kind, integrate.STAGE0_PAYLOAD.REQUEST_PROFILE
+        )
+        self.assertEqual(parsed_debug.request_profile, "debug")
 
         daily = self.root / "boards/profiles/daily.toml"
         original = daily.read_text(encoding="utf-8")

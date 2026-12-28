@@ -34,6 +34,15 @@ devices, displays, the kernel entry or device flash.
   overlap and rejects malformed input instead of writing a bad binary. Its
   output matches `llvm-objcopy -O binary` byte-for-byte on the stage0 linked
   image.
+- `payload.py`: deterministic stage0 payload generator/validator (T-M1-17)
+  implementing the exact little-endian header + region table layout above
+  from the shared contract, with `NONE`/`PROFILE` one-shot requests,
+  region/next_entry/ADT boundary validation, maximum 32 regions, endpoint
+  boundaries, overlap/overflow/alignment rejection, CLI
+  `generate`/`validate`, and the documented host-integration placeholder
+  layout used by `boot/integrate.py` (`build_integration_payload`). Output is
+  deterministic bytes; malformed input raises `PayloadError` without writing
+  output.
 
 ## Payload format (little-endian, 8-byte aligned, exact size)
 
@@ -116,7 +125,23 @@ minimum, not a timing/heuristic value.
 ./boot/stage0/run_tests.sh            # C11 host tests -> artifacts/boot-stage0/stage0_host
 ./boot/stage0/build.sh [output-dir]   # default artifacts/boot-stage0 (gitignored)
 python3 -m unittest tests/test_boot_stage0.py -v
+python3 -m unittest tests/test_boot_e2e.py -v   # payload generator + stage0->menu->darwin E2E
 ```
+
+Payload generator CLI (T-M1-17; bytes deterministic, rejects malformed input):
+
+```sh
+python3 boot/stage0/payload.py generate \
+  --layout-preset integration --adt-size 0x20000 \
+  --request profile --profile daily --output artifacts/boot-stage0/payload.bin
+python3 boot/stage0/payload.py validate artifacts/boot-stage0/payload.bin
+```
+
+Explicit layout form accepts repeatable
+`--region BASE:SIZE:KIND[:ATTRIBUTES]` plus `--next-entry`, `--adt-base`,
+`--adt-size`; `KIND` is `usable`/`reserved`/`bootloader`/`kernel`/`adt` or
+an integer. `boot/e2e/` chains the generated payload through the real C
+stage0 -> boot/menu -> boot/darwin -> mock XNU entry host harness.
 
 `build.sh` runs (overridable via `CC`/`LD`/`PYTHON`/`NM`; only clang, lld and
 python3 are required):

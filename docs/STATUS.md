@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-PRE-01 已验收；SSH/recovery 载荷 T-M1-15 延后至 M2，T-M1-17 待派发）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-PRE-01 已验收；T-M1-17 引导链主机端到端集成已实现待主控验收；SSH/recovery 载荷 T-M1-15 延后至 M2）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -75,7 +75,7 @@
 - [x] `cpu` PSCI 8 核 bring-up 与拓扑（T-M1-12，验收 commit `61e2f94`，kernel CI run `52298523161`）。
 - [x] `storage` UFS + HFS+ 只读根卷最小核心（T-M1-13，验收 commit `eef349a`，kernel CI run `52307900697`）。
 - [x] `usb` DWC3 device + CDC-ECM + 内核日志 UDP 5140 可移植核心（T-M1-14，验收 commit `a01be3f`，kernel CI run `52317516075`；内核胶水/真机枚举与 UDP 5140 证据归 T-M1-16）。
-- [ ] 其余 M1 任务（T-M1-16、T-M1-17）见 [`docs/TASKS.md`](TASKS.md)；用户 2026-12-28 决策：SSH/recovery 用户态载荷 T-M1-15 延后至 M2，不阻塞 M1 Gate（M1 Gate 仅保留 USB 日志/UDP 5140）；`T-M1-16` 因缺真机内核/引导链胶水任务暂记 `blocked`；下一可执行任务 `T-M1-17`（引导链 host 端到端集成与 stage0 payload 生成）。
+- [ ] 其余 M1 任务（T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；用户 2026-12-28 决策：SSH/recovery 用户态载荷 T-M1-15 延后至 M2，不阻塞 M1 Gate（M1 Gate 仅保留 USB 日志/UDP 5140）；`T-M1-16` 因缺真机内核/引导链胶水任务暂记 `blocked`；`T-M1-17`（引导链 host 端到端集成与 stage0 payload 生成）已由执行会话实现并提交，待主控验收（`docs/TASKS.md` 状态未改）。
 
 ## 待取证项（board.toml）
 
@@ -192,8 +192,18 @@
 - 验证：`./tools/build drivers`（7/7 模块、`sm8150_usb_host: all checks passed`）；`./tools/check` 280 项全绿；`kernel/ci_modules.py build-objects --cc <本地 aarch64-none-elf wrapper>` 编译全部 7 个启用模块对象并校验 link_check symbol（`sm8150_usb.o` 17,120 B sha256 `259ac062c18002e57d55458cd7879e80d2f9d4a902865e7e3850c7feaeaba888`，AArch64 ELF64 REL，`sm8150_usb_init`/`sm8150_usb_ecm_init`/`sm8150_usb_log_build_frame` 符号与 marker `raphael-ios18-sm8150-usb-module` 存在，仅依赖 `sm8150_clock_enable`/`sm8150_clock_set_rate`）；无 macOS kernel CI 实际构建与真机证据。
 - 未测/遗留：macOS kernel CI 编译链接与 manifest（由主控验收后统一 push/运行）；HS PHY/时钟/MMIO/DMA 内核胶水与 XNU IOKit 绑定、运行时 MAC 注入；真机 USB 枚举与 UDP 5140 日志证据归 T-M1-16；SSH server 归 T-M1-15。
 
+## 引导链主机端到端集成与 stage0 payload 生成（T-M1-17，实现完成待主控验收）
+
+- 新增 `boot/stage0/payload.py`（SPDX BSD-2-Clause-Patent）：严格按 `boot/common/include/raphael_boot_contract.h` 与 `boot/stage0/include/stage0.h` 契约确定性生成/校验小端 stage0 payload（72 B header + 24 B region；magic `0x31305352`、format_version/header_size/total_size/flags、next_entry、adt_base/adt_size、`raphael_boot_request_t`、region_count/reserved）；支持 `NONE`/`PROFILE` 一次性请求（profile 名称遵循 `[a-z][a-z0-9_]*`、≤15 B、NUL 补齐零填充）；region 1..32 个、size>0、kind 0..4、attributes=0、base+size 无溢出、两两不重叠（相邻允许）；next_entry 非零/4 字节对齐且落在 USABLE/RESERVED/BOOTLOADER region 且余 ≥4 B；ADT base/size 非零、4 字节对齐且完整落在 ADT region；提供 `build_payload`/`parse_payload`/`integration_layout`/`build_payload_from_layout`/`build_integration_payload` 与 CLI `generate`/`validate`，坏输入抛 `PayloadError`/非零退出且不产生输出；`INTEGRATION_LAYOUT_NOTE` 明确 `integration_layout` 为 host 契约占位布局（沿用 `boot/stage0/tests/test_stage0.c` 合成 fixture 地址 0x80000000/0x90000000/0x91000000/0x92000000，不是真机内存图；ABL/RAM 地址待 T-M1-16 取证）。
+- 新增 `boot/e2e/{README.md,tests/test_e2e.c,run_tests.sh}`：自研 freestanding 组件的 C11 端到端 host harness，串联真实 `boot/stage0`（prepare/enter 解析与 context）→ `boot/menu`（profile 选择）→ `boot/darwin`（bootargs/memory map/ADT/entry 交接）→ mock XNU 入口回调；覆盖 NONE 默认 daily、PROFILE debug/recovery 优先级、fallback 候选顺序与 primary 去重、未知 profile 显式 `UNKNOWN_PROFILE` 且不 fallback、最大 32 region、端点边界（最后 4 B entry/ADT 精确填满/相邻 region）、坏 payload（magic/版本/header/total_size/flags/reserved/region/溢出/重叠/next_entry/ADT/请求规范化/对齐/截断与尾随字节）、menu 失败（坏版本/重复 entry/未知 default）与 darwin 失败（entry 对齐与越界/ADT 对齐与为空/坏或重叠 map/缺或重复 profile/坏 bootarg/容量不足）负例；断言所有失败路径不触发后续跳转且 context/prepared/bootargs/selection 保持不变。
+- 扩展 `boot/integrate.py`/`tools/build boot`：`PAYLOAD_COMPONENTS` 新增 `stage0_payload`（`boot/stage0/raphael_stage0_payload.bin`；按选定 profile 生成带 `PROFILE` 一次性请求的确定性 payload，adt_size 为实际 ADT 字节数，使用上述 host 占位布局）；`boot-manifest.json` 的 components 记录其 size/sha256/payload_path；`validate_boot_manifest` 重解析 ramdisk 内 payload 并校验合法、`PROFILE` 与 manifest.profile 一致、`adt_size` 与 manifest.adt.size 一致；双构建字节一致，`schema_version = 1` 与既有字段/校验保持兼容；不改私有输入策略、不引入私有文件/真实敏感信息。
+- 测试：新增 `tests/test_boot_e2e.py`（12 项）覆盖 payload 常量与 C 头同步、生成确定性/精确布局、最大 32 region/边界、坏输入与坏 payload 字节拒绝、integration layout 边界、C E2E harness 与脚本、Python 生成 payload（NONE/PROFILE/max-region）驱动真实 C 全链并按精确 stage0/darwin 状态码拒绝坏变异、仓库生成的 `menu_config.h`/`darwin_config.h` 驱动链、C 源码 mutation（请求降级/失败跳转/忽略 menu 优先级/忽略 selection/失败跳转）与 `payload.py` mutation（magic/重叠检查/ADT containment）必须失败；`tests/test_boot_integrate.py`（8 项）同步断言新组件哈希/tar/payload 解析/debug profile 请求以及 manifest 篡改（payload hash 缺失/遗漏/请求 profile 不匹配）被拒绝。
+- 验证：`./boot/e2e/run_tests.sh`（`e2e_host: PASS`）；`./tools/check` 292 项全绿；CLI 双次生成 integration payload（profile daily、adt-size `0x2d6e4`）168 B sha256 `13c5d3f1f3cfbb47f44d38c16b30140fef2ad8335f29e98cb718efef9fec4029` 一致，`payload.py validate` OK。
+- 未测/遗留：不实现真机 UEFI/硬件后端、不写设备闪存、不做 XNU `boot_args`/内核补丁（后续真机胶水任务）；未引入上游引导代码；真机 ABL payload/加载地址/内存图仍待 T-M1-16；本仓库实现 commit 待主控验收后回填。
+
 ## 变更记录
 
+- 2026-12-28 T-M1-17（实现完成待主控验收）：新增 `boot/stage0/payload.py`（确定性 stage0 payload 生成/校验 + CLI）、`boot/e2e/{tests/test_e2e.c,run_tests.sh,README.md}`（stage0→menu→darwin→mock XNU 端到端 C harness）、`tests/test_boot_e2e.py`（12 项含生成器/C/跨语言/mutation 测试）；扩展 `boot/integrate.py` ramdisk/manifest 纳入 `boot/stage0/raphael_stage0_payload.bin` 并在 manifest 校验中重解析关联，`tests/test_boot_integrate.py` 8 项同步；更新 `boot/README.md`、`boot/stage0/README.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；`./boot/e2e/run_tests.sh` PASS、`./tools/check` 292 项全绿。
 - 2026-12-28 T-M1-14：新增 `drivers/soc/sm8150/usb`（DWC3 device 初始化/时钟/EP 配置 + CDC-ECM 描述符/状态/通知/帧过滤/ZLP + 内核日志 UDP 5140 Ethernet/IPv4/UDP 构建/解析）、`board.toml [usb]` 来源化配置、`tools/check` usb 校验、pins 新增核验 DWC3/CDC/ECM/UDP 路径、`tests/test_usb_driver.py` 12 项（含 18 mutation）、modules/usb manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 280 项全绿、`./tools/build drivers` 7/7 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号/marker 检查通过（`sm8150_usb.o` sha256 `259ac062…`）；macOS kernel CI run `52317516075` 成功，`kernel.macho` sha256 `c61674fd61ffbd70cb48dda10f573bb66e0da6c97657b109ac6916139c3d04c0`（7 个模块 marker 全部命中），host CI run `52317516074` 成功；验收 commit `a01be3f`；真机枚举/UDP 5140 归 T-M1-16。
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
 - 2026-12-28 T-M0-02：新增 `pins/*.toml` 源锁定与 `tests/test_pins.py` 主机测试；更新 pins 待办为已完成；验收 commit `c3be5b4`。

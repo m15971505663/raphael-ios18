@@ -42,6 +42,7 @@ MANIFEST_NAME = "boot-manifest.json"
 # logical roles: they never include caller paths so output stays deterministic.
 PAYLOAD_COMPONENTS: dict[str, str] = {
     "stage0": "boot/stage0/raphael_stage0.bin",
+    "stage0_payload": "boot/stage0/raphael_stage0_payload.bin",
     "uefi": "boot/uefi/raphael_uefi.o",
     "darwin": "boot/darwin/raphael_darwin.o",
     "menu_config": "boot/config/menu_config.h",
@@ -108,6 +109,9 @@ DARWIN_CONFIG = _load_module(
 )
 MODULE_CONTRACT = _load_module(
     "raphael_boot_integrate_module_contract", _REPO / "kernel" / "module_contract.py"
+)
+STAGE0_PAYLOAD = _load_module(
+    "raphael_boot_integrate_stage0_payload", _HERE / "stage0" / "payload.py"
 )
 
 
@@ -606,6 +610,32 @@ def validate_boot_manifest(
                 data = extracted.read()
                 if len(data) != comp.get("size") or _sha256(data) != comp.get("sha256"):
                     errors.append(f"ramdisk payload component {role} hash/size mismatch")
+                    continue
+                if role == "stage0_payload":
+                    try:
+                        parsed_payload = STAGE0_PAYLOAD.parse_payload(data)
+                    except STAGE0_PAYLOAD.PayloadError as exc:
+                        errors.append(f"stage0 payload is invalid: {exc}")
+                    else:
+                        if (
+                            parsed_payload.request_kind
+                            != STAGE0_PAYLOAD.REQUEST_PROFILE
+                        ):
+                            errors.append(
+                                "stage0 payload must carry a PROFILE one-shot request"
+                            )
+                        elif (
+                            isinstance(profile, str)
+                            and parsed_payload.request_profile != profile
+                        ):
+                            errors.append(
+                                "stage0 payload requested profile does not match "
+                                "manifest profile"
+                            )
+                        if parsed_payload.adt_size != manifest["adt"].get("size"):
+                            errors.append(
+                                "stage0 payload adt_size does not match manifest adt.size"
+                            )
     except (tarfile.TarError, OSError) as exc:
         errors.append(f"ramdisk payload is not a valid deterministic tar: {exc}")
     return errors
@@ -646,9 +676,23 @@ def build_boot(
     _validate_adt_input(adt_bytes, board)
     bootargs, menu_header, darwin_header = _resolve_profile_config(root, profile)
     enabled_modules, enabled_modules_sha256 = _load_enabled_modules(root, profile)
+    try:
+        stage0_payload_bytes = STAGE0_PAYLOAD.build_integration_payload(
+            profile, len(adt_bytes)
+        )
+        parsed_stage0_payload = STAGE0_PAYLOAD.parse_payload(stage0_payload_bytes)
+    except STAGE0_PAYLOAD.PayloadError as exc:
+        raise BootBuildError(f"stage0 payload generation failed: {exc}") from exc
+    if (
+        parsed_stage0_payload.request_kind != STAGE0_PAYLOAD.REQUEST_PROFILE
+        or parsed_stage0_payload.request_profile != profile
+        or parsed_stage0_payload.adt_size != len(adt_bytes)
+    ):
+        raise BootBuildError("generated stage0 payload failed self-check")
 
     payload_by_role = {
         "stage0": stage0_bytes,
+        "stage0_payload": stage0_payload_bytes,
         "uefi": uefi_bytes,
         "darwin": darwin_bytes,
         "menu_config": menu_header,
