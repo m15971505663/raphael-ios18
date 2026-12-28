@@ -34,6 +34,7 @@
 - `boards/raphael/board.toml` 外设最小事实与来源（T-M0-04，验收 commit `5f93f77`）：新增 `display`（Visionox R66456 F11 1080×2340 AMOLED 命令模式面板/DSI/DCS 0x51、0x11、0x29、0x28、0x10 与 vddio/vcie/复位/TE 来源）、`touch`（GT9886/`goodix,gt9889`/qupv3_se19 I2C 0x5d/GPIO 54/122/98/100/配置与固件文件名来源）、`power`（PM8150 PON/RTC、PM8150B SMB5 充电/USB ICL 2.8A/USB_IN ADC、FG gen4 来源）、`keys`（KPDPWR 电源键、PM8150 GPIO6 音量上、RESIN 音量下）、`usb`（DWC3 0xa600000 high-speed、CDC-ECM）、`wifi`（WCN3990 SNOC/基址/`wlan_mem`/时钟/驱动供电名）、`bluetooth`（WCN3990 UART `qupv3_se12_2uart`/H4BC/PM8150 LDO 供电）最小字段；每个字段附固定 commit `linux:` 或仓库 `spec:` 来源。`pins/linux-reference.toml` 同步登记经核验的 7 个 raphael-dts 新路径与 mainline `hci_qca.c`；`tools/check` 扩展 board schema 校验，`tests/test_board.py` 新增外设 section 缺失/缺来源/类型/格式/地址范围失败用例。取证记录 `调试记录/2026-12-28-board-peripherals/`。
 - `tools/xnu-tree` sync/verify/export 原型（T-M0-05，验收 commit `ba12ecf`）：新增可执行 `tools/xnu-tree`（Python，SPDX BSD-2-Clause-Patent）：`sync <dir>` 按 `pins/xnu.toml` 固定 commit 经 gitignored 本地缓存 `research/xnu/` 检出 XNU 树并把 `darwin-xnu-build` 固定 commit 检出到缓存目录，建立 `work` 分支与 `refs/xnu-tree/{baseline,applied}`、`.git/xnu-tree/state.json`，再按 `kernel/patches/<version>/series` 逐补丁 `git am --no-3way` 提交（失败立即 abort/reset 回 pin，无 fuzz/skip/强制行号）；`export <dir>` 从 `area: summary` 提交主题按 area 生成确定性 `NNNN-*.patch` + `.patch.license`（APSL-2.0）+ `series` 并清理陈旧导出文件；`verify <dir>` 校验导出字节/陈旧文件并从 pin 在临时目录重建比对树哈希；新增 `kernel/patches/README.md` 与 `kernel/patches/xnu-11215.81.4/{series,core/.gitkeep,link/.gitkeep}` 空系列骨架；新增 `tests/test_xnu_tree.py`（12 项，本地临时 Git fixture、不访问外网）覆盖同步基线、导出/重建 roundtrip 与跨树确定性、重复导出字节一致、补丁应用失败中止回滚、缺 license 拒绝、verify 篡改/陈旧/unexported/脏树失败、缺失/畸形 pin 报错与 CLI 成功路径。原型仅检出 dxb 固定 commit，尚未应用 dxb 基线补丁或执行 `kernel/setup/` hook（T-M0-08 及后续）。
 - `tools/fetch-inputs`（T-M0-06，验收 commit `ca37de0`）：新增可执行 `tools/fetch-inputs`（Python，缓存目录 gitignored `research/inputs/`）：读取 `pins/*.toml` 的 git 源 pin（XNU/darwin-xnu-build/Linux/raphael DTS/Wi-Fi/GPU/ldid）与带 sha256 的 release/Python sdist archive pin；默认 `--check` 不触网校验本地缓存，`--fetch` 拉取缺失/不匹配项（git 固定 commit、archive sha256/size），`--json` 输出机器可读结果；一次列出缺文件/坏 TOML/缺字段/缺失/不匹配/错误，不处理也不打印 `inputs/` 私有输入或密钥；新增 `tests/test_fetch_inputs.py`（8 项，本地 file:// git/archive fixture，不访问外网）覆盖全缺失、fetch 后通过、损坏 archive、缺失 git commit、坏 sha、畸形 pin 多错并报、缺 pin 文件/坏 TOML 同报、错误 commit 失败与 check 模式不触网。
+- `tools/build` preflight + runtime 最小骨架（T-M0-07）：新增可执行 `tools/build`（`preflight` 汇总 host/private inputs/pins 配置/输出路径与磁盘检查，一次列全并返回非零；`runtime` 调用 `runtime/build.py`）；新增 `runtime/overlay.toml`（schema_version=1 空清单）与 `runtime/build.py`（校验 overlay v1、支持 `file-replace`/`symlink` 最小条目、路径穿越/重复 id/未知或未实现 kind 拒绝、确定性 `manifest.json` + `payload/` + `runtime.tar` 固定 mtime/uid/gid/排序，不实现设备 install/verify/rollback）；`.github/workflows/host.yml` 增加 `tools/build runtime` 步骤；新增 `tests/test_build.py`（7 项，fixture host/inputs/pins、preflight 多错聚合与 JSON、runtime 双构建字节一致、空 overlay、非法 overlay 失败）；本机 `./tools/build preflight` 通过（13 pin 配置 + 13 cache 未拉取警告）、`tools/build runtime` 双构建 sha256 一致；`tests/` 共 71 项通过。
 
 ## 待办（M0）
 
@@ -44,7 +45,7 @@
 - [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展（已含 T-M0-03/T-M0-04 board schema 校验）。
 - [x] `tools/xnu-tree` sync/verify/export 原型 + 主机测试（T-M0-05，验收 commit `ba12ecf`）。
 - [x] `pins/` 下载校验工具 `tools/fetch-inputs`（T-M0-06，验收 commit `ca37de0`）。
-- [ ] `tools/build` preflight + runtime 最小骨架。
+- [x] `tools/build` preflight + runtime 最小骨架（T-M0-07）。
 - [ ] macOS CI：vanilla XNU 编译 + 最小外部模块链接 hook → `kernel-manifest.json`。
 - [ ] `boot/adt`、`boot/pack` 最小生成/校验/打包 + 测试。
 
@@ -84,6 +85,7 @@
 - 2026-12-28 T-M0-04：补全 `boards/raphael/board.toml` 外设（display/touch/power/keys/usb/wifi/bluetooth）最小事实与 `sources`；扩展 `pins/linux-reference.toml` 路径、`tools/check` schema 与 `tests/test_board.py` 失败用例；登记外设待取证项；取证记录 `调试记录/2026-12-28-board-peripherals/`；验收 commit `5f93f77`。
 - 2026-12-28 T-M0-05：新增 `tools/xnu-tree`（sync/export/verify 原型，本地缓存 + Git 提交式补丁导出/重建校验）、`tests/test_xnu_tree.py` 与 `kernel/patches/xnu-11215.81.4/` 空系列骨架；更新待办；验收 commit `ba12ecf`。
 - 2026-12-28 T-M0-06：新增 `tools/fetch-inputs` 与 `tests/test_fetch_inputs.py`（8 项，本地 fixture）；`.gitignore` 增加 `research/inputs/`；更新待办；验收 commit `ca37de0`。
+- 2026-12-28 T-M0-07：新增 `tools/build`（preflight/runtime）、`runtime/overlay.toml`、`runtime/build.py` 与 `tests/test_build.py`（7 项）；`host.yml` 增加 runtime skeleton 构建；更新待办。
 
 ## 已知限制/决定
 

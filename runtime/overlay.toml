@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Declarative rootfs overlay manifest (schema v1).
+# Entries are added by runtime overlay tasks; M0 keeps a valid empty manifest.
+
+schema_version = 1

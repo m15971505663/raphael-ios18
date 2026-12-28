@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Unified build entry for raphael-ios18 (M0 skeleton).
+
+Commands:
+  preflight   aggregate host, private-input, pin-config, and output checks
+  runtime     build the minimal deterministic runtime overlay payload
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+MIN_FREE_BYTES = 1 * 1024**3  # M0 runtime skeleton minimum; rootfs builds need more
+
+
+def _load_fetch_inputs(root: Path):
+    path = root / "tools" / "fetch-inputs"
+    if not path.is_file():
+        return None
+    loader = importlib.machinery.SourceFileLoader("raphael_fetch_inputs_build", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _run_json_tool(path: Path, args: list[str]) -> tuple[int, str, str]:
+    cp = subprocess.run(
+        [sys.executable, str(path), *args],
+        capture_output=True,
+        text=True,
+    )
+    return cp.returncode, cp.stdout, cp.stderr
+
+
+def check_preflight(root: Path, output: Path) -> tuple[list[str], list[str], list[str]]:
+    """Return (ok, warnings, failures) for all preflight checks in one pass."""
+    ok: list[str] = []
+    warnings: list[str] = []
+    failures: list[str] = []
+
+    # 1. Host environment: reuse tools/preflight --json.
+    host_tool = root / "tools" / "preflight"
+    if not host_tool.is_file():
+        failures.append(f"host: missing {host_tool}")
+    else:
+        rc, out, err = _run_json_tool(host_tool, ["--json"])
+        try:
+            payload = json.loads(out)
+        except json.JSONDecodeError:
+            failures.append(f"host: preflight output invalid (rc={rc}): {(err or out).strip()[:200]}")
+        else:
+            host_failures = payload.get("failures", [])
+            if not isinstance(host_failures, list):
+                host_failures = ["invalid host preflight JSON"]
+            for item in host_failures:
+                failures.append(f"host: {item}")
+            if rc != 0 and not host_failures:
+                failures.append(f"host: preflight failed rc={rc}")
+            for item in payload.get("warnings", []):
+                warnings.append(f"host: {item}")
+            if rc == 0 and not host_failures:
+                ok.append("host preflight")
+
+    # 2. Private inputs: reuse tools/inputs (never print its private values;
+    # its own output only contains paths/status/errors).
+    inputs_tool = root / "tools" / "inputs"
+    if not inputs_tool.is_file():
+        failures.append(f"inputs: missing {inputs_tool}")
+    else:
+        cp = subprocess.run(
+            [sys.executable, str(inputs_tool), "--root", str(root)],
+            capture_output=True,
+            text=True,
+        )
+        if cp.returncode != 0:
+            detail = [
+                line.strip()
+                for line in (cp.stderr + "\n" + cp.stdout).splitlines()
+                if line.strip().startswith("FAIL:") or line.strip().startswith("missing")
+            ]
+            if detail:
+                failures.extend(f"inputs: {line}" for line in detail)
+            else:
+                failures.append(f"inputs: verification failed rc={cp.returncode}")
+        else:
+            ok.append("private inputs")
+
+    # 3. Pins completeness/config validity (cache entries are warnings only:
+    # missing upstream cache is populated explicitly with tools/fetch-inputs --fetch).
+    fetch_mod = _load_fetch_inputs(root)
+    if fetch_mod is None:
+        failures.append(f"pins: missing {root / 'tools' / 'fetch-inputs'}")
+    else:
+        try:
+            items, pin_errors = fetch_mod.collect_items(root, root / "pins")
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"pins: failed to read pins: {exc}")
+        else:
+            for err in pin_errors:
+                failures.append(f"pins: {err}")
+            if not items and not pin_errors:
+                failures.append("pins: no source pins found")
+            elif items:
+                if pin_errors:
+                    pass
+                else:
+                    ok.append(f"pins config ({len(items)} entries)")
+                missing = 0
+                for item in items:
+                    result = fetch_mod._verify_item(root, root / "research" / "inputs", item)
+                    if result.status != "OK":
+                        missing += 1
+                if missing:
+                    warnings.append(
+                        f"pins: {missing}/{len(items)} cache entries not fetched "
+                        "(run ./tools/fetch-inputs --fetch)"
+                    )
+                elif not pin_errors:
+                    ok.append("pins cache")
+
+    # 4. Output path and disk space (do not create any build artifacts here).
+    resolved_output = output if output.is_absolute() else root / output
+    if resolved_output.exists() and not resolved_output.is_dir():
+        failures.append(f"output: path exists and is not a directory: {resolved_output}")
+    else:
+        probe = resolved_output
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if not probe.is_dir():
+            failures.append(f"output: no existing directory ancestor for {resolved_output}")
+        elif not os.access(probe, os.W_OK):
+            failures.append(f"output: directory not writable: {probe}")
+        else:
+            try:
+                free = shutil.disk_usage(probe).free
+            except OSError as exc:
+                failures.append(f"output: cannot check disk space: {exc}")
+            else:
+                if free < MIN_FREE_BYTES:
+                    failures.append(
+                        f"output: free disk {free} bytes below minimum {MIN_FREE_BYTES}"
+                    )
+                else:
+                    ok.append(f"output path ({probe})")
+
+    return ok, warnings, failures
+
+
+def run_preflight(root: Path, output: Path, as_json: bool = False) -> int:
+    ok, warnings, failures = check_preflight(root, output)
+    if as_json:
+        print(
+            json.dumps(
+                {"ok": not failures, "checks": ok, "warnings": warnings, "failures": failures},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        for line in ok:
+            print(f"OK:   {line}")
+        for line in warnings:
+            print(f"WARN: {line}")
+        for line in failures:
+            print(f"FAIL: {line}", file=sys.stderr)
+        status = "OK" if not failures else f"FAIL ({len(failures)} failure(s), {len(warnings)} warning(s))"
+        print(f"preflight: {status}")
+    return 0 if not failures else 1
+
+
+def run_runtime(root: Path, version: str | None, output: Path | None) -> int:
+    builder = root / "runtime" / "build.py"
+    if not builder.is_file():
+        print(f"build runtime: missing {builder}", file=sys.stderr)
+        return 2
+    cmd = [sys.executable, str(builder), "build", "--root", str(root)]
+    if version:
+        cmd += ["--version", version]
+    if output:
+        cmd += ["--output", str(output)]
+    cp = subprocess.run(cmd)
+    return cp.returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    pf = sub.add_parser("preflight", help="aggregate preflight checks")
+    pf.add_argument("--root", default=str(default_root))
+    pf.add_argument("--output", default=None, help="output directory to check (default: <root>/artifacts)")
+    pf.add_argument("--json", action="store_true")
+
+    rt = sub.add_parser("runtime", help="build minimal runtime overlay output")
+    rt.add_argument("--root", default=str(default_root))
+    rt.add_argument("--version", default=None)
+    rt.add_argument("--output", default=None)
+
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    if args.command == "preflight":
+        output = (
+            Path(args.output)
+            if args.output
+            else root / "artifacts"
+        )
+        if not output.is_absolute():
+            output = root / output
+        return run_preflight(root, output, as_json=args.json)
+    if args.command == "runtime":
+        output = Path(args.output) if args.output else None
+        if output is not None and not output.is_absolute():
+            output = root / output
+        return run_runtime(root, args.version, output)
+    parser.error(f"unknown command: {args.command}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
