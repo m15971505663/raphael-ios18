@@ -1,0 +1,31 @@
+# 本机私有输入与构建产物（绝不入库）
+/inputs/*
+!/inputs/.gitkeep
+/artifacts/*
+!/artifacts/.gitkeep
+
+# 设备/固件私有值
+boards/raphael/device.lock.toml
+boards/raphael/firmware.lock.toml
+*.ipsw
+*.img
+*.bin
+*.mbn
+*.mdt
+*.tgz
+*.zip
+
+# 私有数据 / 密钥 / 日志
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+*.log
+
+# 工具缓存
+__pycache__/
+*.pyc
+.pytest_cache/
+.cache/
+research/xnu/
+kernel/worktree/

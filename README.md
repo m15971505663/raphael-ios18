@@ -1,0 +1,24 @@
+# raphael-ios18
+
+Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150）运行 iOS 18.7.8 + Heartwood `xnu-11215.81.4` 的**从零重开发**仓库。
+
+> 旧仓 `../UniXNU-raphael-iOS18-K20Pro` 与旧路线 `../UniXNU-raphael-next` 的代码、补丁、脚本、rootfs 覆盖与产物全部废弃，不作为本仓输入；旧文档中的硬件数字只作为待复核线索。
+
+## 先读
+
+1. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：权威架构方案。
+2. [`AGENTS.md`](AGENTS.md)：开发规则、命令、设备/安全红线。
+3. [`docs/STATUS.md`](docs/STATUS.md)：当前里程碑与待办。
+
+## 当前状态
+
+- 阶段：**M0 工程底座**（仅有目录骨架与架构文档，工具链待实现）。
+- 目标目录：`boards/`、`pins/`、`boot/`、`kernel/`、`drivers/`、`userland/`、`runtime/`、`image/`、`tools/`、`tests/`、`docs/`。
+- 本机私有输入放 `inputs/`，构建产物放 `artifacts/`，均不入 git。
+
+## 参考项目（只读）
+
+- `../onepluspad-2pro-macos`：工程方法、模块化驱动、`xnu-tree`、host tests、board.toml。
+- `../UniXNU-sheng`：板级 manifest、porting 记录、源 pin、固件 manifest。
+- `../hackios-raphael`：raphael iOS 16.5 硬件/驱动实现参考。
+- `../hackios-xnu-kernel`、`../ios-raphael`：单变量实验方法、硬件事实与证据写法。
