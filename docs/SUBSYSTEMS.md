@@ -7,7 +7,7 @@
 
 | 子系统 | 状态 | 关键模块/职责 | 依赖 | 已归档证据 | 下一步 |
 | --- | --- | --- | --- | --- | --- |
-| `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace、驱动模块框架（`module.json` v1 / `tools/build drivers` / 通用 kernel CI manifest） | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello 外部模块 marker（commit `27d8dc5`）；T-M1-02 模块框架本地验证待主控验收 | M1：T-M1-02 验收后保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案；后续模块按 `module.json` 接入 |
+| `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace、驱动模块框架（`module.json` v1 / `tools/build drivers` / 通用 kernel CI manifest） | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello marker（commit `27d8dc5`）；CI run `52252872999`：通用模块框架 CI 成功，`kernel.macho` sha256 `ded2bcff…` 含 hello marker（T-M1-02，验收 commit `9da98ec`） | M1：保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案；后续模块按 `module.json` 接入 |
 | `platform` | todo | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义 | core-kernel | — | M1：T-M1-10/11 最小 SPMI/PMIC/PON/RTC 与时钟/RPMh |
 | `cpu` | todo | 8 核 PSCI、cpufreq/DVFS、拓扑 | platform | — | M1：T-M1-12 8 核 PSCI bring-up |
 | `storage` | todo | UFS、HFS+ root、flush/durability | platform | — | M1：T-M1-13 UFS + HFS+ 只读根卷挂载 |

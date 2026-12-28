@@ -271,8 +271,8 @@
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
 | T-M1-01 | profiles/bootargs/子系统清单与校验规则 | done | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试（已验收 `0c49448`） |
-| T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | doing | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json` |
-| T-M1-03 | `power-policy` 可移植策略模块 | todo | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests |
+| T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | done | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json`（已验收 `9da98ec`） |
+| T-M1-03 | `power-policy` 可移植策略模块 | doing | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests |
 | T-M1-04 | `tools/device` 只读骨架 | todo | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests |
 | T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | todo | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests |
 | T-M1-06 | `boot/stage0` 最小入口 | todo | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests |
@@ -291,7 +291,7 @@
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
 
 - [x] profiles + 子系统 manifest + bootargs 登记/校验规则落地（T-M1-01，验收 commit `0c49448`）
-- [ ] 驱动模块框架 + 主机测试 + kernel CI 编译/链接所有启用模块（T-M1-02）
+- [x] 驱动模块框架 + 主机测试 + kernel CI 编译/链接所有启用模块（T-M1-02，验收 commit `9da98ec`，CI run `52252872999`）
 - [ ] 自研引导链 `stage0`/`uefi`/`menu`/`darwin` 最小链路 + `tools/build boot` 确定性产物（T-M1-05～09）
 - [ ] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14）
 - [ ] 最小 recovery 诊断载荷可在 USB ECM 上提供日志/UDP 5140 与 SSH（T-M1-15）
@@ -320,7 +320,7 @@
 
 ### T-M1-02 — 驱动模块框架与主机测试/CI 扩展
 
-- **状态**：doing
+- **状态**：done（验收 commit `9da98ec`）
 - **依赖**：T-M1-01
 - **目标**：把 M0 的 hello spike 升级为可扩展的外部驱动模块框架：`module.json` 校验、主机测试入口、macOS CI 按模块清单编译/链接并生成通用 manifest。
 - **范围**：
@@ -331,13 +331,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md` 状态。
 - **非目标**：不实现真实硬件驱动；不引入 Kconfig/旧仓脚本/预编译对象；不修改已 pin 的 XNU 配置（DEVELOPMENT 问题不在此任务顺手改）。
 - **验收**：
-  - `./tools/check` 全绿；`./tools/build drivers` 通过且失败 fixture 能返回非零。
-  - `kernel.yml` 手动 dispatch 成功，`kernel-manifest.json` 校验通过且含启用模块；报告 CI run ID、kernel sha256。
-- **证据**：验收后由主控回填 commit/CI run/测试输出。
+  - [x] `./tools/check` 全绿；`./tools/build drivers` 通过且失败 fixture 能返回非零。
+  - [x] `kernel.yml` 手动 dispatch 成功，`kernel-manifest.json` 校验通过且含启用模块；报告 CI run ID、kernel sha256。
+- **证据**：commit `9da98ec`、`./tools/check`（139 项主机测试全绿）、`./tools/build drivers`（`common/hello:hello_host` 1/1 通过）、kernel CI run `52252872999`（`vanilla-xnu-modules` 成功，host run `52252873063` 成功）、artifact `kernel-macho` 的 `kernel.macho` sha256 `ded2bcff92a008af2a7ad1c8e010f75b40dd5cd442fa8cc5ea30b9ed17982b64`（13,499,904 B，`modules_built/modules_linked=true`，hello marker found）。
 
 ### T-M1-03 — `power-policy` 可移植策略模块
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-02
 - **目标**：实现 `drivers/protocol/power-policy` 纯逻辑模块，为 `platform` 提供 restart 类型、PON reset type/spare reason、halt/回退计划等可主机测试的策略。
 - **范围**：
