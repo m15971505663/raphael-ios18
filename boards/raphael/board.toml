@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# raphael board facts: core schema (identity / ADT / memory / storage).
+# Peripheral sections (display / touch / power / keys / usb / wifi / bt / ...)
+# are owned by T-M0-04.
+#
+# Source reference forms (validated by tools/check):
+#   linux:<pin>:<path>:<line>[-<endline>]  pinned Linux reference (pins/linux-reference.toml)
+#   apple:<key>:<json-pointer>             logical property in a private Apple ADT input
+#                                          declared under [apple.<key>] in pins/boot.toml
+#   spec:<repo-path>#<anchor>              project specification or contract in this repository
+#   evidence:<YYYY-MM-DD>-<topic>          reviewable workspace evidence record (调试记录/<id>/)
+#
+# Private inputs (Apple ADT contents, firmware, MAC/serial/calibration) are
+# never stored in this file; local values live in gitignored inputs/ and
+# boards/raphael/{device,firmware}.lock.toml.
+schema_version = 1
+
+[project]
+name = "raphael-ios18"
+device = "raphael"
+soc = "sm8150"
+
+[project.sources]
+# Linux overlay model = "RAPHAEL"; compatible includes "qcom,sm8150".
+device = "linux:raphael-dts:arch/arm64/boot/dts/qcom/raphael-sm8150-overlay.dts:26"
+soc = "linux:raphael-dts:arch/arm64/boot/dts/qcom/raphael-sm8150-overlay.dts:27"
+
+[adt]
+# Apple D22AP template is a gitignored local input resolved by pins/boot.toml
+# [apple.d22ap].lock_entry and tools/inputs; only the logical reference is stored here.
+template_lock_entry = "apple.d22ap"
+model = "iPhone10,3"
+target_type = "D22"
+target_sub_type = "D22AP"
+compatible = ["D22AP", "iPhone10,3", "AppleARM"]
+product_name = "iPhone X"
+crypto_hash_method = "sha2-384"
+unique_chip_id = "required"
+
+[adt.sources]
+template_lock_entry = "spec:pins/boot.toml#apple.d22ap"
+model = "apple:d22ap:/model"
+target_type = "apple:d22ap:/target-type"
+target_sub_type = "apple:d22ap:/target-sub-type"
+compatible = "apple:d22ap:/compatible"
+product_name = "apple:d22ap:/product/product-name"
+crypto_hash_method = "apple:d22ap:/chosen/crypto-hash-method"
+unique_chip_id = "spec:docs/ARCHITECTURE.md#4.1"
+
+[memory]
+# Linux sm8150.dtsi memory@80000000 leaves the size for the bootloader to fill.
+physical_ram = "bootloader-reported"
+# Provisional baseline from architecture appendix A.1; device re-measurement is
+# tracked as a pending evidence item in docs/STATUS.md.
+xnu_owned_size = "0xbe000000"
+
+[memory.sources]
+physical_ram = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:616-619"
+xnu_owned_size = "spec:docs/ARCHITECTURE.md#A.1"
+
+[storage]
+# sm8150.dtsi ufshc@1d84000: qcom,sm8150-ufshc / qcom,ufshc / jedec,ufs-2.0.
+medium = "ufs"
+controller = "qcom,sm8150-ufshc"
+boot_partition = "boot"
+boot_size_bytes = "0x8000000"
+root_partition = "userdata"
+root_fs = "hfsplus"
+root_lba_start = 507904
+root_lba_end = 123365370
+root_size_bytes = "0x752A7FB000"
+sector_size = 4096
+
+[storage.sources]
+medium = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:2066-2068"
+controller = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:2067"
+boot_partition = "evidence:2026-12-28-board-toml"
+boot_size_bytes = "evidence:2026-12-28-board-toml"
+root_partition = "evidence:2026-12-28-board-toml"
+root_fs = "evidence:2026-12-28-board-toml"
+root_lba_start = "evidence:2026-12-28-board-toml"
+root_lba_end = "evidence:2026-12-28-board-toml"
+root_size_bytes = "evidence:2026-12-28-board-toml"
+sector_size = "evidence:2026-12-28-board-toml"

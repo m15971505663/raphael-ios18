@@ -62,11 +62,79 @@ class ContentRulesTest(unittest.TestCase):
 
 
 class RepoFixtureTest(unittest.TestCase):
+    BOARD_FIXTURE = """\
+schema_version = 1
+
+[project]
+name = "fixture"
+device = "device"
+soc = "soc"
+
+[project.sources]
+device = "spec:docs/ARCHITECTURE.md#fixture"
+soc = "spec:docs/ARCHITECTURE.md#fixture"
+
+[adt]
+template_lock_entry = "apple.d22ap"
+model = "iPhone10,3"
+target_type = "D22"
+target_sub_type = "D22AP"
+compatible = ["D22AP"]
+product_name = "iPhone X"
+crypto_hash_method = "sha2-384"
+unique_chip_id = "required"
+
+[adt.sources]
+template_lock_entry = "spec:docs/ARCHITECTURE.md#fixture"
+model = "spec:docs/ARCHITECTURE.md#fixture"
+target_type = "spec:docs/ARCHITECTURE.md#fixture"
+target_sub_type = "spec:docs/ARCHITECTURE.md#fixture"
+compatible = "spec:docs/ARCHITECTURE.md#fixture"
+product_name = "spec:docs/ARCHITECTURE.md#fixture"
+crypto_hash_method = "spec:docs/ARCHITECTURE.md#fixture"
+unique_chip_id = "spec:docs/ARCHITECTURE.md#fixture"
+
+[memory]
+physical_ram = "bootloader-reported"
+xnu_owned_size = "0xbe000000"
+
+[memory.sources]
+physical_ram = "spec:docs/ARCHITECTURE.md#fixture"
+xnu_owned_size = "spec:docs/ARCHITECTURE.md#fixture"
+
+[storage]
+medium = "ufs"
+controller = "qcom,sm8150-ufshc"
+boot_partition = "boot"
+boot_size_bytes = "0x8000000"
+root_partition = "userdata"
+root_fs = "hfsplus"
+root_lba_start = 0
+root_lba_end = 0
+root_size_bytes = "0x1000"
+sector_size = 4096
+
+[storage.sources]
+medium = "spec:docs/ARCHITECTURE.md#fixture"
+controller = "spec:docs/ARCHITECTURE.md#fixture"
+boot_partition = "spec:docs/ARCHITECTURE.md#fixture"
+boot_size_bytes = "spec:docs/ARCHITECTURE.md#fixture"
+root_partition = "spec:docs/ARCHITECTURE.md#fixture"
+root_fs = "spec:docs/ARCHITECTURE.md#fixture"
+root_lba_start = "spec:docs/ARCHITECTURE.md#fixture"
+root_lba_end = "spec:docs/ARCHITECTURE.md#fixture"
+root_size_bytes = "spec:docs/ARCHITECTURE.md#fixture"
+sector_size = "spec:docs/ARCHITECTURE.md#fixture"
+"""
+
     def _make_repo(self, root: Path) -> None:
         for rel in check.REQUIRED_FILES:
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("placeholder\n", encoding="utf-8")
+            if rel == "boards/raphael/board.toml":
+                path.write_text(self.BOARD_FIXTURE, encoding="utf-8")
+            else:
+                path.write_text("placeholder\n", encoding="utf-8")
         (root / "tools").mkdir(exist_ok=True)
         (root / "inputs").mkdir(exist_ok=True)
         (root / "inputs" / ".gitkeep").write_text("", encoding="utf-8")

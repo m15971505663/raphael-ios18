@@ -22,7 +22,66 @@ REQUIRED_FILES = (
     "docs/STATUS.md",
     "docs/SUBSYSTEMS.md",
     "docs/TASKS.md",
+    "boards/raphael/board.toml",
 )
+
+BOARD_REL = "boards/raphael/board.toml"
+HEX_STRING_RE = re.compile(r"^0x[0-9A-Fa-f]+$")
+LINUX_SOURCE_RE = re.compile(
+    r"^linux:(mainline|raphael-dts):([A-Za-z0-9_./-]+\.(?:dts|dtsi|c|h)):"
+    r"([1-9][0-9]*)(?:-([1-9][0-9]*))?$"
+)
+APPLE_SOURCE_RE = re.compile(r"^apple:([a-z0-9][a-z0-9-]*):(/[A-Za-z0-9_./-]+)$")
+SPEC_SOURCE_RE = re.compile(r"^spec:([A-Za-z0-9_./-]+)(#[A-Za-z0-9_.-]+)?$")
+EVIDENCE_SOURCE_RE = re.compile(r"^evidence:\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$")
+BOARD_PRIVATE_PATTERNS = (
+    ("private input path", re.compile(r"(?:^|/)inputs/")),
+    ("private lock file path", re.compile(r"(?:device|firmware)\.lock\.toml")),
+    ("home directory path", re.compile(r"(?:/home/|/Users/|~[/\\]\.ssh)")),
+    ("private key file path", re.compile(r"(?:^|/)(?:id_rsa|id_ed25519|id_ecdsa)(?:\.pub)?$")),
+    ("MAC address", re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")),
+)
+
+BOARD_STRING_FIELDS = {
+    "project": ("name", "device", "soc"),
+    "adt": (
+        "template_lock_entry",
+        "model",
+        "target_type",
+        "target_sub_type",
+        "product_name",
+        "crypto_hash_method",
+        "unique_chip_id",
+    ),
+    "memory": ("physical_ram", "xnu_owned_size"),
+    "storage": ("medium", "controller", "boot_partition", "root_partition", "root_fs"),
+}
+BOARD_REQUIRED_SOURCES = {
+    "project": ("device", "soc"),
+    "adt": (
+        "template_lock_entry",
+        "model",
+        "target_type",
+        "target_sub_type",
+        "compatible",
+        "product_name",
+        "crypto_hash_method",
+        "unique_chip_id",
+    ),
+    "memory": ("physical_ram", "xnu_owned_size"),
+    "storage": (
+        "medium",
+        "controller",
+        "boot_partition",
+        "boot_size_bytes",
+        "root_partition",
+        "root_fs",
+        "root_lba_start",
+        "root_lba_end",
+        "root_size_bytes",
+        "sector_size",
+    ),
+}
 
 # Code/config trees where legacy repository references are forbidden.
 CODE_DIRS = (
@@ -126,6 +185,214 @@ def check_daily_bootargs(args: list[str]) -> list[str]:
     return errors
 
 
+def _is_int(value: object) -> bool:
+    return type(value) is int
+
+
+def _is_nonempty_str(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _walk_strings(value: object, path: str = "") -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            child_path = f"{path}.{key}" if path else str(key)
+            if isinstance(child, str):
+                items.append((child_path, child))
+            else:
+                items.extend(_walk_strings(child, child_path))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            child_path = f"{path}[{index}]"
+            if isinstance(child, str):
+                items.append((child_path, child))
+            else:
+                items.extend(_walk_strings(child, child_path))
+    return items
+
+
+def check_board_source_ref(root: Path, ref: object, where: str) -> list[str]:
+    """Validate a board.toml source reference and its pin linkage."""
+    if not _is_nonempty_str(ref):
+        return [f"{where}: source must be a non-empty string"]
+    assert isinstance(ref, str)
+    match = LINUX_SOURCE_RE.fullmatch(ref)
+    if match:
+        pin, rel, start_text, end_text = match.groups()
+        start = int(start_text)
+        end = int(end_text or start_text)
+        if end < start:
+            return [f"{where}: invalid Linux line range: {ref!r}"]
+        pins_path = root / "pins" / "linux-reference.toml"
+        try:
+            pins = tomllib.loads(pins_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - missing/invalid pins cannot back the source
+            return [f"{where}: cannot verify Linux source pin {pin}: missing or invalid pins/linux-reference.toml"]
+        table = pins.get(pin)
+        paths = table.get("paths") if isinstance(table, dict) else None
+        if not isinstance(paths, list) or rel not in paths:
+            return [f"{where}: Linux path not listed in pins/linux-reference.toml [{pin}]: {rel}"]
+        return []
+    match = APPLE_SOURCE_RE.fullmatch(ref)
+    if match:
+        key = match.group(1)
+        pins_path = root / "pins" / "boot.toml"
+        try:
+            pins = tomllib.loads(pins_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - missing/invalid pins cannot back the source
+            return [f"{where}: cannot verify Apple source key {key}: missing or invalid pins/boot.toml"]
+        apple = pins.get("apple")
+        if not isinstance(apple, dict) or not isinstance(apple.get(key), dict):
+            return [f"{where}: Apple template key not declared in pins/boot.toml [apple]: {key}"]
+        return []
+    match = SPEC_SOURCE_RE.fullmatch(ref)
+    if match:
+        rel = match.group(1)
+        if ".." in Path(rel).parts:
+            return [f"{where}: spec source path escapes repository: {rel!r}"]
+        if not (root / rel).is_file():
+            return [f"{where}: spec source path does not exist: {rel!r}"]
+        return []
+    if EVIDENCE_SOURCE_RE.fullmatch(ref):
+        return []
+    return [f"{where}: invalid source reference format: {ref!r}"]
+
+
+def validate_board_data(data: dict, root: Path) -> list[str]:
+    """Validate the core board.toml schema (T-M0-03 scope)."""
+    rel = BOARD_REL
+    errors: list[str] = []
+
+    schema_version = data.get("schema_version")
+    if not _is_int(schema_version) or schema_version != 1:
+        errors.append(f"{rel}: schema_version must be integer 1")
+
+    sections: dict[str, dict | None] = {}
+    for name in ("project", "adt", "memory", "storage"):
+        value = data.get(name)
+        if not isinstance(value, dict):
+            errors.append(f"{rel}: missing table [{name}]")
+            sections[name] = None
+        else:
+            sections[name] = value
+
+    for name, fields in BOARD_STRING_FIELDS.items():
+        table = sections.get(name)
+        if table is None:
+            continue
+        for field in fields:
+            if not _is_nonempty_str(table.get(field)):
+                errors.append(f"{rel}: [{name}].{field} must be a non-empty string")
+
+    adt = sections.get("adt")
+    if adt is not None:
+        compatible = adt.get("compatible")
+        if (
+            not isinstance(compatible, list)
+            or not compatible
+            or not all(_is_nonempty_str(item) for item in compatible)
+        ):
+            errors.append(
+                f"{rel}: [adt].compatible must be a non-empty list of non-empty strings"
+            )
+
+    memory = sections.get("memory")
+    if memory is not None:
+        owned = memory.get("xnu_owned_size")
+        if _is_nonempty_str(owned) and not HEX_STRING_RE.fullmatch(str(owned)):
+            errors.append(
+                f"{rel}: [memory].xnu_owned_size must be a hex string (0x...), got {owned!r}"
+            )
+
+    storage = sections.get("storage")
+    if storage is not None:
+        for field in ("boot_size_bytes", "root_size_bytes"):
+            value = storage.get(field)
+            if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+                errors.append(
+                    f"{rel}: [storage].{field} must be a hex string (0x...), got {value!r}"
+                )
+        boot_size = storage.get("boot_size_bytes")
+        if (
+            _is_nonempty_str(boot_size)
+            and HEX_STRING_RE.fullmatch(str(boot_size))
+            and int(str(boot_size), 16) <= 0
+        ):
+            errors.append(f"{rel}: [storage].boot_size_bytes must be > 0")
+        for field in ("root_lba_start", "root_lba_end", "sector_size"):
+            value = storage.get(field)
+            if not _is_int(value) or value < 0:
+                errors.append(
+                    f"{rel}: [storage].{field} must be a non-negative integer, got {value!r}"
+                )
+        sector_size = storage.get("sector_size")
+        if _is_int(sector_size) and sector_size <= 0:
+            errors.append(f"{rel}: [storage].sector_size must be > 0")
+        start = storage.get("root_lba_start")
+        end = storage.get("root_lba_end")
+        root_size = storage.get("root_size_bytes")
+        if (
+            _is_int(start)
+            and _is_int(end)
+            and _is_int(sector_size)
+            and sector_size > 0
+            and _is_nonempty_str(root_size)
+            and HEX_STRING_RE.fullmatch(str(root_size))
+        ):
+            if end < start:
+                errors.append(
+                    f"{rel}: [storage].root_lba_end must be >= root_lba_start"
+                )
+            else:
+                expected = (end - start + 1) * sector_size
+                actual = int(str(root_size), 16)
+                if actual != expected:
+                    errors.append(
+                        f"{rel}: [storage].root_size_bytes ({root_size}) != "
+                        f"(root_lba_end - root_lba_start + 1) * sector_size ({hex(expected)})"
+                    )
+
+    for name in ("project", "adt", "memory", "storage"):
+        table = sections.get(name)
+        if table is None:
+            continue
+        sources = table.get("sources")
+        if not isinstance(sources, dict):
+            errors.append(f"{rel}: missing table [{name}.sources]")
+            continue
+        for field in BOARD_REQUIRED_SOURCES[name]:
+            if field not in sources:
+                errors.append(f"{rel}: [{name}.sources] missing source for {field}")
+        for field, ref in sources.items():
+            if field == "sources" or field not in table:
+                errors.append(
+                    f"{rel}: [{name}.sources].{field} does not name a field in [{name}]"
+                )
+                continue
+            errors.extend(
+                check_board_source_ref(root, ref, f"{rel}: [{name}.sources].{field}")
+            )
+
+    for item_path, text in _walk_strings(data):
+        for label, pattern in BOARD_PRIVATE_PATTERNS:
+            if pattern.search(text):
+                errors.append(f"{rel}: {label} must not appear at {item_path}: {text!r}")
+
+    return errors
+
+
+def validate_board(root: Path) -> list[str]:
+    path = root / BOARD_REL
+    if not path.is_file():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report any parse failure
+        return [f"invalid TOML {BOARD_REL}: {exc}"]
+    return validate_board_data(data, root)
+
+
 def list_files(root: Path) -> list[str]:
     """Tracked files via git; fall back to walking for non-git test fixtures."""
     try:
@@ -156,6 +423,8 @@ def check_configs(root: Path, files: list[str]) -> list[str]:
     errors: list[str] = []
     for rel in files:
         path = root / rel
+        if rel == BOARD_REL:
+            continue
         if rel.endswith(".toml"):
             try:
                 data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -202,6 +471,7 @@ def run_checks(root: Path) -> list[str]:
         errors.extend(check_text(rel, text))
 
     errors.extend(check_configs(root, files))
+    errors.extend(validate_board(root))
     return errors
 
 
