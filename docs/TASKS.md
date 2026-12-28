@@ -277,8 +277,8 @@
 | T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | done | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests（已验收 `71cd8ef`） |
 | T-M1-06 | `boot/stage0` 最小入口 | done | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests（已验收 `8a9b3a5`） |
 | T-M1-07 | `boot/uefi` 最小环境 | done | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests（已验收 `aefddae`） |
-| T-M1-08 | `boot/darwin` 最小交接 | doing | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests |
-| T-M1-09 | `tools/build boot` 与引导链集成打包 | todo | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest |
+| T-M1-08 | `boot/darwin` 最小交接 | done | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests（已验收 `410e91b`） |
+| T-M1-09 | `tools/build boot` 与引导链集成打包 | doing | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest |
 | T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | todo | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接 |
 | T-M1-11 | `platform`：最小时钟/RPMh | todo | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests |
 | T-M1-12 | `cpu`：PSCI 8 核 bring-up | todo | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests |
@@ -420,7 +420,7 @@
 
 ### T-M1-08 — `boot/darwin` 最小交接
 
-- **状态**：doing
+- **状态**：done（验收 commit `410e91b`）
 - **依赖**：T-M1-05
 - **目标**：实现自研 DarwinLoader/DarwinBoot 最小交接：按 profile/子系统登记组装 bootargs、构造内存交接、传递 ADT、跳转到 XNU 入口。
 - **范围**：
@@ -430,13 +430,13 @@
   - 更新 `docs/STATUS.md`；不改 `docs/TASKS.md`。
 - **非目标**：不改 XNU 内核/补丁；不实现 UEFI 内存/块设备；不在本任务做真机启动（T-M1-09/T-M1-16）。
 - **验收**：
-  - host tests 通过，交叉编译成功；`./tools/check` 全绿。
-  - bootargs 输出与 profile/manifest 组合可复现；未知参数拒绝；测试能抓到转义/顺序/长度缺陷。
-- **证据**：验收后由主控回填 commit/测试/产物哈希。
+  - [x] host tests 通过，交叉编译成功；`./tools/check` 全绿。
+  - [x] bootargs 输出与 profile/manifest 组合可复现；未知参数拒绝；测试能抓到转义/顺序/长度缺陷。
+- **证据**：commit `410e91b`；`./tools/check`（204 项主机测试全绿，新增 `tests/test_boot_darwin.py` 11 项）、`./boot/darwin/run_tests.sh`（`darwin_host: PASS`）、`./boot/darwin/build.sh`（aarch64-none-elf 交叉编译双次一致、无未定义符号，`raphael_darwin.o` sha256 `40cfed1a65d4bcd1a011872b3a28c64cdcc0e8fa85eb43b115bebb6668af0bda`，产物仅 gitignored `artifacts/boot-darwin/`）、`boot/darwin/config.py generate`（确定性）；XNU `boot_args`/内核适配留待内核集成阶段。
 
 ### T-M1-09 — `tools/build boot` 与引导链集成打包
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-06, T-M1-07, T-M1-08
 - **目标**：把自研引导链组件、内核、ADT、profile bootargs 集成为确定性 Android boot v2 镜像与 manifest，供 RAM 启动使用。
 - **范围**：
