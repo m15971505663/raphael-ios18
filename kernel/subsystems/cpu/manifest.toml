@@ -1,0 +1,14 @@
+schema_version = 1
+name = "cpu"
+status = "todo"
+description = "8-core PSCI bring-up, cpufreq/DVFS and CPU topology"
+depends = ["platform"]
+modules = []
+host_tests = []
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "T-M1-12: implement PSCI 8-core bring-up and topology with host tests"
+limits = [
+  "No CPU driver implementation yet",
+]

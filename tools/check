@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from datetime import date
 from pathlib import Path
 
 REQUIRED_FILES = (
@@ -270,6 +271,31 @@ BOARD_REQUIRED_SOURCES = {
         "firmware_group",
     ),
 }
+
+PROFILE_NAMES = ("daily", "debug", "recovery")
+PROFILES_DIR = "boards/profiles"
+MODULES_REL = "boards/raphael/modules.toml"
+SUBSYSTEMS_DIR = "kernel/subsystems"
+REQUIRED_SUBSYSTEMS = ("core-kernel", "platform", "cpu", "storage", "usb")
+BOOTARG_KINDS = ("daily", "debug-only", "diagnostic-temp")
+MANIFEST_STATUSES = ("todo", "porting", "done", "blocked")
+MANIFEST_REQUIRED_KEYS = (
+    "schema_version",
+    "name",
+    "status",
+    "description",
+    "depends",
+    "modules",
+    "device_smoke",
+    "boot_args",
+    "evidence",
+    "next_action",
+    "limits",
+)
+MANIFEST_TEST_KEYS = ("host_tests", "protocol_tests")
+MANIFEST_ALLOWED_KEYS = frozenset(MANIFEST_REQUIRED_KEYS + MANIFEST_TEST_KEYS)
+PROFILE_ALLOWED_KEYS = frozenset(("schema_version", "name", "purpose", "bootargs"))
+MODULES_ALLOWED_KEYS = frozenset(("schema_version", "profiles"))
 
 # Code/config trees where legacy repository references are forbidden.
 CODE_DIRS = (
@@ -630,6 +656,350 @@ def validate_board(root: Path) -> list[str]:
     return validate_board_data(data, root)
 
 
+def _check_string_list(value: object, where: str) -> list[str]:
+    if not isinstance(value, list) or not all(_is_nonempty_str(item) for item in value):
+        return [f"{where}: must be a list of non-empty strings"]
+    errors: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        assert isinstance(item, str)
+        if item in seen:
+            errors.append(f"{where}: duplicate entry {item!r}")
+        seen.add(item)
+    return errors
+
+
+def check_module_ref(root: Path, ref: object, where: str) -> list[str]:
+    if not _is_nonempty_str(ref):
+        return [f"{where}: module reference must be a non-empty string"]
+    assert isinstance(ref, str)
+    if (
+        ref.startswith("/")
+        or "\\" in ref
+        or any(part in ("", ".", "..") for part in ref.split("/"))
+    ):
+        return [f"{where}: invalid module reference path: {ref!r}"]
+    module_json = root / "drivers" / Path(ref) / "module.json"
+    if not module_json.is_file():
+        return [f"{where}: module not found: {ref!r}"]
+    return []
+
+
+def _validate_module_list(root: Path, value: object, where: str) -> list[str]:
+    errors = _check_string_list(value, where)
+    if not isinstance(value, list):
+        return errors
+    for index, ref in enumerate(value):
+        if _is_nonempty_str(ref):
+            errors.extend(check_module_ref(root, ref, f"{where}[{index}]"))
+    return errors
+
+
+def _valid_iso_date(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def validate_subsystems(root: Path) -> tuple[list[str], dict[str, dict]]:
+    """Validate kernel/subsystems/*/manifest.toml and collect boot-arg registry."""
+    errors: list[str] = []
+    registry: dict[str, dict] = {}
+    subsystems_root = root / SUBSYSTEMS_DIR
+    paths: dict[str, Path] = {}
+    for name in REQUIRED_SUBSYSTEMS:
+        path = subsystems_root / name / "manifest.toml"
+        if path.is_file():
+            paths[name] = path
+        else:
+            errors.append(f"missing subsystem manifest: {SUBSYSTEMS_DIR}/{name}/manifest.toml")
+    if subsystems_root.is_dir():
+        for path in sorted(subsystems_root.glob("*/manifest.toml")):
+            paths.setdefault(path.parent.name, path)
+
+    depends_map: dict[str, list[str]] = {}
+    for name in sorted(paths):
+        path = paths[name]
+        rel = path.relative_to(root).as_posix()
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - report any parse failure
+            errors.append(f"invalid TOML {rel}: {exc}")
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"{rel}: manifest root must be a table")
+            continue
+
+        unknown = sorted(set(data) - MANIFEST_ALLOWED_KEYS)
+        if unknown:
+            errors.append(f"{rel}: unknown field(s): {', '.join(unknown)}")
+        for key in MANIFEST_REQUIRED_KEYS:
+            if key not in data:
+                errors.append(f"{rel}: missing field {key!r}")
+
+        if "schema_version" in data:
+            schema_version = data.get("schema_version")
+            if type(schema_version) is not int or schema_version != 1:
+                errors.append(f"{rel}: schema_version must be integer 1")
+
+        manifest_name = data.get("name")
+        if not _is_nonempty_str(manifest_name):
+            errors.append(f"{rel}: name must be a non-empty string")
+        elif manifest_name != name:
+            errors.append(f"{rel}: name {manifest_name!r} must match directory {name!r}")
+
+        status = data.get("status")
+        if status not in MANIFEST_STATUSES:
+            errors.append(
+                f"{rel}: status must be one of {', '.join(MANIFEST_STATUSES)}, got {status!r}"
+            )
+
+        if not _is_nonempty_str(data.get("description")):
+            errors.append(f"{rel}: description must be a non-empty string")
+
+        depends = data.get("depends")
+        depends_list: list[str] = []
+        if "depends" in data:
+            errors.extend(_check_string_list(depends, f"{rel}: depends"))
+            if isinstance(depends, list):
+                depends_list = [item for item in depends if _is_nonempty_str(item)]
+        depends_map[name] = depends_list
+
+        if "modules" in data:
+            errors.extend(_validate_module_list(root, data.get("modules"), f"{rel}: modules"))
+
+        test_keys = [key for key in MANIFEST_TEST_KEYS if key in data]
+        if not test_keys:
+            errors.append(f"{rel}: missing host_tests (or protocol_tests)")
+        for key in test_keys:
+            errors.extend(_check_string_list(data.get(key), f"{rel}: {key}"))
+
+        if "device_smoke" in data:
+            errors.extend(_check_string_list(data.get("device_smoke"), f"{rel}: device_smoke"))
+
+        if "boot_args" in data:
+            boot_args = data.get("boot_args")
+            if not isinstance(boot_args, list):
+                errors.append(f"{rel}: boot_args must be a list of tables")
+            else:
+                for index, entry in enumerate(boot_args):
+                    where = f"{rel}: boot_args[{index}]"
+                    if not isinstance(entry, dict):
+                        errors.append(f"{where}: must be a table")
+                        continue
+                    arg_name = entry.get("name")
+                    if not _is_nonempty_str(arg_name) or any(
+                        ch.isspace() or ch == "=" for ch in str(arg_name)
+                    ):
+                        errors.append(
+                            f"{where}: name must be a non-empty boot-arg name "
+                            "without whitespace or '='"
+                        )
+                        arg_name = None
+                    kind = entry.get("kind")
+                    if kind not in BOOTARG_KINDS:
+                        errors.append(
+                            f"{where}: kind must be one of {', '.join(BOOTARG_KINDS)}, "
+                            f"got {kind!r}"
+                        )
+                    if not isinstance(entry.get("default"), str):
+                        errors.append(f"{where}: default must be a string")
+                    if not _is_nonempty_str(entry.get("owner")):
+                        errors.append(f"{where}: owner must be a non-empty string")
+                    if not _is_nonempty_str(entry.get("source")):
+                        errors.append(f"{where}: source must be a non-empty string")
+                    if "description" in entry and not isinstance(entry.get("description"), str):
+                        errors.append(f"{where}: description must be a string")
+                    if arg_name is not None:
+                        if arg_name in registry:
+                            errors.append(
+                                f"{where}: duplicate boot-arg {arg_name!r} "
+                                f"(already registered by {registry[arg_name]['subsystem']!r})"
+                            )
+                        else:
+                            registry[arg_name] = {
+                                "subsystem": name,
+                                "kind": kind if isinstance(kind, str) else None,
+                            }
+
+        if "evidence" in data:
+            evidence = data.get("evidence")
+            if not isinstance(evidence, list):
+                errors.append(f"{rel}: evidence must be a list of tables")
+            else:
+                for index, entry in enumerate(evidence):
+                    where = f"{rel}: evidence[{index}]"
+                    if not isinstance(entry, dict):
+                        errors.append(f"{where}: must be a table")
+                        continue
+                    ev_date = entry.get("date")
+                    if not _is_nonempty_str(ev_date) or not re.fullmatch(
+                        r"\d{4}-\d{2}-\d{2}", str(ev_date)
+                    ):
+                        errors.append(f"{where}: date must be a YYYY-MM-DD string")
+                    elif not _valid_iso_date(str(ev_date)):
+                        errors.append(f"{where}: invalid date {ev_date!r}")
+                    if not _is_nonempty_str(entry.get("kind")):
+                        errors.append(f"{where}: kind must be a non-empty string")
+                    if not _is_nonempty_str(entry.get("ref")):
+                        errors.append(f"{where}: ref must be a non-empty string")
+
+        if not _is_nonempty_str(data.get("next_action")):
+            errors.append(f"{rel}: next_action must be a non-empty string")
+
+        if "limits" in data:
+            errors.extend(_check_string_list(data.get("limits"), f"{rel}: limits"))
+
+    known = set(paths)
+    for name in sorted(depends_map):
+        rel = f"{SUBSYSTEMS_DIR}/{name}/manifest.toml"
+        for dep in depends_map[name]:
+            if dep not in known:
+                errors.append(f"{rel}: depends on unknown subsystem {dep!r}")
+
+    state: dict[str, int] = {}
+    stack: list[str] = []
+    seen_cycles: set[tuple[str, ...]] = set()
+
+    def visit(node: str) -> None:
+        state[node] = 1
+        stack.append(node)
+        for dep in depends_map.get(node, []):
+            if dep not in known:
+                continue
+            dep_state = state.get(dep, 0)
+            if dep_state == 0:
+                visit(dep)
+            elif dep_state == 1:
+                start = stack.index(dep)
+                cycle = stack[start:] + [dep]
+                key = tuple(sorted(set(stack[start:])))
+                if key not in seen_cycles:
+                    seen_cycles.add(key)
+                    errors.append(f"dependency cycle detected: {' -> '.join(cycle)}")
+        stack.pop()
+        state[node] = 2
+
+    for node in sorted(known):
+        if state.get(node, 0) == 0:
+            visit(node)
+
+    return errors, registry
+
+
+def validate_modules_config(root: Path) -> list[str]:
+    path = root / MODULES_REL
+    if not path.is_file():
+        return [f"missing required file: {MODULES_REL}"]
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report any parse failure
+        return [f"invalid TOML {MODULES_REL}: {exc}"]
+    errors: list[str] = []
+    unknown = sorted(set(data) - MODULES_ALLOWED_KEYS)
+    if unknown:
+        errors.append(f"{MODULES_REL}: unknown field(s): {', '.join(unknown)}")
+    schema_version = data.get("schema_version")
+    if type(schema_version) is not int or schema_version != 1:
+        errors.append(f"{MODULES_REL}: schema_version must be integer 1")
+    profiles = data.get("profiles")
+    if not isinstance(profiles, dict):
+        errors.append(f"{MODULES_REL}: missing table [profiles]")
+        return errors
+    for profile in sorted(set(profiles) - set(PROFILE_NAMES)):
+        errors.append(f"{MODULES_REL}: unknown profile {profile!r} in [profiles]")
+    for profile in PROFILE_NAMES:
+        if profile not in profiles:
+            errors.append(f"{MODULES_REL}: [profiles] missing profile {profile!r}")
+            continue
+        errors.extend(
+            _validate_module_list(root, profiles[profile], f"{MODULES_REL}: [profiles].{profile}")
+        )
+    return errors
+
+
+def validate_profiles(root: Path, bootarg_registry: dict[str, dict]) -> list[str]:
+    errors: list[str] = []
+    profiles_dir = root / PROFILES_DIR
+    if not profiles_dir.is_dir():
+        return [f"missing profiles directory: {PROFILES_DIR}"]
+    for path in sorted(profiles_dir.glob("*.toml")):
+        name = path.stem
+        if name not in PROFILE_NAMES:
+            errors.append(f"{PROFILES_DIR}/{path.name}: unknown profile {name!r}")
+    for name in PROFILE_NAMES:
+        path = profiles_dir / f"{name}.toml"
+        rel = f"{PROFILES_DIR}/{name}.toml"
+        if not path.is_file():
+            errors.append(f"missing profile: {rel}")
+            continue
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - report any parse failure
+            errors.append(f"invalid TOML {rel}: {exc}")
+            continue
+        unknown = sorted(set(data) - PROFILE_ALLOWED_KEYS)
+        if unknown:
+            errors.append(f"{rel}: unknown field(s): {', '.join(unknown)}")
+        schema_version = data.get("schema_version")
+        if type(schema_version) is not int or schema_version != 1:
+            errors.append(f"{rel}: schema_version must be integer 1")
+        profile_name = data.get("name")
+        if not _is_nonempty_str(profile_name):
+            errors.append(f"{rel}: name must be a non-empty string")
+        elif profile_name != name:
+            errors.append(f"{rel}: name {profile_name!r} must match filename {name!r}")
+        if not _is_nonempty_str(data.get("purpose")):
+            errors.append(f"{rel}: purpose must be a non-empty string")
+        if "bootargs" not in data:
+            errors.append(f"{rel}: missing field 'bootargs'")
+            continue
+        bootargs = data.get("bootargs")
+        errors.extend(_check_string_list(bootargs, f"{rel}: bootargs"))
+        if not isinstance(bootargs, list):
+            continue
+        if name == "daily":
+            string_args = [item for item in bootargs if isinstance(item, str)]
+            for err in check_daily_bootargs(string_args):
+                errors.append(f"{rel}: {err}")
+        for index, arg in enumerate(bootargs):
+            if not _is_nonempty_str(arg):
+                continue
+            if arg not in bootarg_registry:
+                errors.append(
+                    f"{rel}: bootargs[{index}]: unknown boot-arg {arg!r} "
+                    "(not registered in any subsystem manifest)"
+                )
+                continue
+            kind = bootarg_registry[arg]["kind"]
+            if name == "daily" and kind != "daily":
+                errors.append(
+                    f"{rel}: bootargs[{index}]: daily profile cannot reference "
+                    f"{kind!r} boot-arg {arg!r}"
+                )
+    return errors
+
+
+def validate_config_truth(root: Path) -> list[str]:
+    """Validate subsystem manifests, profile files and module enablement config."""
+    errors: list[str] = []
+    subsystem_errors, registry = validate_subsystems(root)
+    errors.extend(subsystem_errors)
+    errors.extend(validate_modules_config(root))
+    errors.extend(validate_profiles(root, registry))
+    return errors
+
+
+def _is_config_truth_toml(rel: str) -> bool:
+    return (
+        rel == MODULES_REL
+        or (rel.startswith("boards/profiles/") and rel.endswith(".toml"))
+        or (rel.startswith("kernel/subsystems/") and rel.endswith("/manifest.toml"))
+    )
+
+
 def list_files(root: Path) -> list[str]:
     """Tracked files via git; fall back to walking for non-git test fixtures."""
     try:
@@ -660,23 +1030,13 @@ def check_configs(root: Path, files: list[str]) -> list[str]:
     errors: list[str] = []
     for rel in files:
         path = root / rel
-        if rel == BOARD_REL:
+        if rel == BOARD_REL or _is_config_truth_toml(rel):
             continue
         if rel.endswith(".toml"):
             try:
-                data = tomllib.loads(path.read_text(encoding="utf-8"))
+                tomllib.loads(path.read_text(encoding="utf-8"))
             except Exception as exc:  # noqa: BLE001 - report any parse failure
                 errors.append(f"invalid TOML {rel}: {exc}")
-                continue
-            if rel == "boards/profiles/daily.toml":
-                bootargs = data.get("bootargs", [])
-                if not isinstance(bootargs, list):
-                    errors.append(f"{rel}: bootargs must be a list")
-                else:
-                    errors.extend(check_daily_bootargs(bootargs))
-                appended = data.get("append_bootargs", [])
-                if appended:
-                    errors.extend(check_daily_bootargs(appended))
         elif rel.endswith(".json"):
             try:
                 json.loads(path.read_text(encoding="utf-8"))
@@ -709,6 +1069,7 @@ def run_checks(root: Path) -> list[str]:
 
     errors.extend(check_configs(root, files))
     errors.extend(validate_board(root))
+    errors.extend(validate_config_truth(root))
     return errors
 
 

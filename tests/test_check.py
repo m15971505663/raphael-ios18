@@ -342,15 +342,41 @@ firmware_group = "spec:docs/ARCHITECTURE.md#fixture"
         (root / "tools").mkdir(exist_ok=True)
         (root / "inputs").mkdir(exist_ok=True)
         (root / "inputs" / ".gitkeep").write_text("", encoding="utf-8")
+        profiles = root / "boards" / "profiles"
+        profiles.mkdir(parents=True)
+        for name in check.PROFILE_NAMES:
+            (profiles / f"{name}.toml").write_text(
+                f'schema_version = 1\nname = "{name}"\npurpose = "fixture {name} profile"\n'
+                "bootargs = []\n",
+                encoding="utf-8",
+            )
+        (root / "boards" / "raphael" / "modules.toml").write_text(
+            "schema_version = 1\n\n[profiles]\ndaily = []\ndebug = []\nrecovery = []\n",
+            encoding="utf-8",
+        )
+        for name in check.REQUIRED_SUBSYSTEMS:
+            manifest = root / "kernel" / "subsystems" / name / "manifest.toml"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                "schema_version = 1\n"
+                f'name = "{name}"\n'
+                'status = "todo"\n'
+                f'description = "fixture {name} subsystem"\n'
+                "depends = []\n"
+                "modules = []\n"
+                "host_tests = []\n"
+                "device_smoke = []\n"
+                "boot_args = []\n"
+                "evidence = []\n"
+                f'next_action = "fixture {name} action"\n'
+                "limits = []\n",
+                encoding="utf-8",
+            )
 
     def test_clean_fixture_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._make_repo(root)
-            (root / "boards" / "profiles").mkdir(parents=True)
-            (root / "boards" / "profiles" / "daily.toml").write_text(
-                'bootargs = ["cpus=8", "wifi=1"]\n', encoding="utf-8"
-            )
             self.assertEqual(check.run_checks(root), [])
 
     def test_bad_fixture_reports_all(self) -> None:
@@ -358,9 +384,10 @@ firmware_group = "spec:docs/ARCHITECTURE.md#fixture"
             root = Path(tmp)
             self._make_repo(root)
             (root / "tools" / "stage-old.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-            (root / "boards" / "profiles").mkdir(parents=True)
             (root / "boards" / "profiles" / "daily.toml").write_text(
-                'bootargs = ["cpus=8", "wifi_loud=1"]\n', encoding="utf-8"
+                'schema_version = 1\nname = "daily"\npurpose = "bad fixture"\n'
+                'bootargs = ["cpus=8", "wifi_loud=1"]\n',
+                encoding="utf-8",
             )
             errors = check.run_checks(root)
             joined = "\n".join(errors)

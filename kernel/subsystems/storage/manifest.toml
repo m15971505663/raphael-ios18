@@ -1,0 +1,15 @@
+schema_version = 1
+name = "storage"
+status = "todo"
+description = "UFS controller, read-only HFS+ root volume mount, flush/durability"
+depends = ["platform"]
+modules = []
+host_tests = []
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "T-M1-13: implement minimal UFS driver and read-only HFS+ root mount"
+limits = [
+  "No storage driver implementation yet",
+  "Write/flush/durability paths deferred",
+]

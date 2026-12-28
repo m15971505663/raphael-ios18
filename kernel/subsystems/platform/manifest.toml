@@ -1,0 +1,15 @@
+schema_version = 1
+name = "platform"
+status = "todo"
+description = "SM8150 clock/RPMh/SPMI/TLMM, PON/keys/RTC/fuel gauge/charger, reboot/poweroff semantics"
+depends = ["core-kernel"]
+modules = []
+host_tests = []
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "T-M1-10/T-M1-11: implement minimal SPMI/PMIC/PON/RTC and clock/RPMh drivers with host tests"
+limits = [
+  "No platform driver implementation yet",
+  "PON reset type/spare reason/PS_HOLD details await evidence",
+]

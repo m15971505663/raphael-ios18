@@ -1,0 +1,15 @@
+schema_version = 1
+name = "usb"
+status = "todo"
+description = "DWC3 device mode, CDC-ECM gadget and kernel log/SSH transport"
+depends = ["platform"]
+modules = []
+host_tests = []
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "T-M1-14: implement DWC3 device, CDC-ECM gadget and UDP 5140 log transport"
+limits = [
+  "No USB driver implementation yet",
+  "SSH server payload deferred to T-M1-15",
+]

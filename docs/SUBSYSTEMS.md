@@ -2,16 +2,16 @@
 
 > 更新时间：2026-12-28
 > 状态：`todo` 未开始 · `porting` 开发中 · `done` 已通过 RAM/持久验证 · `blocked` 有明确阻塞
-> 详细职责与依赖见 `docs/ARCHITECTURE.md` 第 5 节。新仓尚无已实现子系统。
+> 详细职责与依赖见 `docs/ARCHITECTURE.md` 第 5 节。M1 子系统 manifest 已落地（`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`，由 `tools/check` 校验）；尚无通过内核/真机验证的 M1 子系统。
 > 任务看板、依赖与任务卡见 [`docs/TASKS.md`](TASKS.md)。
 
 | 子系统 | 状态 | 关键模块/职责 | 依赖 | 已归档证据 | 下一步 |
 | --- | --- | --- | --- | --- | --- |
-| `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello 外部模块 marker（commit `27d8dc5`） | M1：保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案与真实 platform/driver 模块 |
-| `platform` | todo | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义 | core-kernel | — | M1：最小 platform + PON/RTC |
-| `cpu` | todo | 8 核 PSCI、cpufreq/DVFS、拓扑 | platform | — | M1：8 核 bring-up |
-| `storage` | todo | UFS、HFS+ root、flush/durability | platform | — | M1：UFS + HFS+ 根卷挂载 |
-| `usb` | todo | DWC3 device、CDC-ECM、日志/SSH/控制 | platform | — | M1：USB ECM + 内核日志/SSH |
+| `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello 外部模块 marker（commit `27d8dc5`） | M1：T-M1-02 模块框架/CI；保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案 |
+| `platform` | todo | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义 | core-kernel | — | M1：T-M1-10/11 最小 SPMI/PMIC/PON/RTC 与时钟/RPMh |
+| `cpu` | todo | 8 核 PSCI、cpufreq/DVFS、拓扑 | platform | — | M1：T-M1-12 8 核 PSCI bring-up |
+| `storage` | todo | UFS、HFS+ root、flush/durability | platform | — | M1：T-M1-13 UFS + HFS+ 只读根卷挂载 |
+| `usb` | todo | DWC3 device、CDC-ECM、日志/SSH/控制 | platform | — | M1：T-M1-14 DWC3/CDC-ECM + 内核日志/SSH |
 | `display` | todo | AMOLED DSI/MDP、时序/亮度、scanout/缩放 | platform | — | M2：点亮面板与扫描输出 |
 | `touch` | todo | GT9886 I2C/HID、坐标、按键 | platform | — | M2：触控与按键 |
 | `gpu` | todo | Adreno 640 GMU/HFI/zap/CP、SMMU、GPU ABI + 自研 TurnipMetal 式用户态（driver/backend/compiler，ADR-0004） | platform, display | — | M3：GPU 驱动 + 自研用户态逐层点亮 |
@@ -22,4 +22,4 @@
 | `cellular` | todo | MPSS、IPA/GSI2、QMI、CommCenter 适配 | platform, usb | — | M4：数据上网 |
 | `sensors` | todo | 手电、振动、按键、光感、霍尔 | platform | — | M4：基础传感器 |
 
-> 当前为手工初始表；各子系统 manifest/证据落地后由 `tools/evidence` 生成/校验，避免手工漂移。
+> 当前为手工初始表；M1 阶段已建立 `kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`、`boards/profiles/*.toml`、`boards/raphael/modules.toml`（T-M1-01），由 `tools/check` 校验 schema/依赖/模块引用/boot-arg；各子系统证据落地后由 `tools/evidence` 生成/校验，避免手工漂移。

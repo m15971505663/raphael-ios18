@@ -1,0 +1,7 @@
+# Profile -> enabled external driver modules (paths relative to drivers/).
+schema_version = 1
+
+[profiles]
+daily = ["common/hello"]
+debug = ["common/hello"]
+recovery = ["common/hello"]

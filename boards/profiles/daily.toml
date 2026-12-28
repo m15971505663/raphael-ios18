@@ -1,0 +1,6 @@
+# Daily-use boot profile (docs/ARCHITECTURE.md 0/4.2).
+# bootargs are registered boot-arg names only; daily may reference kind="daily".
+schema_version = 1
+name = "daily"
+purpose = "Daily-use profile: only verified registered bootargs, no debug or temporary diagnostic switches."
+bootargs = []

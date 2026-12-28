@@ -1,0 +1,15 @@
+schema_version = 1
+name = "core-kernel"
+status = "porting"
+description = "XNU 11215 generic adaptation, external-module link hook, logging/trace"
+depends = []
+modules = ["common/hello"]
+host_tests = ["tests/test_hello_module.py", "tests/test_kernel_manifest.py"]
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "T-M1-02: generalize module.json validation and macOS CI module build/link manifest"
+limits = [
+  "M0 hello link spike only; no business drivers yet",
+  "macOS CI uses RELEASE config; DEVELOPMENT toolchain path not yet resolved",
+]

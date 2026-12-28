@@ -1,0 +1,6 @@
+# RAM-test debug profile (docs/ARCHITECTURE.md 0/4.2).
+# May reference registered daily, debug-only and diagnostic-temp bootargs.
+schema_version = 1
+name = "debug"
+purpose = "Debug profile for RAM testing: may enable registered debug-only and diagnostic-temp bootargs."
+bootargs = []
