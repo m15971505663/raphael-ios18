@@ -52,7 +52,7 @@
 | T-M0-02 | `pins/*.toml` 源锁定 | done | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源（已验收 `c3be5b4`） |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | done | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验（已验收 `f85929a`） |
 | T-M0-04 | `board.toml` 外设字段与来源 | done | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处（已验收 `5f93f77`） |
-| T-M0-05 | `tools/xnu-tree` 原型 | todo | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
+| T-M0-05 | `tools/xnu-tree` 原型 | doing | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
 | T-M0-06 | `tools/fetch-inputs` | todo | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试 |
 | T-M0-07 | `tools/build` preflight + runtime 骨架 | todo | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试 |
 | T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | todo | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功 |
@@ -164,7 +164,7 @@
 
 ### T-M0-05 — `tools/xnu-tree` sync/verify/export 原型
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-02
 - **目标**：实现 Git 提交式 XNU 补丁工作流工具原型，替代扁平补丁/`stage-*.sh`。
 - **范围**：
