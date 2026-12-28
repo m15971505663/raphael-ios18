@@ -72,13 +72,13 @@ jobs:
       - name: Build XNU with external module link hook
         working-directory: kernel-ci/dxb
         env:
-          PATH: ${{ runner.temp }}/dxb-shims:${{ env.PATH }}
           MACOS_VERSION: "15.3"
           KERNEL_CONFIG: "DEVELOPMENT"
           ARCH_CONFIG: "ARM64"
           MACHINE_CONFIG: "VMAPPLE"
           EXTERNAL_MODULE_OBJECTS: ${{ github.workspace }}/kernel-ci/hello.o
         run: |
+          export PATH="$RUNNER_TEMP/dxb-shims:$PATH"
           set +e
           bash build.sh > "$GITHUB_WORKSPACE/kernel-ci/build.log" 2>&1
           rc=$?
