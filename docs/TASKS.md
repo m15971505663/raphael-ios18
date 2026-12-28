@@ -50,7 +50,7 @@
 | --- | --- | --- | --- | --- |
 | T-M0-01 | 文档口径同步 + `VERSION` | done | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板（已验收 `a3bebb4`） |
 | T-M0-02 | `pins/*.toml` 源锁定 | done | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源（已验收 `c3be5b4`） |
-| T-M0-03 | `board.toml` 核心 schema 与校验 | doing | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验 |
+| T-M0-03 | `board.toml` 核心 schema 与校验 | done | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验（已验收 `f85929a`） |
 | T-M0-04 | `board.toml` 外设字段与来源 | todo | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
 | T-M0-05 | `tools/xnu-tree` 原型 | todo | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
 | T-M0-06 | `tools/fetch-inputs` | todo | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试 |
@@ -126,7 +126,7 @@
 
 ### T-M0-03 — `board.toml` 核心 schema 与校验
 
-- **状态**：doing
+- **状态**：done（验收 commit `f85929a`）
 - **依赖**：T-M0-02
 - **目标**：建立 `boards/raphael/board.toml` 最小 schema 及核心字段（身份/ADT/内存/存储），所有关键数字有来源引用，并由 `tools/check` 校验。
 - **范围**：
@@ -136,10 +136,10 @@
   - 更新 `docs/STATUS.md` 对应进展。
 - **非目标**：不填 display/touch/power/usb/wifi/bt 等外设详尽字段（T-M0-04）；不改其它子系统实现。
 - **验收**：
-  - [ ] `./tools/check` 全绿；新测试在旧校验缺失/坏 fixture 上失败。
-  - [ ] `board.toml` 中每个关键数字都有可追溯 source；无私有/敏感值。
-  - [ ] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
-- **证据**：`board.toml`、校验代码/测试、引用来源路径与行号摘要。
+  - [x] `./tools/check` 全绿；新测试在旧校验缺失/坏 fixture 上失败。
+  - [x] `board.toml` 中每个关键数字都有可追溯 source；无私有/敏感值。
+  - [x] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `f85929a`、`./tools/check` 输出（38 项主机测试全绿）、CI run `52224347593` 成功、证据 `调试记录/2026-12-28-board-toml/`、`tools/inputs` 65 entries 通过。
 
 ### T-M0-04 — `board.toml` 外设字段与来源
 
