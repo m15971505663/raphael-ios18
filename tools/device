@@ -1,0 +1,997 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Read-only device observation tool for raphael-ios18 (T-M1-04).
+
+Implemented commands:
+  state      detect fastboot / USB-ECM SSH / Wi-Fi SSH / offline
+  preflight  read-only checks: unlock, battery, boot/rollback record, backup ref
+  logs       capture USB CDC-ECM kernel logs from UDP 5140 to an absolute path
+  ssh        run a remote read-only command: USB ECM SSH first, Wi-Fi fallback
+
+This tool is strictly read-only: it never writes device flash and never issues
+`fastboot oem lock` or `fastboot fetch`.  `fastboot getvar all` output is always
+redirected to an absolute regular file, never piped.  Not implemented commands
+(ram-boot, flash-boot, erase, overlay, reboot, shot) fail explicitly and never
+pretend to succeed.
+
+SSH targets and identity paths have no built-in private defaults; they come
+from CLI options, RAPHAEL_DEVICE_* environment variables, or an explicit local
+TOML config file selected with --config / RAPHAEL_DEVICE_CONFIG.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+EXIT_OK = 0
+EXIT_FAIL = 1
+EXIT_USAGE = 2
+
+# docs/TASKS.md T-M1-04 requires bounded commands; these defaults are CLI-overridable.
+DEFAULT_COMMAND_TIMEOUT_S = 10.0
+DEFAULT_CONNECT_TIMEOUT_S = 5.0
+DEFAULT_LOG_DURATION_S = 10.0
+# docs/ARCHITECTURE.md §8.2: kernel logs arrive over USB CDC-ECM UDP 5140.
+KERNEL_LOG_PORT = 5140
+DEFAULT_LOG_BIND = "0.0.0.0"
+
+ENV_CONFIG = "RAPHAEL_DEVICE_CONFIG"
+ENV_USB_TARGET = "RAPHAEL_DEVICE_USB_TARGET"
+ENV_WIFI_TARGET = "RAPHAEL_DEVICE_WIFI_TARGET"
+ENV_IDENTITY = "RAPHAEL_DEVICE_SSH_IDENTITY"
+ENV_BACKUP_REFERENCE = "RAPHAEL_DEVICE_BACKUP_REFERENCE"
+ENV_ROLLBACK_INDEX = "RAPHAEL_DEVICE_ROLLBACK_INDEX"
+
+UNIMPLEMENTED_COMMANDS = (
+    "ram-boot",
+    "flash-boot",
+    "erase",
+    "overlay",
+    "reboot",
+    "shot",
+)
+
+FASTBOOT_TIMEOUT_HINT = (
+    "recovery: kill any hung fastboot process, then hold Power + Volume Down "
+    "for 10-15 s to re-enter fastboot (docs/ARCHITECTURE.md §8.1)"
+)
+SSH_TIMEOUT_HINT = (
+    "recovery: verify the USB CDC-ECM link or the configured Wi-Fi SSH "
+    "target/identity; no device state was changed"
+)
+LOG_TIMEOUT_HINT = (
+    "recovery: verify the USB CDC-ECM link is up and the kernel is emitting "
+    "UDP 5140 log packets (docs/ARCHITECTURE.md §8.2); no device state was changed"
+)
+
+CONFIG_KEYS = (
+    "usb_ssh_target",
+    "wifi_ssh_target",
+    "ssh_identity",
+    "backup_reference",
+    "rollback_index",
+)
+SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+class DeviceError(Exception):
+    """Command/runtime failure with a CLI exit code."""
+
+    def __init__(self, message: str, exit_code: int = EXIT_FAIL) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+@dataclass
+class Settings:
+    root: Path
+    command_timeout: float
+    usb_target: str | None = None
+    wifi_target: str | None = None
+    identity: str | None = None
+    backup_reference: str | None = None
+    rollback_index: str | None = None
+
+
+@dataclass
+class FileCommandResult:
+    rc: int | None
+    timed_out: bool
+    started: bool
+    error: str | None = None
+
+
+@dataclass
+class CapturedResult:
+    rc: int | None
+    timed_out: bool
+    started: bool
+    stdout: str = ""
+    stderr: str = ""
+    error: str | None = None
+
+
+@dataclass
+class FastbootProbe:
+    available: bool
+    has_device: bool = False
+    rc: int | None = None
+    timed_out: bool = False
+    detail: str = ""
+
+
+@dataclass
+class SshProbe:
+    ok: bool
+    timed_out: bool = False
+    detail: str = ""
+
+
+@dataclass
+class StateResult:
+    state: str
+    notes: list[str] = field(default_factory=list)
+    probes: dict[str, str] = field(default_factory=dict)
+    timed_out: bool = False
+
+
+def absolute_path(value: str | os.PathLike[str]) -> Path:
+    """Resolve a path to an absolute path without changing the process cwd."""
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return path.resolve()
+
+
+def _kill_process_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        # Bounded reap after SIGKILL (docs/TASKS.md T-M1-04 bounded commands).
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_command_to_file(argv: list[str], out_path: Path, timeout: float) -> FileCommandResult:
+    """Run argv with stdout/stderr redirected to an absolute regular file (no pipe)."""
+    path = absolute_path(out_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)
+    except OSError as exc:
+        return FileCommandResult(None, False, False, f"cannot open output file {path}: {exc}")
+    with os.fdopen(fd, "wb") as out:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return FileCommandResult(None, False, False, str(exc))
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_process_group(proc)
+            return FileCommandResult(None, True, True, None)
+    return FileCommandResult(rc, False, True, None)
+
+
+def run_captured(argv: list[str], timeout: float) -> CapturedResult:
+    """Run argv with captured output and a bounded timeout (process-group kill)."""
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return CapturedResult(None, False, False, error=str(exc))
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        try:
+            out, err = proc.communicate(timeout=1)
+        except Exception:  # noqa: BLE001 - best-effort drain after kill
+            out, err = "", ""
+        return CapturedResult(None, True, True, out or "", err or "")
+    return CapturedResult(proc.returncode, False, True, out or "", err or "")
+
+
+def _temp_absolute_file(prefix: str, suffix: str) -> Path:
+    fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix)
+    os.close(fd)
+    return Path(name).resolve()
+
+
+def _load_local_config(path_value: str | None) -> dict[str, str]:
+    if not path_value:
+        return {}
+    path = absolute_path(path_value)
+    if not path.is_file():
+        raise DeviceError(f"config file not found: {path}", EXIT_USAGE)
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report bad local config
+        raise DeviceError(f"invalid config TOML {path}: {exc}", EXIT_USAGE) from exc
+    if not isinstance(data, dict):
+        raise DeviceError(f"config file must contain a TOML table: {path}", EXIT_USAGE)
+    result: dict[str, str] = {}
+    for key in CONFIG_KEYS:
+        if key not in data:
+            continue
+        value = data[key]
+        if not isinstance(value, str) or not value.strip():
+            raise DeviceError(
+                f"config {path}: {key} must be a non-empty string", EXIT_USAGE
+            )
+        result[key] = value.strip()
+    return result
+
+
+def _pick_option(cli_value: str | None, env_name: str, config: dict[str, str], key: str) -> str | None:
+    if cli_value is not None:
+        return cli_value
+    env_value = os.environ.get(env_name)
+    if env_value is not None and env_value.strip():
+        return env_value.strip()
+    return config.get(key)
+
+
+def _validate_target(target: str | None, label: str) -> str | None:
+    if target is None:
+        return None
+    if (
+        not target.strip()
+        or any(ch.isspace() for ch in target)
+        or target.startswith("-")
+    ):
+        raise DeviceError(
+            f"{label} is invalid: must be user@host without whitespace and not start with '-'",
+            EXIT_USAGE,
+        )
+    return target
+
+
+def resolve_settings(args: argparse.Namespace, require_timeout: bool = True) -> Settings:
+    root = absolute_path(args.root)
+    timeout = getattr(args, "command_timeout", DEFAULT_COMMAND_TIMEOUT_S)
+    if require_timeout:
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise DeviceError("--command-timeout must be a positive number", EXIT_USAGE)
+    config_path = getattr(args, "config", None) or os.environ.get(ENV_CONFIG)
+    config = _load_local_config(config_path)
+    usb_target = _validate_target(
+        _pick_option(getattr(args, "usb_target", None), ENV_USB_TARGET, config, "usb_ssh_target"),
+        "--usb-target",
+    )
+    wifi_target = _validate_target(
+        _pick_option(getattr(args, "wifi_target", None), ENV_WIFI_TARGET, config, "wifi_ssh_target"),
+        "--wifi-target",
+    )
+    identity = _pick_option(getattr(args, "identity", None), ENV_IDENTITY, config, "ssh_identity")
+    backup_reference = _pick_option(
+        getattr(args, "backup_reference", None),
+        ENV_BACKUP_REFERENCE,
+        config,
+        "backup_reference",
+    )
+    rollback_index = _pick_option(
+        getattr(args, "rollback_index", None),
+        ENV_ROLLBACK_INDEX,
+        config,
+        "rollback_index",
+    )
+    return Settings(
+        root=root,
+        command_timeout=float(timeout) if require_timeout else DEFAULT_COMMAND_TIMEOUT_S,
+        usb_target=usb_target,
+        wifi_target=wifi_target,
+        identity=identity,
+        backup_reference=backup_reference,
+        rollback_index=rollback_index,
+    )
+
+
+def _resolve_identity(identity: str | None) -> str | None:
+    if not identity:
+        return None
+    path = absolute_path(identity)
+    if not path.is_file():
+        raise DeviceError(f"SSH identity file not found: {path}")
+    return str(path)
+
+
+def _fastboot_devices_probe(timeout: float) -> FastbootProbe:
+    fastboot_bin = shutil.which("fastboot")
+    if not fastboot_bin:
+        return FastbootProbe(False, detail="fastboot not found in PATH")
+    out = _temp_absolute_file("raphael-fastboot-devices-", ".txt")
+    try:
+        res = run_command_to_file([fastboot_bin, "devices"], out, timeout)
+        text = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
+    finally:
+        try:
+            out.unlink()
+        except OSError:
+            pass
+    if res.timed_out:
+        return FastbootProbe(True, timed_out=True, detail="fastboot devices timed out")
+    if not res.started:
+        return FastbootProbe(True, detail=res.error or "fastboot devices could not start")
+    if res.rc != 0:
+        return FastbootProbe(True, rc=res.rc, detail=f"fastboot devices failed rc={res.rc}")
+    has_device = any(line.strip() for line in text.splitlines())
+    return FastbootProbe(True, has_device=has_device, rc=res.rc)
+
+
+def _ssh_argv(
+    ssh_bin: str,
+    target: str,
+    identity: str | None,
+    connect_timeout: float,
+    remote_args: list[str],
+) -> list[str]:
+    # OpenSSH ConnectTimeout is whole seconds and requires >= 1 (ssh_config(5)).
+    connect_int = max(1, int(math.ceil(connect_timeout)))
+    argv = [
+        ssh_bin,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        f"ConnectTimeout={connect_int}",
+    ]
+    if identity:
+        argv.extend(["-i", identity])
+    argv.append(target)
+    argv.extend(remote_args)
+    return argv
+
+
+def _probe_ssh(
+    target: str,
+    identity: str | None,
+    connect_timeout: float,
+    timeout: float,
+) -> SshProbe:
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        return SshProbe(False, detail="ssh not found in PATH")
+    argv = _ssh_argv(ssh_bin, target, identity, connect_timeout, ["true"])
+    res = run_captured(argv, timeout)
+    if res.timed_out:
+        return SshProbe(False, timed_out=True, detail=f"SSH probe timed out after {timeout}s")
+    if not res.started:
+        return SshProbe(False, detail=res.error or "ssh could not start")
+    if res.rc == 0:
+        return SshProbe(True)
+    return SshProbe(False, detail=f"SSH probe failed rc={res.rc}")
+
+
+def detect_state(settings: Settings) -> StateResult:
+    result = StateResult(state="offline")
+    fb = _fastboot_devices_probe(settings.command_timeout)
+    if fb.timed_out:
+        result.timed_out = True
+        result.notes.append(
+            f"fastboot devices timed out after {settings.command_timeout}s"
+        )
+        result.probes["fastboot"] = "timeout"
+        return result
+    if fb.available and fb.has_device:
+        result.state = "fastboot"
+        result.probes["fastboot"] = "present"
+        return result
+    if not fb.available:
+        result.probes["fastboot"] = "unavailable"
+        result.notes.append(fb.detail)
+    elif fb.rc == 0:
+        result.probes["fastboot"] = "absent"
+    else:
+        result.probes["fastboot"] = fb.detail
+        result.notes.append(fb.detail)
+
+    identity = None
+    if settings.usb_target or settings.wifi_target:
+        identity = _resolve_identity(settings.identity)
+    if not settings.usb_target and not settings.wifi_target:
+        result.notes.append(
+            "no SSH target configured (--usb-target/--wifi-target, "
+            f"{ENV_USB_TARGET}/{ENV_WIFI_TARGET}, or --config)"
+        )
+        return result
+
+    for label, target in (("usb", settings.usb_target), ("wifi", settings.wifi_target)):
+        if not target:
+            continue
+        probe = _probe_ssh(
+            target,
+            identity,
+            min(DEFAULT_CONNECT_TIMEOUT_S, settings.command_timeout),
+            settings.command_timeout,
+        )
+        if probe.ok:
+            result.state = "usb-ssh" if label == "usb" else "wifi-ssh"
+            result.probes[f"{label}_ssh"] = "ok"
+            return result
+        result.probes[f"{label}_ssh"] = "timeout" if probe.timed_out else probe.detail
+        if probe.timed_out:
+            result.timed_out = True
+            result.notes.append(f"{label} SSH probe timed out after {settings.command_timeout}s")
+        else:
+            result.notes.append(f"{label} SSH probe failed: {probe.detail}")
+    return result
+
+
+def cmd_state(args: argparse.Namespace) -> int:
+    settings = resolve_settings(args)
+    result = detect_state(settings)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "state": result.state,
+                    "probes": result.probes,
+                    "notes": result.notes,
+                    "timed_out": result.timed_out,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        print(f"state: {result.state}")
+        for note in result.notes:
+            print(f"note: {note}")
+    if result.timed_out and result.state == "offline":
+        if result.probes.get("fastboot") == "timeout":
+            print(
+                f"device state: fastboot devices timed out after "
+                f"{settings.command_timeout}s",
+                file=sys.stderr,
+            )
+            print(FASTBOOT_TIMEOUT_HINT, file=sys.stderr)
+        else:
+            print(
+                f"device state: SSH probe timed out after {settings.command_timeout}s",
+                file=sys.stderr,
+            )
+            print(SSH_TIMEOUT_HINT, file=sys.stderr)
+        return EXIT_FAIL
+    return EXIT_OK
+
+
+def parse_getvar(text: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("(bootloader)"):
+            line = line[len("(bootloader)") :].strip()
+        if line.lower().startswith("finished"):
+            continue
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key = key.strip().lower()
+        if key:
+            values[key] = value.strip()
+    return values
+
+
+def check_unlock(values: dict[str, str]) -> tuple[str | None, str | None]:
+    unlocked = values.get("unlocked")
+    if unlocked is None:
+        return None, "unlock: missing 'unlocked' value in fastboot getvar all"
+    if unlocked.strip().lower() != "yes":
+        return None, f"unlock: device reports unlocked={unlocked!r} (must be yes)"
+    return "unlock: yes", None
+
+
+def check_battery(values: dict[str, str]) -> tuple[str | None, str | None]:
+    candidates = [
+        ("battery-voltage", values.get("battery-voltage")),
+        ("battery-soc", values.get("battery-soc")),
+    ]
+    present = [(key, value) for key, value in candidates if value is not None]
+    if not present:
+        return None, "battery: missing battery-voltage/battery-soc in fastboot getvar all"
+    parsed: list[tuple[str, str, float]] = []
+    for key, value in present:
+        match = NUMBER_RE.search(value or "")
+        if match:
+            parsed.append((key, value, float(match.group(0))))
+    positive = [item for item in parsed if item[2] > 0]
+    if positive:
+        key, value, _ = positive[0]
+        return f"battery: {key}={value}", None
+    detail = ", ".join(f"{key}={value!r}" for key, value in present)
+    return None, f"battery: no positive battery reading ({detail})"
+
+
+def check_rollback_index(path_value: str | None, root: Path) -> tuple[str | None, list[str]]:
+    if path_value:
+        path = absolute_path(path_value)
+    else:
+        path = absolute_path(root / "artifacts" / "boots" / "index.json")
+    if not path.is_file():
+        return None, [f"rollback: missing rollback index file: {path}"]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - aggregate bad JSON as a check failure
+        return None, [f"rollback: invalid JSON in {path}: {exc}"]
+    if not isinstance(data, dict):
+        return None, [f"rollback: index root must be an object: {path}"]
+    failures: list[str] = []
+    current = data.get("current")
+    if not isinstance(current, dict):
+        failures.append("rollback: missing 'current' boot record")
+    else:
+        if not isinstance(current.get("image"), str) or not current["image"].strip():
+            failures.append("rollback: current boot record missing non-empty 'image'")
+        sha = current.get("sha256")
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+            failures.append("rollback: current boot record missing valid sha256")
+    rollback = data.get("rollback")
+    if not isinstance(rollback, list) or not rollback:
+        failures.append("rollback: missing non-empty 'rollback' image record list")
+    else:
+        for index, entry in enumerate(rollback):
+            if not isinstance(entry, dict):
+                failures.append(f"rollback: rollback[{index}] is not an object")
+                continue
+            if not isinstance(entry.get("image"), str) or not entry["image"].strip():
+                failures.append(f"rollback: rollback[{index}] missing non-empty 'image'")
+            sha = entry.get("sha256")
+            if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+                failures.append(f"rollback: rollback[{index}] missing valid sha256")
+    if failures:
+        return None, failures
+    return (
+        f"rollback: current={current['sha256'][:12]}… rollback_records={len(rollback)}",
+        [],
+    )
+
+
+def check_backup_reference(path_value: str | None) -> tuple[str | None, str | None]:
+    if not path_value:
+        return (
+            None,
+            "backup: no backup reference configured (use --backup-reference, "
+            f"{ENV_BACKUP_REFERENCE}, or config backup_reference)",
+        )
+    path = absolute_path(path_value)
+    if not path.is_file():
+        return None, f"backup: backup reference not found: {path}"
+    return f"backup: reference present ({path})", None
+
+
+def cmd_preflight(args: argparse.Namespace) -> int:
+    settings = resolve_settings(args)
+    ok: list[str] = []
+    failures: list[str] = []
+
+    fastboot_bin = shutil.which("fastboot")
+    getvar_path: Path | None = None
+    explicit_getvar = args.getvar_out is not None
+    if not fastboot_bin:
+        failures.append("fastboot: not found in PATH")
+    else:
+        device_probe = _fastboot_devices_probe(settings.command_timeout)
+        if device_probe.timed_out:
+            failures.append(
+                f"fastboot: fastboot devices timed out after "
+                f"{settings.command_timeout}s ({FASTBOOT_TIMEOUT_HINT})"
+            )
+        elif not device_probe.has_device:
+            detail = device_probe.detail or "no device in fastboot mode"
+            failures.append(f"fastboot: {detail}")
+        else:
+            ok.append("fastboot: device detected")
+            if explicit_getvar:
+                getvar_path = absolute_path(args.getvar_out)
+            else:
+                getvar_path = _temp_absolute_file("raphael-getvar-all-", ".txt")
+            try:
+                res = run_command_to_file(
+                    [fastboot_bin, "getvar", "all"],
+                    getvar_path,
+                    settings.command_timeout,
+                )
+                if res.timed_out:
+                    failures.append(
+                        f"getvar: fastboot getvar all timed out after "
+                        f"{settings.command_timeout}s ({FASTBOOT_TIMEOUT_HINT})"
+                    )
+                elif not res.started:
+                    failures.append(
+                        f"getvar: fastboot getvar all could not start: {res.error}"
+                    )
+                elif res.rc != 0:
+                    failures.append(
+                        f"getvar: fastboot getvar all failed rc={res.rc} "
+                        f"(output: {getvar_path})"
+                    )
+                else:
+                    text = getvar_path.read_text(encoding="utf-8", errors="replace")
+                    values = parse_getvar(text)
+                    ok.append("getvar: fastboot getvar all captured")
+                    unlock_ok, unlock_err = check_unlock(values)
+                    if unlock_ok:
+                        ok.append(unlock_ok)
+                    else:
+                        failures.append(unlock_err or "unlock: failed")
+                    battery_ok, battery_err = check_battery(values)
+                    if battery_ok:
+                        ok.append(battery_ok)
+                    else:
+                        failures.append(battery_err or "battery: failed")
+            finally:
+                if getvar_path is not None and not explicit_getvar:
+                    try:
+                        getvar_path.unlink()
+                    except OSError:
+                        pass
+
+    rollback_ok, rollback_errors = check_rollback_index(
+        settings.rollback_index, settings.root
+    )
+    if rollback_ok:
+        ok.append(rollback_ok)
+    failures.extend(rollback_errors)
+
+    backup_ok, backup_err = check_backup_reference(settings.backup_reference)
+    if backup_ok:
+        ok.append(backup_ok)
+    elif backup_err:
+        failures.append(backup_err)
+
+    if args.json:
+        print(
+            json.dumps(
+                {"ok": not failures, "checks": ok, "failures": failures},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        for line in ok:
+            print(f"OK:   {line}")
+        for line in failures:
+            print(f"FAIL: {line}", file=sys.stderr)
+        status = "OK" if not failures else f"FAIL ({len(failures)} failure(s))"
+        print(f"preflight: {status}")
+    return EXIT_OK if not failures else EXIT_FAIL
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    settings = resolve_settings(args, require_timeout=False)
+    duration = args.duration
+    if not math.isfinite(duration) or duration <= 0:
+        raise DeviceError("--duration must be a positive number", EXIT_USAGE)
+    if args.port < 1 or args.port > 65535:
+        raise DeviceError("--port must be in 1..65535", EXIT_USAGE)
+    if args.out:
+        out = absolute_path(args.out)
+    else:
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+        out = absolute_path(settings.root / "artifacts" / "logs" / f"kernel-{stamp}.log")
+    if out.exists() and out.is_dir():
+        raise DeviceError(f"--out must be a file path, got directory: {out}", EXIT_USAGE)
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise DeviceError(f"logs: cannot create log directory {out.parent}: {exc}") from exc
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        try:
+            sock.bind((args.bind, args.port))
+        except OSError as exc:
+            raise DeviceError(f"logs: cannot bind UDP {args.bind}:{args.port}: {exc}") from exc
+        try:
+            log_file_ctx = out.open("wb")
+        except OSError as exc:
+            raise DeviceError(f"logs: cannot open log file {out}: {exc}") from exc
+        with log_file_ctx as log_file:
+            print(f"log: {out}", flush=True)
+            print(
+                f"listening: {args.bind}:{args.port} udp duration={duration}s",
+                flush=True,
+            )
+            deadline = time.monotonic() + duration
+            packets = 0
+            total_bytes = 0
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                sock.settimeout(remaining)
+                try:
+                    data, _addr = sock.recvfrom(65535)
+                except socket.timeout:
+                    break
+                except OSError as exc:
+                    raise DeviceError(f"logs: UDP receive failed: {exc}") from exc
+                log_file.write(data)
+                log_file.flush()
+                packets += 1
+                total_bytes += len(data)
+        if packets == 0:
+            print(
+                f"logs: no UDP packets received on {args.bind}:{args.port} "
+                f"within {duration}s (log: {out})",
+                file=sys.stderr,
+            )
+            print(LOG_TIMEOUT_HINT, file=sys.stderr)
+            return EXIT_FAIL
+        print(f"logs: received {packets} datagram(s), {total_bytes} byte(s) -> {out}")
+        return EXIT_OK
+    finally:
+        sock.close()
+
+
+def cmd_ssh(args: argparse.Namespace) -> int:
+    settings = resolve_settings(args)
+    remote_command = list(args.remote_command or [])
+    if remote_command and remote_command[0] == "--":
+        remote_command = remote_command[1:]
+    if not remote_command:
+        print("device ssh: remote command required (use: tools/device ssh -- <cmd>)", file=sys.stderr)
+        return EXIT_USAGE
+    targets: list[tuple[str, str]] = []
+    if settings.usb_target:
+        targets.append(("usb", settings.usb_target))
+    if settings.wifi_target:
+        targets.append(("wifi", settings.wifi_target))
+    if not targets:
+        print(
+            "device ssh: no SSH target configured (use --usb-target/--wifi-target, "
+            f"{ENV_USB_TARGET}/{ENV_WIFI_TARGET}, or --config)",
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        print("device ssh: ssh not found in PATH", file=sys.stderr)
+        return EXIT_FAIL
+    identity = _resolve_identity(settings.identity)
+    connect_timeout = args.connect_timeout
+    if not math.isfinite(connect_timeout) or connect_timeout <= 0:
+        raise DeviceError("--connect-timeout must be a positive number", EXIT_USAGE)
+
+    attempts: list[str] = []
+    any_timeout = False
+    for label, target in targets:
+        argv = _ssh_argv(
+            ssh_bin,
+            target,
+            identity,
+            min(connect_timeout, settings.command_timeout),
+            remote_command,
+        )
+        res = run_captured(argv, settings.command_timeout)
+        if res.timed_out:
+            any_timeout = True
+            attempts.append(f"{label}: timed out after {settings.command_timeout}s")
+            continue
+        if not res.started:
+            attempts.append(f"{label}: could not start ssh: {res.error}")
+            continue
+        if res.rc == 0:
+            if res.stdout:
+                sys.stdout.write(res.stdout)
+                if not res.stdout.endswith("\n"):
+                    sys.stdout.write("\n")
+            if res.stderr:
+                sys.stderr.write(res.stderr)
+            print(f"device ssh: connected via {label}-ssh", file=sys.stderr)
+            return EXIT_OK
+        if res.rc == 255:
+            attempts.append(f"{label}: SSH connection failed rc=255")
+            continue
+        # SSH connected and the remote command ran; do not re-run it on Wi-Fi.
+        if res.stdout:
+            sys.stdout.write(res.stdout)
+        if res.stderr:
+            sys.stderr.write(res.stderr)
+        print(f"device ssh: remote command failed rc={res.rc} via {label}-ssh", file=sys.stderr)
+        return res.rc if res.rc is not None else EXIT_FAIL
+
+    print(f"device ssh: all transports failed ({'; '.join(attempts)})", file=sys.stderr)
+    if any_timeout:
+        print(SSH_TIMEOUT_HINT, file=sys.stderr)
+    return EXIT_FAIL
+
+
+def _common_base_parser(default_root: Path) -> argparse.ArgumentParser:
+    base = argparse.ArgumentParser(add_help=False)
+    base.add_argument("--root", default=str(default_root), help="repository root")
+    base.add_argument(
+        "--config",
+        default=None,
+        help=f"local TOML config path (or {ENV_CONFIG})",
+    )
+    return base
+
+
+def _ssh_parser() -> argparse.ArgumentParser:
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument(
+        "--usb-target",
+        default=None,
+        help=f"USB-ECM SSH target user@host (or {ENV_USB_TARGET}/config usb_ssh_target)",
+    )
+    parent.add_argument(
+        "--wifi-target",
+        default=None,
+        help=f"Wi-Fi SSH target user@host (or {ENV_WIFI_TARGET}/config wifi_ssh_target)",
+    )
+    parent.add_argument(
+        "--identity",
+        default=None,
+        help=f"SSH identity file (or {ENV_IDENTITY}/config ssh_identity; no built-in default)",
+    )
+    return parent
+
+
+def _timeout_parser() -> argparse.ArgumentParser:
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument(
+        "--command-timeout",
+        type=float,
+        default=DEFAULT_COMMAND_TIMEOUT_S,
+        help=f"per-command timeout in seconds (default: {DEFAULT_COMMAND_TIMEOUT_S:g})",
+    )
+    return parent
+
+
+def build_parser(default_root: Path) -> argparse.ArgumentParser:
+    base = _common_base_parser(default_root)
+    ssh_parent = _ssh_parser()
+    timeout_parent = _timeout_parser()
+
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Read-only skeleton: only state, preflight, logs and ssh are implemented. "
+            "ram-boot, flash-boot, erase, overlay, reboot and shot are intentionally "
+            "not implemented and fail with a clear error."
+        ),
+    )
+    sub = parser.add_subparsers(dest="command", metavar="{state,preflight,logs,ssh}")
+
+    state_p = sub.add_parser(
+        "state",
+        parents=[base, ssh_parent, timeout_parent],
+        help="detect fastboot / USB-ECM SSH / Wi-Fi SSH / offline",
+    )
+    state_p.add_argument("--json", action="store_true", help="print JSON")
+
+    preflight_p = sub.add_parser(
+        "preflight",
+        parents=[base, timeout_parent],
+        help="read-only unlock/battery/boot-rollback/backup checks",
+    )
+    preflight_p.add_argument("--json", action="store_true", help="print JSON")
+    preflight_p.add_argument(
+        "--getvar-out",
+        default=None,
+        help="keep raw fastboot getvar all output at this absolute/relative path (mode 0600)",
+    )
+    preflight_p.add_argument(
+        "--rollback-index",
+        default=None,
+        help="rollback index JSON (or env/config; default: <root>/artifacts/boots/index.json)",
+    )
+    preflight_p.add_argument(
+        "--backup-reference",
+        default=None,
+        help=f"existing backup reference file (or {ENV_BACKUP_REFERENCE}/config)",
+    )
+
+    logs_p = sub.add_parser(
+        "logs",
+        parents=[base],
+        help="capture UDP 5140 kernel logs to an absolute log path",
+    )
+    logs_p.add_argument(
+        "--out",
+        default=None,
+        help="log output path; resolved to an absolute path (default: <root>/artifacts/logs/...)",
+    )
+    logs_p.add_argument("--bind", default=DEFAULT_LOG_BIND, help="UDP bind address")
+    logs_p.add_argument(
+        "--port",
+        type=int,
+        default=KERNEL_LOG_PORT,
+        help=f"UDP listen port (default: {KERNEL_LOG_PORT})",
+    )
+    logs_p.add_argument(
+        "--duration",
+        type=float,
+        default=DEFAULT_LOG_DURATION_S,
+        help=f"bounded listen duration in seconds (default: {DEFAULT_LOG_DURATION_S:g})",
+    )
+
+    ssh_p = sub.add_parser(
+        "ssh",
+        parents=[base, ssh_parent, timeout_parent],
+        help="run remote command via USB SSH first, then Wi-Fi SSH fallback",
+    )
+    ssh_p.add_argument(
+        "--connect-timeout",
+        type=float,
+        default=DEFAULT_CONNECT_TIMEOUT_S,
+        help=f"SSH ConnectTimeout seconds (default: {DEFAULT_CONNECT_TIMEOUT_S:g})",
+    )
+    ssh_p.add_argument(
+        "remote_command",
+        nargs=argparse.REMAINDER,
+        help="remote command after --",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list and args_list[0] in UNIMPLEMENTED_COMMANDS:
+        print(
+            f"device: '{args_list[0]}' is not implemented in the T-M1-04 read-only "
+            "skeleton; no device state was changed",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    default_root = Path(__file__).resolve().parent.parent
+    parser = build_parser(default_root)
+    args = parser.parse_args(args_list)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return EXIT_USAGE
+    try:
+        if args.command == "state":
+            return cmd_state(args)
+        if args.command == "preflight":
+            return cmd_preflight(args)
+        if args.command == "logs":
+            return cmd_logs(args)
+        if args.command == "ssh":
+            return cmd_ssh(args)
+        parser.error(f"unknown command: {args.command}")
+        return EXIT_USAGE
+    except DeviceError as exc:
+        print(f"device: {exc}", file=sys.stderr)
+        return exc.exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

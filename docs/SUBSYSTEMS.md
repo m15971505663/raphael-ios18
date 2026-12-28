@@ -23,3 +23,5 @@
 | `sensors` | todo | 手电、振动、按键、光感、霍尔 | platform | — | M4：基础传感器 |
 
 > 当前为手工初始表；M1 阶段已建立 `kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`、`boards/profiles/*.toml`、`boards/raphael/modules.toml`（T-M1-01）与驱动模块契约/主机测试/CI 框架（T-M1-02：`drivers/README.md`、`kernel/module_contract.py`、`tools/build drivers`、`kernel/ci_modules.py`、通用 `kernel/manifest.py`），由 `tools/check` 校验 schema/依赖/模块引用/boot-arg/module.json；各子系统证据落地后由 `tools/evidence` 生成/校验，避免手工漂移。
+>
+> 设备只读观测入口 `tools/device`（T-M1-04，待主控验收）已落地：`state`/`preflight`/`logs`/`ssh` 严格只读，`fastboot getvar all` 重定向绝对 0600 文件不接管道，UDP 5140 日志写绝对路径，SSH 目标/身份仅由 CLI/环境/本机 config 提供且 USB 优先 Wi-Fi 回退，命令有超时与恢复提示；`ram-boot`/`flash-boot`/`erase`/`overlay`/`reboot`/`shot` 未实现并明确非零拒绝。`usb` 等 M1 子系统驱动仍未实现，真机日志/SSH 验证归 T-M1-14/T-M1-16。

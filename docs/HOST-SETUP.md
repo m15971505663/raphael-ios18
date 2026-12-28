@@ -50,7 +50,7 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 仓库：`m15971505663/raphael-ios18`（私有）。
 - Actions：已启用；默认 `GITHUB_TOKEN` 权限 `read`。
 - Workflows：
-  - `host.yml`：Ubuntu 24.04，push/PR 运行 `./tools/check`（静态检查 + 当前 139 项主机测试）与 `./tools/build drivers`、`./tools/build runtime` 骨架构建。
+  - `host.yml`：Ubuntu 24.04，push/PR 运行 `./tools/check`（静态检查 + 当前 164 项主机测试）与 `./tools/build drivers`、`./tools/build runtime` 骨架构建。
   - macOS 工具链探测（临时 `macos-probe`，run 52214468734；已记录后移除 workflow）：`macos-15-intel` 可用，runner image `macos-15` 20261215.0925.1 → **macOS 15.8.3 (24H241)**、**Xcode 16.4 (16F6)**、Apple clang 17.0.0、Python 3.14.7、15 GiB RAM / 4 vCPU、根卷可用约 104 GiB。`kernel.yml` 固定使用 `macos-15-intel`；xnu-11215.81.4 构建按 pins/xnu.toml 选用 runner 上的 **Xcode 16.2 (16C5032a)** 作为 era-matched 工具链（RELEASE VMAPPLE，run 52243104410 成功；DEVELOPMENT 的 UBSan verifier 需后续单独处理）。
   - `kernel.yml`（T-M0-08 / T-M1-02）：push 修改 pins/xnu、kernel/patches、kernel/module_contract.py、kernel/ci_modules.py、kernel/manifest.py、kernel/subsystems/**、drivers/**、boards/raphael/modules.toml、boards/profiles/**、tools/build 或 workflow 时触发，也可手动 `workflow_dispatch`；运行 driver 主机测试、按 `modules.toml` + `module.json` 通用编译/链接启用模块，产出 `kernel-macho` artifact（`kernel.macho` + `kernel-manifest.json`）。
   - `rootfs.yml` / `release.yml`：待 `image/`、`release` 工具落地后接入；Apple 文件/私有固件只放本地或私有 runner 缓存/secret，不入 artifact 公开分发。
@@ -60,3 +60,23 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 
 - 设备当前未连接；连接后补做：只读 preflight（电量/解锁/当前 boot 与 rootfs sha/回退镜像）、补齐 `boards/raphael/device.lock.toml` 的 `wifi_mac`、记录现场状态到 `inputs/`。
 - 该步骤不阻塞 M0 主机/CI 开发，进入 M1 真机验证前完成。
+
+## 6. 设备只读观测入口（`tools/device`，T-M1-04）
+
+- 入口：`tools/device`（Python，SPDX BSD-2-Clause-Patent），当前只读骨架仅实现 `state`/`preflight`/`logs`/`ssh`；`ram-boot`/`flash-boot`/`erase`/`overlay`/`reboot`/`shot` 未实现，调用会明确非零报错，不伪装成功。
+- 配置优先级：CLI > `RAPHAEL_DEVICE_*` 环境变量 > `--config` 指定的显式 TOML 文件；SSH 目标/身份无内置默认值。
+  - 环境变量：`RAPHAEL_DEVICE_CONFIG`、`RAPHAEL_DEVICE_USB_TARGET`、`RAPHAEL_DEVICE_WIFI_TARGET`、`RAPHAEL_DEVICE_SSH_IDENTITY`、`RAPHAEL_DEVICE_BACKUP_REFERENCE`、`RAPHAEL_DEVICE_ROLLBACK_INDEX`。
+  - 配置键：`usb_ssh_target`、`wifi_ssh_target`、`ssh_identity`、`backup_reference`、`rollback_index`（其它键忽略，不打印配置内容）。
+- 常用命令：
+  ```sh
+  tools/device state [--json]
+  tools/device preflight --rollback-index <index.json> --backup-reference <backup-ref>
+  tools/device logs --out logs/kernel.log --duration 10
+  tools/device ssh -- <remote-command>
+  ```
+- 行为约定：
+  - `state`：无设备/未配置 SSH 目标时输出 `state: offline` 返回 0；fastboot 探测超时返回非零并提示杀挂起 fastboot 进程、长按电源+音量下 10–15 s 重进。
+  - `preflight`：先探测 `fastboot devices`（无设备时快速失败、不等待 `getvar`），再把 `fastboot getvar all` 重定向到绝对 0600 常规文件（不接管道、不打印 serialno 等字段），解析 `unlocked` 与电量（`battery-voltage`/`battery-soc`）；检查回退索引（默认 `artifacts/boots/index.json`，schema `{"current":{"image","sha256"},"rollback":[{"image","sha256"}]}`）与已存在的备份引用文件；独立失败一次列全并返回非零。
+  - `logs`：监听 USB CDC-ECM UDP 5140，写入日志的路径按调用 cwd 解析为绝对路径并打印；受 `--duration` 限制，无报文超时返回非零并提示检查 ECM/日志源。
+  - `ssh`：USB ECM SSH 优先、Wi-Fi SSH 回退；仅 OpenSSH 连接失败（rc=255）或超时回退，连通后远端命令非零退出不重复执行；默认命令超时 10 s、ConnectTimeout 5 s（可由 `--command-timeout`/`--connect-timeout` 覆盖）。
+  - 只读红线：不 flash/erase/format/reboot，不执行 `oem lock`/`fetch`；测试用本地 mock fastboot/ssh/loopback UDP fixture（`tests/test_device_tool.py`），不访问真机/网络/私有输入。

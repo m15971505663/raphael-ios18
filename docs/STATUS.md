@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-03 已验收，T-M1-04 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-03 已验收，T-M1-04 实现完成待主控验收）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -41,6 +41,7 @@
 - M1 配置真相与校验规则（T-M1-01，验收 commit `0c49448`）：新增 `boards/profiles/{daily,debug,recovery}.toml`（`schema_version = 1`、`name`/`purpose`、`bootargs` 仅引用已登记 boot-arg 名称，初始空）、`boards/raphael/modules.toml`（`[profiles]` → 启用模块，初始仅 M0 链接验证 `common/hello`）、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`（A.2 最小字段：`schema_version`/`name`/`status`/`description`/`depends`/`modules`/`host_tests`/`device_smoke`/`boot_args`/`evidence`/`next_action`/`limits`；`core-kernel` 为 `porting`，其余为 `todo`，`evidence` 为空不虚构，`depends` 为 `platform→core-kernel`、`cpu/storage/usb→platform`）；`tools/check` 新增 `validate_config_truth`：profile/modules/manifest schema 缺字段/坏类型/未知字段失败、`depends` 引用存在且依赖图无环、模块引用存在且禁止路径穿越/绝对路径、boot-arg 全局唯一且 `kind ∈ {daily,debug-only,diagnostic-temp}`、`owner`/`source` 非空、profile 只能引用已登记 boot-arg、`daily` 禁止 `debug-only`/`diagnostic-temp` 并保留诊断参数模式拒绝、未知 profile/arg 失败；新增 `tests/test_profiles_manifests.py`（16 项）覆盖重复 boot-arg、诊断参数进 daily、依赖环/未知依赖、缺 owner/source、坏 profile/manifest/modules 与真实仓库校验；`tests/test_check.py` fixture 同步新 schema；测试总数 115 项。
 - 驱动模块框架与主机测试/CI 扩展（T-M1-02，验收 commit `9da98ec`）：新增 `kernel/module_contract.py`（`module.json` v1 契约发现/校验：名称唯一、subsystem manifest 存在、源码/导出头/include_dirs/测试源存在且限定模块目录内、拒绝绝对路径/穿越/符号链接逃逸、依赖存在无环且 enabled profile 依赖闭包完整、跨模块 include 必须声明直接依赖且为导出头、link_check symbol/marker 声明与源码存在性）、`drivers/README.md` 契约/边界/命名/测试 flags 文档、`kernel/ci_modules.py`（按 `boards/raphael/modules.toml` + `module.json` 通用编译启用模块 arm64e kernel 对象并校验 link_check symbol，输出对象列表供 `EXTERNAL_MODULE_OBJECTS`）；`drivers/common/hello` 保留 M0 链接验证并新增 `tests/test_hello.c`（`hello_host`）接入模块主机测试；`tools/check` 接入模块校验；`tools/build drivers` 发现全部模块并编译运行声明的 C/C++ 主机测试（`-std=c11`/`-std=c++17 -Wall -Wextra -Werror -O2`，输出 gitignored `artifacts/drivers/`，编译警告/失败测试非零）；`.github/workflows/kernel.yml` 改为从 `modules.toml` + `module.json` 通用构建/链接启用模块（保留 RELEASE/VMAPPLE 与 hello 链接验证，不再硬编码 hello 路径），`kernel/manifest.py build/validate` 通用生成并对照仓库校验模块列表、module.json/源码/对象 sha256 与每模块 `link_check` marker，`host.yml` 增加 driver host tests 步骤；新增 `tests/test_module_contract.py`（10 项）、`tests/test_drivers_build.py`（6 项）、`tests/test_ci_modules.py`（3 项）并重写 `tests/test_kernel_manifest.py`（8 项），覆盖坏 module.json、缺失源/导出/测试源、路径穿越/绝对路径/符号链接逃逸、重名、依赖环、未声明依赖 include、enabled profile 依赖缺口、编译警告、失败测试、marker/symbol 缺失等失败场景（`tests/test_profiles_manifests.py` 增加 1 项 config truth 模块校验集成测试）；`./tools/check` 139 项通过、`./tools/build drivers` 通过；macOS kernel CI run `52252872999` 成功（host run `52252873063` 成功），artifact `kernel-macho` 的 `kernel.macho` sha256 `ded2bcff92a008af2a7ad1c8e010f75b40dd5cd442fa8cc5ea30b9ed17982b64`（13,499,904 B，`modules_built/modules_linked=true`，hello marker found）；验收 commit `9da98ec`。
 - `power-policy` 可移植策略模块（T-M1-03，验收 commit `3e4849b`，实现 `024bd77`）：新增 `drivers/protocol/power-policy/{module.json,README.md,include/power_policy.h,src/power_policy.c,tests/test_power_policy.c}`（C11 纯逻辑，无 MMIO/锁/IOKit/动态分配/libc 调用，SPDX 与来源注释完整）：restart 模式解析（仅精确 `normal`/`bootloader`/`recovery`，非法/未知模式拒绝且不改输出）、PON spare reason 映射（仅采用 `boards/raphael/board.toml` `[power].pon_bootloader_mode=0x2`/`pon_recovery_mode=0x1`，来源 `linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:52-53`；`normal` 哨兵 0 依据 pinned `reboot-mode.c:22-39,42-53` magic 0 不写）、语义 PON reset type（warm/shutdown/hard，仅枚举无寄存器编码）、restart 计划顺序（bootloader/recovery：spare reason -> hard reset type -> trigger；normal 无 reason 步骤）与 halt/回退计划顺序（主 shutdown reset -> trigger，再回退 hard reset -> trigger）；修正：`pins/linux-reference.toml` mainline 路径新增并核验 `drivers/input/misc/pm8941-pwrkey.c`、`drivers/power/reset/qcom-pon.c`、`drivers/power/reset/reboot-mode.c`（固定 commit `adc218676eef25575469234709c2d87185ca223a`），reset type 映射引用 `pm8941-pwrkey.c:116-128`（`SYS_HALT/SYS_POWER_OFF` -> `SHUTDOWN`，`SYS_RESTART` 非 `REBOOT_WARM` -> `HARD`），spare 写入依据 `qcom-pon.c:15-18,30-40,88-94`；寄存器编码/PS_HOLD 写序列转录进 platform 驱动/`board.toml`、normal 清理语义、warm 触发路径、IMEM magic（pins 无固定来源）与真机验证仍登记待取证；新增 `tests/test_power_policy.py`（4 项：header 常量与 board.toml 一致、reset/PON 驱动路径已 pin 且行号引用存在、交换 bootloader/recovery 映射时 C 测试失败、fallback 排到 primary 前时 C 测试失败）；`kernel/subsystems/platform/manifest.toml` 登记 `protocol/power-policy` 与 host tests 并转 `porting`；`./tools/check` 143 项通过、`./tools/build drivers` 2/2 模块 `power_policy_host` 通过；内核 CI/真机未测；验收 commit `3e4849b`。
+- `tools/device` 只读骨架（T-M1-04，待主控验收）：新增可执行 `tools/device`（Python，SPDX BSD-2-Clause-Patent，只读）：`state` 检测 fastboot / USB-ECM SSH / Wi-Fi SSH / offline（`--json` 可机读）；`preflight` 先探测 `fastboot devices`（无设备快速失败），再将 `fastboot getvar all` 重定向到绝对 0600 常规文件（不接管道、不打印 serialno 等字段）后检查 `unlocked`、电量（`battery-voltage`/`battery-soc`）、回退索引记录（默认 `artifacts/boots/index.json`，schema `current{image,sha256}` + `rollback[{image,sha256}]`，`--rollback-index` 可覆盖）与备份引用（`--backup-reference`/环境/config，无私有默认路径），独立失败全部聚合并返回非零；`logs` 监听 UDP 5140 写入绝对路径日志（相对路径按调用 cwd 解析为绝对路径，受 `--duration` 限制，无数据超时非零并给恢复提示）；`ssh -- <cmd>` USB ECM SSH 优先、Wi-Fi SSH 回退（仅 OpenSSH 连接失败 rc=255/超时回退，连接后远端命令非零不重复执行）；SSH 目标/身份仅由 CLI/环境 `RAPHAEL_DEVICE_*`/显式 `--config` TOML 提供，无硬编码私有路径/密钥/真实地址/MAC/序列号；命令有超时（fastboot 超时杀进程组并提示长按电源+音量下 10–15 s 重进 fastboot）；不实现 `ram-boot`/`flash-boot`/`erase`/`overlay`/`reboot`/`shot`，调用明确报未实现非零退出，不调用 `oem lock`/`fetch`；新增 `tests/test_device_tool.py`（21 项，本地 mock fastboot/ssh/loopback UDP fixture，不访问真机/网络/私有输入）覆盖 state 分支、preflight 失败聚合、getvar 非管道文件重定向与权限、相对日志绝对化与收包、无包超时、SSH 回退顺序/环境与配置来源/远端失败不重跑、未实现拒绝、无私有默认泄漏；`./tools/check` 164 项通过；真机测试归 T-M1-16。
 
 ## 待办（M0）
 
@@ -61,7 +62,8 @@
 - [x] `boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest 与 `tools/check` 校验规则（T-M1-01，验收 commit `0c49448`）。
 - [x] 驱动模块框架与主机测试/CI 扩展（T-M1-02，验收 commit `9da98ec`，kernel CI run `52252872999`）。
 - [x] `power-policy` 可移植策略模块（T-M1-03，验收 commit `3e4849b`）。
-- [ ] 其余 M1 任务（T-M1-04～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-04`。
+- [ ] `tools/device` 只读骨架（T-M1-04）已实现并提交，待主控验收。
+- [ ] 其余 M1 任务（T-M1-05～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)。
 
 ## 待取证项（board.toml）
 
@@ -85,11 +87,12 @@
 - [ ] 当前设备状态/回退镜像现场记录（设备当前未连接；连接后补齐 `device.lock.toml` 并做一次只读 preflight）。
 - 说明：私有输入细节见本地 `inputs/README.md`、`inputs/manifests/verification.txt` 与 `boards/raphael/firmware.lock.toml`（均 gitignored）。
 
-## 设计线索（来自旧 `tools/device.py` 审查，不复制旧代码）
+## 设备工具设计约定（T-M1-04）
 
-- 日志输出路径必须绝对化，避免子进程 chdir 后写到错误目录。
-- `fastboot boot` 的 `OKAY` 可能出现在 stderr，判定需合并 stdout/stderr 输出。
-- 后续实现新 `tools/device` 时应体现以上行为；旧仓代码按重开发前提丢弃。
+- 日志输出路径必须绝对化，避免子进程 chdir 后写到错误目录（`tools/device logs` 已按调用 cwd 解析为绝对路径并打印）。
+- `fastboot getvar all` 输出重定向到绝对常规文件（0600），不接管道、不打印 serialno 等字段；`oem lock`/`fetch` 永不允许。
+- 后续 `ram-boot` 等 fastboot 命令的 `OKAY` 可能出现在 stderr，判定需合并 stdout/stderr；未实现子命令保持明确非零报错，不伪装成功。
+- 旧仓代码按重开发前提丢弃，本工具仅按新仓任务卡与架构约定实现。
 
 ## 变更记录
 
@@ -107,6 +110,7 @@
 - 2026-12-28 T-M1-02：新增 `kernel/module_contract.py`、`drivers/README.md`、`kernel/ci_modules.py`；`tools/check` 接入 module.json v1 校验；`tools/build drivers` 编译运行模块主机测试；hello 增加 `hello_host` C 测试；`kernel/manifest.py` 通用 build/validate 与 `kernel.yml` 按 `modules.toml` + `module.json` 构建/链接启用模块；新增 `tests/test_module_contract.py`（10）、`tests/test_drivers_build.py`（6）、`tests/test_ci_modules.py`（3），重写 `tests/test_kernel_manifest.py`（8）、`test_profiles_manifests.py` 增 1 项；`./tools/check` 139 项通过、`./tools/build drivers` 通过；kernel CI run `52252872999` 成功（kernel sha256 `ded2bcff92a008af2a7ad1c8e010f75b40dd5cd442fa8cc5ea30b9ed17982b64`）；验收 commit `9da98ec`。
 - 2026-12-28 T-M1-03：新增 `drivers/protocol/power-policy`（`module.json`、`README.md`、`include/power_policy.h`、`src/power_policy.c`、`tests/test_power_policy.c`）与 `tests/test_power_policy.py`（4 项）；实现 restart 模式解析/拒绝、PON spare reason 映射（bootloader 0x2/recovery 0x1）、语义 PON reset type、restart 与 halt/fallback 计划顺序；登记 PON 寄存器/PS_HOLD 等待取证项；更新 `kernel/subsystems/platform/manifest.toml`、`docs/SUBSYSTEMS.md`、`drivers/README.md`；`./tools/check` 143 项通过、`./tools/build drivers` 2/2 通过；主控复核补充 `pins/linux-reference.toml` 来源（commit `3e4849b`）；验收 commit `3e4849b`。
 - 2026-12-28 T-M1-03 修正：`pins/linux-reference.toml` mainline paths 增加 `drivers/input/misc/pm8941-pwrkey.c`、`drivers/power/reset/qcom-pon.c`、`drivers/power/reset/reboot-mode.c`（固定 commit `adc218676eef25575469234709c2d87185ca223a`，raw 核验）；`power_policy_pon_reset_type_for_restart` 的 hard 语义映射与 halt 主/回退 reset type 按 `pm8941-pwrkey.c:116-128` 引用（`:117-120` SHUTDOWN、`:121-127` SYS_RESTART 非 REBOOT_WARM HARD），spare/normal 语义引用 `qcom-pon.c:15-18,30-40,88-94` 与 `reboot-mode.c:22-39,42-53`；更新 README/headers/comments 与 `tests/test_power_policy.py`（4 项，新增 pin/行号引用回归）；`./tools/check` 143 项通过、`./tools/build drivers` 2/2 通过。
+- 2026-12-28 T-M1-04：新增可执行 `tools/device`（只读 `state`/`preflight`/`logs`/`ssh`；未实现子命令明确拒绝）与 `tests/test_device_tool.py`（21 项，mock fastboot/ssh/loopback UDP fixture）；更新 `docs/HOST-SETUP.md` 使用说明与 `docs/SUBSYSTEMS.md` 设备只读观测入口说明；`./tools/check` 164 项通过；待主控验收。
 
 ## 已知限制/决定
 
