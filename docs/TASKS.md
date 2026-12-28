@@ -286,7 +286,7 @@
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | todo | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | todo | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | todo | T-M1-04, T-M1-09～15, T-M1-PRE-01 | fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
-| T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | blocked | 设备连接 | 只读设备基线；见第 6 节 |
+| T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -572,7 +572,7 @@
 
 ### M1 待决/风险登记
 
-- **设备未连接**：`T-M1-PRE-01` 为 `blocked`；`T-M1-16` 依赖设备只读基线与用户确认后的 RAM 启动，设备恢复连接后先补基线。
+- **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
 - **M1 Gate 的 SSH 载荷**：`T-M1-15` 需要给出可溯源的最小 sshd/init 构建路径；若来源/许可/构建无法在单任务内闭合，先停下由主控补 ADR/拆任务。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
 - **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
@@ -584,8 +584,12 @@
 
 ### T-M1-PRE-01 — 设备只读基线与 `device.lock.toml` 补全
 
-- **状态**：blocked（当前设备未通过 USB 连接；连接后派发）
+- **状态**：done（验收 commit `bf254e9`）
 - **依赖**：无（设备连接 + 用户确认只读采集）
 - **目标**：连接设备后补齐只读基线：电量/解锁状态/当前 boot 与 rootfs 哈希/回退镜像记录/关键分区备份引用；按现有工具补齐 `boards/raphael/device.lock.toml`（只写本机 gitignored，不打印/入库真实 MAC/序列号）；归档到 `调试记录/<日期>-device-baseline/`。
 - **红线**：只读采集，不 flash/erase/format；实际工具入口待 `tools/device` 落地前可用明确命令，但不得写手机闪存。
-- **验收**：基线记录/证据路径、`tools/inputs`/`tools/check` 通过、不改 `docs/TASKS.md` 状态；主控验收后更新为 done。
+- **验收**：
+  - [x] 基线记录/证据路径：`调试记录/2026-12-28-device-baseline/`、`inputs/device/baseline-2026-12-28.json`、`artifacts/boots/index.json`（current + 3 回退镜像）。
+  - [x] `boards/raphael/device.lock.toml` 补齐 `wifi_mac` 与 `[baseline]`（gitignored，0600，不打印/入库）。
+  - [x] `./tools/inputs` 65 entries 通过、`./tools/check` 通过；真机 `tools/device state/ssh/preflight` 只读验证通过（`usb-ssh`/`fastboot`/`ok=true`）；未写闪存。
+- **证据**：commit `bf254e9`；`调试记录/2026-12-28-device-baseline/{README.md,commands.txt,evidence.json,logs/}`、`inputs/device/getvar-all-20261228-194850.txt`（0600 gitignored，含序列号不打印/不入库）。

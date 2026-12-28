@@ -58,7 +58,7 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 
 ## 5. 设备侧（延后）
 
-- 已完成（2026-12-28，T-M1-PRE-01 执行完成待主控验收）：设备经 USB CDC-ECM SSH + fastboot 只读采集；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json` 真机通过（`ok=true`：unlocked yes、battery-voltage=4413、rollback 3 条、backup 引用存在，原始 getvar 重定向到 gitignored 0600 `inputs/device/getvar-all-20261228-194850.txt`）；`boards/raphael/device.lock.toml` 补齐 `wifi_mac` 与 `[baseline]`（chmod 600）、`artifacts/boots/index.json` 记录当前 boot `boot-opt4-0314-wifi18rates-release.img`（sha256 `25b785d2…`）与 3 个回退镜像；rootfs 来源镜像 `root-flash.simg` sha256 `48aab2f9…`；备份 `MANIFEST.sha256` 52/52；现场摘要写 `inputs/device/baseline-2026-12-28.json`，脱敏证据 `调试记录/2026-12-28-device-baseline/`。未写闪存。
+- 已完成（2026-12-28，T-M1-PRE-01，验收 commit `bf254e9`）：设备经 USB CDC-ECM SSH + fastboot 只读采集；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json` 真机通过（`ok=true`：unlocked yes、battery-voltage=4413、rollback 3 条、backup 引用存在，原始 getvar 重定向到 gitignored 0600 `inputs/device/getvar-all-20261228-194850.txt`）；`boards/raphael/device.lock.toml` 补齐 `wifi_mac` 与 `[baseline]`（chmod 600）、`artifacts/boots/index.json` 记录当前 boot `boot-opt4-0314-wifi18rates-release.img`（sha256 `25b785d2…`）与 3 个回退镜像；rootfs 来源镜像 `root-flash.simg` sha256 `48aab2f9…`；备份 `MANIFEST.sha256` 52/52；现场摘要写 `inputs/device/baseline-2026-12-28.json`，脱敏证据 `调试记录/2026-12-28-device-baseline/`。未写闪存。
 - 该步骤不阻塞 M0 主机/CI 开发，进入 M1 真机验证前完成。
 
 ## 6. 设备只读观测入口（`tools/device`，T-M1-04）
