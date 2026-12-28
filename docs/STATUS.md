@@ -36,6 +36,7 @@
 - `tools/fetch-inputs`（T-M0-06，验收 commit `ca37de0`）：新增可执行 `tools/fetch-inputs`（Python，缓存目录 gitignored `research/inputs/`）：读取 `pins/*.toml` 的 git 源 pin（XNU/darwin-xnu-build/Linux/raphael DTS/Wi-Fi/GPU/ldid）与带 sha256 的 release/Python sdist archive pin；默认 `--check` 不触网校验本地缓存，`--fetch` 拉取缺失/不匹配项（git 固定 commit、archive sha256/size），`--json` 输出机器可读结果；一次列出缺文件/坏 TOML/缺字段/缺失/不匹配/错误，不处理也不打印 `inputs/` 私有输入或密钥；新增 `tests/test_fetch_inputs.py`（8 项，本地 file:// git/archive fixture，不访问外网）覆盖全缺失、fetch 后通过、损坏 archive、缺失 git commit、坏 sha、畸形 pin 多错并报、缺 pin 文件/坏 TOML 同报、错误 commit 失败与 check 模式不触网。
 - `tools/build` preflight + runtime 最小骨架（T-M0-07，验收 commit `fa918c7`）：新增可执行 `tools/build`（`preflight` 汇总 host/private inputs/pins 配置/输出路径与磁盘检查，一次列全并返回非零；`runtime` 调用 `runtime/build.py`）；新增 `runtime/overlay.toml`（schema_version=1 空清单）与 `runtime/build.py`（校验 overlay v1、支持 `file-replace`/`symlink` 最小条目、路径穿越/重复 id/未知或未实现 kind 拒绝、确定性 `manifest.json` + `payload/` + `runtime.tar` 固定 mtime/uid/gid/排序，不实现设备 install/verify/rollback）；`.github/workflows/host.yml` 增加 `tools/build runtime` 步骤；新增 `tests/test_build.py`（7 项，fixture host/inputs/pins、preflight 多错聚合与 JSON、runtime 双构建字节一致、空 overlay、非法 overlay 失败）；本机 `./tools/build preflight` 通过（13 pin 配置 + 13 cache 未拉取警告）、`tools/build runtime` 双构建 sha256 一致；`tests/` 共 71 项通过。
 - macOS CI vanilla XNU + hello 外部模块链接（T-M0-08，验收 commit `27d8dc5`）：新增 `.github/workflows/kernel.yml`（`macos-15-intel`，Xcode 16.2 era toolchain、`MACOS_VERSION=15.3`、`KERNEL_CONFIG=RELEASE`、`ARCH_CONFIG=ARM64`、`MACHINE_CONFIG=VMAPPLE`）：按 `pins/xnu.toml` 检出 pinned `darwin-xnu-build` + `tools/xnu-tree sync`（应用 link hook patch）、链接最小 hello 外部模块对象（`drivers/common/hello/{module.json,hello.c,README.md}`，`-arch arm64e -mkernel`）、输出并校验 `kernel-manifest.json` 与 `kernel.macho` artifact；新增 `kernel/patches/xnu-11215.81.4/link/0001-add-external-module-object-link-hook.patch`（`EXTERNAL_MODULE_OBJECTS` 追加到 `link.filelist`/`nonltolink.filelist`，APSL-2.0 license/series）与 `kernel/manifest.py` + `tests/test_hello_module.py`/`tests/test_kernel_manifest.py`；CI run `52243104410` 成功，artifact `kernel-macho` 的 `kernel.macho` sha256 `07f3d8b7…`（13,499,904 B，含 hello marker），`kernel-manifest.json` `hello_module_linked=true`；本地 `./tools/check` 79 项通过。已知限制：M0 spike 使用 `RELEASE`（`DEVELOPMENT` 的 XNUPOST ABI 测试会触发开源工具链 UBSan verifier 失败，需后续显式处理）。
+- `boot/pack` 最小 Android boot v2 打包器（T-M0-09）：新增 `boot/pack/{__init__.py,bootimg.py,pack.py,README.md}`：按公开 AOSP boot image v2 头（1660 B，含 v1 recovery_dtbo 字段与 v2 dtb 字段）实现确定性 pack、解析/校验（magic/version/header_size/page_size 2^k 对齐/section 尺寸与边界/recovery_dtbo_offset/SHA-1 id）、`inspect`/`validate`/`pack` CLI；`pack` 默认从 `boards/raphael/board.toml` 读取 `storage.sector_size` 与 `boot_size_bytes` 约束（可显式 `--page-size`/`--no-board-limit`）；新增 `tests/test_boot_pack.py`（10 项：roundtrip/偏移/确定性/id 校验/可选 section/畸形头部与越界/CLI pack+inspect+validate/board 限制/缺输入失败）。
 
 ## 待办（M0）
 
@@ -48,7 +49,8 @@
 - [x] `pins/` 下载校验工具 `tools/fetch-inputs`（T-M0-06，验收 commit `ca37de0`）。
 - [x] `tools/build` preflight + runtime 最小骨架（T-M0-07，验收 commit `fa918c7`）。
 - [x] macOS CI：vanilla XNU 编译 + 最小外部模块链接 hook → `kernel-manifest.json`（T-M0-08，验收 commit `27d8dc5`）。
-- [ ] `boot/adt`、`boot/pack` 最小生成/校验/打包 + 测试。
+- [x] `boot/pack` 最小生成/校验/打包 + 测试（T-M0-09）。
+- [ ] `boot/adt` 最小 ADT 生成/校验 + 测试。
 
 ## 待取证项（board.toml）
 
@@ -88,6 +90,7 @@
 - 2026-12-28 T-M0-06：新增 `tools/fetch-inputs` 与 `tests/test_fetch_inputs.py`（8 项，本地 fixture）；`.gitignore` 增加 `research/inputs/`；更新待办；验收 commit `ca37de0`。
 - 2026-12-28 T-M0-07：新增 `tools/build`（preflight/runtime）、`runtime/overlay.toml`、`runtime/build.py` 与 `tests/test_build.py`（7 项）；`host.yml` 增加 runtime skeleton 构建；更新待办；验收 commit `fa918c7`。
 - 2026-12-28 T-M0-08：新增 macOS `kernel.yml`、link hook patch、`drivers/common/hello`、`kernel/manifest.py` 与主机测试；CI run `52243104410` 构建 `kernel.macho`（sha256 `07f3d8b7…`）含 hello marker；更新待办与 core-kernel 状态；验收 commit `27d8dc5`。
+- 2026-12-28 T-M0-09：新增 `boot/pack` Android boot v2 packer/parser/validator 与 `tests/test_boot_pack.py`（10 项）；更新待办。
 
 ## 已知限制/决定
 
