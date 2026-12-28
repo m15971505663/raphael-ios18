@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-12 + T-M1-PRE-01 已验收，T-M1-13 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-13 + T-M1-PRE-01 已验收，T-M1-14 执行中）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -73,7 +73,8 @@
 - [x] `platform` 最小时钟/RPMh（T-M1-11，验收 commit `57317fe`，kernel CI run `52292824571`）。
 - [x] 设备只读基线与 `device.lock.toml` 补全（T-M1-PRE-01，验收 commit `bf254e9` 已由主控回填，验收 commit `21476c9` 记录；未写闪存）。
 - [x] `cpu` PSCI 8 核 bring-up 与拓扑（T-M1-12，验收 commit `61e2f94`，kernel CI run `52298523161`）。
-- [ ] 其余 M1 任务（T-M1-13～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-13`。
+- [x] `storage` UFS + HFS+ 只读根卷最小核心（T-M1-13，验收 commit `eef349a`，kernel CI run `52307900697`）。
+- [ ] 其余 M1 任务（T-M1-14～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-14`。
 
 ## 待取证项（board.toml）
 
@@ -172,7 +173,7 @@
 - 验证：`./tools/build drivers`（5/5 模块通过，含 `sm8150_cpu_host: all checks passed`）；`./tools/check` 254 项全绿；`kernel/ci_modules.py build-objects` 经本地 aarch64-none-elf clang wrapper 编译全部 5 个启用模块对象并校验 link_check symbol（`sm8150_cpu.o` 5,992 B / text 2,204 B，sha256 `5e05887f7be0f98475015e2561745d863d95d4a102d47aaa8a7279001c63484a`，`sm8150_cpu_init`/`sm8150_cpu_deinit`/`sm8150_cpu_start_secondaries` 符号与 marker 存在）；无 macOS/kernel CI 实际构建与真机证据。
 - 未测/遗留：macOS kernel CI 编译链接与 manifest（由主控验收后统一 push/运行）；PSCI SMC 调用内核胶水与入口点/CPUSS 时钟硬件后端绑定；真机 ATF 版本/SMC/8 核启动证据（T-M1-16）；最小 cpufreq/DVFS（后续任务）。
 
-## storage UFS + HFS+ 只读根卷（T-M1-13，实现完成待验收）
+## storage UFS + HFS+ 只读根卷（T-M1-13，验收 commit `eef349a`）
 
 - 新增 `drivers/soc/sm8150/ufs/{module.json,README.md,include/sm8150_ufs.h,src/sm8150_ufs.c,tests/test_ufs.c}`：可移植 C11 模块（无 MMIO/libc/锁/动态分配/文件系统解析器），提供 `sm8150_ufs_board_geometry`/`sm8150_ufs_controller_config`、`sm8150_ufs_validate_geometry`（拒绝非法/不支持块大小、非法分区名、非 `hfsplus` root_fs、反向/溢出 LBA、size 不一致）、`sm8150_ufs_validate_controller_config`（窗口/PHY/lanes/reset 名校验与 32-bit 溢出拒绝）、`sm8150_ufs_init/deinit`（要求 controller_init/read_sectors/mount_hfsplus_root 回调，校验后只调用一次 controller_init，失败保持未初始化）、`sm8150_ufs_prepare_clocks`（按 pinned DT 顺序经 `soc/sm8150/clock-rpmh` 启用 8 个 GCC UFS branch + RPMH CXO，失败即停）、`sm8150_ufs_get_partition`/`validate_read_descriptor`/`read_partition`/`read_root_sectors`（仅 `userdata` root LBA 范围可寻址，严格边界/buffer/sector 检查，错误传播不重试）、无条件只读写锁 `sm8150_ufs_write_partition`（恒返回 `WRITE_PROTECTED`，后端协议无写回调）与 `sm8150_ufs_mount_root_read_only`（复用 XNU 现有 HFS+ 实现：仅校验 `root_fs=="hfsplus"` 并将只读挂载描述符交内核胶水 `mount_hfsplus_root` 回调绑定 XNU HFS+ VFS；不写自定义文件系统解析器）。
 - 来源与配置：`boards/raphael/board.toml [storage]` 新增并来源化 `controller_base=0x1d84000`/`controller_size=0x2500`/`phy_base=0x1d87000`/`phy_size=0x1000`/`lanes_per_direction=2`/`reset_name=GCC_UFS_PHY_BCR`（pinned mainline `sm8150.dtsi:2069-2071,2075,2077-2078,2116-2118`；已有 `sm8150.dtsi` 与 `xiaomi-sm8150-common.dtsi` 路径在固定 commit 复核 raw HTTP 200，无需新增 pins 路径）；`tools/check` 扩展 `[storage]` 校验（hex/32-bit 窗口溢出/>0/lanes>0/sector_size 2 的幂/root_fs=hfsplus/boot≠root 分区/size 自洽）；`drivers/soc/sm8150/ufs/README.md` 记录 DT 时钟顺序 `sm8150.dtsi:2082-2101`、raphael DTS 使能 `xiaomi-sm8150-common.dtsi:440-453` 及未取证项。
@@ -209,7 +210,7 @@
 - 2026-12-28 T-M1-PRE-01：设备 USB CDC-ECM + fastboot 只读基线完成（`调试记录/2026-12-28-device-baseline/`、`inputs/device/baseline-2026-12-28.json`、gitignored 0600 `boards/raphael/device.lock.toml` + `artifacts/boots/index.json`）；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json`（`ok=true`）真机通过；`./tools/inputs` 65 entries / `./tools/check` 通过；未写闪存；验收 commit `bf254e9`。
 - 2026-12-28 T-M1-11：新增 `drivers/soc/sm8150/clock-rpmh`（UFS/USB/CPUSS 最小 GCC 时钟 enable/rate + RPMh CXO/CXO_A/通用资源投票 + cmd-db/BCM 编解码），`board.toml [clock]` 来源化寄存器/rate 表、`tools/check` clock 校验、pins 路径核验、`tests/test_clock_rpmh_driver.py` 14 项（含 6 个 mutation）、modules/manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 240 项全绿、`./tools/build drivers` 4/4 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_clock_rpmh.o` sha256 `553ab752…`）；macOS kernel CI 手动 dispatch run `52292824571` 成功（首次 push run `52290304586` 被平台取消），`kernel.macho` sha256 `fd7b4df8638624d207e7807495f77edab5656ef82a5212967a7be68827bcf39a`（4 个模块 marker 全部命中）；host CI run `52290304777` 成功；验收 commit `57317fe`。
 - 2026-12-28 T-M1-12：新增 `drivers/soc/sm8150/cpu`（SM8150/raphael PSCI 8 核 bring-up：PSCI_VERSION/CPU_ON/AFFINITY_INFO/SYSTEM_OFF/SYSTEM_RESET 封装、MPIDR/核数/容量/频域拓扑、启动序列与参数/非法核号校验、CPUSS 时钟前置启用、platform trigger 适配器），`board.toml [cpu]` 来源化拓扑、`tools/check` cpu 校验、pins 新增核验 PSCI/SMCCC 路径、`tests/test_cpu_driver.py` 14 项（含 6 个 mutation）、modules/cpu manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 254 项全绿、`./tools/build drivers` 5/5 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_cpu.o` sha256 `5e05887f…`）；cpufreq/DVFS 未硬填并登记后续；macOS kernel CI run `52298523161` 成功，`kernel.macho` sha256 `8d007ab2b08faa6dfefd707b00b36f0761945118842a9c21613ae447e99a1df9`（5 个模块 marker 全部命中），host CI run `52298522946` 成功；验收 commit `61e2f94`。
-- 2026-12-28 T-M1-13（实现完成待验收）：新增 `drivers/soc/sm8150/ufs`（UFS 几何/控制器配置校验、只读块读写路径与无条件写锁、DT 时钟顺序启用、复用 XNU HFS+ 的只读根挂载契约），`board.toml [storage]` 来源化控制器/PHY DTS 资源与 `tools/check` storage 校验扩展，modules/storage manifest 接线，`tests/test_ufs_driver.py` 14 项（含 8 个 mutation）；`./tools/check` 268 项全绿、`./tools/build drivers` 6/6 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号/marker 检查通过（`sm8150_ufs.o` sha256 `1c2d5df6…`）；UFSHCI/PHY/时钟硬件胶水与 XNU HFS+ 挂载胶水钩子待后续；无 macOS CI/真机证据。
+- 2026-12-28 T-M1-13：新增 `drivers/soc/sm8150/ufs`（UFS 几何/控制器配置校验、只读块读写路径与无条件写锁、DT 时钟顺序启用、复用 XNU HFS+ 的只读根挂载契约），`board.toml [storage]` 来源化控制器/PHY DTS 资源与 `tools/check` storage 校验扩展，modules/storage manifest 接线，`tests/test_ufs_driver.py` 14 项（含 8 个 mutation）；`./tools/check` 268 项全绿、`./tools/build drivers` 6/6 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号/marker 检查通过（`sm8150_ufs.o` sha256 `1c2d5df6…`）；UFSHCI/PHY/时钟硬件胶水与 XNU HFS+ 挂载胶水钩子待后续；macOS kernel CI 手动 dispatch run `52307900697` 成功（首次 push run `52305303656` 被平台取消），`kernel.macho` sha256 `200782ca4f4f7286a2ee9030370e6b88d310217bc1aa1c49c6e30e0fe8013052`（6 个模块 marker 全部命中），host CI run `52305303689` 成功；验收 commit `eef349a`。
 
 ## 已知限制/决定
 

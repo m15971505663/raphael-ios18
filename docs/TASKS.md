@@ -282,8 +282,8 @@
 | T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | done | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接（已验收 `32d5319`） |
 | T-M1-11 | `platform`：最小时钟/RPMh | done | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests（已验收 `57317fe`） |
 | T-M1-12 | `cpu`：PSCI 8 核 bring-up | done | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests（已验收 `61e2f94`） |
-| T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | doing | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+） |
-| T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | todo | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
+| T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
+| T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | doing | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | todo | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | todo | T-M1-04, T-M1-09～15, T-M1-PRE-01 | fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
@@ -503,7 +503,7 @@
 
 ### T-M1-13 — `storage`：UFS + HFS+ 只读根卷
 
-- **状态**：doing
+- **状态**：done（验收 commit `eef349a`）
 - **依赖**：T-M1-10, T-M1-11
 - **目标**：实现 M1 最小 UFS 块设备驱动并将 `userdata` HFS+ 根卷只读挂载（复用 XNU 现有 HFS+ 实现，不重写文件系统）。
 - **范围**：
@@ -513,13 +513,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/storage/manifest.toml`；不改 `docs/TASKS.md`。
 - **非目标**：不实现写/flush/durability/恢复 journal（后续）；不构建完整 rootfs 镜像（M2）；不碰 boot 以外分区。
 - **验收**：
-  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 storage 模块。
-  - 测试能抓到越界 LBA、写保护绕过、错误块大小/几何问题。
-- **证据**：验收后由主控回填 commit/CI run/产物哈希；真机只读挂载证据归 T-M1-16。
+  - [x] `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 storage 模块。
+  - [x] 测试能抓到越界 LBA、写保护绕过、错误块大小/几何问题。
+- **证据**：commit `eef349a`；`./tools/check`（268 项主机测试全绿，新增 `tests/test_ufs_driver.py` 14 项含 8 个 mutation）、`./tools/build drivers` 6/6 通过（`soc/sm8150/ufs:sm8150_ufs_host`）；macOS kernel CI 手动 dispatch run `52307900697` 成功（首次 push run `52305303656` 被平台取消），host CI run `52305303689` 成功，`kernel.macho` sha256 `200782ca4f4f7286a2ee9030370e6b88d310217bc1aa1c49c6e30e0fe8013052`（13,517,392 B，`modules_built/modules_linked=true`，6 个模块 marker 全部命中）；真机只读挂载证据归 T-M1-16。
 
 ### T-M1-14 — `usb`：DWC3 device + CDC-ECM + 内核日志 UDP
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-10, T-M1-11
 - **目标**：实现 M1 最小 USB DWC3 device + CDC-ECM 链路与内核日志 UDP 5140 传输，为日志采集与 T-M1-15 SSH 提供网络通道。
 - **范围**：
