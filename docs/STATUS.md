@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-09 已验收，T-M1-10 完成待主控验收）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-10 已验收，T-M1-11 执行中）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -69,8 +69,8 @@
 - [x] `boot/uefi` 最小环境（T-M1-07，验收 commit `aefddae`）。
 - [x] `boot/darwin` 最小交接（T-M1-08，验收 commit `410e91b`）。
 - [x] `tools/build boot` 与引导链集成打包（T-M1-09，验收 commit `7d28f36`）。
-- [x] `platform` 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，完成待主控验收）。
-- [ ] 其余 M1 任务（T-M1-11～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)。
+- [x] `platform` 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，验收 commit `32d5319`，kernel CI run `52282925075`）。
+- [ ] 其余 M1 任务（T-M1-11～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-11`。
 
 ## 待取证项（board.toml）
 
@@ -140,7 +140,7 @@
 - 测试与 smoke：新增 `tests/test_boot_integrate.py`（8 项合成 fixture，无私有输入/网络）：双构建字节一致、manifest/image/payload 哈希与字段校验、profile bootargs 组合/引号、未知/诊断 boot-arg、缺输入/坏 ADT/超尺寸/未知 profile/配置不匹配、tracked 路径私有输入/输出拒绝、真实仓库配置 + 合成输入构建；`./tools/check` 212 项全绿。本机私有输入 smoke（kernel artifact + 私有 ADT 仅作输入，不打印内容，产物只写 gitignored `artifacts/boot/daily/`）：`boot-raphael-daily-0.1.0.img` 13,725,696 B sha256 `652aa1d683ae52b39710658e8b2c793ac6a2453b9abde935b055bab2237f9215`、`boot-manifest.json` sha256 `24e494f162d72663cfddace34d6d8b2b195e8a4784b94a79cb6a6b73afaf333e`，双次构建字节一致，`boot/pack validate` 与 manifest 校验通过（boot id sha1 `b5b542cf9c8cd74f5fec1ed2f6f3711e8445bb75`）；证据 `调试记录/2026-12-28-boot-integrate-smoke/`。
 - 未测/遗留：boot v2 load addresses 暂留 0（board.toml/真机尚无 ABL/RAM 加载地址取证，不臆造数字）；未加 AVB footer/签名，未做真机 RAM 启动（T-M1-16）；本任务不执行 fastboot/不写闪存、不构建 rootfs/发布包；`boot/integrate.py` 只记录启用模块在仓库配置/源码层面的哈希，不校验内核镜像内 marker（由 kernel/manifest.py 负责）。
 
-## platform 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，完成待主控验收）
+## platform 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，验收 commit `32d5319`）
 
 - 新增 `drivers/soc/sm8150/platform/{module.json,README.md,include/sm8150_platform.h,src/sm8150_platform.c,tests/test_platform.c}`：`module.json`（subsystem `platform`、依赖 `protocol/power-policy`、导出 `include/sm8150_platform.h`、host test `sm8150_platform_host`、link_check symbol `platform_reboot`/marker `raphael-ios18-sm8150-platform-module`）、可移植 C11 语义接口（无 MMIO/libc/锁/动态分配）：`platform_init`（绑定后端、探测 PON_REV2、按需启用 RTC）、`platform_spmi_read/write`（16-bit extended SPMI，1..8 字节，显式窗口白名单：PON 块只读、RTC 窗口读写；其它地址/跨边界/非白名单 USID 拒绝且不触达后端）、`platform_reboot(mode)`（消费 `power-policy` restart 计划）、`platform_halt/platform_poweroff`（消费 halt 计划，主 shutdown 触发失败才进入 fallback hard reset 触发）、`platform_rtc_get/set`（4 字节小端/RTC carry 重读与 alarm/RTC disable-write-restore 序列）。
 - 来源与常量：所有板级寄存器/位域/时序值写入 `boards/raphael/board.toml [power]` 并逐项附 `linux:` 来源与行号，`tests/test_platform_driver.py` 校验头文件 `PLATFORM_*` 与 board 值一致；`pins/linux-reference.toml` mainline 增补并核验 `drivers/rtc/rtc-pm8xxx.c`、`drivers/spmi/spmi.c`、`include/linux/spmi.h`、`drivers/base/regmap/regmap-spmi.c`、`drivers/mfd/qcom-spmi-pmic.c`（固定 commit `adc218676eef25575469234709c2d87185ca223a`，HTTP 200 raw 核验）；PS_HOLD 写序列/延迟依据 `pm8941-pwrkey.c:95-145`，spare 依据 `qcom-pon.c:15-18,37-40,88-95`，RTC 依据 `rtc-pm8xxx.c:121-150,188-237,429-437`。
@@ -172,7 +172,8 @@
 - 2026-12-28 T-M1-07：新增 `boot/uefi/{include/*.h,src/*.c,tests/test_uefi.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_uefi.py`（7 项）；实现内存图/设备路径/handle/只读块设备/FAT16+FAT32 只读加载/console+input+timer+runtime 回调最小环境，更新 `boot/README.md`、`pins/boot.toml` uefi 测试基线、`docs/STATUS.md` 待取证项；C host 测试、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 193 项全绿；验收 commit `aefddae`。
 - 2026-12-28 T-M1-08：新增 `boot/darwin/{include/darwin.h,include/darwin_arch.h,src/darwin.c,src/darwin_arch_glue.c,arch/aarch64/jump.S,config.py,tests/test_darwin.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_darwin.py`（11 项）；实现确定性 bootargs 组装/`boot/menu` 选择结果消费/内存图与保留区交接/ADT 基址大小校验传递/XNU 入口跳转封装与 `raphael_boot_config_t` 生成器；更新 `boot/README.md`、`pins/boot.toml` darwin-loader 测试基线、`docs/STATUS.md`/`docs/SUBSYSTEMS.md`；C host 测试、mutation、生成器负例、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 204 项全绿；验收 commit `410e91b`。
 - 2026-12-28 T-M1-09：新增 `boot/integrate.py` 与 `tools/build boot` 子命令（确定性引导链 tar payload + boot/pack boot v2 镜像 + `boot-manifest.json`、ADT/profile/子系统 bootargs/模块/尺寸/路径/敏感路径前置校验）；`boot/darwin/config.py` 增加 `profile_bootargs()`；新增 `tests/test_boot_integrate.py`（8 项合成 fixture）；更新 `boot/README.md`、`boot/pack/README.md`、`docs/SUBSYSTEMS.md`；`./tools/check` 212 项全绿；本机私有 ADT/kernel artifact smoke 双构建字节一致（image sha256 `652aa1d6…`、manifest sha256 `24e494f1…`，产物仅 gitignored `artifacts/boot/daily/`，证据 `调试记录/2026-12-28-boot-integrate-smoke/`）；验收 commit `7d28f36`。
-- 2026-12-28 T-M1-10（待主控验收）：新增 `drivers/soc/sm8150/platform`（SPMI/PMIC/PON/RTC 最小驱动、`platform_*` 语义接口、白名单与 PON 写边界、复用 `protocol/power-policy`）、board.toml power 寄存器/位域/时序来源与 pins Linux 路径核验、`tools/build drivers` 依赖源码自动链接、`tests/test_platform_driver.py`（9 项含 mutation）、manifest/modules 接入与 STATUS/SUBSYSTEMS 更新；`./tools/check` 223 项全绿、`./tools/build drivers` 3/3 通过、`kernel/ci_modules.py` aarch64 对象/符号检查通过；macOS kernel CI/真机未测。
+- 2026-12-28 T-M1-10：新增 `drivers/soc/sm8150/platform`（SPMI/PMIC/PON/RTC 最小驱动、`platform_*` 语义接口、白名单与 PON 写边界、复用 `protocol/power-policy`）、board.toml power 寄存器/位域/时序来源与 pins Linux 路径核验、`tools/build drivers` 依赖源码自动链接、`tests/test_platform_driver.py`（9 项含 mutation）、manifest/modules 接入与 STATUS/SUBSYSTEMS 更新；`./tools/check` 223 项全绿、`./tools/build drivers` 3/3 通过；macOS kernel CI run `52282925075` 成功（`kernel.macho` sha256 `db5475a49ed1adc8aae220f9aa2fc8b0808c65782c8f0007fb1050ca9dc2445d`，3 个模块 marker 全部命中），host CI run `52283714508` 成功；验收 commit `32d5319`；真机 PON/RTC 证据归 T-M1-16。
+- 2026-12-28 T-M1-06 CI 修复：新增 `boot/stage0/elf2bin.py` 纯 Python ELF64 AArch64 loadable-section 提取器并让 `build.sh` 不再依赖 `objcopy`（解决 Ubuntu runner 无 `llvm-objcopy`/GNU objcopy 不识别 AArch64 的 host CI 失败）；最小 PATH/失败 objcopy 回归测试通过，`raphael_stage0.bin` 仍为 `28235d65…`；`./tools/check` 226 项全绿，`host.yml` run `52283714508` 成功；修复 commit `6a67d72`。
 
 ## 已知限制/决定
 

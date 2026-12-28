@@ -279,8 +279,8 @@
 | T-M1-07 | `boot/uefi` 最小环境 | done | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests（已验收 `aefddae`） |
 | T-M1-08 | `boot/darwin` 最小交接 | done | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests（已验收 `410e91b`） |
 | T-M1-09 | `tools/build boot` 与引导链集成打包 | done | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest（已验收 `7d28f36`） |
-| T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | doing | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接 |
-| T-M1-11 | `platform`：最小时钟/RPMh | todo | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests |
+| T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | done | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接（已验收 `32d5319`） |
+| T-M1-11 | `platform`：最小时钟/RPMh | doing | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests |
 | T-M1-12 | `cpu`：PSCI 8 核 bring-up | todo | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests |
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | todo | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | todo | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
@@ -400,7 +400,7 @@
 - **验收**：
   - [x] 交叉编译命令成功；host tests 通过；`./tools/check` 全绿。
   - [x] 测试能抓到请求优先级错误、越界/坏载荷接受、交接版本不检查等缺陷。
-- **证据**：commit `8a9b3a5`；`./tools/check`（186 项主机测试全绿，新增 `tests/test_boot_stage0.py` 9 项）、`./boot/stage0/run_tests.sh`（`stage0_host: PASS`）、`./boot/stage0/build.sh`（aarch64-none-elf 交叉编译成功，双次字节一致，`raphael_stage0.bin` sha256 `28235d658abe7b64cbbc75cf19ce69ad36ddc4113091f6f6dcd8c3586e5a3d32`，产物仅 gitignored `artifacts/boot-stage0/`）。
+- **证据**：commit `8a9b3a5`（CI 可移植性修复 `6a67d72`：纯 Python `elf2bin.py` 移除 objcopy 依赖，`./tools/check` 226 项通过、`host.yml` run `52283714508` 成功）；`./tools/check`（186 项主机测试全绿，新增 `tests/test_boot_stage0.py` 9 项）、`./boot/stage0/run_tests.sh`（`stage0_host: PASS`）、`./boot/stage0/build.sh`（aarch64-none-elf 交叉编译成功，双次字节一致，`raphael_stage0.bin` sha256 `28235d658abe7b64cbbc75cf19ce69ad36ddc4113091f6f6dcd8c3586e5a3d32`，产物仅 gitignored `artifacts/boot-stage0/`）。
 
 ### T-M1-07 — `boot/uefi` 最小环境
 
@@ -453,7 +453,7 @@
 
 ### T-M1-10 — `platform`：SPMI/PMIC/PON/RTC 最小驱动
 
-- **状态**：doing
+- **状态**：done（验收 commit `32d5319`）
 - **依赖**：T-M1-02, T-M1-03
 - **目标**：实现 M1 platform 最小驱动与 platform 语义接口：SPMI/PMIC 访问、PON/RTC/restart 语义；复用 `power-policy`，保证其它模块不直接写 PON/PS_HOLD。
 - **范围**：
@@ -464,13 +464,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/platform/manifest.toml`；不改 `docs/TASKS.md`。
 - **非目标**：不实现充电/电量计完整策略（M2）；不实现时钟（T-M1-11）与 CPU/存储/USB；不新增诊断 boot-arg。
 - **验收**：
-  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 platform 模块/符号。
-  - host tests 能抓到未授权 PON 写入、错误 mode 映射、RTC 边界/错误传播等缺陷。
-- **证据**：验收后由主控回填 commit/CI run/产物哈希；真机 PON/RTC 证据归 T-M1-16。
+  - [x] `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 platform 模块/符号。
+  - [x] host tests 能抓到未授权 PON 写入、错误 mode 映射、RTC 边界/错误传播等缺陷。
+- **证据**：commit `32d5319`；`./tools/check`（223 项主机测试全绿，新增 `tests/test_platform_driver.py` 9 项）、`./tools/build drivers` 3/3 通过（`soc/sm8150/platform:sm8150_platform_host`）；macOS kernel CI run `52282925075` 成功（`vanilla-xnu-modules`，host run `52283714508` 成功），`kernel.macho` sha256 `db5475a49ed1adc8aae220f9aa2fc8b0808c65782c8f0007fb1050ca9dc2445d`（13,500,304 B，`modules_built/modules_linked=true`，hello/power_policy/sm8150_platform marker 全部命中）；真机 PON/RTC 证据归 T-M1-16。
 
 ### T-M1-11 — `platform`：最小时钟/RPMh
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-10
 - **目标**：提供 M1 UFS/USB/CPU bring-up 所需的最小时钟与 RPMh resource/vote 模块，数据有来源、可主机测试、可在 kernel CI 链接。
 - **范围**：
