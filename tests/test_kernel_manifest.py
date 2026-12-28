@@ -41,7 +41,7 @@ def _valid_manifest() -> dict:
             "host_macos": "15.8.3",
             "xcode_version": "Xcode 16.4",
             "target_macos": "15.3",
-            "kernel_config": "DEVELOPMENT",
+            "kernel_config": "RELEASE",
             "arch": "ARM64",
             "machine_config": "VMAPPLE",
         },

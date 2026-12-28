@@ -81,7 +81,7 @@ jobs:
       - name: Build hello module object
         run: |
           set -euo pipefail
-          xcrun --sdk macosx clang -c -arch arm64e -mmacosx-version-min=15.0 -O2 \
+          xcrun --sdk macosx clang -c -arch arm64e -mkernel -mmacosx-version-min=15.2 -O2 \
             -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
             -o kernel-ci/hello.o drivers/common/hello/hello.c
           ls -l kernel-ci/hello.o
