@@ -80,6 +80,7 @@
   - `usb`：`usb2_phy0` 的 `param-override-seq` 未写入 board.toml；Type-C/extcon 角色检测与 CDC-ECM gadget 细节待 M1 USB 子系统取证。
   - `wifi`：驱动要求的 5 个 supply 名（`vdd-0.8-cx-mx` 等）的板级 PMIC/GPIO 映射与上电时序未在固定 board DTS 中定位；固件加载/QMI 校准为私有输入，后续按 `firmware.toml`/模块阶段处理。
   - `bluetooth`：UART 基址/时钟与三条 BT LDO 供电已记录；UART 波特率/流控/唤醒 GPIO 与 H4BC 传输细节待 M3 蓝牙阶段取证。
+  - `boot/uefi` 硬件后端：UFS 块设备（控制器寄存器/时钟/供电与 FAT 逻辑扇区视图，T-M1-13 前取证并接入）、物理内存图发现来源（ABL/stage0 payload 与平台固件接口）、硬件单调定时器 tick/寄存器、按键 GPIO/PMIC 轮询与消抖、最小控制台物理输出后端均未在 T-M1-07 臆造，待对应任务以固定 Linux/规格书/真机证据接入。
 
 ## 私有输入准备（仓库外/`inputs/`，不入库）
 
@@ -110,6 +111,14 @@
 - 交叉编译（产物仅输出 gitignored `artifacts/boot-stage0/`，不入库）：`./boot/stage0/build.sh [output-dir]`，显式 flags 为 `clang --target=aarch64-none-elf -std=c11 -Wall -Wextra -Werror -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only` + `ld.lld -m aarch64elf --no-undefined --fatal-warnings -T boot/stage0/arch/aarch64/linker.ld -e raphael_stage0_entry` + `llvm-objcopy -O binary`；本机验证见本轮报告（对象/ELF/bin 哈希由主控回填）。
 - 未测/遗留：ABL payload/加载地址集成与 `tools/build boot` 打包归 T-M1-09；UEFI 入口/运行时归 T-M1-07；DarwinLoader/XNU 入口/内核 jump 归 T-M1-08；真机 RAM 行为归 T-M1-16；无内核入口/jump 实现。
 
+## 引导 UEFI 最小环境（T-M1-07，待主控验收）
+
+- 新增 `boot/uefi/` 自研 freestanding 最小环境（不引入 EDK2/Aloha/UniXNU 上游代码）：`include/uefi_types.h`、`uefi_mem.h`（freestanding memory/string primitives）、`uefi_memory.h`（UEFI 2.10 4 KiB page 对齐、溢出/重叠/合并/范围查询/contract view）、`uefi_device_path.h`（4 字节 LE 节点头/end 节点严格解析、Media FilePath UTF-16LE→ASCII 路径解码）、`uefi_handle.h`（固定容量 handle/protocol GUID 数据库）、`uefi_block.h`（只读块设备抽象、边界/参数校验与后端错误原样传播）、`uefi_fat.h`（FAT16/FAT32 BPB 校验、按 cluster count 分类并拒绝 FAT12、固定根/FAT32 cluster 链根与子目录、8.3+ASCII LFN 校验回退、嵌套大小写无关路径、链验证（坏/越界/EOC/环/截断）、文件加载与容量预检）、`uefi_console/input/timer/runtime.h`（回调 console/逻辑键/单调毫秒 wrap-safe/运行时聚合）；实现位于 `src/`，`tests/test_uefi.c` 用内存中合成 FAT16/FAT32 fixture（无二进制 fixture 入库）。
+- 参考/来源：设备路径节点/end 编码与 4 KiB `UEFI_PAGE_SIZE` 依据 `pins/boot.toml` 固定 `[references.uefi]` UEFI 2.10；FAT 分类阈值 4085/65525、链 EOC/bad 标记、LFN 最大 255 字符依据 Microsoft FAT32 File System Specification；按键逻辑名对应 `board.toml [keys]`，未在通用代码硬编码板级地址/时序/魔数。
+- 测试：C11 `./boot/uefi/run_tests.sh` 覆盖内存图合并/页对齐/越界/重叠/错误不改输出指针、设备路径坏长度/end/尾随字节/UTF-16、handle 容量/重复协议、块设备越界/缓冲不足/后端错误传播（拒绝时不调用后端）、console/input/timer/runtime 回调错误传播、FAT16/FAT32 正常几何/8.3/LFN/嵌套/多簇加载、坏 boot signature/BPB/字段不一致/FAT12 拒绝、FAT 表容量不足、截断卷镜像、坏/越界/截断/环链、目录非法 cluster、容量不足与 I/O 错误注入；Python `tests/test_boot_uefi.py`（7 项，接入 `./tools/check`）覆盖 C 测试、run_tests.sh、freestanding 头文件卫生、mutation（合并不做/页对齐与重叠关闭/查询越界、尾随字节、重复协议、块越界与错误吞掉、FAT 签名/FAT12/容量/截断链校验关闭必须失败）、aarch64-none-elf 交叉编译双次字节一致/ELF64 AArch64 relocatable/无未定义符号。
+- 交叉编译（产物仅 gitignored `artifacts/boot-uefi/`，不入库）：`./boot/uefi/build.sh [output-dir]` 输出每源码 `.o` + `ld.lld -m aarch64elf -r --fatal-warnings` 合并的 `raphael_uefi.o`，并用 `nm --undefined-only` 确认无未定义符号。
+- 未测/遗留：硬件块设备后端（SM8150 UFS 控制器初始化/时钟/供电/逻辑块与 BPB 扇区视图）归 storage/UFS 任务并需先取证，本任务仅提供只读块抽象（当前 FAT 要求 BPB `bytes_per_sector` 等于设备逻辑块大小）；物理内存图发现、硬件定时器/按键轮询/最小控制台输出后端由后续引导集成接线；显示面板驱动不在范围；完整 UEFI Shell/网络/load-image 协议、块/FAT 写路径与 exFAT 不实现；UEFI 入口/引导链集成归 T-M1-09，真机 RAM 行为归 T-M1-16。
+
 ## 变更记录
 
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
@@ -129,6 +138,7 @@
 - 2026-12-28 T-M1-04：新增可执行 `tools/device`（只读 `state`/`preflight`/`logs`/`ssh`；未实现子命令明确拒绝）与 `tests/test_device_tool.py`（21 项，mock fastboot/ssh/loopback UDP fixture）；更新 `docs/HOST-SETUP.md` 使用说明与 `docs/SUBSYSTEMS.md` 设备只读观测入口说明；`./tools/check` 164 项通过；验收 commit `43951a3`。
 - 2026-12-28 T-M1-05：新增 `boot/common/include/raphael_boot_contract.h`、`boot/README.md`、`boot/menu/{menu.toml,config.py,include/boot_menu.h,src/boot_menu.c,tests/test_boot_menu.c,run_tests.sh,README.md}` 与 `tests/test_boot_menu.py`（13 项）；`docs/ARCHITECTURE.md` 目标树补 `boot/common/include/`、`docs/SUBSYSTEMS.md` 记录引导契约与菜单状态；`./tools/check` 177 项通过、`./boot/menu/run_tests.sh` 通过、生成器确定性；验收 commit `71cd8ef`。
 - 2026-12-28 T-M1-06：新增 `boot/stage0/{include/stage0.h,include/stage0_arch.h,include/stage0_arch_defs.h,src/stage0.c,src/stage0_main.c,arch/aarch64/entry.S,arch/aarch64/linker.ld,tests/test_stage0.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_stage0.py`（9 项）；更新 `boot/README.md`、`pins/boot.toml` stage0 测试基线；`./boot/stage0/run_tests.sh` 通过、`./boot/stage0/build.sh` aarch64-none-elf 交叉编译双次字节一致且无未定义符号、`./tools/check` 186 项通过；验收 commit `8a9b3a5`。
+- 2026-12-28 T-M1-07（待主控验收）：新增 `boot/uefi/{include/*.h,src/*.c,tests/test_uefi.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_uefi.py`（7 项）；实现内存图/设备路径/handle/只读块设备/FAT16+FAT32 只读加载/console+input+timer+runtime 回调最小环境，更新 `boot/README.md`、`pins/boot.toml` uefi 测试基线、`docs/STATUS.md` 待取证项；C host 测试、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 全绿。
 
 ## 已知限制/决定
 

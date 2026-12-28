@@ -49,8 +49,11 @@ Android boot v2 image that ABL loads. Neither runs on device.
   (`raphael_stage0_context_t`: contract handoff + request + next entry) and
   the aarch64 freestanding jump to the next-stage entry; it never reads files
   or hardware itself (T-M1-06, see `boot/stage0/README.md`).
-- `boot/uefi/` owns memory-map discovery, block devices, FAT read-only
-  loading, console/keys/timer runtime (T-M1-07).
+- `boot/uefi/` owns memory-map construction/query, device paths/handles,
+  block-device abstraction, read-only FAT16/FAT32 loading and the callback
+  console/keys/timer runtime (T-M1-07, see `boot/uefi/README.md`); hardware
+  backends (UFS, timer, key poll, console) remain deferred to their sourced
+  integration tasks and are not fabricated here.
 - `boot/menu/` owns menu configuration validation and profile/candidate
   selection only (T-M1-05); it performs no hardware access, no bootargs
   assembly and no silent fallback.
@@ -97,3 +100,20 @@ entry halts in a `wfe` loop instead.
   bounds/overlap/request priority/handoff version/failure-no-jump tests,
   freestanding no-libc checks, mutation tests, reproducible cross-compile
   checks and stage0->menu one-shot request priority.
+
+## Host tests and cross-compile (T-M1-07)
+
+- C11 UEFI-environment tests: `./boot/uefi/run_tests.sh [output-dir]`
+  (default gitignored `artifacts/boot-uefi/`), with synthetic in-memory
+  FAT16/FAT32 fixtures.
+- Cross-compile: `./boot/uefi/build.sh [output-dir]` builds freestanding
+  `aarch64-none-elf` objects plus partial-linked `raphael_uefi.o` into
+  gitignored `artifacts/boot-uefi/` and verifies there are no undefined
+  symbols (flags and deferred hardware backends are documented in
+  `boot/uefi/README.md`; outputs are never committed).
+- Python regression suite (also run by `./tools/check`):
+  `python3 -m unittest tests/test_boot_uefi.py -v` — memory-map
+  merge/alignment/overflow/overlap/query, device path, handle, block error
+  propagation, console/input/timer/runtime, FAT16/FAT32 bad-image/truncated/
+  chain/capacity tests, freestanding include checks, mutation tests and
+  reproducible cross-compile checks.

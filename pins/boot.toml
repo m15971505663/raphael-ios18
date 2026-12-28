@@ -47,7 +47,7 @@ test_baseline = "Host tests for exact stage0 payload bounds, one-shot boot reque
 name = "uefi"
 owner = "boot/uefi"
 external_source = false
-test_baseline = "Host tests for memory map, device path, FAT parsing, and minimal runtime service logic."
+test_baseline = "Host tests for memory-map merge/page-alignment/overflow/overlap/query, device-path parsing, handle/protocol database, block-device bounds/error propagation, read-only FAT16/FAT32 directory/LFN/cluster-chain/file-load and bad/truncated image rejection, console/input/timer runtime, plus mutation checks and reproducible aarch64-none-elf freestanding cross-compile without undefined symbols."
 
 [[components]]
 name = "menu"
