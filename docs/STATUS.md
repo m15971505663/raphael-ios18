@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17 + T-M1-PRE-01 已验收；T-M1-18 已实现待主控验收；SSH/recovery 载荷 T-M1-15 延后至 M2）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17/T-M1-18 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-16 阻塞待拆真机胶水任务）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -76,7 +76,8 @@
 - [x] `storage` UFS + HFS+ 只读根卷最小核心（T-M1-13，验收 commit `eef349a`，kernel CI run `52307900697`）。
 - [x] `usb` DWC3 device + CDC-ECM + 内核日志 UDP 5140 可移植核心（T-M1-14，验收 commit `a01be3f`，kernel CI run `52317516075`；内核胶水/真机枚举与 UDP 5140 证据归 T-M1-16）。
 - [x] `T-M1-17` 引导链 host 端到端集成与 stage0 payload 生成（验收 commit `2e4f63f`，`./tools/check` 292 项 + `./boot/e2e/run_tests.sh`）。
-- [ ] 其余 M1 任务（T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；`T-M1-16` 因缺真机内核/引导链胶水任务暂记 `blocked`；`T-M1-18`（DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配）已由执行会话实现并提交，待主控验收（`docs/TASKS.md` 状态未改）。
+- [x] `T-M1-18` DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配（验收 commit `925070e`，XNU commit `d4514f0b…` 来源核验，`./tools/check` 295 项 + `./boot/darwin/run_tests.sh` + `./boot/e2e/run_tests.sh`）。
+- [ ] `T-M1-16` M1 RAM 启动冒烟与 Gate 证据：`blocked`，依赖真机内核/引导链胶水任务拆分（XNU platform/clock/RPMh/SPMI/CPU/UFS/USB glue、boot chain payload/加载地址/AVB、真机内存窗口与设备只读取证）；`T-M1-15` SSH/recovery 载荷延后至 M2。
 
 ## 待取证项（board.toml）
 
@@ -212,6 +213,8 @@
 - 未测/遗留：不改 `kernel/patches/`、不构建/修改 XNU；不实现真机 UEFI/驱动/硬件；真机 `virtBase/physBase/memSize/topOfKernelData/memSizeActual` 窗口事实、`Video`/machineType 含义、入口 MMU/异常级/缓存状态与 RAM 启动证据仍待 T-M1-16/后续内核胶水任务；`tests/test_pins.py` 未扩展校验 `[boot_args]` 新表（由 `tests/test_boot_darwin.py` 校验）。
 
 ## 变更记录
+
+- 2026-12-28 T-M1-18：新增 `boot/darwin/include/xnu_boot_args.h`（pinned XNU arm64 `boot_args` 1152 B/align 8 布局镜像、字段偏移静态断言、错误语义）与 `boot/darwin/src/darwin_xnu.c`（`raphael_darwin_xnu_prepare/enter`：XNU 内存窗口/ADT/entry/CommandLine 校验与确定性字段映射）；`boot/darwin/arch/aarch64/jump.S` 切换为 XNU 入口 ABI（x0=boot_args），`darwin_arch_glue.c`/`darwin.h`/`darwin_arch.h`/`build.sh`/`run_tests.sh` 同步；`pins/xnu.toml` 新增 `[boot_args]` 来源引用；新增/扩展 `tests/test_boot_darwin.py`（3 项+9 个映射 mutation、`jump.S` 机器码 ABI/旧 staging 负例）；`./tools/check` 295 项全绿、`./boot/darwin/run_tests.sh`/`./boot/e2e/run_tests.sh`/`tests/test_boot_integrate.py` 通过、aarch64-none-elf 交叉编译双次一致且无未定义符号；来源：pinned XNU `xnu-11215.81.4` commit `d4514f0bc1d3f944c22d92e68b646ac3fb40d452`（`osfmk/arm64/start.s:460-472`、`pexpert/pexpert/arm64/boot.h:57-71` 等）；验收 commit `925070e`；真机内存窗口/Video/machineType 仍待 T-M1-16/胶水任务取证。
 
 - 2026-12-28 T-M1-18（实现完成待主控验收）：新增 `boot/darwin/include/xnu_boot_args.h` 与 `boot/darwin/src/darwin_xnu.c`（pinned XNU arm64 `boot_args` 布局 mirror/窗口校验/确定性映射/CommandLine 上限/失败不写输出不跳转），更新 `boot/darwin/arch/aarch64/jump.S` 为 XNU `x0=boot_args` 入口 ABI、`darwin_arch_glue.c`/`darwin.h`/`darwin_arch.h`、`build.sh`/`run_tests.sh`、`boot/darwin/README.md`、`boot/README.md`、`pins/xnu.toml [boot_args]` 来源引用、`tests/test_boot_darwin.py`（14 项，含 9 个新 mutation、源 pin 校验、jump.S 机器码 ABI 校验）与 `boot/darwin/tests/test_darwin.c`；`./tools/check` 295 项全绿、`./boot/darwin/run_tests.sh` PASS、`./boot/e2e/run_tests.sh` PASS、交叉编译双次一致无未定义符号；未改 `docs/TASKS.md`、`kernel/patches/`、`boot/integrate.py`。
 - 2026-12-28 T-M1-17：新增 `boot/stage0/payload.py`（确定性 stage0 payload 生成/校验 + CLI）、`boot/e2e/{tests/test_e2e.c,run_tests.sh,README.md}`（stage0→menu→darwin→mock XNU 端到端 C harness）、`tests/test_boot_e2e.py`（12 项含生成器/C/跨语言/mutation 测试）；扩展 `boot/integrate.py` ramdisk/manifest 纳入 `boot/stage0/raphael_stage0_payload.bin` 并在 manifest 校验中重解析关联，`tests/test_boot_integrate.py` 8 项同步；更新 `boot/README.md`、`boot/stage0/README.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；`./boot/e2e/run_tests.sh` PASS、`./tools/check` 292 项全绿；验收 commit `2e4f63f`。

@@ -287,7 +287,7 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 用户决策 2026-12-28：SSH/recovery 用户态载荷延后至 M2，不阻塞 M1 Gate |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-PRE-01 | 等待真机内核/引导链胶水任务拆分；fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
-| T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | doing | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests |
+| T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
@@ -594,7 +594,7 @@
 
 ### T-M1-18 — DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配
 
-- **状态**：doing
+- **状态**：done（验收 commit `925070e`）
 - **依赖**：T-M1-08, T-M1-17
 - **目标**：基于固定 pin 的 `xnu-11215.81.4` 源码逐行确认 arm64 入口寄存器约定与 `boot_args` 结构布局，在 `boot/darwin` 实现可移植映射：由共享 handoff/bootargs/ADT/内存图构造 Apple `boot_args`（或明确的最小兼容子集）并按 XNU 入口 ABI 传递；host 可测，不含真机执行。
 - **范围**：
@@ -604,9 +604,9 @@
   - 不改 XNU 源码/补丁（内核侧适配另立任务），不实现驱动胶水/真机验证；更新 `boot/README.md`、`boot/darwin/README.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
 - **非目标**：不修改 `kernel/patches/` 或构建 XNU；不实现真机 UEFI/驱动/时钟；不依赖私有输入或网络测试。
 - **验收**：
-  - `./tools/check` 全绿；`boot/darwin/run_tests.sh`、aarch64-none-elf 交叉编译通过且无未定义符号；XNU 来源引用固定 commit+文件+行号核对。
-  - 映射结构用编译期断言/host 测试锁定 ABI 布局；坏输入/失败不跳转/输出不变；`boot/integrate.py` 仍能确定性打包并校验 manifest。
-- **证据**：验收后由主控回填 commit/测试/来源核验结果。
+  - [x] `./tools/check` 全绿；`boot/darwin/run_tests.sh`、aarch64-none-elf 交叉编译通过且无未定义符号；XNU 来源引用固定 commit+文件+行号核对。
+  - [x] 映射结构用编译期断言/host 测试锁定 ABI 布局；坏输入/失败不跳转/输出不变；`boot/integrate.py` 仍能确定性打包并校验 manifest。
+- **证据**：commit `925070e`；`./tools/check`（295 项主机测试全绿，新增 `tests/test_boot_darwin.py` 3 项+9 个映射 mutation、`jump.S` 机器码 ABI/旧 staging 负例检查）、`./boot/darwin/run_tests.sh`（`darwin_host: PASS`）、`./boot/e2e/run_tests.sh`（`e2e_host: PASS`）、`tests/test_boot_integrate.py` 8 项通过；aarch64-none-elf 双次构建一致（`darwin_xnu.o` sha256 `20246e43c2d010526e1c61f94f2bbbc92d172145e02aef61f961df018c8ca4ff`、`raphael_darwin.o` sha256 `5b1edb698eea95f8f9d33fdd3f6cd1262db59865167d04d89a0c278e6c567e2b`）；来源 `pins/xnu.toml` 固定 commit `d4514f0b…`，`boot_args` 1152 B/align 8，入口 x0=boot_args（`osfmk/arm64/start.s:460-472` 等）；真机内存窗口/Video/machineType 字段待取证并保持零值/调用方提供。
 
 ---
 
@@ -615,7 +615,7 @@
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 需重新拆卡定义 recovery 载荷 ABI（XNU/Darwin userland 或 Linux initramfs）与 sshd 构建链。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；当前各驱动为可移植核心+backend 回调，真机仍缺 XNU 侧平台/时钟/RPMh/SPMI/CPU PSCI/UFS/HFS+ 挂载/USB DWC3 事件与 IOKit 胶水、boot chain 真机集成（payload/加载地址/AVB）以及 XNU boot_args/入口适配；主控需在派发 `T-M1-16` 前拆出对应真机胶水任务。
-- **新任务 T-M1-17/T-M1-18**：`T-M1-17` 已验收（`2e4f63f`）；`T-M1-18` 继续在不依赖真机/私有输入的前提下补齐 DarwinLoader→XNU `boot_args`/入口 ABI 映射（见第 5 节任务卡），为后续 XNU 内核侧胶水任务提供已锁定的交接契约。
+- **新任务 T-M1-17/T-M1-18**：`T-M1-17` 已验收（`2e4f63f`）；`T-M1-18` 已验收（`925070e`，DarwinLoader→XNU `boot_args`/入口 ABI 映射与来源核验）；当前所有非阻塞 M1 任务已完成，`T-M1-16` 仍需先拆出真机内核/引导链胶水任务（XNU platform/clock/RPMh/SPMI/CPU/UFS/USB glue、boot chain payload/加载地址/AVB、真机内存窗口事实与设备只读取证）。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
 - **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
 - **不做持久写入**：M1 Gate 全程只用 `fastboot boot`；任何写 `boot`/overlay/分区操作必须另行用户确认、有回退镜像与发布 manifest。
