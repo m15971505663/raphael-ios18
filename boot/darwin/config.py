@@ -247,7 +247,9 @@ def render_header(
     return "\n".join(lines) + "\n"
 
 
-def generate(profiles_dir: Path, manifests_dir: Path) -> str:
+def _resolve_profiles(
+    profiles_dir: Path, manifests_dir: Path
+) -> tuple[list[tuple[str, list[str]]], dict[str, list[str]]]:
     profiles, errors = _load_profiles(profiles_dir)
     registry, registry_errors = _load_registry(manifests_dir)
     errors.extend(registry_errors)
@@ -272,7 +274,22 @@ def generate(profiles_dir: Path, manifests_dir: Path) -> str:
         tokens_by_profile[name] = tokens
     if errors:
         raise ConfigError(errors)
+    return profiles, tokens_by_profile
+
+
+def generate(profiles_dir: Path, manifests_dir: Path) -> str:
+    profiles, tokens_by_profile = _resolve_profiles(profiles_dir, manifests_dir)
     return render_header(profiles, tokens_by_profile)
+
+
+def profile_bootargs(
+    profiles_dir: Path, manifests_dir: Path, profile: str
+) -> list[str]:
+    """Return resolved raw bootarg tokens for one profile (profile selection errors explicit)."""
+    _profiles, tokens_by_profile = _resolve_profiles(profiles_dir, manifests_dir)
+    if profile not in tokens_by_profile:
+        raise ConfigError([f"unknown profile {profile!r}"])
+    return list(tokens_by_profile[profile])
 
 
 def main(argv: list[str] | None = None) -> int:

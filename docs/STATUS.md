@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-08 已验收，T-M1-09 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-08 已验收，T-M1-09 完成待主控验收）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -68,7 +68,8 @@
 - [x] `boot/stage0` 最小入口（T-M1-06，验收 commit `8a9b3a5`）。
 - [x] `boot/uefi` 最小环境（T-M1-07，验收 commit `aefddae`）。
 - [x] `boot/darwin` 最小交接（T-M1-08，验收 commit `410e91b`）。
-- [ ] 其余 M1 任务（T-M1-09～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-09`。
+- [x] `tools/build boot` 与引导链集成打包（T-M1-09，完成待主控验收）。
+- [ ] 其余 M1 任务（T-M1-10～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)。
 
 ## 待取证项（board.toml）
 
@@ -128,6 +129,15 @@
 - 验证：`./boot/darwin/run_tests.sh` 通过（`darwin_host: PASS`，覆盖正常/空/顺序/引号转义/精确容量/重复/非法字符/计数不匹配/未知 profile/内存重叠/保留区/坏 ADT 指针长度对齐区域/坏入口/失败不改输出不跳转）；`./boot/darwin/build.sh` aarch64-none-elf 交叉编译双次字节一致且无未定义符号（产物仅 gitignored `artifacts/boot-darwin/`，哈希见本轮报告）；`python3 boot/darwin/config.py generate --root .` 确定性输出；`./tools/check` 全绿。
 - 未测/遗留：XNU 入口跳转暂用引导链 staging ABI（x0=handoff/x1=bootargs/x2=size），映射 Apple `boot_args` 结构与内核侧适配/补丁不在本任务（非目标：不改 XNU）；真机 RAM 启动与 boot v2 集成打包归 T-M1-09/T-M1-16；`boot/` 仍无真机证据。
 
+## 引导链集成打包（T-M1-09，完成待主控验收）
+
+- 新增 `boot/integrate.py`（SPDX BSD-2-Clause-Patent）并在 `tools/build` 增加 `boot` 子命令：`tools/build boot --profile <daily|debug|recovery> [--kernel/--adt/--stage0/--uefi/--darwin/--output/--git-commit]`，默认从 `<root>/artifacts/` 读预构建 kernel/ADT/引导组件并输出到 `<root>/artifacts/boot/<profile>/`（均 gitignored）。
+- 集成与确定性：`kernel` 段 = kernel artifact；`dtb` 段 = 经 `boot/adt` 按 `board.toml` 身份校验的生成 ADT；`ramdisk` 段 = 确定性 USTAR tar（固定排序、`mtime=0`、`uid=gid=0`、0644），含 `boot/stage0/raphael_stage0.bin`、`boot/uefi/raphael_uefi.o`、`boot/darwin/raphael_darwin.o` 与 `boot/menu/config.py`/`boot/darwin/config.py` 从 `boards/profiles/` + `kernel/subsystems/*/manifest.toml` 生成的 `menu_config.h`/`darwin_config.h`；`cmdline` = 所选 profile 的规范化 bootargs（顺序/引号转义与 DarwinLoader 契约一致），`extra_cmdline` 为空；page size 取 `board.toml [storage].sector_size`，尺寸严格受 `[storage].boot_size_bytes` 限制；经 `boot/pack` 生成 `boot-<device>-<profile>-<version>.img` + `boot-manifest.json`（commit、profile、board sha256、kernel/ADT size+sha256、组件 size/sha256/payload_path、bootargs 数组、启用模块列表/模块 sha256/聚合 sha256、image size/sha256/id/各段 sha256、build_environment 与 time_policy；无墙钟时间）。
+- 前置校验（失败即停且不产生半成品输出）：缺/空输入、未知 profile、profile 文件/菜单/darwin 配置不匹配、未登记 boot-arg、`daily` 引用诊断参数、重复参数/模块配置错误、ADT 结构或 board 身份校验失败、镜像超 `boot_size_bytes`、输入/输出落入仓库 tracked 路径（只允许 gitignored `inputs/`、`artifacts/` 或 `git check-ignore` 路径）；`boot/integrate.py` 的 manifest 校验会重解析 boot v2 镜像与 ramdisk tar 交叉核对全部哈希/尺寸。
+- `boot/darwin/config.py` 增加 `profile_bootargs()` 公共解析入口（复用既有校验/默认值解析逻辑，`generate()` 行为不变）；`boot/README.md`、`boot/pack/README.md` 记录集成布局与用法；未修改 `boot/pack` 代码/格式。
+- 测试与 smoke：新增 `tests/test_boot_integrate.py`（8 项合成 fixture，无私有输入/网络）：双构建字节一致、manifest/image/payload 哈希与字段校验、profile bootargs 组合/引号、未知/诊断 boot-arg、缺输入/坏 ADT/超尺寸/未知 profile/配置不匹配、tracked 路径私有输入/输出拒绝、真实仓库配置 + 合成输入构建；`./tools/check` 212 项全绿。本机私有输入 smoke（kernel artifact + 私有 ADT 仅作输入，不打印内容，产物只写 gitignored `artifacts/boot/daily/`）：`boot-raphael-daily-0.1.0.img` 13,725,696 B sha256 `652aa1d683ae52b39710658e8b2c793ac6a2453b9abde935b055bab2237f9215`、`boot-manifest.json` sha256 `24e494f162d72663cfddace34d6d8b2b195e8a4784b94a79cb6a6b73afaf333e`，双次构建字节一致，`boot/pack validate` 与 manifest 校验通过（boot id sha1 `b5b542cf9c8cd74f5fec1ed2f6f3711e8445bb75`）；证据 `调试记录/2026-12-28-boot-integrate-smoke/`。
+- 未测/遗留：boot v2 load addresses 暂留 0（board.toml/真机尚无 ABL/RAM 加载地址取证，不臆造数字）；未加 AVB footer/签名，未做真机 RAM 启动（T-M1-16）；本任务不执行 fastboot/不写闪存、不构建 rootfs/发布包；`boot/integrate.py` 只记录启用模块在仓库配置/源码层面的哈希，不校验内核镜像内 marker（由 kernel/manifest.py 负责）。
+
 ## 变更记录
 
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
@@ -149,6 +159,7 @@
 - 2026-12-28 T-M1-06：新增 `boot/stage0/{include/stage0.h,include/stage0_arch.h,include/stage0_arch_defs.h,src/stage0.c,src/stage0_main.c,arch/aarch64/entry.S,arch/aarch64/linker.ld,tests/test_stage0.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_stage0.py`（9 项）；更新 `boot/README.md`、`pins/boot.toml` stage0 测试基线；`./boot/stage0/run_tests.sh` 通过、`./boot/stage0/build.sh` aarch64-none-elf 交叉编译双次字节一致且无未定义符号、`./tools/check` 186 项通过；验收 commit `8a9b3a5`。
 - 2026-12-28 T-M1-07：新增 `boot/uefi/{include/*.h,src/*.c,tests/test_uefi.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_uefi.py`（7 项）；实现内存图/设备路径/handle/只读块设备/FAT16+FAT32 只读加载/console+input+timer+runtime 回调最小环境，更新 `boot/README.md`、`pins/boot.toml` uefi 测试基线、`docs/STATUS.md` 待取证项；C host 测试、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 193 项全绿；验收 commit `aefddae`。
 - 2026-12-28 T-M1-08：新增 `boot/darwin/{include/darwin.h,include/darwin_arch.h,src/darwin.c,src/darwin_arch_glue.c,arch/aarch64/jump.S,config.py,tests/test_darwin.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_darwin.py`（11 项）；实现确定性 bootargs 组装/`boot/menu` 选择结果消费/内存图与保留区交接/ADT 基址大小校验传递/XNU 入口跳转封装与 `raphael_boot_config_t` 生成器；更新 `boot/README.md`、`pins/boot.toml` darwin-loader 测试基线、`docs/STATUS.md`/`docs/SUBSYSTEMS.md`；C host 测试、mutation、生成器负例、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 204 项全绿；验收 commit `410e91b`。
+- 2026-12-28 T-M1-09（待主控验收）：新增 `boot/integrate.py` 与 `tools/build boot` 子命令（确定性引导链 tar payload + boot/pack boot v2 镜像 + `boot-manifest.json`、ADT/profile/子系统 bootargs/模块/尺寸/路径/敏感路径前置校验）；`boot/darwin/config.py` 增加 `profile_bootargs()`；新增 `tests/test_boot_integrate.py`（8 项合成 fixture）；更新 `boot/README.md`、`boot/pack/README.md`、`docs/SUBSYSTEMS.md`；`./tools/check` 212 项全绿；本机私有 ADT/kernel artifact smoke 双构建字节一致（image sha256 `652aa1d6…`、manifest sha256 `24e494f1…`，产物仅 gitignored `artifacts/boot/daily/`，证据 `调试记录/2026-12-28-boot-integrate-smoke/`）。
 
 ## 已知限制/决定
 

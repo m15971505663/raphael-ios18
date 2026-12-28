@@ -6,6 +6,7 @@ Commands:
   preflight   aggregate host, private-input, pin-config, and output checks
   runtime     build the minimal deterministic runtime overlay payload
   drivers     compile and run declared driver module host tests
+  boot        integrate boot-chain artifacts + kernel + ADT + profile into boot v2
 """
 from __future__ import annotations
 
@@ -41,6 +42,9 @@ def _load_local_module(name: str, rel: str):
 
 MODULE_CONTRACT = _load_local_module(
     "raphael_module_contract_build", "kernel/module_contract.py"
+)
+BOOT_INTEGRATE = _load_local_module(
+    "raphael_boot_integrate_build", "boot/integrate.py"
 )
 
 
@@ -201,6 +205,47 @@ def run_preflight(root: Path, output: Path, as_json: bool = False) -> int:
         status = "OK" if not failures else f"FAIL ({len(failures)} failure(s), {len(warnings)} warning(s))"
         print(f"preflight: {status}")
     return 0 if not failures else 1
+
+
+def run_boot(
+    root: Path,
+    profile: str,
+    *,
+    kernel: str | None,
+    adt: str | None,
+    stage0: str | None,
+    uefi: str | None,
+    darwin: str | None,
+    output: Path | None,
+    git_commit: str | None,
+) -> int:
+    if BOOT_INTEGRATE is None:
+        print("build boot: missing boot/integrate.py", file=sys.stderr)
+        return 2
+    try:
+        result = BOOT_INTEGRATE.build_boot(
+            root,
+            profile,
+            kernel=kernel,
+            adt=adt,
+            stage0=stage0,
+            uefi=uefi,
+            darwin=darwin,
+            output=output,
+            git_commit=git_commit,
+        )
+    except BOOT_INTEGRATE.BootBuildError as exc:
+        print(f"boot build: FAIL: {exc}", file=sys.stderr)
+        return 1
+    print(f"==> boot {profile} -> {result.output_dir}")
+    print(
+        f"image: {result.image_path.name} "
+        f"({result.manifest['image']['size']} bytes, "
+        f"sha256 {result.manifest['image']['sha256']})"
+    )
+    print(f"manifest: {result.manifest_path.name} ({result.manifest_sha256})")
+    print(f"bootargs: {len(result.manifest['bootargs'])}")
+    return 0
 
 
 def run_runtime(root: Path, version: str | None, output: Path | None) -> int:
@@ -374,6 +419,39 @@ def main(argv: list[str] | None = None) -> int:
         help="output directory (default: <root>/artifacts/drivers)",
     )
 
+    boot = sub.add_parser(
+        "boot", help="integrate boot chain + kernel + ADT + profile into boot v2"
+    )
+    boot.add_argument("--root", default=str(default_root))
+    boot.add_argument("--profile", required=True)
+    boot.add_argument(
+        "--kernel", default=None, help="kernel artifact (default: artifacts/kernel/kernel.macho)"
+    )
+    boot.add_argument(
+        "--adt", default=None, help="generated ADT (default: artifacts/adt/kernel.adt)"
+    )
+    boot.add_argument(
+        "--stage0",
+        default=None,
+        help="stage0 raw binary (default: artifacts/boot-stage0/raphael_stage0.bin)",
+    )
+    boot.add_argument(
+        "--uefi",
+        default=None,
+        help="UEFI partial-linked object (default: artifacts/boot-uefi/raphael_uefi.o)",
+    )
+    boot.add_argument(
+        "--darwin",
+        default=None,
+        help="DarwinLoader partial-linked object (default: artifacts/boot-darwin/raphael_darwin.o)",
+    )
+    boot.add_argument(
+        "--output",
+        default=None,
+        help="output directory (default: <root>/artifacts/boot/<profile>)",
+    )
+    boot.add_argument("--git-commit", default=None)
+
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     if args.command == "preflight":
@@ -397,6 +475,21 @@ def main(argv: list[str] | None = None) -> int:
         if not output.is_absolute():
             output = root / output
         return run_drivers(root, output)
+    if args.command == "boot":
+        output = Path(args.output) if args.output else None
+        if output is not None and not output.is_absolute():
+            output = root / output
+        return run_boot(
+            root,
+            args.profile,
+            kernel=args.kernel,
+            adt=args.adt,
+            stage0=args.stage0,
+            uefi=args.uefi,
+            darwin=args.darwin,
+            output=output,
+            git_commit=args.git_commit,
+        )
     parser.error(f"unknown command: {args.command}")
     return 2
 

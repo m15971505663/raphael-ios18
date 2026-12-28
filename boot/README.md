@@ -61,6 +61,10 @@ Android boot v2 image that ABL loads. Neither runs on device.
   transfer and the XNU entry jump (T-M1-08).
 - `boot/adt/` and `boot/pack/` own host-side ADT generation and boot v2
   packaging (T-M0-09/T-M0-10).
+- `boot/integrate.py` owns T-M1-09 host-side boot-chain integration/packaging
+  and `boot-manifest.json` validation; it consumes prebuilt artifacts plus the
+  repository profile/subsystem/module truth and never writes into tracked
+  repository paths.
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into
@@ -140,3 +144,56 @@ entry halts in a `wfe` loop instead.
   failure untouched outputs/no-jump, generator determinism/rejection, mutation
   tests and reproducible cross-compile checks; full contract is in
   `boot/darwin/README.md`.
+
+## Boot integration and Android boot v2 packaging (T-M1-09)
+
+`tools/build boot` (implemented by `boot/integrate.py`) combines prebuilt
+boot-chain artifacts, a kernel artifact, the validated generated ADT and
+profile/subsystem bootargs into a deterministic Android boot v2 image plus
+`boot-manifest.json`:
+
+```sh
+./tools/build boot --profile daily \
+  --kernel artifacts/kernel/kernel.macho \
+  --adt artifacts/adt/kernel.adt \
+  --stage0 artifacts/boot-stage0/raphael_stage0.bin \
+  --uefi artifacts/boot-uefi/raphael_uefi.o \
+  --darwin artifacts/boot-darwin/raphael_darwin.o \
+  --output artifacts/boot/daily
+```
+
+- Defaults read all inputs from `<root>/artifacts/...` and write to
+  `<root>/artifacts/boot/<profile>/`; `--root`, input paths, `--output` and
+  `--git-commit` are available for reproducible fixture/smoke builds.
+- Image mapping: `kernel` section = kernel artifact; `dtb` section = generated
+  ADT (validated against `boards/raphael/board.toml`); `ramdisk` section =
+  deterministic USTAR tar payload containing `boot/stage0/raphael_stage0.bin`,
+  `boot/uefi/raphael_uefi.o`, `boot/darwin/raphael_darwin.o`, generated
+  `boot/config/menu_config.h` and `boot/config/darwin_config.h` (sorted,
+  `mtime=0`, `uid=gid=0`, mode 0644); `cmdline` = canonical bootargs for the
+  selected profile; `extra_cmdline` is empty.
+- `boot/menu/config.py` and `boot/darwin/config.py` are run against the
+  repository profile/subsystem truth; unknown profiles, unregistered boot-args,
+  diagnostic args in `daily`, duplicate args, malformed manifests and module
+  configuration errors fail before any output is created.
+- Page size comes from `board.toml [storage].sector_size`; the packed image is
+  rejected if it exceeds `[storage].boot_size_bytes`.  Boot v2 load addresses
+  are left 0 (unassigned) until ABL/RAM layout evidence lands in a later device
+  task; `boot/pack` still emits no AVB footer and no device bootability is
+  claimed here.
+- Output is atomic and deterministic: `<output>/boot-<device>-<profile>-<version>.img`
+  and `<output>/boot-manifest.json` (commit, profile, board sha256, kernel and
+  ADT size/sha256, component sizes/sha256/payload paths, canonical bootargs
+  array, enabled modules + per-module/aggregate sha256, image size/sha256/id
+  and section hashes, build environment, no wall-clock timestamp).
+- Inputs/outputs inside the repository are only accepted under gitignored
+  `inputs/`, `artifacts/` (or other `git check-ignore` matches); private ADT or
+  binary artifacts placed in tracked paths are rejected.  Manifest validation
+  re-parses the packed image and payload tar to cross-check all hashes.
+
+Host tests (`tests/test_boot_integrate.py`, 8 tests, part of `./tools/check`)
+use synthetic kernel/ADT/component fixtures (no private inputs) and cover
+double-build byte determinism, manifest/image/payload hash validation, profile
+bootargs consolidation and quoting, unknown/diagnostic boot-arg rejection,
+missing input/bad ADT/oversize/unknown profile/config mismatch failures,
+tracked-path private-input rejection, and production-config synthetic build.

@@ -14,9 +14,11 @@ header page | kernel pages | ramdisk pages | second pages |
 recovery_dtbo pages | dtb pages
 ```
 
-Each section is page-aligned and zero-padded.  For raphael the ADT/UEFI payload
-is carried inside the ramdisk/FAT payload by later M1 boot integration; M0 only
-provides the header/section container and validation.  `pack` reads default
+Each section is page-aligned and zero-padded.  M1 boot integration (`boot/integrate.py`,
+T-M1-09) maps kernel to the kernel section, the deterministic boot-chain tar
+bundle (stage0/UEFI/DarwinLoader/configs) to ramdisk, and the generated ADT to
+the dtb section; `boot/pack` itself still provides only the header/section
+container and validation.  `pack` reads default
 page size (`storage.sector_size`) and boot partition size limit
 (`storage.boot_size_bytes`) from `boards/raphael/board.toml` unless
 `--page-size`/`--no-board-limit` is given.
