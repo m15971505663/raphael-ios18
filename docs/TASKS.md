@@ -48,7 +48,7 @@
 
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
-| T-M0-01 | 文档口径同步 + `VERSION` | todo | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板 |
+| T-M0-01 | 文档口径同步 + `VERSION` | doing | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板 |
 | T-M0-02 | `pins/*.toml` 源锁定 | todo | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源 |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | todo | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验 |
 | T-M0-04 | `board.toml` 外设字段与来源 | todo | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
@@ -80,7 +80,7 @@
 
 ### T-M0-01 — 文档口径同步 + `VERSION`
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：无（首个可派发任务）
 - **目标**：消除 ADR-0003/0004/0005 已定决策与旧文档的冲突；把 `docs/TASKS.md` 接入开工入口；补项目版本文件。
 - **范围**：
