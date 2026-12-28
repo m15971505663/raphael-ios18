@@ -54,8 +54,8 @@
 | T-M0-04 | `board.toml` 外设字段与来源 | done | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处（已验收 `5f93f77`） |
 | T-M0-05 | `tools/xnu-tree` 原型 | done | T-M0-02 | `sync`/`verify`/`export` + 主机测试（已验收 `ba12ecf`） |
 | T-M0-06 | `tools/fetch-inputs` | done | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试（已验收 `ca37de0`） |
-| T-M0-07 | `tools/build` preflight + runtime 骨架 | doing | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试 |
-| T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | todo | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功 |
+| T-M0-07 | `tools/build` preflight + runtime 骨架 | done | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试（已验收 `fa918c7`） |
+| T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | doing | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功 |
 | T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | todo | T-M0-04 | pack/validate + 主机测试 |
 | T-M0-10 | `boot/adt` 最小 ADT 生成器 | todo | T-M0-03, T-M0-04 | `board.toml + 模板 → ADT` + 校验/测试 |
 
@@ -69,7 +69,7 @@
 - [x] `pins/*.toml` 源锁定（T-M0-02，验收 commit `c3be5b4`）
 - [x] `boards/raphael/board.toml` 最小 schema 与来源引用（T-M0-03 验收 `f85929a`、T-M0-04 验收 `5f93f77`）
 - [x] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05 验收 `ba12ecf`、T-M0-06 验收 `ca37de0`）
-- [ ] `tools/build` preflight/runtime 骨架（T-M0-07）
+- [x] `tools/build` preflight/runtime 骨架（T-M0-07，验收 commit `fa918c7`）
 - [ ] macOS CI 从 pin 构建 `kernel.macho`（含 hello 外部模块）与 `kernel-manifest.json`（T-M0-08）
 - [ ] `boot/pack`、`boot/adt` 生成/校验/测试（T-M0-09, T-M0-10）
 - [ ] M0 总门禁：`./tools/check` 全绿、纯工具主机测试通过、不依赖旧仓代码
@@ -197,7 +197,7 @@
 
 ### T-M0-07 — `tools/build` preflight + runtime 最小骨架
 
-- **状态**：doing
+- **状态**：done（验收 commit `fa918c7`）
 - **依赖**：T-M0-02
 - **目标**：提供统一构建入口的最小骨架和可复现 runtime 构建基础，供后续 T-M0-08/M1 扩展。
 - **范围**：
@@ -208,13 +208,13 @@
   - 更新 `docs/STATUS.md`。
 - **非目标**：不构建内核/rootfs；不实现设备覆盖层安装/回滚；不修改 `host.yml` 为需要本机特权/LFS 的流程。
 - **验收**：
-  - [ ] `./tools/check` 全绿；runtime 双次构建哈希一致；preflight 缺失项可失败。
-  - [ ] `docs/STATUS.md` 更新；不改 `docs/TASKS.md` 状态。
-- **证据**：工具/源码、测试、构建产物示例路径（不入库）。
+  - [x] `./tools/check` 全绿；runtime 双次构建哈希一致；preflight 缺失项可失败。
+  - [x] `docs/STATUS.md` 更新；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `fa918c7`、`./tools/check` 输出（71 项主机测试全绿）、CI run `52234820357` 成功（含 runtime skeleton 构建步骤）、`./tools/build preflight` 通过（13 pins config、13 cache 未拉取警告）。
 
 ### T-M0-08 — macOS CI：vanilla XNU + hello 外部模块链接 spike
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-02, T-M0-05
 - **目标**：验证 M0 最大技术风险：固定 pin 下在 macOS CI 构建 vanilla XNU，并通过最小树内链接 hook 链接一个外部驱动模块，产出 `kernel-manifest.json`。
 - **范围**：
