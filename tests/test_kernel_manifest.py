@@ -354,7 +354,12 @@ class KernelManifestTest(unittest.TestCase):
             self.assertEqual(manifest.validate_manifest(result, root=ROOT), [])
             self.assertEqual(
                 [m["path"] for m in result["modules"]],
-                ["common/hello", "protocol/power-policy", "soc/sm8150/platform"],
+                [
+                    "common/hello",
+                    "protocol/power-policy",
+                    "soc/sm8150/clock-rpmh",
+                    "soc/sm8150/platform",
+                ],
             )
             self.assertTrue(out.is_file())
             self.assertEqual(

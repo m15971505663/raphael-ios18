@@ -3,20 +3,23 @@ name = "platform"
 status = "porting"
 description = "SM8150 clock/RPMh/SPMI/TLMM, PON/keys/RTC/fuel gauge/charger, reboot/poweroff semantics"
 depends = ["core-kernel"]
-modules = ["protocol/power-policy", "soc/sm8150/platform"]
+modules = ["protocol/power-policy", "soc/sm8150/platform", "soc/sm8150/clock-rpmh"]
 host_tests = [
   "drivers/protocol/power-policy/tests/test_power_policy.c",
   "tests/test_power_policy.py",
   "drivers/soc/sm8150/platform/tests/test_platform.c",
   "tests/test_platform_driver.py",
+  "drivers/soc/sm8150/clock-rpmh/tests/test_clock_rpmh.c",
+  "tests/test_clock_rpmh_driver.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-11: implement minimal clock/RPMh votes; then integrate platform SPMI transport/trigger backends and collect on-device PON/RTC evidence (T-M1-16)"
+next_action = "T-M1-12/13/14: bind clock/RPMh backend transport (GCC MMIO + RPMh RSC) and consume enable/rate/vote from CPU/UFS/USB; then integrate platform SPMI transport/trigger backends and collect on-device evidence (T-M1-16)"
 limits = [
-  "platform driver is a portable core with backend callbacks only: SPMI PMIC arbiter MMIO transport, clocks/RPMh are not implemented",
+  "platform driver is a portable core with backend callbacks only: SPMI PMIC arbiter MMIO transport and RPMh RSC/TCS transport are not implemented",
   "PON reset-type/spare-reason/PS_HOLD encodings are transcribed from pinned Linux sources but await on-device validation; IMEM magic and normal-restart spare clearing policy are not encoded",
   "Reset/poweroff trigger callback (PSCI or equivalent) is not implemented in this task; without it plan execution returns PLATFORM_ERR_UNSUPPORTED after PON programming",
   "RTC set uses the direct register sequence; NVMEM offset/allow-set-time policy, alarm functions and RTC enable-on-probe device behavior await T-M1-16; charger/fuel gauge are out of scope (M2)",
+  "clock/RPMh module covers only UFS/USB/CPU bring-up clocks plus RPMh CXO/CXO_A votes and generic vote/cmd-db helpers: no full clock tree, fractional MND dividers, DVFS/thermal, display/GPU/RF clocks, power domains, resets or device frequency validation",
 ]

@@ -10,6 +10,12 @@
 # T-M1-10 additions (SPMI/PMIC/RTC): drivers/spmi/spmi.c, include/linux/spmi.h,
 # drivers/base/regmap/regmap-spmi.c, drivers/mfd/qcom-spmi-pmic.c and
 # drivers/rtc/rtc-pm8xxx.c were verified at the same pinned commits.
+# T-M1-11 additions (clock/RPMh): include/soc/qcom/tcs.h, include/soc/qcom/rpmh.h,
+# include/soc/qcom/cmd-db.h, drivers/soc/qcom/{rpmh,rpmh-rsc,cmd-db}.c,
+# drivers/clk/qcom/{clk-rpmh,clk-rcg2,clk-branch,clk-regmap,common}.c,
+# drivers/clk/qcom/{clk-rcg,clk-branch,clk-regmap}.h, drivers/clk/clk.c,
+# include/dt-bindings/clock/qcom,gcc-sm8150.h and include/linux/clk-provider.h
+# were verified (HTTP 200) at the same pinned commits.
 schema_version = 1
 
 [mainline]
@@ -45,6 +51,23 @@ paths = [
   "drivers/usb/dwc3/core.c",
   "drivers/usb/dwc3/gadget.c",
   "include/linux/spmi.h",
+  "include/soc/qcom/tcs.h",
+  "include/soc/qcom/rpmh.h",
+  "include/soc/qcom/cmd-db.h",
+  "drivers/soc/qcom/rpmh.c",
+  "drivers/soc/qcom/rpmh-rsc.c",
+  "drivers/soc/qcom/cmd-db.c",
+  "drivers/clk/qcom/clk-rpmh.c",
+  "drivers/clk/qcom/clk-rcg2.c",
+  "drivers/clk/qcom/clk-branch.c",
+  "drivers/clk/qcom/clk-regmap.c",
+  "drivers/clk/qcom/common.c",
+  "drivers/clk/qcom/clk-rcg.h",
+  "drivers/clk/qcom/clk-branch.h",
+  "drivers/clk/qcom/clk-regmap.h",
+  "drivers/clk/clk.c",
+  "include/dt-bindings/clock/qcom,gcc-sm8150.h",
+  "include/linux/clk-provider.h",
 ]
 
 [raphael-dts]

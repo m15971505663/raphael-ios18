@@ -75,6 +75,31 @@ BOARD_REQUIRED_SECTIONS = (
     "wifi",
     "bluetooth",
 )
+CLOCK_STRING_FIELDS = ("rpmh_cxo_resource",)
+CLOCK_HEX_FIELDS = (
+    "gcc_base",
+    "gcc_size",
+    "rpmh_rsc_base",
+    "rpmh_rsc_drv_stride",
+    "rpmh_rsc_tcs_offset",
+    "rpmh_cmd_db_base",
+    "rpmh_cmd_db_size",
+    "rpmh_cxo_on_value",
+    "rpmh_cxo_valid_state_mask",
+    "rpmh_cxo_a_valid_state_mask",
+)
+CLOCK_INT_FIELDS = (
+    "rpmh_rsc_drv_count",
+    "rpmh_rsc_drv_id",
+    "rpmh_tcs_active",
+    "rpmh_tcs_sleep",
+    "rpmh_tcs_wake",
+    "rpmh_tcs_control",
+    "xo_board_hz",
+    "rpmh_cxo_div",
+)
+CLOCK_SCALAR_FIELDS = CLOCK_STRING_FIELDS + CLOCK_HEX_FIELDS + CLOCK_INT_FIELDS
+CLOCK_HALT_CHECKS = ("halt", "halt_voted", "halt_delay", "halt_enable", "skip")
 BOARD_STRING_FIELDS = {
     "project": ("name", "device", "soc"),
     "adt": (
@@ -730,12 +755,202 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
                 check_board_source_ref(root, ref, f"{rel}: [{name}.sources].{field}")
             )
 
+    if "clock" in data:
+        _validate_clock_section(root, data.get("clock"), errors)
+
     for item_path, text in _walk_strings(data):
         for label, pattern in BOARD_PRIVATE_PATTERNS:
             if pattern.search(text):
                 errors.append(f"{rel}: {label} must not appear at {item_path}: {text!r}")
 
     return errors
+
+
+def _validate_clock_section(root: Path, clock: object, errors: list[str]) -> None:
+    """Validate optional [clock] facts (T-M1-11) and their pinned sources."""
+    rel = f"{BOARD_REL}: [clock]"
+    if not isinstance(clock, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field in CLOCK_STRING_FIELDS:
+        if not _is_nonempty_str(clock.get(field)):
+            errors.append(f"{rel}.{field} must be a non-empty string")
+    for field in CLOCK_HEX_FIELDS:
+        value = clock.get(field)
+        if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+            errors.append(f"{rel}.{field} must be a hex string (0x...), got {value!r}")
+    for field in CLOCK_INT_FIELDS:
+        value = clock.get(field)
+        if not _is_int(value) or value < 0:
+            errors.append(f"{rel}.{field} must be a non-negative integer, got {value!r}")
+    sources = clock.get("sources")
+    if not isinstance(sources, dict):
+        errors.append(f"{rel}.sources must be a table")
+    else:
+        for field in CLOCK_SCALAR_FIELDS:
+            if field not in sources:
+                errors.append(f"{rel}.sources missing source for {field}")
+        for field, ref in sources.items():
+            if field not in CLOCK_SCALAR_FIELDS:
+                errors.append(f"{rel}.sources.{field} does not name a field in [clock]")
+                continue
+            errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
+
+    def require_entry(
+        entry: object, where: str, strings: tuple[str, ...], hexes: tuple[str, ...],
+        ints: tuple[str, ...], bools: tuple[str, ...] = (),
+    ) -> dict | None:
+        if not isinstance(entry, dict):
+            errors.append(f"{where} must be a table")
+            return None
+        for field in strings:
+            if not _is_nonempty_str(entry.get(field)):
+                errors.append(f"{where}.{field} must be a non-empty string")
+        for field in hexes:
+            value = entry.get(field)
+            if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+                errors.append(f"{where}.{field} must be a hex string (0x...), got {value!r}")
+        for field in ints:
+            value = entry.get(field)
+            if not _is_int(value) or value < 0:
+                errors.append(f"{where}.{field} must be a non-negative integer, got {value!r}")
+        for field in bools:
+            if type(entry.get(field)) is not bool:
+                errors.append(f"{where}.{field} must be a boolean, got {entry.get(field)!r}")
+        if "source" not in entry:
+            errors.append(f"{where}.source is required")
+        else:
+            errors.extend(check_board_source_ref(root, entry.get("source"), f"{where}.source"))
+        return entry
+
+    branch_entries = clock.get("gcc_branch")
+    rcg_entries = clock.get("gcc_rcg")
+    table_entries = clock.get("rate_table")
+    branches: list[dict] = []
+    rcgs: list[dict] = []
+    tables: list[dict] = []
+    if not isinstance(branch_entries, list) or not branch_entries:
+        errors.append(f"{rel}.gcc_branch must be a non-empty list of tables")
+    else:
+        seen: set[str] = set()
+        for index, entry in enumerate(branch_entries):
+            where = f"{rel}.gcc_branch[{index}]"
+            row = require_entry(
+                entry, where,
+                ("name", "halt_check"),
+                ("enable_reg", "enable_mask", "halt_reg", "hwcg_reg"),
+                ("hwcg_bit",),
+                ("critical",),
+            )
+            if row is None:
+                continue
+            if not isinstance(row.get("rate_rcg"), str):
+                errors.append(f"{where}.rate_rcg must be a string")
+            name = row.get("name")
+            if _is_nonempty_str(name):
+                if name in seen:
+                    errors.append(f"{where}.name duplicate clock {name!r}")
+                seen.add(name)
+            halt_check = row.get("halt_check")
+            if _is_nonempty_str(halt_check) and halt_check not in CLOCK_HALT_CHECKS:
+                errors.append(f"{where}.halt_check unknown mode {halt_check!r}")
+            bit = row.get("hwcg_bit")
+            if _is_int(bit) and not 0 <= bit <= 31:
+                errors.append(f"{where}.hwcg_bit out of 0..31 range: {bit}")
+            branches.append(row)
+    if not isinstance(rcg_entries, list) or not rcg_entries:
+        errors.append(f"{rel}.gcc_rcg must be a non-empty list of tables")
+    else:
+        seen = set()
+        for index, entry in enumerate(rcg_entries):
+            where = f"{rel}.gcc_rcg[{index}]"
+            row = require_entry(
+                entry, where,
+                ("name", "rate_table"),
+                ("cmd_rcgr",),
+                ("hid_width",),
+            )
+            if row is None:
+                continue
+            name = row.get("name")
+            if _is_nonempty_str(name):
+                if name in seen:
+                    errors.append(f"{where}.name duplicate RCG {name!r}")
+                seen.add(name)
+            hid = row.get("hid_width")
+            if _is_int(hid) and not 1 <= hid <= 31:
+                errors.append(f"{where}.hid_width out of 1..31 range: {hid}")
+            rcgs.append(row)
+    if not isinstance(table_entries, list) or not table_entries:
+        errors.append(f"{rel}.rate_table must be a non-empty list of tables")
+    else:
+        seen = set()
+        for index, entry in enumerate(table_entries):
+            where = f"{rel}.rate_table[{index}]"
+            if not isinstance(entry, dict):
+                errors.append(f"{where} must be a table")
+                continue
+            name = entry.get("name")
+            if not _is_nonempty_str(name):
+                errors.append(f"{where}.name must be a non-empty string")
+            elif name in seen:
+                errors.append(f"{where}.name duplicate rate table {name!r}")
+            else:
+                seen.add(name)
+            if "source" not in entry:
+                errors.append(f"{where}.source is required")
+            else:
+                errors.extend(
+                    check_board_source_ref(root, entry.get("source"), f"{where}.source")
+                )
+            rates = entry.get("rates")
+            if not isinstance(rates, list) or not rates:
+                errors.append(f"{where}.rates must be a non-empty list of tables")
+                continue
+            for rindex, rate in enumerate(rates):
+                rwhere = f"{where}.rates[{rindex}]"
+                if not isinstance(rate, dict):
+                    errors.append(f"{rwhere} must be a table")
+                    continue
+                freq = rate.get("freq_hz")
+                if not _is_int(freq) or freq <= 0:
+                    errors.append(f"{rwhere}.freq_hz must be a positive integer, got {freq!r}")
+                src = rate.get("src_cfg")
+                if not _is_int(src) or not 0 <= src <= 7:
+                    errors.append(f"{rwhere}.src_cfg out of 3-bit range: {src!r}")
+                pre_div = rate.get("pre_div")
+                if not _is_int(pre_div) or not 0 <= pre_div <= 255:
+                    errors.append(f"{rwhere}.pre_div out of u8 range: {pre_div!r}")
+            tables.append(entry)
+    rcg_names = {r.get("name") for r in rcgs if _is_nonempty_str(r.get("name"))}
+    table_names = {t.get("name") for t in tables if _is_nonempty_str(t.get("name"))}
+    for index, row in enumerate(branches):
+        rcg = row.get("rate_rcg")
+        if _is_nonempty_str(rcg) and rcg not in rcg_names:
+            errors.append(f"{rel}.gcc_branch[{index}].rate_rcg unknown RCG {rcg!r}")
+    for index, row in enumerate(rcgs):
+        table = row.get("rate_table")
+        if _is_nonempty_str(table) and table not in table_names:
+            errors.append(f"{rel}.gcc_rcg[{index}].rate_table unknown table {table!r}")
+    hid_by_table: dict[str, int] = {}
+    for row in rcgs:
+        table = row.get("rate_table")
+        hid = row.get("hid_width")
+        if _is_nonempty_str(table) and _is_int(hid):
+            hid_by_table[table] = min(hid_by_table.get(table, hid), hid)
+    for table in tables:
+        name = table.get("name")
+        hid = hid_by_table.get(name) if isinstance(name, str) else None
+        rates = table.get("rates")
+        if hid is None or not isinstance(rates, list):
+            continue
+        for rindex, rate in enumerate(rates):
+            if isinstance(rate, dict) and _is_int(rate.get("pre_div")):
+                if rate["pre_div"] >= (1 << hid):
+                    errors.append(
+                        f"{rel}.rate_table[{name}].rates[{rindex}].pre_div "
+                        f"does not fit hid_width {hid}"
+                    )
 
 
 def validate_board(root: Path) -> list[str]:

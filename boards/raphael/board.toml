@@ -337,3 +337,308 @@ pa_supply_uv = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common
 ldo_supply = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:30-34"
 ldo_supply_uv = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:30-34"
 firmware_group = "spec:docs/ARCHITECTURE.md#A.1"
+
+[clock]
+# SM8150 GCC/RPMh clock and resource-vote facts (T-M1-11). Every register,
+# bitfield, resource name/value and clock name below is transcribed from the
+# pinned mainline Linux commit (pins/linux-reference.toml); RSC/mmio transport
+# remains a backend callback in the portable driver core.
+gcc_base = "0x100000"
+gcc_size = "0x1f0000"
+rpmh_rsc_base = "0x18200000"
+rpmh_rsc_drv_stride = "0x10000"
+rpmh_rsc_drv_count = 3
+rpmh_rsc_drv_id = 2
+rpmh_rsc_tcs_offset = "0xd00"
+rpmh_tcs_active = 2
+rpmh_tcs_sleep = 3
+rpmh_tcs_wake = 3
+rpmh_tcs_control = 1
+rpmh_cmd_db_base = "0x85f20000"
+rpmh_cmd_db_size = "0x20000"
+xo_board_hz = 38400000
+rpmh_cxo_resource = "xo.lvl"
+rpmh_cxo_on_value = "0x3"
+rpmh_cxo_div = 2
+rpmh_cxo_valid_state_mask = "0x7"
+rpmh_cxo_a_valid_state_mask = "0x6"
+
+[clock.sources]
+gcc_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:905-907"
+gcc_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:905-907"
+rpmh_rsc_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4444-4450"
+rpmh_rsc_drv_stride = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4447-4450"
+rpmh_rsc_drv_count = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4447-4450"
+rpmh_rsc_drv_id = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4455"
+rpmh_rsc_tcs_offset = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4454"
+rpmh_tcs_active = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4456"
+rpmh_tcs_sleep = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4457"
+rpmh_tcs_wake = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4458"
+rpmh_tcs_control = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4459"
+rpmh_cmd_db_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:705-708"
+rpmh_cmd_db_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:705-708"
+xo_board_hz = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:32-36"
+rpmh_cxo_resource = "linux:mainline:drivers/clk/qcom/clk-rpmh.c:344-345"
+rpmh_cxo_on_value = "linux:mainline:drivers/clk/qcom/clk-rpmh.c:344-345"
+rpmh_cxo_div = "linux:mainline:drivers/clk/qcom/clk-rpmh.c:344-345"
+rpmh_cxo_valid_state_mask = "linux:mainline:drivers/clk/qcom/clk-rpmh.c:72-83"
+rpmh_cxo_a_valid_state_mask = "linux:mainline:drivers/clk/qcom/clk-rpmh.c:94-101"
+
+[[clock.gcc_branch]]
+name = "gcc_ufs_phy_axi_clk"
+enable_reg = "0x77010"
+enable_mask = "0x1"
+halt_reg = "0x77010"
+halt_check = "halt"
+hwcg_reg = "0x77010"
+hwcg_bit = 1
+critical = false
+rate_rcg = "gcc_ufs_phy_axi_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:2938-2955"
+
+[[clock.gcc_branch]]
+name = "gcc_aggre_ufs_phy_axi_clk"
+enable_reg = "0x770c0"
+enable_mask = "0x1"
+halt_reg = "0x770c0"
+halt_check = "halt"
+hwcg_reg = "0x770c0"
+hwcg_bit = 1
+critical = false
+rate_rcg = "gcc_ufs_phy_axi_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1160-1177"
+
+[[clock.gcc_branch]]
+name = "gcc_ufs_phy_ahb_clk"
+enable_reg = "0x77014"
+enable_mask = "0x1"
+halt_reg = "0x77014"
+halt_check = "halt"
+hwcg_reg = "0x77014"
+hwcg_bit = 1
+critical = false
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:2923-2936"
+
+[[clock.gcc_branch]]
+name = "gcc_ufs_phy_unipro_core_clk"
+enable_reg = "0x77058"
+enable_mask = "0x1"
+halt_reg = "0x77058"
+halt_check = "halt"
+hwcg_reg = "0x77058"
+hwcg_bit = 1
+critical = false
+rate_rcg = "gcc_ufs_phy_unipro_core_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3091-3108"
+
+[[clock.gcc_branch]]
+name = "gcc_ufs_phy_tx_symbol_0_clk"
+enable_reg = "0x77018"
+enable_mask = "0x1"
+halt_reg = "0x0"
+halt_check = "skip"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3079-3089"
+
+[[clock.gcc_branch]]
+name = "gcc_ufs_phy_rx_symbol_0_clk"
+enable_reg = "0x7701c"
+enable_mask = "0x1"
+halt_reg = "0x0"
+halt_check = "skip"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3053-3063"
+
+[[clock.gcc_branch]]
+name = "gcc_ufs_phy_rx_symbol_1_clk"
+enable_reg = "0x770ac"
+enable_mask = "0x1"
+halt_reg = "0x0"
+halt_check = "skip"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3066-3076"
+
+[[clock.gcc_branch]]
+name = "gcc_ufs_phy_ice_core_clk"
+enable_reg = "0x7705c"
+enable_mask = "0x1"
+halt_reg = "0x7705c"
+halt_check = "halt"
+hwcg_reg = "0x7705c"
+hwcg_bit = 1
+critical = false
+rate_rcg = "gcc_ufs_phy_ice_core_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:2976-2993"
+
+[[clock.gcc_branch]]
+name = "gcc_cfg_noc_usb3_prim_axi_clk"
+enable_reg = "0xf078"
+enable_mask = "0x1"
+halt_reg = "0xf078"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = "gcc_usb30_prim_master_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1308-1323"
+
+[[clock.gcc_branch]]
+name = "gcc_usb30_prim_master_clk"
+enable_reg = "0xf010"
+enable_mask = "0x1"
+halt_reg = "0xf010"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = "gcc_usb30_prim_master_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3129-3144"
+
+[[clock.gcc_branch]]
+name = "gcc_aggre_usb3_prim_axi_clk"
+enable_reg = "0xf07c"
+enable_mask = "0x1"
+halt_reg = "0xf07c"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = "gcc_usb30_prim_master_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1198-1213"
+
+[[clock.gcc_branch]]
+name = "gcc_usb30_prim_sleep_clk"
+enable_reg = "0xf014"
+enable_mask = "0x1"
+halt_reg = "0xf014"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3163-3174"
+
+[[clock.gcc_branch]]
+name = "gcc_usb30_prim_mock_utmi_clk"
+enable_reg = "0xf018"
+enable_mask = "0x1"
+halt_reg = "0xf018"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = "gcc_usb30_prim_mock_utmi_clk_src"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3146-3161"
+
+[[clock.gcc_branch]]
+name = "gcc_usb3_sec_clkref_clk"
+enable_reg = "0x8c028"
+enable_mask = "0x1"
+halt_reg = "0x8c028"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3282-3293"
+
+[[clock.gcc_branch]]
+name = "gcc_cpuss_dvm_bus_clk"
+enable_reg = "0x48190"
+enable_mask = "0x1"
+halt_reg = "0x48190"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = true
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1342-1355"
+
+[[clock.gcc_branch]]
+name = "gcc_cpuss_gnoc_clk"
+enable_reg = "0x52004"
+enable_mask = "0x400000"
+halt_reg = "0x48004"
+halt_check = "halt_voted"
+hwcg_reg = "0x48004"
+hwcg_bit = 1
+critical = true
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1357-1372"
+
+[[clock.gcc_branch]]
+name = "gcc_cpuss_rbcpr_clk"
+enable_reg = "0x48008"
+enable_mask = "0x1"
+halt_reg = "0x48008"
+halt_check = "halt"
+hwcg_reg = "0x0"
+hwcg_bit = 0
+critical = false
+rate_rcg = ""
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1374-1385"
+
+[[clock.gcc_rcg]]
+name = "gcc_ufs_phy_axi_clk_src"
+cmd_rcgr = "0x77020"
+hid_width = 5
+rate_table = "ufs_phy_axi"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:943-956"
+
+[[clock.gcc_rcg]]
+name = "gcc_ufs_phy_ice_core_clk_src"
+cmd_rcgr = "0x77060"
+hid_width = 5
+rate_table = "ufs_common"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:958-971"
+
+[[clock.gcc_rcg]]
+name = "gcc_ufs_phy_unipro_core_clk_src"
+cmd_rcgr = "0x77078"
+hid_width = 5
+rate_table = "ufs_common"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:988-1001"
+
+[[clock.gcc_rcg]]
+name = "gcc_usb30_prim_master_clk_src"
+cmd_rcgr = "0xf01c"
+hid_width = 5
+rate_table = "usb30_prim_master"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1012-1025"
+
+[[clock.gcc_rcg]]
+name = "gcc_usb30_prim_mock_utmi_clk_src"
+cmd_rcgr = "0xf034"
+hid_width = 5
+rate_table = "usb30_prim_mock_utmi"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1034-1047"
+
+[[clock.rate_table]]
+name = "ufs_phy_axi"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:934-941"
+rates = [{ freq_hz = 25000000, src_cfg = 6, pre_div = 23 }, { freq_hz = 37500000, src_cfg = 6, pre_div = 15 }, { freq_hz = 75000000, src_cfg = 6, pre_div = 7 }, { freq_hz = 150000000, src_cfg = 1, pre_div = 7 }, { freq_hz = 300000000, src_cfg = 1, pre_div = 3 }]
+
+[[clock.rate_table]]
+name = "ufs_common"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:869-875"
+rates = [{ freq_hz = 37500000, src_cfg = 6, pre_div = 15 }, { freq_hz = 75000000, src_cfg = 6, pre_div = 7 }, { freq_hz = 150000000, src_cfg = 1, pre_div = 7 }, { freq_hz = 300000000, src_cfg = 1, pre_div = 3 }]
+
+[[clock.rate_table]]
+name = "usb30_prim_master"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1003-1010"
+rates = [{ freq_hz = 33333333, src_cfg = 6, pre_div = 17 }, { freq_hz = 66666667, src_cfg = 6, pre_div = 8 }, { freq_hz = 133333333, src_cfg = 1, pre_div = 8 }, { freq_hz = 200000000, src_cfg = 1, pre_div = 5 }, { freq_hz = 240000000, src_cfg = 1, pre_div = 4 }]
+
+[[clock.rate_table]]
+name = "usb30_prim_mock_utmi"
+source = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:1027-1032"
+rates = [{ freq_hz = 19200000, src_cfg = 0, pre_div = 1 }, { freq_hz = 20000000, src_cfg = 6, pre_div = 29 }, { freq_hz = 60000000, src_cfg = 6, pre_div = 9 }]
