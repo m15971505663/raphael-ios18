@@ -275,8 +275,8 @@
 | T-M1-03 | `power-policy` 可移植策略模块 | done | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests（已验收 `3e4849b`） |
 | T-M1-04 | `tools/device` 只读骨架 | done | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests（已验收 `43951a3`） |
 | T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | done | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests（已验收 `71cd8ef`） |
-| T-M1-06 | `boot/stage0` 最小入口 | doing | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests |
-| T-M1-07 | `boot/uefi` 最小环境 | todo | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests |
+| T-M1-06 | `boot/stage0` 最小入口 | done | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests（已验收 `8a9b3a5`） |
+| T-M1-07 | `boot/uefi` 最小环境 | doing | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests |
 | T-M1-08 | `boot/darwin` 最小交接 | todo | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests |
 | T-M1-09 | `tools/build boot` 与引导链集成打包 | todo | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest |
 | T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | todo | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接 |
@@ -387,7 +387,7 @@
 
 ### T-M1-06 — `boot/stage0` 最小入口
 
-- **状态**：doing
+- **状态**：done（验收 commit `8a9b3a5`）
 - **依赖**：T-M1-05
 - **目标**：实现 ABL 装载的自研早期入口 stage0：解析一次性启动请求/选择下一阶段，按契约交接给自研 UEFI 最小环境。
 - **范围**：
@@ -398,13 +398,13 @@
   - 更新 `docs/STATUS.md`/`pins` 如需补充参考规范（不 pin 上游代码）；不改 `docs/TASKS.md`。
 - **非目标**：不做 UEFI 文件系统/块设备/显示；不做内核入口/jump；不写设备闪存。
 - **验收**：
-  - 交叉编译命令成功；host tests 通过；`./tools/check` 全绿。
-  - 测试能抓到请求优先级错误、越界/坏载荷接受、交接版本不检查等缺陷。
-- **证据**：验收后由主控回填 commit/测试/编译产物哈希（产物不入库）。
+  - [x] 交叉编译命令成功；host tests 通过；`./tools/check` 全绿。
+  - [x] 测试能抓到请求优先级错误、越界/坏载荷接受、交接版本不检查等缺陷。
+- **证据**：commit `8a9b3a5`；`./tools/check`（186 项主机测试全绿，新增 `tests/test_boot_stage0.py` 9 项）、`./boot/stage0/run_tests.sh`（`stage0_host: PASS`）、`./boot/stage0/build.sh`（aarch64-none-elf 交叉编译成功，双次字节一致，`raphael_stage0.bin` sha256 `28235d658abe7b64cbbc75cf19ce69ad36ddc4113091f6f6dcd8c3586e5a3d32`，产物仅 gitignored `artifacts/boot-stage0/`）。
 
 ### T-M1-07 — `boot/uefi` 最小环境
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-05
 - **目标**：实现自研最小 UEFI-like 启动环境，支撑 M1 引导链：内存图、设备路径、块设备抽象、FAT 只读文件加载、最小运行时/按键/控制台。
 - **范围**：
