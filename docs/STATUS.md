@@ -40,5 +40,5 @@
 
 - 旧仓代码、补丁、脚本、rootfs 覆盖、产物不复用。
 - 5G WCN3990 闭源固件与真关机问题不在 M0 范围，后续按根因流程登记/排查。
-- 旧仓 `UniXNU-raphael-iOS18-K20Pro`、旧迁移仓 `UniXNU-raphael-next` 本地保留不动；是否归档/删除待确认。
-- branch 策略：当前仅 `main`；是否增加 `dev` 开发分支/保护规则待确认。
+- 旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 tag `archive-20261228` 归档（该仓本地无 GitHub 远端可用）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留不动，继续作为手机当前系统/救砖来源直到新系统验收。
+- branch 策略：`main` + 短生命周期特性分支，不设长期 `dev` 分支，不做 GitHub 分支保护。

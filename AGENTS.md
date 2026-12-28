@@ -45,6 +45,8 @@ docs/、status/                   文档与生成状态
 
 当前仓库处于 **M0 工程底座**阶段（全新空骨架，无历史代码）。所有新代码一律按 `docs/ARCHITECTURE.md` 的目标结构落位。
 
+**分支策略**：`main` + 特性分支；小步直接提交 `main`（提交前 `./tools/check` 必须通过），较大改动开短生命周期特性分支后合并；不设长期 `dev` 分支。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
+
 ---
 
 ## 3. 快速命令
