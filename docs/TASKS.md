@@ -281,8 +281,8 @@
 | T-M1-09 | `tools/build boot` 与引导链集成打包 | done | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest（已验收 `7d28f36`） |
 | T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | done | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接（已验收 `32d5319`） |
 | T-M1-11 | `platform`：最小时钟/RPMh | done | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests（已验收 `57317fe`） |
-| T-M1-12 | `cpu`：PSCI 8 核 bring-up | doing | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests |
-| T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | todo | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+） |
+| T-M1-12 | `cpu`：PSCI 8 核 bring-up | done | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests（已验收 `61e2f94`） |
+| T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | doing | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | todo | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | todo | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | todo | T-M1-04, T-M1-09～15, T-M1-PRE-01 | fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
@@ -487,7 +487,7 @@
 
 ### T-M1-12 — `cpu`：PSCI 8 核 bring-up
 
-- **状态**：doing
+- **状态**：done（验收 commit `61e2f94`）
 - **依赖**：T-M1-10, T-M1-11
 - **目标**：实现 SM8150/raphael 的 PSCI 8 核启动与拓扑最小支持，接入 platform 最小环境。
 - **范围**：
@@ -497,13 +497,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/cpu/manifest.toml`；不改 `docs/TASKS.md`。
 - **非目标**：不做 thermal/能效策略/完整 cpufreq governor；不做真机验证（T-M1-16）。
 - **验收**：
-  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 CPU 模块。
-  - 测试能抓到拓扑/亲和性映射错误或非法核号启动。
-- **证据**：验收后由主控回填 commit/CI run/产物哈希；8 核实机证据归 T-M1-16。
+  - [x] `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含 CPU 模块。
+  - [x] 测试能抓到拓扑/亲和性映射错误或非法核号启动。
+- **证据**：commit `61e2f94`；`./tools/check`（254 项主机测试全绿，新增 `tests/test_cpu_driver.py` 14 项含 6 个 mutation）、`./tools/build drivers` 5/5 通过（`soc/sm8150/cpu:sm8150_cpu_host`）；macOS kernel CI run `52298523161` 成功（`vanilla-xnu-modules`，host CI run `52298522946` 成功），`kernel.macho` sha256 `8d007ab2b08faa6dfefd707b00b36f0761945118842a9c21613ae447e99a1df9`（13,500,792 B，`modules_built/modules_linked=true`，hello/power_policy/sm8150_clock_rpmh/sm8150_platform/sm8150_cpu 五个 marker 全部命中）；真机 8 核证据归 T-M1-16。
 
 ### T-M1-13 — `storage`：UFS + HFS+ 只读根卷
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-10, T-M1-11
 - **目标**：实现 M1 最小 UFS 块设备驱动并将 `userdata` HFS+ 根卷只读挂载（复用 XNU 现有 HFS+ 实现，不重写文件系统）。
 - **范围**：
