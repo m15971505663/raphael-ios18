@@ -280,8 +280,8 @@
 | T-M1-08 | `boot/darwin` 最小交接 | done | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests（已验收 `410e91b`） |
 | T-M1-09 | `tools/build boot` 与引导链集成打包 | done | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest（已验收 `7d28f36`） |
 | T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | done | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接（已验收 `32d5319`） |
-| T-M1-11 | `platform`：最小时钟/RPMh | doing | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests |
-| T-M1-12 | `cpu`：PSCI 8 核 bring-up | todo | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests |
+| T-M1-11 | `platform`：最小时钟/RPMh | done | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests（已验收 `57317fe`） |
+| T-M1-12 | `cpu`：PSCI 8 核 bring-up | doing | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests |
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | todo | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | todo | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输 |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | todo | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
@@ -470,7 +470,7 @@
 
 ### T-M1-11 — `platform`：最小时钟/RPMh
 
-- **状态**：doing
+- **状态**：done（验收 commit `57317fe`）
 - **依赖**：T-M1-10
 - **目标**：提供 M1 UFS/USB/CPU bring-up 所需的最小时钟与 RPMh resource/vote 模块，数据有来源、可主机测试、可在 kernel CI 链接。
 - **范围**：
@@ -481,13 +481,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/platform manifest；不改 `docs/TASKS.md`。
 - **非目标**：不实现完整时钟树/DVFS/温控/显示或 GPU 时钟；不新增无来源设备树属性。
 - **验收**：
-  - `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含新模块。
-  - README/STATUS 列明来源与未取证资源。
-- **证据**：验收后由主控回填 commit/CI run/产物哈希。
+  - [x] `./tools/check`、`./tools/build drivers` 通过；kernel CI 成功且 manifest 含新模块。
+  - [x] README/STATUS 列明来源与未取证资源。
+- **证据**：commit `57317fe`；`./tools/check`（240 项主机测试全绿，新增 `tests/test_clock_rpmh_driver.py` 14 项含 6 个 mutation）、`./tools/build drivers` 4/4 通过（`soc/sm8150/clock-rpmh:sm8150_clock_rpmh_host`）；macOS kernel CI 手动 dispatch run `52292824571` 成功（首次 push run `52290304586` 被平台取消，无失败日志），host CI run `52290304777` 成功，`kernel.macho` sha256 `fd7b4df8638624d207e7807495f77edab5656ef82a5212967a7be68827bcf39a`（13,500,568 B，`modules_built/modules_linked=true`，hello/power_policy/sm8150_platform/sm8150_clock_rpmh 四个 marker 全部命中）。
 
 ### T-M1-12 — `cpu`：PSCI 8 核 bring-up
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-10, T-M1-11
 - **目标**：实现 SM8150/raphael 的 PSCI 8 核启动与拓扑最小支持，接入 platform 最小环境。
 - **范围**：

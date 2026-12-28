@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-10 已验收，T-M1-11 实现完成待主控验收）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-11 + T-M1-PRE-01 已验收，T-M1-12 执行中）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -70,8 +70,9 @@
 - [x] `boot/darwin` 最小交接（T-M1-08，验收 commit `410e91b`）。
 - [x] `tools/build boot` 与引导链集成打包（T-M1-09，验收 commit `7d28f36`）。
 - [x] `platform` 最小 SPMI/PMIC/PON/RTC 驱动（T-M1-10，验收 commit `32d5319`，kernel CI run `52282925075`）。
-- [x] `platform` 最小时钟/RPMh（T-M1-11，本地实现完成，待主控验收与 macOS kernel CI；主机测试/本地 aarch64 对象检查通过）。
-- [ ] 其余 M1 任务（T-M1-12～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；下一步 T-M1-12。
+- [x] `platform` 最小时钟/RPMh（T-M1-11，验收 commit `57317fe`，kernel CI run `52292824571`）。
+- [x] 设备只读基线与 `device.lock.toml` 补全（T-M1-PRE-01，验收 commit `bf254e9` 已由主控回填，验收 commit `21476c9` 记录；未写闪存）。
+- [ ] 其余 M1 任务（T-M1-12～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-12`。
 
 ## 待取证项（board.toml）
 
@@ -151,7 +152,7 @@
 - 验证：`./tools/build drivers`（3/3 模块、`sm8150_platform_host` + `power_policy_host` + `hello_host` 全通过）；`./tools/check` 223 项全绿；`kernel/ci_modules.py build-objects` 经本地 aarch64-none-elf clang wrapper 编译全部启用模块对象并校验 link_check symbol（`sm8150_platform.o` 6,768 B sha256 `802e8651c04b4647d967bee0f2388cdcdc4225d13a622268a34b1c8339b7bbf6`，`power_policy.o` 3,240 B sha256 `d6974e322f3911eef034d7c42f0bed7a31530a076ca869be2b4c133939e8fd2d`，marker 字节均存在）；无 macOS/kernel CI 实际构建与真机证据。
 - 未测/遗留：macOS kernel CI 编译链接（由主控验收后统一 push/运行）、SPMI PMIC arbiter 硬件后端与时钟/RPMh（T-M1-11）、reset/poweroff trigger 后端（PSCI 等后续集成）、真机 PON/RTC 行为与时间正确性（T-M1-16）、充电/电量计（M2）。
 
-## platform 最小时钟/RPMh（T-M1-11，待主控验收）
+## platform 最小时钟/RPMh（T-M1-11，验收 commit `57317fe`）
 
 - 新增 `drivers/soc/sm8150/clock-rpmh/{module.json,README.md,include/sm8150_clock_rpmh.h,include/sm8150_clock_rpmh_facts.h,src/sm8150_clock_rpmh.c,tests/test_clock_rpmh.c}`：可移植 C11 模块（无 MMIO/libc/锁/动态分配），提供 `sm8150_clock_rpmh_init/deinit`、`sm8150_clock_enable/disable`、`sm8150_clock_set_rate/get_rate`、`sm8150_rpmh_vote`、`sm8150_rpmh_bcm_cmd`、`sm8150_rpmh_cmd_db_lookup`；`module.json` link_check symbol `sm8150_rpmh_vote`/marker `raphael-ios18-sm8150-clock-rpmh-module`。
 - 支持范围仅 UFS/USB/CPU bring-up 所需子集：GCC UFS（axi/aggre/ahb/unipro/tx_symbol_0/rx_symbol_0/rx_symbol_1/ice_core + 4 个 RCG 表项）、USB（cfg_noc/master/aggre/sleep/mock_utmi/clkref + 2 个 RCG 表项）、CPUSS（dvm_bus/gnoc/rbcpr，critical 禁止 disable）与 RPMh CXO/CXO_A（资源 `xo.lvl`，on `0x3`，div 2，状态掩码 0x7/0x6，peer aggregation/释放/失败回滚）；RCG 采用 Linux `qcom_find_freq` ceil 语义、CFG 掩码、CMD_UPDATE 最多 500×1us 轮询；branch 采用 pin 的 enable mask/halt/hwcg/critical 语义与最多 200×1us 轮询（`FSM_STATUS_ON` 字段值 2、`halt_voted` disable delay 10us）；cmd-db 解析按 pinned mainline `cmd-db.c` 头/条目布局并检查全部边界。
@@ -185,7 +186,7 @@
 - 2026-12-28 T-M1-10：新增 `drivers/soc/sm8150/platform`（SPMI/PMIC/PON/RTC 最小驱动、`platform_*` 语义接口、白名单与 PON 写边界、复用 `protocol/power-policy`）、board.toml power 寄存器/位域/时序来源与 pins Linux 路径核验、`tools/build drivers` 依赖源码自动链接、`tests/test_platform_driver.py`（9 项含 mutation）、manifest/modules 接入与 STATUS/SUBSYSTEMS 更新；`./tools/check` 223 项全绿、`./tools/build drivers` 3/3 通过；macOS kernel CI run `52282925075` 成功（`kernel.macho` sha256 `db5475a49ed1adc8aae220f9aa2fc8b0808c65782c8f0007fb1050ca9dc2445d`，3 个模块 marker 全部命中），host CI run `52283714508` 成功；验收 commit `32d5319`；真机 PON/RTC 证据归 T-M1-16。
 - 2026-12-28 T-M1-06 CI 修复：新增 `boot/stage0/elf2bin.py` 纯 Python ELF64 AArch64 loadable-section 提取器并让 `build.sh` 不再依赖 `objcopy`（解决 Ubuntu runner 无 `llvm-objcopy`/GNU objcopy 不识别 AArch64 的 host CI 失败）；最小 PATH/失败 objcopy 回归测试通过，`raphael_stage0.bin` 仍为 `28235d65…`；`./tools/check` 226 项全绿，`host.yml` run `52283714508` 成功；修复 commit `6a67d72`。
 - 2026-12-28 T-M1-PRE-01：设备 USB CDC-ECM + fastboot 只读基线完成（`调试记录/2026-12-28-device-baseline/`、`inputs/device/baseline-2026-12-28.json`、gitignored 0600 `boards/raphael/device.lock.toml` + `artifacts/boots/index.json`）；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json`（`ok=true`）真机通过；`./tools/inputs` 65 entries / `./tools/check` 通过；未写闪存；验收 commit `bf254e9`。
-- 2026-12-28 T-M1-11：新增 `drivers/soc/sm8150/clock-rpmh`（UFS/USB/CPUSS 最小 GCC 时钟 enable/rate + RPMh CXO/CXO_A/通用资源投票 + cmd-db/BCM 编解码），`board.toml [clock]` 来源化寄存器/rate 表、`tools/check` clock 校验、pins 路径核验、`tests/test_clock_rpmh_driver.py` 14 项（含 6 个 mutation）、modules/manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 240 项全绿、`./tools/build drivers` 4/4 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_clock_rpmh.o` sha256 `553ab752…`）；待主控验收与 macOS kernel CI。
+- 2026-12-28 T-M1-11：新增 `drivers/soc/sm8150/clock-rpmh`（UFS/USB/CPUSS 最小 GCC 时钟 enable/rate + RPMh CXO/CXO_A/通用资源投票 + cmd-db/BCM 编解码），`board.toml [clock]` 来源化寄存器/rate 表、`tools/check` clock 校验、pins 路径核验、`tests/test_clock_rpmh_driver.py` 14 项（含 6 个 mutation）、modules/manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 240 项全绿、`./tools/build drivers` 4/4 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_clock_rpmh.o` sha256 `553ab752…`）；macOS kernel CI 手动 dispatch run `52292824571` 成功（首次 push run `52290304586` 被平台取消），`kernel.macho` sha256 `fd7b4df8638624d207e7807495f77edab5656ef82a5212967a7be68827bcf39a`（4 个模块 marker 全部命中）；host CI run `52290304777` 成功；验收 commit `57317fe`。
 
 ## 已知限制/决定
 
