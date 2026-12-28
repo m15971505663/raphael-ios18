@@ -278,8 +278,8 @@
 | T-M1-06 | `boot/stage0` 最小入口 | done | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests（已验收 `8a9b3a5`） |
 | T-M1-07 | `boot/uefi` 最小环境 | done | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests（已验收 `aefddae`） |
 | T-M1-08 | `boot/darwin` 最小交接 | done | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests（已验收 `410e91b`） |
-| T-M1-09 | `tools/build boot` 与引导链集成打包 | doing | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest |
-| T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | todo | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接 |
+| T-M1-09 | `tools/build boot` 与引导链集成打包 | done | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest（已验收 `7d28f36`） |
+| T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | doing | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接 |
 | T-M1-11 | `platform`：最小时钟/RPMh | todo | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests |
 | T-M1-12 | `cpu`：PSCI 8 核 bring-up | todo | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests |
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | todo | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+） |
@@ -292,7 +292,7 @@
 
 - [x] profiles + 子系统 manifest + bootargs 登记/校验规则落地（T-M1-01，验收 commit `0c49448`）
 - [x] 驱动模块框架 + 主机测试 + kernel CI 编译/链接所有启用模块（T-M1-02，验收 commit `9da98ec`，CI run `52252872999`）
-- [ ] 自研引导链 `stage0`/`uefi`/`menu`/`darwin` 最小链路 + `tools/build boot` 确定性产物（T-M1-05～09）
+- [x] 自研引导链 `stage0`/`uefi`/`menu`/`darwin` 最小链路 + `tools/build boot` 确定性产物（T-M1-05～09，验收 commit `71cd8ef`/`8a9b3a5`/`aefddae`/`410e91b`/`7d28f36`）
 - [ ] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14）
 - [ ] 最小 recovery 诊断载荷可在 USB ECM 上提供日志/UDP 5140 与 SSH（T-M1-15）
 - [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、USB 日志 + SSH、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16）
@@ -436,7 +436,7 @@
 
 ### T-M1-09 — `tools/build boot` 与引导链集成打包
 
-- **状态**：doing
+- **状态**：done（验收 commit `7d28f36`）
 - **依赖**：T-M1-06, T-M1-07, T-M1-08
 - **目标**：把自研引导链组件、内核、ADT、profile bootargs 集成为确定性 Android boot v2 镜像与 manifest，供 RAM 启动使用。
 - **范围**：
@@ -447,13 +447,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
 - **非目标**：不执行 `fastboot`/不写闪存；不构建完整 rootfs/发布包；不改 `boot/pack` 兼容旧格式。
 - **验收**：
-  - `./tools/check` 全绿；host tests 通过；两次构建同输入 sha256 一致。
-  - `boot-manifest.json` 校验通过；无私有/敏感内容入库。
-- **证据**：验收后由主控回填 commit/测试输出（如有本地 smoke 记录哈希但不入库存产物）。
+  - [x] `./tools/check` 全绿；host tests 通过；两次构建同输入 sha256 一致。
+  - [x] `boot-manifest.json` 校验通过；无私有/敏感内容入库。
+- **证据**：commit `7d28f36`；`./tools/check`（212 项主机测试全绿，新增 `tests/test_boot_integrate.py` 8 项）；`boot/integrate.py` + `tools/build boot`；本机私有 ADT/kernel artifact smoke 双构建字节一致，`boot-raphael-daily-0.1.0.img` 13,725,696 B sha256 `652aa1d683ae52b39710658e8b2c793ac6a2453b9abde935b055bab2237f9215`、manifest sha256 `24e494f1…`、`boot/pack validate` OK；产物仅 gitignored `artifacts/boot/daily/`，证据 `调试记录/2026-12-28-boot-integrate-smoke/`；load addresses/AVB/真机 RAM 启动留待 T-M1-16。
 
 ### T-M1-10 — `platform`：SPMI/PMIC/PON/RTC 最小驱动
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-02, T-M1-03
 - **目标**：实现 M1 platform 最小驱动与 platform 语义接口：SPMI/PMIC 访问、PON/RTC/restart 语义；复用 `power-policy`，保证其它模块不直接写 PON/PS_HOLD。
 - **范围**：
