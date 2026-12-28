@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-PRE-01 已验收，T-M1-15 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-PRE-01 已验收；T-M1-15 阻塞，待 ABI/拆分决策）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -75,7 +75,7 @@
 - [x] `cpu` PSCI 8 核 bring-up 与拓扑（T-M1-12，验收 commit `61e2f94`，kernel CI run `52298523161`）。
 - [x] `storage` UFS + HFS+ 只读根卷最小核心（T-M1-13，验收 commit `eef349a`，kernel CI run `52307900697`）。
 - [x] `usb` DWC3 device + CDC-ECM + 内核日志 UDP 5140 可移植核心（T-M1-14，验收 commit `a01be3f`，kernel CI run `52317516075`；内核胶水/真机枚举与 UDP 5140 证据归 T-M1-16）。
-- [ ] 其余 M1 任务（T-M1-15～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-15`。
+- [ ] 其余 M1 任务（T-M1-15～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；`T-M1-15` 已按任务卡停止并记 `blocked`（recovery 载荷 ABI/启动注入路径与 sshd 构建链未定义），等待主控/用户决定拆分或延后 SSH 验收；`T-M1-16` 依赖 T-M1-15 且尚缺真机内核胶水，暂不派发。
 
 ## 待取证项（board.toml）
 
@@ -221,6 +221,7 @@
 - 2026-12-28 T-M1-PRE-01：设备 USB CDC-ECM + fastboot 只读基线完成（`调试记录/2026-12-28-device-baseline/`、`inputs/device/baseline-2026-12-28.json`、gitignored 0600 `boards/raphael/device.lock.toml` + `artifacts/boots/index.json`）；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json`（`ok=true`）真机通过；`./tools/inputs` 65 entries / `./tools/check` 通过；未写闪存；验收 commit `bf254e9`。
 - 2026-12-28 T-M1-11：新增 `drivers/soc/sm8150/clock-rpmh`（UFS/USB/CPUSS 最小 GCC 时钟 enable/rate + RPMh CXO/CXO_A/通用资源投票 + cmd-db/BCM 编解码），`board.toml [clock]` 来源化寄存器/rate 表、`tools/check` clock 校验、pins 路径核验、`tests/test_clock_rpmh_driver.py` 14 项（含 6 个 mutation）、modules/manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 240 项全绿、`./tools/build drivers` 4/4 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_clock_rpmh.o` sha256 `553ab752…`）；macOS kernel CI 手动 dispatch run `52292824571` 成功（首次 push run `52290304586` 被平台取消），`kernel.macho` sha256 `fd7b4df8638624d207e7807495f77edab5656ef82a5212967a7be68827bcf39a`（4 个模块 marker 全部命中）；host CI run `52290304777` 成功；验收 commit `57317fe`。
 - 2026-12-28 T-M1-12：新增 `drivers/soc/sm8150/cpu`（SM8150/raphael PSCI 8 核 bring-up：PSCI_VERSION/CPU_ON/AFFINITY_INFO/SYSTEM_OFF/SYSTEM_RESET 封装、MPIDR/核数/容量/频域拓扑、启动序列与参数/非法核号校验、CPUSS 时钟前置启用、platform trigger 适配器），`board.toml [cpu]` 来源化拓扑、`tools/check` cpu 校验、pins 新增核验 PSCI/SMCCC 路径、`tests/test_cpu_driver.py` 14 项（含 6 个 mutation）、modules/cpu manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 254 项全绿、`./tools/build drivers` 5/5 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号检查通过（`sm8150_cpu.o` sha256 `5e05887f…`）；cpufreq/DVFS 未硬填并登记后续；macOS kernel CI run `52298523161` 成功，`kernel.macho` sha256 `8d007ab2b08faa6dfefd707b00b36f0761945118842a9c21613ae447e99a1df9`（5 个模块 marker 全部命中），host CI run `52298522946` 成功；验收 commit `61e2f94`。
+- 2026-12-28 T-M1-15 阻塞：执行会话按任务卡拆分条款停止且未改动仓库。阻塞事实：recovery 载荷目标 ABI/启动注入路径未定义（XNU rootfs/ramdisk/init 挂载与 AMFI 签名路径未落地，属原 M2）；iOS/Darwin sshd 构建链（SDK/libSystem/arm64e 签名/CI）未 pin，Linux initramfs 方案需新 ADR；候选 Dropbear 2024.86 仅 `git ls-remote` 线索（`155639d4…`）未入库。建议拆 `T-M1-15a`（ADR/契约+最小载荷构建）与 `T-M1-15b`（sshd 源码构建+网络/SSH），或将 SSH 验收延后至 M2；待主控/用户决策。`T-M1-16` 依赖未满足且缺真机内核胶水，暂不派发。
 - 2026-12-28 T-M1-13：新增 `drivers/soc/sm8150/ufs`（UFS 几何/控制器配置校验、只读块读写路径与无条件写锁、DT 时钟顺序启用、复用 XNU HFS+ 的只读根挂载契约），`board.toml [storage]` 来源化控制器/PHY DTS 资源与 `tools/check` storage 校验扩展，modules/storage manifest 接线，`tests/test_ufs_driver.py` 14 项（含 8 个 mutation）；`./tools/check` 268 项全绿、`./tools/build drivers` 6/6 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号/marker 检查通过（`sm8150_ufs.o` sha256 `1c2d5df6…`）；UFSHCI/PHY/时钟硬件胶水与 XNU HFS+ 挂载胶水钩子待后续；macOS kernel CI 手动 dispatch run `52307900697` 成功（首次 push run `52305303656` 被平台取消），`kernel.macho` sha256 `200782ca4f4f7286a2ee9030370e6b88d310217bc1aa1c49c6e30e0fe8013052`（6 个模块 marker 全部命中），host CI run `52305303689` 成功；验收 commit `eef349a`。
 
 ## 已知限制/决定

@@ -284,7 +284,7 @@
 | T-M1-12 | `cpu`：PSCI 8 核 bring-up | done | T-M1-10, T-M1-11 | 8 核 PSCI 启动/拓扑最小实现 + host tests（已验收 `61e2f94`） |
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
-| T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | doing | T-M1-13, T-M1-14 | 可追溯构建的最小 recovery 载荷与 SSH/log 通道 |
+| T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 目标 ABI/启动注入路径与 sshd 构建链未定义，待主控/用户决策后拆分 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | todo | T-M1-04, T-M1-09～15, T-M1-PRE-01 | fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
@@ -535,7 +535,15 @@
 
 ### T-M1-15 — M1 最小 recovery 诊断载荷（init/网络/SSH）
 
-- **状态**：doing
+- **状态**：blocked（执行会话按拆分条款停止，未改动仓库；等待主控/用户决策）
+- **阻塞事实**：
+  - recovery 载荷目标运行 ABI 与启动注入路径未定义：当前 `boot/integrate.py` 的 ramdisk 是引导组件 tar，`T-M1-13` 只提供可移植只读根卷与 `mount_hfsplus_root` 回调契约，XNU 侧 rootfs/ramdisk 挂载、`init` 执行与签名/AMFI 路径尚未落地（原规划归 M2）。
+  - 若目标为 iOS/Darwin 用户态 sshd：需 macOS/iOS SDK、libSystem/dyld/arm64e 签名链路与对应 CI，现有 `pins/tooling.toml`/`pins/xnu.toml` 无此工具链；若改走 Linux initramfs 需新增 Linux 内核/启动路径与 ADR，偏离当前 XNU/iOS 主架构。
+  - 候选 Dropbear 2024.86 仅完成 `git ls-remote` 线索核验，未写入 pin/未构建。
+- **建议拆分（待决策）**：
+  - `T-M1-15a`：先补 ADR/契约（目标 ABI、payload 格式、init/rootfs 注入、网络/DNS/日志、公钥输入约定）+ 最小载荷确定性构建与 host tests。
+  - `T-M1-15b`：按确定 ABI 锁定 sshd 上游源码与构建链，完成网络+SSH 启动与测试。
+  - 或将 SSH 验收从 M1 Gate 延后到 M2，M1 Gate 仅保留 USB UDP 5140 内核日志与 RAM 启动（需用户/主控确认并更新架构/M1 Gate）。
 - **依赖**：T-M1-13, T-M1-14
 - **目标**：提供最小 recovery 诊断载荷，使 M1 Gate 可在 RAM 启动后经 USB ECM 完成日志采集与 SSH 观测；不构建完整 iOS 根文件系统。
 - **范围**：
@@ -573,7 +581,7 @@
 ### M1 待决/风险登记
 
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
-- **M1 Gate 的 SSH 载荷**：`T-M1-15` 需要给出可溯源的最小 sshd/init 构建路径；若来源/许可/构建无法在单任务内闭合，先停下由主控补 ADR/拆任务。
+- **M1 Gate 的 SSH 载荷（当前阻塞）**：`T-M1-15` 已按任务卡停止并记为 `blocked`；需先决定 recovery 载荷 ABI（XNU/Darwin userland vs Linux initramfs）与启动注入路径，并补 ADR/拆成 `T-M1-15a`/`T-M1-15b`，或将 SSH 延后到 M2。当前 `T-M1-16` 因依赖未满足且缺少真机内核胶水（PSCI/SPMI/RPMh/UFS/USB/XNU 挂载与 boot chain 集成）暂不能派发。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
 - **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
 - **不做持久写入**：M1 Gate 全程只用 `fastboot boot`；任何写 `boot`/overlay/分区操作必须另行用户确认、有回退镜像与发布 manifest。
