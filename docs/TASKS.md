@@ -57,7 +57,7 @@
 | T-M0-07 | `tools/build` preflight + runtime 骨架 | done | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试（已验收 `fa918c7`） |
 | T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | done | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功（已验收 `27d8dc5`） |
 | T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | done | T-M0-04 | pack/validate + 主机测试（已验收 `a916db7`） |
-| T-M0-10 | `boot/adt` 最小 ADT 生成器 | doing | T-M0-03, T-M0-04 | `board.toml + 模板 → ADT` + 校验/测试 |
+| T-M0-10 | `boot/adt` 最小 ADT 生成器 | done | T-M0-03, T-M0-04 | `board.toml + 模板 → ADT` + 校验/测试（已验收 `5eb854a`） |
 
 ### M0 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -71,8 +71,8 @@
 - [x] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05 验收 `ba12ecf`、T-M0-06 验收 `ca37de0`）
 - [x] `tools/build` preflight/runtime 骨架（T-M0-07，验收 commit `fa918c7`）
 - [x] macOS CI 从 pin 构建 `kernel.macho`（含 hello 外部模块）与 `kernel-manifest.json`（T-M0-08，验收 commit `27d8dc5`，CI run `52243104410`）
-- [ ] `boot/pack`、`boot/adt` 生成/校验/测试（T-M0-09, T-M0-10）
-- [ ] M0 总门禁：`./tools/check` 全绿、纯工具主机测试通过、不依赖旧仓代码
+- [x] `boot/pack`、`boot/adt` 生成/校验/测试（T-M0-09 验收 `a916db7`、T-M0-10 验收 `5eb854a`）
+- [x] M0 总门禁：`./tools/check` 全绿（99 tests）、纯工具主机测试通过、不依赖旧仓代码；macOS `kernel.yml` 从 pin 构建 `kernel.macho` + hello 模块成功（run `52243104410`）
 
 ---
 
@@ -248,7 +248,7 @@
 
 ### T-M0-10 — `boot/adt` 最小 ADT 生成器
 
-- **状态**：doing
+- **状态**：done（验收 commit `5eb854a`）
 - **依赖**：T-M0-03, T-M0-04
 - **目标**：实现 `board.toml + Apple D22AP 模板 → ADT` 的最小生成/校验工具，模板只从本机私有输入读取，不入库。
 - **范围**：
@@ -257,10 +257,10 @@
   - 更新 `docs/STATUS.md`（记录本机验证结果但不写私有数据/完整内容）。
 - **非目标**：不生成最终启动镜像（T-M0-09/M1）；不改变 ADT 基线策略（改 baseline 需证据 + 单独任务）。
 - **验收**：
-  - [ ] `./tools/check` 全绿；单元测试不依赖私有输入；本地有 `inputs/` 时可生成并校验 ADT（报告路径与 sha256）。
-  - [ ] 无 Apple 私有文件/内容入库。
-  - [ ] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
-- **证据**：工具/测试、生成 ADT 的 sha256/结构校验摘要（仓库外产物）。
+  - [x] `./tools/check` 全绿；单元测试不依赖私有输入；本地有 `inputs/` 时可生成并校验 ADT（报告路径与 sha256）。
+  - [x] 无 Apple 私有文件/内容入库。
+  - [x] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `5eb854a`、`./tools/check` 输出（99 项主机测试全绿）、CI run `52248042101` 成功、本机私有模板 smoke 生成/校验 186,084 B / sha256 `9e670987…`（输出不入库，记录 `调试记录/2026-12-28-adt-smoke/`）。
 
 ---
 
