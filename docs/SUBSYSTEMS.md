@@ -7,7 +7,7 @@
 
 | 子系统 | 状态 | 关键模块/职责 | 依赖 | 已归档证据 | 下一步 |
 | --- | --- | --- | --- | --- | --- |
-| `core-kernel` | todo | XNU 11215 通用适配、外部模块链接 hook、日志/trace | — | — | M0：xnu-tree + 最小外部模块链接 spike |
+| `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello 外部模块 marker（commit `27d8dc5`） | M1：保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案与真实 platform/driver 模块 |
 | `platform` | todo | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义 | core-kernel | — | M1：最小 platform + PON/RTC |
 | `cpu` | todo | 8 核 PSCI、cpufreq/DVFS、拓扑 | platform | — | M1：8 核 bring-up |
 | `storage` | todo | UFS、HFS+ root、flush/durability | platform | — | M1：UFS + HFS+ 根卷挂载 |

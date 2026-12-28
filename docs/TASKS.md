@@ -55,8 +55,8 @@
 | T-M0-05 | `tools/xnu-tree` 原型 | done | T-M0-02 | `sync`/`verify`/`export` + 主机测试（已验收 `ba12ecf`） |
 | T-M0-06 | `tools/fetch-inputs` | done | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试（已验收 `ca37de0`） |
 | T-M0-07 | `tools/build` preflight + runtime 骨架 | done | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试（已验收 `fa918c7`） |
-| T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | doing | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功 |
-| T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | todo | T-M0-04 | pack/validate + 主机测试 |
+| T-M0-08 | macOS CI vanilla XNU + hello 模块链接 | done | T-M0-02, T-M0-05 | `kernel.yml`、hello 模块、`kernel-manifest.json`、CI 成功（已验收 `27d8dc5`） |
+| T-M0-09 | `boot/pack` 最小 Android boot v2 打包器 | doing | T-M0-04 | pack/validate + 主机测试 |
 | T-M0-10 | `boot/adt` 最小 ADT 生成器 | todo | T-M0-03, T-M0-04 | `board.toml + 模板 → ADT` + 校验/测试 |
 
 ### M0 Gate 追踪（ARCHITECTURE 第 10 节）
@@ -70,7 +70,7 @@
 - [x] `boards/raphael/board.toml` 最小 schema 与来源引用（T-M0-03 验收 `f85929a`、T-M0-04 验收 `5f93f77`）
 - [x] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05 验收 `ba12ecf`、T-M0-06 验收 `ca37de0`）
 - [x] `tools/build` preflight/runtime 骨架（T-M0-07，验收 commit `fa918c7`）
-- [ ] macOS CI 从 pin 构建 `kernel.macho`（含 hello 外部模块）与 `kernel-manifest.json`（T-M0-08）
+- [x] macOS CI 从 pin 构建 `kernel.macho`（含 hello 外部模块）与 `kernel-manifest.json`（T-M0-08，验收 commit `27d8dc5`，CI run `52243104410`）
 - [ ] `boot/pack`、`boot/adt` 生成/校验/测试（T-M0-09, T-M0-10）
 - [ ] M0 总门禁：`./tools/check` 全绿、纯工具主机测试通过、不依赖旧仓代码
 
@@ -214,7 +214,7 @@
 
 ### T-M0-08 — macOS CI：vanilla XNU + hello 外部模块链接 spike
 
-- **状态**：doing
+- **状态**：done（验收 commit `27d8dc5`）
 - **依赖**：T-M0-02, T-M0-05
 - **目标**：验证 M0 最大技术风险：固定 pin 下在 macOS CI 构建 vanilla XNU，并通过最小树内链接 hook 链接一个外部驱动模块，产出 `kernel-manifest.json`。
 - **范围**：
@@ -224,14 +224,14 @@
   - 新增主机测试/校验（`module.json` schema、manifest 字段校验等，按适用）；更新 `docs/STATUS.md` 与 `docs/SUBSYSTEMS.md` 的 core-kernel 状态/证据引用（不写冗长日志）。
 - **非目标**：不启动真机、不实现业务驱动；不引入旧仓补丁/脚本。
 - **验收**：
-  - [ ] GitHub Actions `kernel.yml` 在 `macos-15-intel` 成功，artifact 包含 `kernel.macho`/等价内核与 `kernel-manifest.json`。
-  - [ ] 链接产物中可验证 hello 模块存在（日志/manifest/符号检查），本地 `./tools/check` 全绿。
-  - [ ] 返回报告给出 run ID、artifact 名、kernel sha256、验证方式；更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`。
-- **证据**：workflow 文件、hello 模块、补丁/series、CI run ID/产物摘要。
+  - [x] GitHub Actions `kernel.yml` 在 `macos-15-intel` 成功，artifact 包含 `kernel.macho`/等价内核与 `kernel-manifest.json`。
+  - [x] 链接产物中可验证 hello 模块存在（日志/manifest/符号检查），本地 `./tools/check` 全绿。
+  - [x] 返回报告给出 run ID、artifact 名、kernel sha256、验证方式；更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`。
+- **证据**：commit `27d8dc5`、CI run `52243104410` 成功；artifact `kernel-macho`：`kernel.macho` sha256 `07f3d8b7260a964fcf291d41eb1b47ee24e296d67e50091b6ff39718eb628b8c`（13,499,904 B，含 `raphael-ios18-hello-module` marker 1 次）、`kernel-manifest.json` 校验通过；本地 `./tools/check` 79 项通过；`xnu-tree verify` 通过。
 
 ### T-M0-09 — `boot/pack` 最小 Android boot v2 打包器
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-04
 - **目标**：实现可复现的 Android boot v2 镜像打包/校验工具，为 M1 `fastboot boot` 做准备。
 - **范围**：
