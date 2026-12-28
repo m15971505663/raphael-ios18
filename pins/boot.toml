@@ -59,7 +59,7 @@ test_baseline = "Host tests for profile-driven boot entries, default selection, 
 name = "darwin-loader"
 owner = "boot/darwin"
 external_source = false
-test_baseline = "Host tests for bootargs assembly, memory handoff, and ADT/device-tree transfer structures."
+test_baseline = "Host tests for deterministic bootargs assembly (order, quoting/escaping, duplicate/illegal-char/token-count/capacity rejection), boot/menu selection consumption, memory-map/reserved-region and ADT/device-tree transfer validation (pointer/size/alignment/overlap/containment), XNU entry jump wrapper, untouched outputs/no-jump-on-failure, mutation checks and reproducible aarch64-none-elf freestanding cross-compile without undefined symbols."
 
 [[components]]
 name = "adt"

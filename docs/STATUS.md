@@ -120,6 +120,13 @@
 - 交叉编译（产物仅 gitignored `artifacts/boot-uefi/`，不入库）：`./boot/uefi/build.sh [output-dir]` 输出每源码 `.o` + `ld.lld -m aarch64elf -r --fatal-warnings` 合并的 `raphael_uefi.o`，并用 `nm --undefined-only` 确认无未定义符号。
 - 未测/遗留：硬件块设备后端（SM8150 UFS 控制器初始化/时钟/供电/逻辑块与 BPB 扇区视图）归 storage/UFS 任务并需先取证，本任务仅提供只读块抽象（当前 FAT 要求 BPB `bytes_per_sector` 等于设备逻辑块大小）；物理内存图发现、硬件定时器/按键轮询/最小控制台输出后端由后续引导集成接线；显示面板驱动不在范围；完整 UEFI Shell/网络/load-image 协议、块/FAT 写路径与 exFAT 不实现；UEFI 入口/引导链集成归 T-M1-09，真机 RAM 行为归 T-M1-16。
 
+## 引导 DarwinLoader/DarwinBoot 最小交接（T-M1-08，待主控验收）
+
+- 新增 `boot/darwin/` 自研 freestanding 最小交接（不引入上游 DarwinBoot/UniXNU 代码、不改 XNU 内核/补丁）：`include/darwin.h`（`raphael_darwin_request_t`/`raphael_darwin_prepared_t` 布局断言、bootargs 编码/规范输出/错误语义契约）、`include/darwin_arch.h`、`src/darwin.c`（纯逻辑：消费 `boot/menu` 选择结果；确定性 bootargs 组装按 profile 顺序、单空格分隔、安全值直出/空格与引号反斜杠双引号包裹并 `\"`/`\\` 转义、空 profile 空串、容量含 NUL 且长度不足先拒绝不写缓冲区；非法字符/空 token/重复 boot-arg/重复 profile/计数与 blob 不匹配/blob 空编码不规范/非法内存图/重叠/坏 ADT/坏入口均明确失败且不改输出与缓冲区；内存图校验与 `RESERVED` 等区域原样交接；ADT 非空/非零/4 字节对齐/无溢出/完整落在 `ADT` 区域并传递 base/size；入口 4 字节对齐且落在 `KERNEL` 区域至少 4 字节；构造 `raphael_boot_handoff_t` 与 prepared 结果）、`src/darwin_arch_glue.c`（`raphael_darwin_boot`）、`arch/aarch64/jump.S`（`raphael_darwin_arch_jump_xnu` 以 x0=handoff/x1=bootargs/x2=size 跳转，失败不跳转）、`config.py`（从 `boards/profiles/*.toml` + 子系统 `[[boot_args]]` 生成确定性 `raphael_boot_config_t` C initializer，拒绝未登记/重复/daily 引用诊断参数/非法名称与默认值/超界，输出头不入库）、`tests/test_darwin.c`、`run_tests.sh`、`build.sh`、`README.md` 与 `tests/test_boot_darwin.py`（11 项）。
+- 选择层边界：`boot/darwin` 不重复实现 profile 选择，直接消费 `boot/menu` 的 `raphael_boot_menu_selection_t` 与 `menu_config` 中的选中名称；一次性请求优先级由 `boot/menu` 保证，未知/缺失 profile 明确 `UNKNOWN_PROFILE`，无静默 fallback、无诊断开关、无重试/延迟启发式。
+- 验证：`./boot/darwin/run_tests.sh` 通过（`darwin_host: PASS`，覆盖正常/空/顺序/引号转义/精确容量/重复/非法字符/计数不匹配/未知 profile/内存重叠/保留区/坏 ADT 指针长度对齐区域/坏入口/失败不改输出不跳转）；`./boot/darwin/build.sh` aarch64-none-elf 交叉编译双次字节一致且无未定义符号（产物仅 gitignored `artifacts/boot-darwin/`，哈希见本轮报告）；`python3 boot/darwin/config.py generate --root .` 确定性输出；`./tools/check` 全绿。
+- 未测/遗留：XNU 入口跳转暂用引导链 staging ABI（x0=handoff/x1=bootargs/x2=size），映射 Apple `boot_args` 结构与内核侧适配/补丁不在本任务（非目标：不改 XNU）；真机 RAM 启动与 boot v2 集成打包归 T-M1-09/T-M1-16；`boot/` 仍无真机证据。
+
 ## 变更记录
 
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
@@ -140,6 +147,7 @@
 - 2026-12-28 T-M1-05：新增 `boot/common/include/raphael_boot_contract.h`、`boot/README.md`、`boot/menu/{menu.toml,config.py,include/boot_menu.h,src/boot_menu.c,tests/test_boot_menu.c,run_tests.sh,README.md}` 与 `tests/test_boot_menu.py`（13 项）；`docs/ARCHITECTURE.md` 目标树补 `boot/common/include/`、`docs/SUBSYSTEMS.md` 记录引导契约与菜单状态；`./tools/check` 177 项通过、`./boot/menu/run_tests.sh` 通过、生成器确定性；验收 commit `71cd8ef`。
 - 2026-12-28 T-M1-06：新增 `boot/stage0/{include/stage0.h,include/stage0_arch.h,include/stage0_arch_defs.h,src/stage0.c,src/stage0_main.c,arch/aarch64/entry.S,arch/aarch64/linker.ld,tests/test_stage0.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_stage0.py`（9 项）；更新 `boot/README.md`、`pins/boot.toml` stage0 测试基线；`./boot/stage0/run_tests.sh` 通过、`./boot/stage0/build.sh` aarch64-none-elf 交叉编译双次字节一致且无未定义符号、`./tools/check` 186 项通过；验收 commit `8a9b3a5`。
 - 2026-12-28 T-M1-07：新增 `boot/uefi/{include/*.h,src/*.c,tests/test_uefi.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_uefi.py`（7 项）；实现内存图/设备路径/handle/只读块设备/FAT16+FAT32 只读加载/console+input+timer+runtime 回调最小环境，更新 `boot/README.md`、`pins/boot.toml` uefi 测试基线、`docs/STATUS.md` 待取证项；C host 测试、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 193 项全绿；验收 commit `aefddae`。
+- 2026-12-28 T-M1-08（待主控验收）：新增 `boot/darwin/{include/darwin.h,include/darwin_arch.h,src/darwin.c,src/darwin_arch_glue.c,arch/aarch64/jump.S,config.py,tests/test_darwin.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_darwin.py`（11 项）；实现确定性 bootargs 组装/`boot/menu` 选择结果消费/内存图与保留区交接/ADT 基址大小校验传递/XNU 入口跳转封装与 `raphael_boot_config_t` 生成器；更新 `boot/README.md`、`pins/boot.toml` darwin-loader 测试基线、`docs/STATUS.md`/`docs/SUBSYSTEMS.md`；C host 测试、mutation、生成器负例、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 全绿。
 
 ## 已知限制/决定
 

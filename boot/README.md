@@ -117,3 +117,26 @@ entry halts in a `wfe` loop instead.
   propagation, console/input/timer/runtime, FAT16/FAT32 bad-image/truncated/
   chain/capacity tests, freestanding include checks, mutation tests and
   reproducible cross-compile checks.
+
+## Host tests and cross-compile (T-M1-08)
+
+- C11 DarwinLoader handoff tests: `./boot/darwin/run_tests.sh [output-dir]`
+  (default gitignored `artifacts/boot-darwin/`) linking `boot/menu` selection
+  fixtures.
+- Deterministic config generation: `python3 boot/darwin/config.py generate
+  --root . --output artifacts/boot-darwin/darwin_config.h` reads
+  `boards/profiles/*.toml` + subsystem manifests `[[boot_args]]`, rejects
+  unregistered/diagnostic-in-daily/duplicate/invalid entries and emits a C
+  initializer for `raphael_boot_config_t` (output gitignored, never committed).
+- Cross-compile: `./boot/darwin/build.sh [output-dir]` builds freestanding
+  `aarch64-none-elf` objects (`darwin.o`, `darwin_arch_glue.o`, `jump.o`) plus
+  partial-linked `raphael_darwin.o` into gitignored `artifacts/boot-darwin/`
+  and verifies there are no undefined symbols.
+- Python regression suite (also run by `./tools/check`):
+  `python3 -m unittest tests/test_boot_darwin.py -v` — bootargs
+  order/quoting/escaping/capacity/duplicate/illegal-char/token-count defects,
+  profile/one-shot selection via `boot/menu`, memory-map overlap/reserved
+  validation, ADT pointer/size/alignment/containment, XNU entry validation,
+  failure untouched outputs/no-jump, generator determinism/rejection, mutation
+  tests and reproducible cross-compile checks; full contract is in
+  `boot/darwin/README.md`.

@@ -1,0 +1,1360 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/*
+ * Host tests for boot/darwin minimal DarwinLoader/DarwinBoot handoff (T-M1-08).
+ *
+ * Each check prints the defect it catches:
+ *   - bootargs assembled in wrong order, with wrong separator, wrong quoting
+ *     or wrong backslash/quote escaping;
+ *   - accepting empty/duplicate/malformed tokens, illegal name/value bytes,
+ *     token-count mismatches or non-canonical empty bootargs encoding;
+ *   - selecting the wrong profile (menu selection/one-shot request result not
+ *     honoured, selected profile missing from boot config silently accepted);
+ *   - accepting bad memory-map versions/counts/kinds/attributes/overflow or
+ *     overlapping regions (including RESERVED/ADT/KERNEL overlaps);
+ *   - accepting NULL/unaligned/zero/overflowing/out-of-region ADT or a bad
+ *     kernel entry outside a KERNEL region;
+ *   - writing partial bootargs/out_prepared on failure or invoking the jump
+ *     callback on failure;
+ *   - handoff contract version/struct_size/field layout regressions.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "boot_menu.h"
+#include "darwin.h"
+#include "raphael_boot_contract.h"
+
+static int failures;
+
+static void check(int condition, const char *defect)
+{
+    if (!condition) {
+        fprintf(stderr, "FAIL: %s\n", defect);
+        failures++;
+    }
+}
+
+static void set_text(char *dst, size_t cap, const char *text)
+{
+    size_t index = 0;
+
+    while (index + 1u < cap && text[index] != '\0') {
+        dst[index] = text[index];
+        index++;
+    }
+    if (cap > 0u) {
+        dst[index] = '\0';
+    }
+}
+
+typedef struct boot_fixture {
+    char blob[512];
+    uint32_t blob_len;
+    raphael_boot_profile_t profiles[RAPHAEL_BOOT_MAX_PROFILES];
+    raphael_boot_config_t config;
+} boot_fixture_t;
+
+static void boot_fixture_reset(boot_fixture_t *fixture, uint32_t profile_count)
+{
+    memset(fixture, 0, sizeof *fixture);
+    fixture->config.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    fixture->config.profile_count = profile_count;
+    fixture->config.profiles = fixture->profiles;
+    fixture->config.bootargs.data = NULL;
+    fixture->config.bootargs.size = 0u;
+    fixture->config.bootargs.reserved = 0u;
+}
+
+static void boot_fixture_add_token(boot_fixture_t *fixture, const char *token)
+{
+    size_t length = strlen(token);
+
+    if (fixture->blob_len + length + 1u > sizeof fixture->blob) {
+        check(0, "test fixture blob overflow");
+        return;
+    }
+    memcpy(fixture->blob + fixture->blob_len, token, length);
+    fixture->blob_len += (uint32_t)length;
+    fixture->blob[fixture->blob_len++] = '\0';
+}
+
+static void boot_fixture_finalize(boot_fixture_t *fixture)
+{
+    if (fixture->blob_len == 0u) {
+        fixture->config.bootargs.data = NULL;
+        fixture->config.bootargs.size = 0u;
+    } else {
+        fixture->config.bootargs.data = fixture->blob;
+        fixture->config.bootargs.size = fixture->blob_len;
+    }
+}
+
+static void boot_fixture_default(boot_fixture_t *fixture)
+{
+    boot_fixture_reset(fixture, 3u);
+    set_text(fixture->profiles[0].name, sizeof fixture->profiles[0].name,
+             "daily");
+    fixture->profiles[0].bootargs_count = 3u;
+    set_text(fixture->profiles[1].name, sizeof fixture->profiles[1].name,
+             "debug");
+    fixture->profiles[1].bootargs_count = 2u;
+    set_text(fixture->profiles[2].name, sizeof fixture->profiles[2].name,
+             "recovery");
+    fixture->profiles[2].bootargs_count = 0u;
+    boot_fixture_add_token(fixture, "z=1");
+    boot_fixture_add_token(fixture, "flag");
+    boot_fixture_add_token(fixture, "label=a b\"c\\d");
+    boot_fixture_add_token(fixture, "wifi_loud=1");
+    boot_fixture_add_token(fixture, "label=x");
+    boot_fixture_finalize(fixture);
+}
+
+static void boot_fixture_single(boot_fixture_t *fixture,
+                                const char *const *tokens,
+                                uint32_t token_count)
+{
+    uint32_t index;
+
+    boot_fixture_reset(fixture, 1u);
+    set_text(fixture->profiles[0].name, sizeof fixture->profiles[0].name,
+             "daily");
+    fixture->profiles[0].bootargs_count = token_count;
+    for (index = 0; index < token_count; index++) {
+        boot_fixture_add_token(fixture, tokens[index]);
+    }
+    boot_fixture_finalize(fixture);
+}
+
+static void boot_fixture_raw_single(boot_fixture_t *fixture,
+                                    const char *raw,
+                                    uint32_t raw_size,
+                                    uint32_t token_count)
+{
+    boot_fixture_reset(fixture, 1u);
+    set_text(fixture->profiles[0].name, sizeof fixture->profiles[0].name,
+             "daily");
+    fixture->profiles[0].bootargs_count = token_count;
+    memcpy(fixture->blob, raw, raw_size);
+    fixture->blob_len = raw_size;
+    fixture->config.bootargs.data = raw_size == 0u ? NULL : fixture->blob;
+    fixture->config.bootargs.size = raw_size;
+}
+
+static void menu_default(raphael_boot_menu_config_t *menu)
+{
+    memset(menu, 0, sizeof *menu);
+    menu->version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    menu->entry_count = 3u;
+    set_text(menu->entries[0].name, sizeof menu->entries[0].name, "daily");
+    set_text(menu->entries[1].name, sizeof menu->entries[1].name, "debug");
+    set_text(menu->entries[2].name, sizeof menu->entries[2].name,
+             "recovery");
+    set_text(menu->default_profile, sizeof menu->default_profile, "daily");
+    menu->fallback_count = 1u;
+    set_text(menu->fallback_order[0], sizeof menu->fallback_order[0],
+             "recovery");
+}
+
+static raphael_boot_menu_selection_t
+select_profile(const raphael_boot_menu_config_t *menu, const char *requested)
+{
+    raphael_boot_request_t request;
+    raphael_boot_menu_selection_t selection;
+    raphael_boot_result_t status;
+
+    memset(&request, 0, sizeof request);
+    request.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    request.kind = RAPHAEL_BOOT_REQUEST_NONE;
+    if (requested != NULL) {
+        request.kind = RAPHAEL_BOOT_REQUEST_PROFILE;
+        set_text(request.profile, sizeof request.profile, requested);
+    }
+    memset(&selection, 0, sizeof selection);
+    status = boot_menu_select(menu, &request, &selection);
+    if (status != RAPHAEL_BOOT_OK) {
+        fprintf(stderr, "FAIL: menu selection fixture (%s) status=%d\n",
+                requested != NULL ? requested : "default", (int)status);
+        failures++;
+    }
+    return selection;
+}
+
+typedef struct map_fixture {
+    raphael_boot_memory_region_t regions[8];
+    raphael_boot_memory_map_t map;
+    raphael_boot_adt_region_t adt;
+    uint64_t kernel_entry;
+} map_fixture_t;
+
+static void map_fixture_init(map_fixture_t *fixture,
+                             void *adt_base,
+                             uint64_t adt_size)
+{
+    memset(fixture, 0, sizeof *fixture);
+    fixture->regions[0].base = 0x10000000u;
+    fixture->regions[0].size = 0x100000u;
+    fixture->regions[0].kind = RAPHAEL_BOOT_MEMORY_USABLE;
+    fixture->regions[1].base = 0x20000000u;
+    fixture->regions[1].size = 0x10000u;
+    fixture->regions[1].kind = RAPHAEL_BOOT_MEMORY_RESERVED;
+    fixture->regions[2].base = 0x80000000u;
+    fixture->regions[2].size = 0x100000u;
+    fixture->regions[2].kind = RAPHAEL_BOOT_MEMORY_BOOTLOADER;
+    fixture->regions[3].base = 0x90000000u;
+    fixture->regions[3].size = 0x100000u;
+    fixture->regions[3].kind = RAPHAEL_BOOT_MEMORY_KERNEL;
+    fixture->regions[4].base = (uint64_t)(uintptr_t)adt_base;
+    fixture->regions[4].size = adt_size;
+    fixture->regions[4].kind = RAPHAEL_BOOT_MEMORY_ADT;
+    fixture->map.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    fixture->map.region_count = 5u;
+    fixture->map.regions = fixture->regions;
+    fixture->adt.base = adt_base;
+    fixture->adt.size = adt_size;
+    fixture->kernel_entry = 0x90000000u;
+}
+
+typedef struct valid_context {
+    _Alignas(8) uint8_t adt_storage[64];
+    char bootargs_buffer[128];
+    raphael_boot_menu_config_t menu;
+    raphael_boot_menu_selection_t selection;
+    boot_fixture_t boot;
+    map_fixture_t map;
+    raphael_darwin_request_t request;
+} valid_context_t;
+
+static void valid_context_init(valid_context_t *context)
+{
+    uint32_t index;
+
+    memset(context, 0, sizeof *context);
+    for (index = 0; index < sizeof context->adt_storage; index++) {
+        context->adt_storage[index] = (uint8_t)(0x30u + index);
+    }
+    for (index = 0; index < sizeof context->bootargs_buffer; index++) {
+        context->bootargs_buffer[index] = (char)0xEE;
+    }
+    menu_default(&context->menu);
+    context->selection = select_profile(&context->menu, NULL);
+    boot_fixture_default(&context->boot);
+    map_fixture_init(&context->map, context->adt_storage,
+                     (uint64_t)sizeof context->adt_storage);
+    context->request.menu_config = &context->menu;
+    context->request.selection = &context->selection;
+    context->request.boot_config = &context->boot.config;
+    context->request.memory_map = &context->map.map;
+    context->request.adt = context->map.adt;
+    context->request.kernel_entry = context->map.kernel_entry;
+    context->request.bootargs_buffer = context->bootargs_buffer;
+    context->request.bootargs_capacity = sizeof context->bootargs_buffer;
+}
+
+static void expect_assemble_failure(const raphael_boot_menu_config_t *menu,
+                                    const raphael_boot_menu_selection_t *selection,
+                                    const raphael_boot_config_t *config,
+                                    raphael_boot_result_t expected,
+                                    const char *defect)
+{
+    char buffer[128];
+    char buffer_snapshot[128];
+    raphael_boot_bootargs_t out;
+    raphael_boot_bootargs_t out_snapshot;
+    uint32_t count = 0x12345678u;
+    raphael_boot_result_t status;
+
+    memset(buffer, 0xCC, sizeof buffer);
+    memcpy(buffer_snapshot, buffer, sizeof buffer);
+    memset(&out, 0xDD, sizeof out);
+    out_snapshot = out;
+    status = raphael_darwin_assemble_bootargs(
+        menu, selection, config, buffer, sizeof buffer, &out, &count);
+    check(status == expected, defect);
+    check(memcmp(buffer, buffer_snapshot, sizeof buffer) == 0 &&
+              memcmp(&out, &out_snapshot, sizeof out) == 0 &&
+              count == 0x12345678u,
+          "failed bootargs assembly must leave outputs/buffer untouched");
+}
+
+static void expect_prepare_failure(const raphael_darwin_request_t *request,
+                                   raphael_boot_result_t expected,
+                                   const char *defect)
+{
+    _Alignas(8) raphael_darwin_prepared_t prepared;
+    _Alignas(8) raphael_darwin_prepared_t snapshot;
+    char buffer_snapshot[128];
+    uint64_t copy_count = 0u;
+    raphael_boot_result_t status;
+
+    if (request->bootargs_buffer != NULL && request->bootargs_capacity > 0u) {
+        copy_count = request->bootargs_capacity;
+        if (copy_count > sizeof buffer_snapshot) {
+            copy_count = sizeof buffer_snapshot;
+        }
+        memcpy(buffer_snapshot, request->bootargs_buffer, (size_t)copy_count);
+    }
+    memset(&prepared, 0xA5, sizeof prepared);
+    snapshot = prepared;
+    status = raphael_darwin_prepare(request, &prepared);
+    check(status == expected, defect);
+    check(memcmp(&prepared, &snapshot, sizeof prepared) == 0,
+          "failed prepare must leave out_prepared untouched");
+    if (copy_count > 0u) {
+        check(memcmp(request->bootargs_buffer, buffer_snapshot,
+                     (size_t)copy_count) == 0,
+              "failed prepare must leave bootargs buffer untouched");
+    }
+}
+
+typedef struct jump_record {
+    uint32_t calls;
+    uint64_t entry;
+    const raphael_boot_handoff_t *handoff;
+    const char *bootargs;
+    uint32_t bootargs_size;
+    char bootargs_copy[128];
+} jump_record_t;
+
+static jump_record_t *current_jump_record;
+
+static void recording_jump(uint64_t entry,
+                           const raphael_boot_handoff_t *handoff,
+                           const char *bootargs,
+                           uint32_t bootargs_size)
+{
+    jump_record_t *record = current_jump_record;
+
+    record->calls++;
+    record->entry = entry;
+    record->handoff = handoff;
+    record->bootargs = bootargs;
+    record->bootargs_size = bootargs_size;
+    if (bootargs_size + 1u < sizeof record->bootargs_copy) {
+        memcpy(record->bootargs_copy, bootargs, bootargs_size);
+        record->bootargs_copy[bootargs_size] = '\0';
+    }
+}
+
+static void test_contract_layout(void)
+{
+    raphael_darwin_request_t request;
+    raphael_darwin_prepared_t prepared;
+
+    check(RAPHAEL_BOOT_CONTRACT_VERSION == 1u,
+          "boot contract ABI version must stay 1");
+    check(sizeof(raphael_darwin_request_t) == 72u &&
+              offsetof(raphael_darwin_request_t, adt) == 32u &&
+              offsetof(raphael_darwin_request_t, kernel_entry) == 48u,
+          "darwin request ABI layout mismatch");
+    check(sizeof(raphael_darwin_prepared_t) == 104u &&
+              offsetof(raphael_darwin_prepared_t, handoff) == 0u &&
+              offsetof(raphael_darwin_prepared_t, bootargs) == 72u &&
+              offsetof(raphael_darwin_prepared_t, kernel_entry) == 88u &&
+              offsetof(raphael_darwin_prepared_t, bootargs_count) == 96u,
+          "darwin prepared ABI layout mismatch");
+    check(sizeof(request) == 72u && sizeof(prepared) == 104u,
+          "darwin struct sizes changed");
+}
+
+static void test_default_and_one_shot_selection(void)
+{
+    valid_context_t context;
+    _Alignas(8) raphael_darwin_prepared_t prepared;
+    _Alignas(8) raphael_darwin_prepared_t first_prepared;
+    _Alignas(8) raphael_darwin_prepared_t second_prepared;
+    char first_buffer[sizeof context.bootargs_buffer];
+    char second_buffer[sizeof context.bootargs_buffer];
+    raphael_boot_result_t status;
+    const char *daily_expected =
+        "z=1 flag label=\"a b\\\"c\\\\d\"";
+    raphael_boot_menu_selection_t debug_selection;
+    raphael_boot_menu_selection_t recovery_selection;
+
+    valid_context_init(&context);
+    memset(&prepared, 0, sizeof prepared);
+    status = raphael_darwin_prepare(&context.request, &prepared);
+    check(status == RAPHAEL_BOOT_OK,
+          "default daily profile handoff must succeed");
+    if (status == RAPHAEL_BOOT_OK) {
+        check(prepared.handoff.version == RAPHAEL_BOOT_CONTRACT_VERSION &&
+                  prepared.handoff.struct_size ==
+                      sizeof(raphael_boot_handoff_t),
+              "handoff must carry contract version and exact struct_size");
+        check(prepared.handoff.memory_map.version ==
+                      RAPHAEL_BOOT_CONTRACT_VERSION &&
+                  prepared.handoff.memory_map.region_count == 5u &&
+                  prepared.handoff.memory_map.regions ==
+                      context.map.map.regions &&
+                  prepared.handoff.memory_map.regions[1].kind ==
+                      RAPHAEL_BOOT_MEMORY_RESERVED,
+              "handoff must preserve the validated memory map and reserved regions");
+        check(prepared.handoff.adt.base == context.map.adt.base &&
+                  prepared.handoff.adt.size == context.map.adt.size,
+              "handoff must preserve ADT base/size unchanged");
+        check(prepared.handoff.config == &context.boot.config,
+              "handoff must reference the boot config");
+        check(strcmp(prepared.handoff.selected_profile, "daily") == 0,
+              "default selection must resolve to daily profile");
+        check(prepared.handoff.reserved[0] == 0u &&
+                  prepared.handoff.reserved[1] == 0u,
+              "handoff reserved fields must be zero");
+        check(prepared.bootargs.data == context.bootargs_buffer &&
+                  prepared.bootargs.reserved == 0u &&
+                  prepared.bootargs.size == strlen(daily_expected) &&
+                  prepared.bootargs_count == 3u,
+              "daily bootargs metadata mismatch");
+        check(strcmp(context.bootargs_buffer, daily_expected) == 0,
+              "daily bootargs order/quoting/escaping mismatch");
+        check(prepared.kernel_entry == context.map.kernel_entry &&
+                  prepared.reserved == 0u,
+              "prepared kernel entry/reserved mismatch");
+    }
+
+    memset(first_buffer, 0x11, sizeof first_buffer);
+    memset(second_buffer, 0x22, sizeof second_buffer);
+    context.request.bootargs_buffer = first_buffer;
+    context.request.bootargs_capacity = sizeof first_buffer;
+    memset(&first_prepared, 0, sizeof first_prepared);
+    check(raphael_darwin_prepare(&context.request, &first_prepared) ==
+              RAPHAEL_BOOT_OK,
+          "first deterministic prepare must succeed");
+    context.request.bootargs_buffer = second_buffer;
+    context.request.bootargs_capacity = sizeof second_buffer;
+    memset(&second_prepared, 0, sizeof second_prepared);
+    check(raphael_darwin_prepare(&context.request, &second_prepared) ==
+              RAPHAEL_BOOT_OK,
+          "second deterministic prepare must succeed");
+    check(memcmp(&first_prepared.handoff, &second_prepared.handoff,
+                 sizeof first_prepared.handoff) == 0 &&
+              first_prepared.kernel_entry == second_prepared.kernel_entry &&
+              first_prepared.bootargs.size ==
+                  second_prepared.bootargs.size &&
+              first_prepared.bootargs.reserved == 0u &&
+              second_prepared.bootargs.reserved == 0u &&
+              first_prepared.bootargs_count ==
+                  second_prepared.bootargs_count &&
+              first_prepared.reserved == 0u &&
+              second_prepared.reserved == 0u &&
+              first_prepared.bootargs.data == first_buffer &&
+              second_prepared.bootargs.data == second_buffer &&
+              strcmp(first_buffer, second_buffer) == 0,
+          "identical inputs must produce byte-identical handoff/bootargs");
+
+    context.request.bootargs_buffer = context.bootargs_buffer;
+    context.request.bootargs_capacity = sizeof context.bootargs_buffer;
+    memset(context.bootargs_buffer, 0, sizeof context.bootargs_buffer);
+
+    debug_selection = select_profile(&context.menu, "debug");
+    context.selection = debug_selection;
+    memset(&prepared, 0, sizeof prepared);
+    status = raphael_darwin_prepare(&context.request, &prepared);
+    check(status == RAPHAEL_BOOT_OK,
+          "one-shot debug selection handoff must succeed");
+    if (status == RAPHAEL_BOOT_OK) {
+        check(strcmp(prepared.handoff.selected_profile, "debug") == 0,
+              "one-shot debug request must select debug profile");
+        check(strcmp(context.bootargs_buffer, "wifi_loud=1 label=x") == 0 &&
+                  prepared.bootargs_count == 2u,
+              "debug bootargs must use debug profile token slice");
+    }
+
+    recovery_selection = select_profile(&context.menu, "recovery");
+    context.selection = recovery_selection;
+    memset(&prepared, 0, sizeof prepared);
+    memset(context.bootargs_buffer, 0xEE, sizeof context.bootargs_buffer);
+    status = raphael_darwin_prepare(&context.request, &prepared);
+    check(status == RAPHAEL_BOOT_OK,
+          "empty recovery profile handoff must succeed");
+    if (status == RAPHAEL_BOOT_OK) {
+        check(strcmp(prepared.handoff.selected_profile, "recovery") == 0,
+              "recovery selection must populate selected_profile");
+        check(prepared.bootargs.size == 0u &&
+                  prepared.bootargs_count == 0u &&
+                  prepared.bootargs.data == context.bootargs_buffer &&
+                  context.bootargs_buffer[0] == '\0',
+              "empty profile must yield empty NUL-terminated bootargs");
+    }
+}
+
+static void test_bootargs_format_and_capacity(void)
+{
+    valid_context_t context;
+    char buffer[256];
+    raphael_boot_bootargs_t out;
+    uint32_t count;
+    const char *ordered_tokens[] = {"z=1", "a=2", "m", "-v",
+                                    "name.with-dot_1=a_b-c.d:/@+="};
+    const char *quoted_tokens[] = {"q=hello world", "r=he said \"hi\"",
+                                   "s=C:\\path", "u=x=y",
+                                   "v=eight \"\"\"\"\"\"\"\" quotes"};
+    const char *expected_quoted =
+        "q=\"hello world\" r=\"he said \\\"hi\\\"\" s=\"C:\\\\path\" "
+        "u=x=y v=\"eight \\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\" quotes\"";
+    uint32_t needed;
+    raphael_boot_result_t status;
+
+    valid_context_init(&context);
+    boot_fixture_single(&context.boot, ordered_tokens, 5u);
+    context.selection = select_profile(&context.menu, NULL);
+    memset(&out, 0xDD, sizeof out);
+    count = 0u;
+    status = raphael_darwin_assemble_bootargs(
+        &context.menu, &context.selection, &context.boot.config, buffer,
+        sizeof buffer, &out, &count);
+    check(status == RAPHAEL_BOOT_OK,
+          "ordered bootargs assembly must succeed");
+    if (status == RAPHAEL_BOOT_OK) {
+        const char *expected =
+            "z=1 a=2 m -v name.with-dot_1=a_b-c.d:/@+=";
+        check(strcmp(buffer, expected) == 0,
+              "bootargs must preserve configured order and safe value bytes");
+        check(out.data == buffer && out.size == strlen(expected) &&
+                  out.reserved == 0u && count == 5u,
+              "assembled bootargs metadata must match canonical string");
+    }
+
+    boot_fixture_single(&context.boot, quoted_tokens, 5u);
+    memset(buffer, 0, sizeof buffer);
+    memset(&out, 0xDD, sizeof out);
+    count = 0u;
+    status = raphael_darwin_assemble_bootargs(
+        &context.menu, &context.selection, &context.boot.config, buffer,
+        sizeof buffer, &out, &count);
+    check(status == RAPHAEL_BOOT_OK,
+          "quoted bootargs assembly must succeed");
+    if (status == RAPHAEL_BOOT_OK) {
+        check(strcmp(buffer, expected_quoted) == 0,
+              "quoted values must escape quotes/backslashes canonically");
+        check(out.size == strlen(expected_quoted) && count == 5u,
+              "quoted bootargs length/count mismatch");
+    }
+
+    needed = (uint32_t)strlen(expected_quoted) + 1u;
+    {
+        char exact[256];
+        char snapshot[256];
+        memset(exact, 0xCC, sizeof exact);
+        memcpy(snapshot, exact, sizeof exact);
+        memset(&out, 0xDD, sizeof out);
+        count = 0u;
+        status = raphael_darwin_assemble_bootargs(
+            &context.menu, &context.selection, &context.boot.config, exact,
+            (uint64_t)needed, &out, &count);
+        check(status == RAPHAEL_BOOT_OK &&
+                  strcmp(exact, expected_quoted) == 0 &&
+                  out.size == needed - 1u,
+              "exact capacity including trailing NUL must be accepted");
+
+        memset(exact, 0xCC, sizeof exact);
+        memset(&out, 0xDD, sizeof out);
+        count = 0x12345678u;
+        status = raphael_darwin_assemble_bootargs(
+            &context.menu, &context.selection, &context.boot.config, exact,
+            (uint64_t)(needed - 1u), &out, &count);
+        check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG &&
+                  memcmp(exact, snapshot, sizeof exact) == 0 &&
+                  count == 0x12345678u,
+              "one-byte-short capacity must fail before writing buffer");
+    }
+
+    {
+        const char *escape_tokens[] = {"x=\"\"\"\"\"\"\"\""};
+        char tiny[16];
+        char tiny_snapshot[16];
+        memset(tiny, 0xCC, sizeof tiny);
+        memcpy(tiny_snapshot, tiny, sizeof tiny);
+        boot_fixture_single(&context.boot, escape_tokens, 1u);
+        memset(&out, 0xDD, sizeof out);
+        count = 0u;
+        status = raphael_darwin_assemble_bootargs(
+            &context.menu, &context.selection, &context.boot.config, tiny,
+            sizeof tiny, &out, &count);
+        check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG &&
+                  memcmp(tiny, tiny_snapshot, sizeof tiny) == 0,
+              "escaped bootargs length expansion must be accounted for");
+    }
+
+    boot_fixture_single(&context.boot, NULL, 0u);
+    {
+        char empty_buffer[2];
+        memset(&out, 0xDD, sizeof out);
+        count = 0x12345678u;
+        memset(empty_buffer, 0xCC, sizeof empty_buffer);
+        status = raphael_darwin_assemble_bootargs(
+            &context.menu, &context.selection, &context.boot.config,
+            empty_buffer, 1u, &out, &count);
+        check(status == RAPHAEL_BOOT_OK && count == 0u &&
+                  out.data == empty_buffer && out.size == 0u &&
+                  empty_buffer[0] == '\0' && (uint8_t)empty_buffer[1] == 0xCC,
+              "empty profile must emit only one trailing NUL byte");
+        memset(empty_buffer, 0xCC, sizeof empty_buffer);
+        memset(&out, 0xDD, sizeof out);
+        count = 0x12345678u;
+        status = raphael_darwin_assemble_bootargs(
+            &context.menu, &context.selection, &context.boot.config,
+            empty_buffer, 0u, &out, &count);
+        check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG &&
+                  (uint8_t)empty_buffer[0] == 0xCC &&
+                  count == 0x12345678u,
+              "zero capacity must not accept even empty bootargs");
+    }
+
+    {
+        boot_fixture_t multi;
+        boot_fixture_reset(&multi, 2u);
+        set_text(multi.profiles[0].name, sizeof multi.profiles[0].name,
+                 "daily");
+        multi.profiles[0].bootargs_count = 1u;
+        set_text(multi.profiles[1].name, sizeof multi.profiles[1].name,
+                 "debug");
+        multi.profiles[1].bootargs_count = 1u;
+        boot_fixture_add_token(&multi, "a=1");
+        boot_fixture_add_token(&multi, "a=2");
+        boot_fixture_finalize(&multi);
+        memset(buffer, 0, sizeof buffer);
+        memset(&out, 0xDD, sizeof out);
+        count = 0u;
+        status = raphael_darwin_assemble_bootargs(
+            &context.menu, &context.selection, &multi.config, buffer,
+            sizeof buffer, &out, &count);
+        check(status == RAPHAEL_BOOT_OK && strcmp(buffer, "a=1") == 0,
+              "same boot-arg name in different profiles must be accepted");
+        {
+            raphael_boot_menu_selection_t debug_selection =
+                select_profile(&context.menu, "debug");
+            status = raphael_darwin_assemble_bootargs(
+                &context.menu, &debug_selection, &multi.config, buffer,
+                sizeof buffer, &out, &count);
+            check(status == RAPHAEL_BOOT_OK &&
+                      strcmp(buffer, "a=2") == 0,
+                  "profile-specific token slice selection mismatch");
+        }
+    }
+}
+
+static void test_bootargs_failure_paths(void)
+{
+    valid_context_t context;
+    boot_fixture_t fixture;
+    raphael_boot_bootargs_t out;
+    uint32_t count;
+    char buffer[64];
+
+    valid_context_init(&context);
+    boot_fixture_single(&context.boot, NULL, 0u);
+    context.selection = select_profile(&context.menu, NULL);
+    memset(buffer, 0xCC, sizeof buffer);
+    {
+        char buffer_snapshot[64];
+        raphael_boot_bootargs_t out_snapshot;
+
+        memcpy(buffer_snapshot, buffer, sizeof buffer);
+        memset(&out, 0xDD, sizeof out);
+        out_snapshot = out;
+        count = 0x12345678u;
+
+        check(raphael_darwin_assemble_bootargs(
+                  NULL, &context.selection, &context.boot.config, buffer,
+                  sizeof buffer, &out, &count) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL menu_config must fail as INVALID_ARGUMENT");
+        check(raphael_darwin_assemble_bootargs(
+                  &context.menu, NULL, &context.boot.config, buffer,
+                  sizeof buffer, &out, &count) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL selection must fail as INVALID_ARGUMENT");
+        check(raphael_darwin_assemble_bootargs(
+                  &context.menu, &context.selection, NULL, buffer,
+                  sizeof buffer, &out, &count) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL boot config must fail as INVALID_ARGUMENT");
+        check(raphael_darwin_assemble_bootargs(
+                  &context.menu, &context.selection, &context.boot.config, NULL,
+                  sizeof buffer, &out, &count) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL bootargs buffer must fail as INVALID_ARGUMENT");
+        check(raphael_darwin_assemble_bootargs(
+                  &context.menu, &context.selection, &context.boot.config,
+                  buffer, sizeof buffer, NULL, &count) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL out_bootargs must fail as INVALID_ARGUMENT");
+        check(raphael_darwin_assemble_bootargs(
+                  &context.menu, &context.selection, &context.boot.config,
+                  buffer, sizeof buffer, &out, NULL) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL out_count must fail as INVALID_ARGUMENT");
+        check(count == 0x12345678u &&
+                  memcmp(buffer, buffer_snapshot, sizeof buffer) == 0 &&
+                  memcmp(&out, &out_snapshot, sizeof out) == 0,
+              "NULL-argument failures must not touch outputs");
+    }
+
+    boot_fixture_default(&fixture);
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+
+    fixture.config.version = 0u;
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_BAD_VERSION,
+                            "bad boot config version must fail");
+
+    boot_fixture_reset(&fixture, 0u);
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_EMPTY_CONFIG,
+                            "empty boot config must fail as EMPTY_CONFIG");
+
+    boot_fixture_default(&fixture);
+    fixture.config.profile_count = RAPHAEL_BOOT_MAX_PROFILES + 1u;
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                            "profile_count above contract bound must fail");
+
+    boot_fixture_default(&fixture);
+    fixture.config.profiles = NULL;
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                            "NULL profiles array must fail");
+
+    boot_fixture_default(&fixture);
+    set_text(fixture.profiles[1].name, sizeof fixture.profiles[1].name,
+             "daily");
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_DUPLICATE_ENTRY,
+                            "duplicate profile names must fail");
+
+    boot_fixture_default(&fixture);
+    fixture.profiles[0].name[0] = '\0';
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                            "empty profile name must fail");
+
+    boot_fixture_default(&fixture);
+    memset(fixture.profiles[0].name, 'a',
+           sizeof fixture.profiles[0].name);
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                            "non-NUL-terminated profile name must fail");
+
+    boot_fixture_default(&fixture);
+    fixture.profiles[0].name[8] = 'x';
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                            "trailing garbage after profile name must fail");
+
+    boot_fixture_default(&fixture);
+    fixture.config.bootargs.reserved = 1u;
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                            "nonzero bootargs reserved field must fail");
+
+    boot_fixture_default(&fixture);
+    fixture.config.bootargs.data = fixture.blob;
+    fixture.config.bootargs.size = 0u;
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                            "non-NULL data with zero size must fail");
+
+    boot_fixture_default(&fixture);
+    fixture.config.bootargs.data = NULL;
+    context.boot = fixture;
+    context.request.boot_config = &context.boot.config;
+    expect_assemble_failure(&context.menu, &context.selection,
+                            &context.boot.config,
+                            RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                            "NULL data with nonzero size must fail");
+
+    {
+        const char *cases[][2] = {
+            {"bad name=1", "boot-arg name with space must fail"},
+            {"bad\"name=1", "boot-arg name with quote must fail"},
+            {"bad\\name=1", "boot-arg name with backslash must fail"},
+            {"bad\nname=1", "boot-arg name with newline must fail"},
+            {"\x80=1", "boot-arg name with non-ASCII byte must fail"},
+            {"=1", "empty boot-arg name must fail"},
+            {"name=", "empty boot-arg value must fail"},
+            {"name=a\tb", "boot-arg value with tab must fail"},
+            {"name=a\nb", "boot-arg value with newline must fail"},
+            {"name=a\x7f" "b", "boot-arg value with DEL must fail"},
+            {"name=a\x80" "b", "boot-arg value with non-ASCII byte must fail"},
+        };
+        uint32_t index;
+
+        for (index = 0; index < sizeof cases / sizeof cases[0]; index++) {
+            boot_fixture_raw_single(&fixture, cases[index][0],
+                                    (uint32_t)strlen(cases[index][0]), 1u);
+            context.boot = fixture;
+            context.request.boot_config = &context.boot.config;
+            expect_assemble_failure(&context.menu, &context.selection,
+                                    &context.boot.config,
+                                    RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                    cases[index][1]);
+        }
+    }
+
+    {
+        static const char raw_empty[] = "\0";
+        static const char raw_double_nul[] = "a=1\0\0";
+        static const char raw_missing_nul[] = "a=1";
+        static const char raw_truncated[] = "a=1\0b";
+        static const char raw_extra[] = "a=1\0b=2\0";
+        static const char raw_dup_same[] = "a=1\0a=1\0";
+        static const char raw_dup_diff[] = "a=1\0a=2\0";
+        static const char raw_dup_flag[] = "a\0a=1\0";
+
+        boot_fixture_raw_single(&fixture, raw_empty, 1u, 1u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "empty token / leading NUL must fail");
+
+        boot_fixture_raw_single(&fixture, raw_double_nul, 5u, 2u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "double NUL / empty second token must fail");
+
+        boot_fixture_raw_single(&fixture, raw_missing_nul, 3u, 1u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "missing final NUL must fail");
+
+        boot_fixture_raw_single(&fixture, raw_truncated, 5u, 2u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "truncated second token must fail");
+
+        boot_fixture_raw_single(&fixture, raw_extra, 8u, 1u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "trailing tokens beyond profile counts must fail");
+
+        boot_fixture_raw_single(&fixture, raw_extra, 8u, 3u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "profile counts exceeding blob tokens must fail");
+
+        boot_fixture_raw_single(&fixture, raw_dup_same, 10u, 2u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_DUPLICATE_ENTRY,
+                                "duplicate identical boot-arg must fail");
+
+        boot_fixture_raw_single(&fixture, raw_dup_diff, 10u, 2u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_DUPLICATE_ENTRY,
+                                "duplicate boot-arg with different value must fail");
+
+        boot_fixture_raw_single(&fixture, raw_dup_flag, 8u, 2u);
+        context.boot = fixture;
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_DUPLICATE_ENTRY,
+                                "duplicate flag/value boot-arg must fail");
+    }
+
+    {
+        boot_fixture_t multi;
+        boot_fixture_reset(&multi, 2u);
+        set_text(multi.profiles[0].name, sizeof multi.profiles[0].name,
+                 "daily");
+        multi.profiles[0].bootargs_count = 1u;
+        set_text(multi.profiles[1].name, sizeof multi.profiles[1].name,
+                 "debug");
+        multi.profiles[1].bootargs_count = 2u;
+        boot_fixture_add_token(&multi, "a=1");
+        boot_fixture_add_token(&multi, "b=1");
+        boot_fixture_add_token(&multi, "b=2");
+        boot_fixture_finalize(&multi);
+        context.boot = multi;
+        context.selection = select_profile(&context.menu, NULL);
+        context.request.boot_config = &context.boot.config;
+        expect_assemble_failure(&context.menu, &context.selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_DUPLICATE_ENTRY,
+                                "duplicate boot-arg in unselected profile must fail config validation");
+    }
+
+    {
+        raphael_boot_menu_config_t bad_menu;
+        raphael_boot_menu_selection_t selection;
+
+        boot_fixture_single(&context.boot, NULL, 0u);
+        context.request.boot_config = &context.boot.config;
+        menu_default(&bad_menu);
+        selection = select_profile(&bad_menu, NULL);
+
+        bad_menu.version = 2u;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_BAD_VERSION,
+                                "bad menu config version must fail");
+
+        menu_default(&bad_menu);
+        bad_menu.entry_count = 0u;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_EMPTY_CONFIG,
+                                "empty menu config must fail in assembly");
+
+        menu_default(&bad_menu);
+        bad_menu.entry_count = RAPHAEL_BOOT_MAX_PROFILES + 1u;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "menu entry_count above bound must fail");
+
+        menu_default(&bad_menu);
+        bad_menu.entries[0].name[0] = '\0';
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "selected profile name invalid must fail");
+
+        menu_default(&bad_menu);
+        selection = select_profile(&bad_menu, NULL);
+        selection.version = 0u;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_BAD_VERSION,
+                                "bad selection version must fail");
+
+        selection = select_profile(&bad_menu, NULL);
+        selection.primary_index = bad_menu.entry_count;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "out-of-range selection primary_index must fail");
+
+        selection = select_profile(&bad_menu, NULL);
+        selection.candidate_count = 0u;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "zero selection candidate_count must fail");
+
+        selection = select_profile(&bad_menu, NULL);
+        selection.candidate_indices[0] = 1u;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "candidate_indices[0] != primary_index must fail");
+
+        selection = select_profile(&bad_menu, NULL);
+        selection.candidate_count = RAPHAEL_BOOT_MAX_PROFILES + 1u;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "selection candidate_count above bound must fail");
+
+        selection = select_profile(&bad_menu, NULL);
+        selection.candidate_count = 2u;
+        selection.candidate_indices[1] = bad_menu.entry_count;
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                                "out-of-range fallback candidate index must fail");
+
+        boot_fixture_single(&context.boot, NULL, 0u);
+        context.request.boot_config = &context.boot.config;
+        selection = select_profile(&bad_menu, "debug");
+        expect_assemble_failure(&bad_menu, &selection,
+                                &context.boot.config,
+                                RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
+                                "selected profile absent from boot config must fail");
+    }
+}
+
+static void test_memory_map_adt_entry_failures(void)
+{
+    valid_context_t context;
+
+    valid_context_init(&context);
+    context.request.menu_config = NULL;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                           "NULL menu_config in prepare must fail");
+    valid_context_init(&context);
+    context.request.selection = NULL;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                           "NULL selection in prepare must fail");
+    valid_context_init(&context);
+    context.request.boot_config = NULL;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                           "NULL boot_config in prepare must fail");
+    valid_context_init(&context);
+    context.request.memory_map = NULL;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                           "NULL memory_map in prepare must fail");
+    valid_context_init(&context);
+    context.request.bootargs_buffer = NULL;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                           "NULL bootargs_buffer in prepare must fail");
+
+    valid_context_init(&context);
+    context.map.map.version = 0u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_BAD_VERSION,
+                           "bad memory map version must fail");
+
+    valid_context_init(&context);
+    context.map.map.region_count = 0u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "zero memory regions must fail");
+
+    valid_context_init(&context);
+    context.map.map.region_count = RAPHAEL_BOOT_MAX_MEMORY_REGIONS + 1u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "memory region_count above bound must fail");
+
+    valid_context_init(&context);
+    context.map.map.regions = NULL;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                           "NULL memory regions pointer must fail");
+
+    valid_context_init(&context);
+    context.map.regions[0].size = 0u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "zero-size memory region must fail");
+
+    valid_context_init(&context);
+    context.map.regions[0].kind = 99u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "unknown memory region kind must fail");
+
+    valid_context_init(&context);
+    context.map.regions[0].attributes = 1u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "nonzero memory region attributes must fail");
+
+    valid_context_init(&context);
+    context.map.regions[0].base = 0xfffffffffffffff0ull;
+    context.map.regions[0].size = 0x100u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "memory region base+size overflow must fail");
+
+    valid_context_init(&context);
+    context.map.regions[1].base =
+        context.map.regions[0].base + 0x100u;
+    context.map.regions[1].size = 0x1000u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_OVERLAP,
+                           "partially overlapping memory regions must fail");
+
+    valid_context_init(&context);
+    context.map.regions[2] = context.map.regions[0];
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_OVERLAP,
+                           "identical overlapping memory regions must fail");
+
+    valid_context_init(&context);
+    context.map.regions[1].base =
+        context.map.regions[0].base + context.map.regions[0].size;
+    {
+        _Alignas(8) raphael_darwin_prepared_t prepared;
+        check(raphael_darwin_prepare(&context.request, &prepared) ==
+                  RAPHAEL_BOOT_OK,
+              "adjacent memory regions must be accepted");
+    }
+
+    valid_context_init(&context);
+    context.request.adt.base = NULL;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                           "NULL ADT base must fail");
+
+    valid_context_init(&context);
+    context.request.adt.size = 0u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "zero ADT size must fail");
+
+    valid_context_init(&context);
+    context.request.adt.size = sizeof context.adt_storage + 1u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "ADT extending past its region must fail");
+
+    valid_context_init(&context);
+    context.request.adt.base = context.adt_storage + 1;
+    context.request.adt.size = 8u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+                           "misaligned ADT base must fail");
+
+    valid_context_init(&context);
+    context.request.adt.base =
+        (const void *)(uintptr_t)0xfffffffffffffff8ull;
+    context.request.adt.size = 0x100u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "ADT base+size overflow must fail");
+
+    valid_context_init(&context);
+    context.map.regions[4].base += 8u;
+    context.map.regions[4].size -= 8u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "ADT base outside ADT region must fail");
+
+    valid_context_init(&context);
+    context.map.regions[4].kind = RAPHAEL_BOOT_MEMORY_RESERVED;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "missing ADT-kind memory region must fail");
+
+    valid_context_init(&context);
+    context.request.kernel_entry = 0u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "zero kernel entry must fail");
+
+    valid_context_init(&context);
+    context.request.kernel_entry = 0x90000002u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+                           "misaligned kernel entry must fail");
+
+    valid_context_init(&context);
+    context.request.kernel_entry = 0x80000000u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "kernel entry outside KERNEL region must fail");
+
+    valid_context_init(&context);
+    context.map.regions[3].size = 0x100002u;
+    context.request.kernel_entry = 0x90000000u + 0x100000u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "kernel entry with fewer than 4 bytes left must fail");
+
+    valid_context_init(&context);
+    context.map.regions[3].kind = RAPHAEL_BOOT_MEMORY_USABLE;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "kernel entry with no KERNEL region must fail");
+
+    valid_context_init(&context);
+    context.request.bootargs_capacity = 4u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "insufficient bootargs capacity in prepare must fail");
+
+    valid_context_init(&context);
+    context.request.bootargs_capacity = 0u;
+    expect_prepare_failure(&context.request, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                           "zero bootargs capacity in prepare must fail");
+
+    {
+        raphael_boot_menu_selection_t debug_selection;
+        boot_fixture_t single;
+
+        valid_context_init(&context);
+        boot_fixture_single(&single, NULL, 0u);
+        context.boot = single;
+        context.request.boot_config = &context.boot.config;
+        debug_selection = select_profile(&context.menu, "debug");
+        context.request.selection = &debug_selection;
+        expect_prepare_failure(&context.request,
+                               RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
+                               "selected profile missing from boot config must fail");
+    }
+
+    {
+        _Alignas(8) raphael_darwin_prepared_t prepared;
+
+        valid_context_init(&context);
+        check(raphael_darwin_prepare(NULL, &prepared) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL request argument must fail");
+        check(raphael_darwin_prepare(&context.request, NULL) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "NULL out_prepared argument must fail");
+        {
+            uint8_t storage[sizeof(raphael_darwin_prepared_t) + 8];
+            uint8_t *misaligned = storage;
+            while ((((uintptr_t)misaligned) & 7u) == 0u) {
+                misaligned++;
+            }
+            check(raphael_darwin_prepare(
+                      &context.request,
+                      (raphael_darwin_prepared_t *)(void *)misaligned) ==
+                      RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+                  "misaligned out_prepared must fail as BAD_ALIGNMENT");
+        }
+    }
+}
+
+static void test_enter_jump_and_failure(void)
+{
+    valid_context_t context;
+    _Alignas(8) raphael_darwin_prepared_t prepared;
+    _Alignas(8) raphael_darwin_prepared_t expected_prepared;
+    jump_record_t record;
+    raphael_boot_result_t status;
+    const char *daily_expected = "z=1 flag label=\"a b\\\"c\\\\d\"";
+
+    valid_context_init(&context);
+    memset(&prepared, 0, sizeof prepared);
+    memset(&expected_prepared, 0, sizeof expected_prepared);
+    check(raphael_darwin_prepare(&context.request, &expected_prepared) ==
+              RAPHAEL_BOOT_OK,
+          "baseline prepare must succeed");
+    memset(context.bootargs_buffer, 0xEE, sizeof context.bootargs_buffer);
+    memset(&record, 0, sizeof record);
+    current_jump_record = &record;
+    status = raphael_darwin_enter(&context.request, &prepared,
+                                  recording_jump);
+    check(status == RAPHAEL_BOOT_OK,
+          "enter with valid request must succeed");
+    check(record.calls == 1u,
+          "successful enter must invoke jump callback exactly once");
+    check(record.entry == context.map.kernel_entry &&
+              record.handoff == &prepared.handoff &&
+              record.bootargs == context.bootargs_buffer &&
+              record.bootargs_size == strlen(daily_expected) &&
+              strcmp(record.bootargs_copy, daily_expected) == 0,
+          "jump callback must receive entry/handoff/canonical bootargs");
+    check(memcmp(&prepared, &expected_prepared, sizeof prepared) == 0,
+          "enter must populate same prepared handoff as prepare");
+
+    {
+        raphael_boot_menu_selection_t debug_selection =
+            select_profile(&context.menu, "debug");
+        context.selection = debug_selection;
+        memset(&record, 0, sizeof record);
+        current_jump_record = &record;
+        memset(context.bootargs_buffer, 0xEE, sizeof context.bootargs_buffer);
+        status = raphael_darwin_enter(&context.request, &prepared,
+                                      recording_jump);
+        check(status == RAPHAEL_BOOT_OK && record.calls == 1u &&
+                  strcmp(record.bootargs_copy, "wifi_loud=1 label=x") == 0 &&
+                  strcmp(prepared.handoff.selected_profile, "debug") == 0,
+              "enter must honour boot/menu one-shot selection result");
+    }
+
+    valid_context_init(&context);
+    context.request.adt.size = 0u;
+    memset(&prepared, 0xA5, sizeof prepared);
+    {
+        _Alignas(8) raphael_darwin_prepared_t snapshot = prepared;
+        char buffer_snapshot[sizeof context.bootargs_buffer];
+        memcpy(buffer_snapshot, context.bootargs_buffer,
+               sizeof buffer_snapshot);
+        memset(&record, 0, sizeof record);
+        current_jump_record = &record;
+        status = raphael_darwin_enter(&context.request, &prepared,
+                                      recording_jump);
+        check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+              "enter with bad ADT must fail");
+        check(record.calls == 0u,
+              "failed enter must not invoke jump callback");
+        check(memcmp(&prepared, &snapshot, sizeof prepared) == 0 &&
+                  memcmp(context.bootargs_buffer, buffer_snapshot,
+                         sizeof buffer_snapshot) == 0,
+              "failed enter must leave storage/buffer untouched");
+    }
+
+    valid_context_init(&context);
+    context.request.bootargs_capacity = 2u;
+    memset(&prepared, 0xA5, sizeof prepared);
+    {
+        _Alignas(8) raphael_darwin_prepared_t snapshot = prepared;
+        char buffer_snapshot[sizeof context.bootargs_buffer];
+        memcpy(buffer_snapshot, context.bootargs_buffer,
+               sizeof buffer_snapshot);
+        memset(&record, 0, sizeof record);
+        current_jump_record = &record;
+        status = raphael_darwin_enter(&context.request, &prepared,
+                                      recording_jump);
+        check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG &&
+                  record.calls == 0u,
+              "enter with too-small bootargs buffer must fail without jump");
+        check(memcmp(&prepared, &snapshot, sizeof prepared) == 0 &&
+                  memcmp(context.bootargs_buffer, buffer_snapshot,
+                         sizeof buffer_snapshot) == 0,
+              "capacity failure must leave enter outputs untouched");
+    }
+
+    valid_context_init(&context);
+    memset(&record, 0, sizeof record);
+    current_jump_record = &record;
+    check(raphael_darwin_enter(&context.request, &prepared, NULL) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT &&
+              record.calls == 0u,
+          "NULL jump callback must fail without calling");
+    check(raphael_darwin_enter(NULL, &prepared, recording_jump) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL enter request must fail");
+    check(raphael_darwin_enter(&context.request, NULL, recording_jump) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL enter prepared storage must fail");
+    {
+        uint8_t storage[sizeof(raphael_darwin_prepared_t) + 8];
+        uint8_t *misaligned = storage;
+        while ((((uintptr_t)misaligned) & 7u) == 0u) {
+            misaligned++;
+        }
+        memset(&record, 0, sizeof record);
+        current_jump_record = &record;
+        check(raphael_darwin_enter(
+                  &context.request,
+                  (raphael_darwin_prepared_t *)(void *)misaligned,
+                  recording_jump) == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT &&
+                  record.calls == 0u,
+              "misaligned enter prepared storage must fail as BAD_ALIGNMENT");
+    }
+}
+
+int main(void)
+{
+    test_contract_layout();
+    test_default_and_one_shot_selection();
+    test_bootargs_format_and_capacity();
+    test_bootargs_failure_paths();
+    test_memory_map_adt_entry_failures();
+    test_enter_jump_and_failure();
+
+    if (failures != 0) {
+        fprintf(stderr, "darwin_host: FAIL (%d failure(s))\n", failures);
+        return 1;
+    }
+    printf("darwin_host: PASS\n");
+    return 0;
+}
