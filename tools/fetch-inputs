@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Fetch and verify pinned upstream inputs for raphael-ios18.
+
+Reads pins/*.toml and maps each source/archive pin to a local, gitignored
+cache under research/inputs by default:
+
+  tools/fetch-inputs                 verify local cache only (no network)
+  tools/fetch-inputs --fetch         populate missing/mismatched cache entries
+  tools/fetch-inputs --json          machine-readable result
+  tools/fetch-inputs --root DIR --pins-dir DIR --cache DIR
+
+Every problem (missing pin file, malformed pin, missing cache entry, size or
+sha256 mismatch, missing git commit) is reported in one pass.  Private inputs
+under inputs/ and boards/raphael/*.lock.toml are intentionally out of scope:
+they are verified by tools/inputs against the local lock and are never copied
+into the source cache.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PIN_FILES = (
+    "xnu.toml",
+    "boot.toml",
+    "linux-reference.toml",
+    "wifi.toml",
+    "gpu-userland.toml",
+    "tooling.toml",
+)
+
+
+class FetchInputsError(RuntimeError):
+    """A configuration or fetch failure that should be reported to the user."""
+
+
+@dataclass(frozen=True)
+class Item:
+    kind: str  # "git" or "archive"
+    id: str
+    url: str
+    cache_rel: str
+    commit: str = ""
+    ref: str = ""
+    sha256: str = ""
+    size: int | None = None
+
+
+@dataclass
+class Result:
+    item: Item
+    status: str  # OK | MISSING | MISMATCH | ERROR
+    detail: str = ""
+    cache_path: str = ""
+
+
+@dataclass
+class Report:
+    results: list[Result] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors and all(r.status == "OK" for r in self.results)
+
+
+def _resolve_path(root: Path, value: str | Path | None, default: Path) -> Path:
+    if value is None:
+        return default
+    path = Path(value)
+    if not path.is_absolute():
+        path = root / path
+    return path
+
+
+def _display(root: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _url_basename(url: str, fallback: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    name = Path(urllib.parse.unquote(parsed.path)).name
+    return name or fallback
+
+
+def _slug(text: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._")
+    return cleaned or "item"
+
+
+def _git_cache_rel(url: str, commit: str) -> str:
+    base = _url_basename(url, "repo")
+    if base.endswith(".git"):
+        base = base[:-4]
+    return f"git/{_slug(base)}-{commit[:12]}.git"
+
+
+def _archive_cache_rel(url: str) -> str:
+    return f"releases/{_archive_filename(url)}"
+
+
+def _archive_filename(url: str) -> str:
+    return _url_basename(url, "download")
+
+
+def _common_dir_paths(root: Path, pins_dir: Path) -> list[str]:
+    errors: list[str] = []
+    if not pins_dir.is_dir():
+        errors.append(f"missing pins directory: {_display(root, pins_dir)}")
+        return errors
+    for name in PIN_FILES:
+        if not (pins_dir / name).is_file():
+            errors.append(f"missing pin file: {_display(root, pins_dir / name)}")
+    return errors
+
+
+def _load_toml(path: Path, root: Path) -> tuple[dict | None, str | None]:
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report any parse failure
+        return None, f"invalid TOML {_display(root, path)}: {exc}"
+    if not isinstance(data, dict):
+        return None, f"invalid TOML root in {_display(root, path)}"
+    return data, None
+
+
+def _require_table(data: dict, name: str, where: str, errors: list[str]) -> dict:
+    value = data.get(name)
+    if not isinstance(value, dict):
+        errors.append(f"{where}: missing table [{name}]")
+        return {}
+    return value
+
+
+def _add_git_item(
+    items: list[Item],
+    errors: list[str],
+    where: str,
+    data: dict,
+    name: str,
+    *,
+    ref_key: str | None = "tag",
+) -> None:
+    table = _require_table(data, name, where, errors)
+    if not table:
+        return
+    label = f"{where}:[{name}]"
+    url = table.get("url")
+    commit = table.get("commit")
+    if not isinstance(url, str) or not url.strip():
+        errors.append(f"{label}: missing or empty url")
+        url = None
+    if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+        errors.append(f"{label}: commit must be a 40-char lowercase hex commit")
+        commit = None
+    ref = ""
+    if ref_key:
+        value = table.get(ref_key)
+        if isinstance(value, str) and value.strip():
+            ref = value
+    if url is None or commit is None:
+        return
+    items.append(
+        Item(
+            kind="git",
+            id=f"{where}:{name}",
+            url=url,
+            commit=commit,
+            ref=ref,
+            cache_rel=_git_cache_rel(url, commit),
+        )
+    )
+
+
+def _add_archive_item(
+    items: list[Item],
+    errors: list[str],
+    where: str,
+    label: str,
+    *,
+    url: object,
+    sha256: object,
+    size: object = None,
+) -> None:
+    full = f"{where}:{label}"
+    if not isinstance(url, str) or not url.strip():
+        errors.append(f"{full}: missing or empty url")
+        return
+    if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
+        errors.append(f"{full}: sha256 must be a 64-char lowercase hex digest")
+        return
+    expected_size: int | None = None
+    if size is not None:
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            errors.append(f"{full}: size must be a positive integer")
+            return
+        expected_size = size
+    items.append(
+        Item(
+            kind="archive",
+            id=full,
+            url=url,
+            sha256=sha256,
+            size=expected_size,
+            cache_rel=_archive_cache_rel(url),
+        )
+    )
+
+
+def collect_items(root: Path, pins_dir: Path) -> tuple[list[Item], list[str]]:
+    """Read all known pins/*.toml files and return items plus config errors."""
+    errors = _common_dir_paths(root, pins_dir)
+    if not pins_dir.is_dir():
+        return [], errors
+
+    loaded: dict[str, dict] = {}
+    for name in PIN_FILES:
+        path = pins_dir / name
+        if not path.is_file():
+            continue
+        data, err = _load_toml(path, root)
+        if err:
+            errors.append(err)
+        elif data is not None:
+            loaded[name] = data
+
+    items: list[Item] = []
+
+    data = loaded.get("xnu.toml")
+    if data is not None:
+        where = "pins/xnu.toml"
+        _add_git_item(items, errors, where, data, "xnu", ref_key="tag")
+        _add_git_item(items, errors, where, data, "darwin-xnu-build", ref_key="ref")
+
+    data = loaded.get("linux-reference.toml")
+    if data is not None:
+        where = "pins/linux-reference.toml"
+        _add_git_item(items, errors, where, data, "mainline", ref_key="tag")
+        _add_git_item(items, errors, where, data, "raphael-dts", ref_key="branch")
+
+    data = loaded.get("wifi.toml")
+    if data is not None:
+        where = "pins/wifi.toml"
+        _add_git_item(items, errors, where, data, "cfg80211_mac80211", ref_key="tag")
+        _add_git_item(items, errors, where, data, "wpa_supplicant", ref_key="tag")
+        table = data.get("wpa_supplicant")
+        if isinstance(table, dict):
+            _add_archive_item(
+                items,
+                errors,
+                where,
+                "wpa_supplicant",
+                url=table.get("release_url"),
+                sha256=table.get("release_sha256"),
+            )
+
+    data = loaded.get("gpu-userland.toml")
+    if data is not None:
+        where = "pins/gpu-userland.toml"
+        _add_git_item(items, errors, where, data, "mesa", ref_key="tag")
+        _add_git_item(items, errors, where, data, "llvm", ref_key="tag")
+
+    data = loaded.get("tooling.toml")
+    if data is not None:
+        where = "pins/tooling.toml"
+        _add_git_item(items, errors, where, data, "ldid", ref_key="tag")
+        table = data.get("ldid")
+        if isinstance(table, dict):
+            _add_archive_item(
+                items,
+                errors,
+                where,
+                "ldid",
+                url=table.get("release_url"),
+                sha256=table.get("sha256"),
+                size=table.get("size"),
+            )
+        python_table = data.get("python")
+        packages = python_table.get("package") if isinstance(python_table, dict) else None
+        if isinstance(packages, list):
+            for index, pkg in enumerate(packages):
+                if not isinstance(pkg, dict):
+                    errors.append(f"{where}: python.package[{index}] must be a table")
+                    continue
+                label = f"python:{pkg.get('name', index)}"
+                _add_archive_item(
+                    items,
+                    errors,
+                    where,
+                    label,
+                    url=pkg.get("url"),
+                    sha256=pkg.get("sha256"),
+                )
+
+    # Data-only files (boot.toml) still need valid TOML (already checked above).
+
+    # Shared source pins map to the same cache path; verification/fetch is
+    # naturally idempotent, and each logical pin is still reported.
+    return items, errors
+
+
+def _run_git(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _git_commit_present(repo: Path, commit: str) -> bool:
+    if not (repo / "HEAD").is_file() or not (repo / "objects").is_dir():
+        return False
+    cp = _run_git(["--git-dir", str(repo), "cat-file", "-e", f"{commit}^{{commit}}"])
+    return cp.returncode == 0
+
+
+def _verify_item(root: Path, cache_root: Path, item: Item) -> Result:
+    path = cache_root / item.cache_rel
+    shown = _display(root, path)
+    if item.kind == "git":
+        if not path.exists():
+            return Result(item, "MISSING", "cache repository missing", shown)
+        if not (path / "HEAD").is_file() or not (path / "objects").is_dir():
+            return Result(item, "ERROR", "cache path is not a bare git repository", shown)
+        if _git_commit_present(path, item.commit):
+            return Result(item, "OK", f"commit {item.commit}", shown)
+        return Result(item, "MISMATCH", f"commit {item.commit} not found", shown)
+
+    if not path.is_file():
+        return Result(item, "MISSING", "archive missing", shown)
+    actual_size = path.stat().st_size
+    if item.size is not None and actual_size != item.size:
+        return Result(
+            item,
+            "MISMATCH",
+            f"size {actual_size} != expected {item.size}",
+            shown,
+        )
+    actual_sha = _sha256_file(path)
+    if actual_sha != item.sha256:
+        return Result(item, "MISMATCH", f"sha256 {actual_sha} != expected {item.sha256}", shown)
+    return Result(item, "OK", f"sha256 {actual_sha}", shown)
+
+
+def _fetch_git(root: Path, cache_root: Path, item: Item) -> str | None:
+    path = cache_root / item.cache_rel
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            cp = _run_git(["init", "-q", "--bare", str(path)])
+            if cp.returncode != 0:
+                return f"git init failed: {cp.stderr.strip()}"
+        elif not (path / "HEAD").is_file() or not (path / "objects").is_dir():
+            return "cache path exists but is not a bare git repository"
+        remotes = _run_git(["--git-dir", str(path), "remote"]).stdout.split()
+        if "origin" in remotes:
+            cp = _run_git(["--git-dir", str(path), "remote", "set-url", "origin", item.url])
+        else:
+            cp = _run_git(["--git-dir", str(path), "remote", "add", "origin", item.url])
+        if cp.returncode != 0:
+            return f"git remote setup failed: {cp.stderr.strip()}"
+
+        refs: list[str] = []
+        for ref in (item.ref, item.commit):
+            if ref and ref not in refs:
+                refs.append(ref)
+        last_err = ""
+        for ref in refs:
+            cp = _run_git(
+                [
+                    "--git-dir",
+                    str(path),
+                    "fetch",
+                    "-q",
+                    "--depth",
+                    "1",
+                    "origin",
+                    ref,
+                ]
+            )
+            if cp.returncode == 0 and _git_commit_present(path, item.commit):
+                return None
+            last_err = cp.stderr.strip() or cp.stdout.strip()
+        return f"git fetch did not produce commit {item.commit}: {last_err}"
+    except OSError as exc:
+        return f"git fetch failed: {exc}"
+
+
+def _fetch_archive(root: Path, cache_root: Path, item: Item) -> str | None:
+    path = cache_root / item.cache_rel
+    tmp = path.with_name(path.name + ".part")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(
+            item.url,
+            headers={"User-Agent": "raphael-ios18-fetch-inputs/1"},
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp, tmp.open("wb") as out:
+            shutil.copyfileobj(resp, out)
+        if item.size is not None and tmp.stat().st_size != item.size:
+            actual_size = tmp.stat().st_size
+            tmp.unlink(missing_ok=True)
+            return f"downloaded size {actual_size} != expected {item.size}"
+        if _sha256_file(tmp) != item.sha256:
+            tmp.unlink(missing_ok=True)
+            return "downloaded sha256 check failed"
+        os.replace(tmp, path)
+        return None
+    except (OSError, urllib.error.URLError) as exc:
+        tmp.unlink(missing_ok=True)
+        return f"download failed: {exc}"
+
+
+def run(
+    root: Path,
+    *,
+    pins_dir: Path,
+    cache_dir: Path,
+    fetch: bool = False,
+) -> Report:
+    items, errors = collect_items(root, pins_dir)
+    report = Report(errors=list(errors))
+    for item in items:
+        result = _verify_item(root, cache_dir, item)
+        if fetch and result.status != "OK":
+            if item.kind == "git":
+                err = _fetch_git(root, cache_dir, item)
+            else:
+                err = _fetch_archive(root, cache_dir, item)
+            if err:
+                report.errors.append(f"{item.id}: {err}")
+            result = _verify_item(root, cache_dir, item)
+            if result.status != "OK":
+                report.errors.append(f"{item.id}: {result.status}: {result.detail}")
+        report.results.append(result)
+    return report
+
+
+def _result_to_dict(r: Result) -> dict[str, object]:
+    return {
+        "id": r.item.id,
+        "kind": r.item.kind,
+        "status": r.status,
+        "detail": r.detail,
+        "cache_path": r.cache_path,
+        "expected": r.item.commit or r.item.sha256,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--root", default=str(default_root), help="repository root")
+    parser.add_argument(
+        "--pins-dir",
+        default=None,
+        help="pins directory (default: <root>/pins)",
+    )
+    parser.add_argument(
+        "--cache",
+        default=None,
+        help="cache directory (default: <root>/research/inputs)",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--fetch",
+        action="store_true",
+        help="fetch missing or mismatched entries into the cache",
+    )
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="verify existing cache only (default)",
+    )
+    parser.add_argument("--json", action="store_true", help="print JSON report")
+    args = parser.parse_args(argv)
+
+    root = Path(args.root).resolve()
+    pins_dir = _resolve_path(root, args.pins_dir, root / "pins")
+    cache_dir = _resolve_path(root, args.cache, root / "research" / "inputs")
+    try:
+        report = run(root, pins_dir=pins_dir, cache_dir=cache_dir, fetch=args.fetch)
+    except FetchInputsError as exc:
+        print(f"fetch-inputs: FAIL: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        payload = {
+            "ok": report.ok,
+            "fetch": bool(args.fetch),
+            "checked": len(report.results),
+            "results": [_result_to_dict(r) for r in report.results],
+            "errors": report.errors,
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        for err in report.errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        for r in report.results:
+            detail = f"  {r.detail}" if r.detail else ""
+            print(f"{r.status:<8} {r.item.id}{detail} -> {r.cache_path}")
+        print(
+            f"fetch-inputs: {'OK' if report.ok else 'FAIL'} "
+            f"({len(report.results)} checked, {len(report.errors)} error(s))"
+        )
+    return 0 if report.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

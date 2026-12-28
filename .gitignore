@@ -28,4 +28,5 @@ __pycache__/
 .pytest_cache/
 .cache/
 research/xnu/
+research/inputs/
 kernel/worktree/
