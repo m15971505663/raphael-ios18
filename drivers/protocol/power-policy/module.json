@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "name": "power_policy",
+  "subsystem": "platform",
+  "description": "Portable reboot-mode/PON/halt fallback policy for the platform subsystem (pure C11, no MMIO, locks, IOKit or allocation).",
+  "sources": [
+    "src/power_policy.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [],
+  "exports": [
+    "include/power_policy.h"
+  ],
+  "link_check": {
+    "symbol": "power_policy_plan_halt",
+    "marker": "raphael-ios18-power-policy-module"
+  },
+  "tests": [
+    {
+      "name": "power_policy_host",
+      "sources": [
+        "tests/test_power_policy.c",
+        "src/power_policy.c"
+      ]
+    }
+  ]
+}

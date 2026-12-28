@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01/T-M1-02 已验收，T-M1-03 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01/T-M1-02 已验收，T-M1-03 已提交实现待主控验收）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -40,6 +40,7 @@
 - `boot/adt` 最小 ADT 生成/校验器（T-M0-10，验收 commit `5eb854a`）：新增 `boot/adt/{__init__.py,adtlib.py,adt.py,README.md}`：解析/序列化 Apple ADT 二进制节点（保留 property length bit31 flag、key/4-byte 对齐），校验根/`/product`/`/chosen` 必需结构与字段；从 `board.toml [adt]` 应用 identity（root `model`/`target-type`/`target-sub-type`/`compatible`、`/product/product-name`、`/chosen/crypto-hash-method`），确定性输出 + manifest（board/template/output sha256、节点/属性计数、identity、updated_properties）；模板默认经 `boards/raphael/firmware.lock.toml` 的 `apple.d22ap.adt` + sha256 解析（私有输入不入库），`--template` 可覆盖；新增 `tests/test_boot_adt.py`（10 项合成 fixture：roundtrip/畸形 ADT/身份生成与保留其他属性/非法 board 字段/私有 lock 解析与篡改/CLI generate+validate）；本机私有模板 smoke 生成/校验通过（186,084 B，sha256 `9e670987…`，nodes 259 / props 3383，证据 `调试记录/2026-12-28-adt-smoke/`，输出不入库）。
 - M1 配置真相与校验规则（T-M1-01，验收 commit `0c49448`）：新增 `boards/profiles/{daily,debug,recovery}.toml`（`schema_version = 1`、`name`/`purpose`、`bootargs` 仅引用已登记 boot-arg 名称，初始空）、`boards/raphael/modules.toml`（`[profiles]` → 启用模块，初始仅 M0 链接验证 `common/hello`）、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`（A.2 最小字段：`schema_version`/`name`/`status`/`description`/`depends`/`modules`/`host_tests`/`device_smoke`/`boot_args`/`evidence`/`next_action`/`limits`；`core-kernel` 为 `porting`，其余为 `todo`，`evidence` 为空不虚构，`depends` 为 `platform→core-kernel`、`cpu/storage/usb→platform`）；`tools/check` 新增 `validate_config_truth`：profile/modules/manifest schema 缺字段/坏类型/未知字段失败、`depends` 引用存在且依赖图无环、模块引用存在且禁止路径穿越/绝对路径、boot-arg 全局唯一且 `kind ∈ {daily,debug-only,diagnostic-temp}`、`owner`/`source` 非空、profile 只能引用已登记 boot-arg、`daily` 禁止 `debug-only`/`diagnostic-temp` 并保留诊断参数模式拒绝、未知 profile/arg 失败；新增 `tests/test_profiles_manifests.py`（16 项）覆盖重复 boot-arg、诊断参数进 daily、依赖环/未知依赖、缺 owner/source、坏 profile/manifest/modules 与真实仓库校验；`tests/test_check.py` fixture 同步新 schema；测试总数 115 项。
 - 驱动模块框架与主机测试/CI 扩展（T-M1-02，验收 commit `9da98ec`）：新增 `kernel/module_contract.py`（`module.json` v1 契约发现/校验：名称唯一、subsystem manifest 存在、源码/导出头/include_dirs/测试源存在且限定模块目录内、拒绝绝对路径/穿越/符号链接逃逸、依赖存在无环且 enabled profile 依赖闭包完整、跨模块 include 必须声明直接依赖且为导出头、link_check symbol/marker 声明与源码存在性）、`drivers/README.md` 契约/边界/命名/测试 flags 文档、`kernel/ci_modules.py`（按 `boards/raphael/modules.toml` + `module.json` 通用编译启用模块 arm64e kernel 对象并校验 link_check symbol，输出对象列表供 `EXTERNAL_MODULE_OBJECTS`）；`drivers/common/hello` 保留 M0 链接验证并新增 `tests/test_hello.c`（`hello_host`）接入模块主机测试；`tools/check` 接入模块校验；`tools/build drivers` 发现全部模块并编译运行声明的 C/C++ 主机测试（`-std=c11`/`-std=c++17 -Wall -Wextra -Werror -O2`，输出 gitignored `artifacts/drivers/`，编译警告/失败测试非零）；`.github/workflows/kernel.yml` 改为从 `modules.toml` + `module.json` 通用构建/链接启用模块（保留 RELEASE/VMAPPLE 与 hello 链接验证，不再硬编码 hello 路径），`kernel/manifest.py build/validate` 通用生成并对照仓库校验模块列表、module.json/源码/对象 sha256 与每模块 `link_check` marker，`host.yml` 增加 driver host tests 步骤；新增 `tests/test_module_contract.py`（10 项）、`tests/test_drivers_build.py`（6 项）、`tests/test_ci_modules.py`（3 项）并重写 `tests/test_kernel_manifest.py`（8 项），覆盖坏 module.json、缺失源/导出/测试源、路径穿越/绝对路径/符号链接逃逸、重名、依赖环、未声明依赖 include、enabled profile 依赖缺口、编译警告、失败测试、marker/symbol 缺失等失败场景（`tests/test_profiles_manifests.py` 增加 1 项 config truth 模块校验集成测试）；`./tools/check` 139 项通过、`./tools/build drivers` 通过；macOS kernel CI run `52252872999` 成功（host run `52252873063` 成功），artifact `kernel-macho` 的 `kernel.macho` sha256 `ded2bcff92a008af2a7ad1c8e010f75b40dd5cd442fa8cc5ea30b9ed17982b64`（13,499,904 B，`modules_built/modules_linked=true`，hello marker found）；验收 commit `9da98ec`。
+- `power-policy` 可移植策略模块（T-M1-03，待主控验收）：新增 `drivers/protocol/power-policy/{module.json,README.md,include/power_policy.h,src/power_policy.c,tests/test_power_policy.c}`（C11 纯逻辑，无 MMIO/锁/IOKit/动态分配/libc 调用，SPDX 与来源注释完整）：restart 模式解析（仅精确 `normal`/`bootloader`/`recovery`，非法/未知模式拒绝且不改输出）、PON spare reason 映射（仅采用 `boards/raphael/board.toml` `[power].pon_bootloader_mode=0x2`/`pon_recovery_mode=0x1`，来源 `linux:mainline:arch/arm64/boot/dts/qcom/pm8150.dtsi:52-53`；`normal` 仅策略哨兵 0 不写 magic）、语义 PON reset type（warm/shutdown/hard，仅枚举无寄存器编码）、restart 计划顺序（bootloader/recovery：spare reason -> hard reset type -> trigger；normal 无 reason 步骤）与 halt/回退计划顺序（主 shutdown reset -> trigger，再回退 hard reset -> trigger）；缺失的 PON reset type/spare reason 寄存器编码、PS_HOLD 细节、normal 清理语义、warm 触发路径、IMEM magic 未臆造，已在模块 README 与 STATUS 待取证项登记；新增 `tests/test_power_policy.py`（3 项：header 常量与 board.toml 一致、交换 bootloader/recovery 映射时 C 测试失败、fallback 排到 primary 前时 C 测试失败）；`kernel/subsystems/platform/manifest.toml` 登记 `protocol/power-policy` 与 host tests 并转 `porting`；`./tools/check` 142 项通过、`./tools/build drivers` 2/2 模块 `power_policy_host` 通过；内核 CI/真机未测，待主控验收与 CI 回填。
 
 ## 待办（M0）
 
@@ -59,7 +60,8 @@
 
 - [x] `boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest 与 `tools/check` 校验规则（T-M1-01，验收 commit `0c49448`）。
 - [x] 驱动模块框架与主机测试/CI 扩展（T-M1-02，验收 commit `9da98ec`，kernel CI run `52252872999`）。
-- [ ] 其余 M1 任务（T-M1-03～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-03`。
+- [ ] `power-policy` 可移植策略模块（T-M1-03，实现已提交，待主控验收）。
+- [ ] 其余 M1 任务（T-M1-04～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)。
 
 ## 待取证项（board.toml）
 
@@ -68,7 +70,7 @@
 - 外设待取证项（T-M0-04 只落有来源的最小字段，详细时序/寄存器/校准不硬填）：
   - `display`：装机面板具体供应商型号（共享 overlay 同时配置 Visionox R66456 F11 与 Samsung EA8076 F1 系列命令面板）需真机 DSI panel ID/探测确认；完整 on/off 命令负载、reset 上电时序、ESD/亮度曲线留待显示驱动阶段取证。
   - `touch`：`goodix_gt9886_cfg_f11.bin`/`goodix_gt9886_fw_f11.bin` 及 limit 文件为私有固件输入，其内容/长度/校验和未写入 board.toml；逐 GPIO 上电/复位时序需真机或驱动证据。
-  - `power`：PON reset type/spare reason/PS_HOLD 具体寄存器与关机/重启语义、充电 step/温控/电池曲线与 fuel gauge 校准均未从固定 DTS 取得，待 PMIC 规格书/真机证据；`usb_icl_ua=2800000` 仅记录 DTS 值。
+  - `power`：PON bootloader/recovery spare magic 已按 DTS `mode-bootloader=0x2`/`mode-recovery=0x1` 落入 `protocol/power-policy`（T-M1-03，纯策略）；PON reset type/spare reason 寄存器偏移/位域/移位、PS_HOLD 寄存器与写序列、normal 重启是否清理 spare、warm reset 触发路径、IMEM magic、充电 step/温控/电池曲线与 fuel gauge 校准均未从固定 DTS 取得，待 PMIC 规格书/真机证据（T-M1-10 及后续）；`usb_icl_ua=2800000` 仅记录 DTS 值。
   - `keys`：音量上使用 `pm8150_gpios 6`（active-low/debounce 15 ms），音量下来自 PM8150 PON RESIN；长按复位/PON 组合语义待真机验证。
   - `usb`：`usb2_phy0` 的 `param-override-seq` 未写入 board.toml；Type-C/extcon 角色检测与 CDC-ECM gadget 细节待 M1 USB 子系统取证。
   - `wifi`：驱动要求的 5 个 supply 名（`vdd-0.8-cx-mx` 等）的板级 PMIC/GPIO 映射与上电时序未在固定 board DTS 中定位；固件加载/QMI 校准为私有输入，后续按 `firmware.toml`/模块阶段处理。
@@ -103,6 +105,7 @@
 - 2026-12-28 T-M0-10：新增 `boot/adt` ADT 生成/校验器与 `tests/test_boot_adt.py`（10 项）；本机私有模板 smoke 通过（生成 186,084 B，证据 `调试记录/2026-12-28-adt-smoke/`）；更新待办；验收 commit `5eb854a`。
 - 2026-12-28 T-M1-01：新增 `boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`；`tools/check` 增加 profile/modules/manifest/boot-arg/依赖图/模块引用校验；新增 `tests/test_profiles_manifests.py`（16 项）并同步 `tests/test_check.py` fixture；`./tools/check` 115 项通过；验收 commit `0c49448`。
 - 2026-12-28 T-M1-02：新增 `kernel/module_contract.py`、`drivers/README.md`、`kernel/ci_modules.py`；`tools/check` 接入 module.json v1 校验；`tools/build drivers` 编译运行模块主机测试；hello 增加 `hello_host` C 测试；`kernel/manifest.py` 通用 build/validate 与 `kernel.yml` 按 `modules.toml` + `module.json` 构建/链接启用模块；新增 `tests/test_module_contract.py`（10）、`tests/test_drivers_build.py`（6）、`tests/test_ci_modules.py`（3），重写 `tests/test_kernel_manifest.py`（8）、`test_profiles_manifests.py` 增 1 项；`./tools/check` 139 项通过、`./tools/build drivers` 通过；kernel CI run `52252872999` 成功（kernel sha256 `ded2bcff92a008af2a7ad1c8e010f75b40dd5cd442fa8cc5ea30b9ed17982b64`）；验收 commit `9da98ec`。
+- 2026-12-28 T-M1-03：新增 `drivers/protocol/power-policy`（`module.json`、`README.md`、`include/power_policy.h`、`src/power_policy.c`、`tests/test_power_policy.c`）与 `tests/test_power_policy.py`（3 项）；实现 restart 模式解析/拒绝、PON spare reason 映射（bootloader 0x2/recovery 0x1）、语义 PON reset type、restart 与 halt/fallback 计划顺序；登记 PON 寄存器/PS_HOLD 等待取证项；更新 `kernel/subsystems/platform/manifest.toml`、`docs/SUBSYSTEMS.md`、`drivers/README.md`；`./tools/check` 142 项通过、`./tools/build drivers` 2/2 通过；待主控验收与 CI 回填。
 
 ## 已知限制/决定
 

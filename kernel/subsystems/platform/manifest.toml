@@ -1,15 +1,18 @@
 schema_version = 1
 name = "platform"
-status = "todo"
+status = "porting"
 description = "SM8150 clock/RPMh/SPMI/TLMM, PON/keys/RTC/fuel gauge/charger, reboot/poweroff semantics"
 depends = ["core-kernel"]
-modules = []
-host_tests = []
+modules = ["protocol/power-policy"]
+host_tests = [
+  "drivers/protocol/power-policy/tests/test_power_policy.c",
+  "tests/test_power_policy.py",
+]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-10/T-M1-11: implement minimal SPMI/PMIC/PON/RTC and clock/RPMh drivers with host tests"
+next_action = "T-M1-10/T-M1-11: implement minimal SPMI/PMIC/PON/RTC and clock/RPMh drivers using protocol/power-policy and capture PON reset type/spare reason/PS_HOLD register evidence"
 limits = [
-  "No platform driver implementation yet",
-  "PON reset type/spare reason/PS_HOLD details await evidence",
+  "No platform hardware driver implementation yet; protocol/power-policy is host-tested pure policy logic only",
+  "PON reset type/spare reason/PS_HOLD register encodings and normal-restart spare clearing await evidence",
 ]

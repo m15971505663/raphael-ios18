@@ -1,6 +1,6 @@
 # 驱动模块（drivers/）
 
-`drivers/` 存放可独立编译、主机可测、通过稳定链接 hook 链入 XNU 的外部驱动模块。M0 的 `common/hello` 是当前唯一模块（`boards/raphael/modules.toml` 启用），后续 M1 模块按任务卡逐项加入，不在此处手写硬件常量。
+`drivers/` 存放可独立编译、主机可测、通过稳定链接 hook 链入 XNU 的外部驱动模块。`common/hello` 是 M0 链接验证模块（`boards/raphael/modules.toml` 启用），`protocol/power-policy` 是 M1 可移植策略模块（由 `platform` 子系统 manifest 登记并运行主机测试，尚未加入 enabled profile 内核链接），后续 M1 模块按任务卡逐项加入，不在此处手写硬件常量。
 
 ## 目录与边界
 
