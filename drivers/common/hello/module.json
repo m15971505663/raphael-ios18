@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "hello",
+  "subsystem": "core-kernel",
+  "description": "Minimal self-contained external XNU module used to verify the M0 external-object link hook in macOS CI.",
+  "sources": [
+    "hello.c"
+  ],
+  "include_dirs": [],
+  "depends": [],
+  "exports": [],
+  "link_check": {
+    "symbol": "raphael_hello_probe",
+    "marker": "raphael-ios18-hello-module"
+  },
+  "tests": []
+}

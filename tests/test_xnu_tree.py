@@ -498,12 +498,17 @@ class XnuTreeTest(unittest.TestCase):
     def test_repository_patch_skeleton_matches_pin(self) -> None:
         pin = xnu_tree.load_pin(ROOT)
         patches = ROOT / "kernel" / "patches" / pin.xnu_version
+        expected = ["link/0001-add-external-module-object-link-hook.patch"]
         self.assertEqual(
             (patches / "series").read_text(encoding="utf-8"),
-            xnu_tree.series_text(pin, []),
+            xnu_tree.series_text(pin, expected),
         )
         self.assertTrue((patches / "core" / ".gitkeep").is_file())
         self.assertTrue((patches / "link" / ".gitkeep").is_file())
+        for rel in expected:
+            self.assertTrue((patches / rel).is_file())
+            license_text = (patches / (rel + ".license")).read_text(encoding="utf-8")
+            self.assertIn("SPDX-License-Identifier: APSL-2.0", license_text)
         self.assertTrue((ROOT / "kernel" / "patches" / "README.md").is_file())
 
 

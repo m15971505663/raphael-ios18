@@ -25,5 +25,6 @@ Rules:
   or forced line numbers; any failure aborts and resets the tree to the pin.
 - `verify` checks the exported bytes against the working tree and rebuilds
   from the pin in a temporary checkout to compare tree hashes.
-- `kernel/patches/xnu-11215.81.4/` currently holds only the empty series
-  skeleton (`core/`, `link/`); patches arrive with later kernel tasks.
+- `kernel/patches/xnu-11215.81.4/` contains the link hook patch
+  `link/0001-add-external-module-object-link-hook.patch` (`EXTERNAL_MODULE_OBJECTS`
+  appended to the kernel link file list) and empty `core/` area.
