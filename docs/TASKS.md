@@ -270,8 +270,8 @@
 
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
-| T-M1-01 | profiles/bootargs/子系统清单与校验规则 | doing | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试 |
-| T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | todo | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json` |
+| T-M1-01 | profiles/bootargs/子系统清单与校验规则 | done | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试（已验收 `0c49448`） |
+| T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | doing | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json` |
 | T-M1-03 | `power-policy` 可移植策略模块 | todo | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests |
 | T-M1-04 | `tools/device` 只读骨架 | todo | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests |
 | T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | todo | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests |
@@ -290,7 +290,7 @@
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
 
-- [ ] profiles + 子系统 manifest + bootargs 登记/校验规则落地（T-M1-01）
+- [x] profiles + 子系统 manifest + bootargs 登记/校验规则落地（T-M1-01，验收 commit `0c49448`）
 - [ ] 驱动模块框架 + 主机测试 + kernel CI 编译/链接所有启用模块（T-M1-02）
 - [ ] 自研引导链 `stage0`/`uefi`/`menu`/`darwin` 最小链路 + `tools/build boot` 确定性产物（T-M1-05～09）
 - [ ] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14）
@@ -303,7 +303,7 @@
 
 ### T-M1-01 — profiles/bootargs/子系统清单与校验规则
 
-- **状态**：doing
+- **状态**：done（验收 commit `0c49448`）
 - **依赖**：M0 Gate（`b89830e`）
 - **目标**：建立 M1 配置真相：`boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest，并把 schema/依赖/启动参数规则接入 `tools/check`。
 - **范围**：
@@ -314,13 +314,13 @@
   - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md` 对应状态；不改 `docs/TASKS.md` 状态。
 - **非目标**：不写驱动/内核/引导实现；不填无来源的真实启动参数或硬件数字；不提交私有输入/密钥。
 - **验收**：
-  - `./tools/check` 全绿；新增测试能抓到重复 boot-arg、诊断参数进 daily、依赖环、缺 owner/source、坏 profile/manifest 等缺陷。
-  - `docs/STATUS.md` 已更新；无私有内容入库。
-- **证据**：验收后由主控回填 commit/测试输出。
+  - [x] `./tools/check` 全绿；新增测试能抓到重复 boot-arg、诊断参数进 daily、依赖环、缺 owner/source、坏 profile/manifest 等缺陷。
+  - [x] `docs/STATUS.md` 已更新；无私有内容入库。
+- **证据**：commit `0c49448`、`./tools/check` 输出（115 项主机测试全绿；新增 `tests/test_profiles_manifests.py` 16 项）、`boards/profiles/*.toml`、`boards/raphael/modules.toml`、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`。
 
 ### T-M1-02 — 驱动模块框架与主机测试/CI 扩展
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-01
 - **目标**：把 M0 的 hello spike 升级为可扩展的外部驱动模块框架：`module.json` 校验、主机测试入口、macOS CI 按模块清单编译/链接并生成通用 manifest。
 - **范围**：

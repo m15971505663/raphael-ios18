@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01 配置真相已提交实现，待主控验收）**
+> 阶段：**M1 引导与内核地基（T-M1-01 已验收，T-M1-02 执行中）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -38,7 +38,7 @@
 - macOS CI vanilla XNU + hello 外部模块链接（T-M0-08，验收 commit `27d8dc5`）：新增 `.github/workflows/kernel.yml`（`macos-15-intel`，Xcode 16.2 era toolchain、`MACOS_VERSION=15.3`、`KERNEL_CONFIG=RELEASE`、`ARCH_CONFIG=ARM64`、`MACHINE_CONFIG=VMAPPLE`）：按 `pins/xnu.toml` 检出 pinned `darwin-xnu-build` + `tools/xnu-tree sync`（应用 link hook patch）、链接最小 hello 外部模块对象（`drivers/common/hello/{module.json,hello.c,README.md}`，`-arch arm64e -mkernel`）、输出并校验 `kernel-manifest.json` 与 `kernel.macho` artifact；新增 `kernel/patches/xnu-11215.81.4/link/0001-add-external-module-object-link-hook.patch`（`EXTERNAL_MODULE_OBJECTS` 追加到 `link.filelist`/`nonltolink.filelist`，APSL-2.0 license/series）与 `kernel/manifest.py` + `tests/test_hello_module.py`/`tests/test_kernel_manifest.py`；CI run `52243104410` 成功，artifact `kernel-macho` 的 `kernel.macho` sha256 `07f3d8b7…`（13,499,904 B，含 hello marker），`kernel-manifest.json` `hello_module_linked=true`；本地 `./tools/check` 79 项通过。已知限制：M0 spike 使用 `RELEASE`（`DEVELOPMENT` 的 XNUPOST ABI 测试会触发开源工具链 UBSan verifier 失败，需后续显式处理）。
 - `boot/pack` 最小 Android boot v2 打包器（T-M0-09，验收 commit `a916db7`）：新增 `boot/pack/{__init__.py,bootimg.py,pack.py,README.md}`：按公开 AOSP boot image v2 头（1660 B，含 v1 recovery_dtbo 字段与 v2 dtb 字段）实现确定性 pack、解析/校验（magic/version/header_size/page_size 2^k 对齐/section 尺寸与边界/recovery_dtbo_offset/SHA-1 id）、`inspect`/`validate`/`pack` CLI；`pack` 默认从 `boards/raphael/board.toml` 读取 `storage.sector_size` 与 `boot_size_bytes` 约束（可显式 `--page-size`/`--no-board-limit`）；新增 `tests/test_boot_pack.py`（10 项：roundtrip/偏移/确定性/id 校验/可选 section/畸形头部与越界/CLI pack+inspect+validate/board 限制/缺输入失败）。
 - `boot/adt` 最小 ADT 生成/校验器（T-M0-10，验收 commit `5eb854a`）：新增 `boot/adt/{__init__.py,adtlib.py,adt.py,README.md}`：解析/序列化 Apple ADT 二进制节点（保留 property length bit31 flag、key/4-byte 对齐），校验根/`/product`/`/chosen` 必需结构与字段；从 `board.toml [adt]` 应用 identity（root `model`/`target-type`/`target-sub-type`/`compatible`、`/product/product-name`、`/chosen/crypto-hash-method`），确定性输出 + manifest（board/template/output sha256、节点/属性计数、identity、updated_properties）；模板默认经 `boards/raphael/firmware.lock.toml` 的 `apple.d22ap.adt` + sha256 解析（私有输入不入库），`--template` 可覆盖；新增 `tests/test_boot_adt.py`（10 项合成 fixture：roundtrip/畸形 ADT/身份生成与保留其他属性/非法 board 字段/私有 lock 解析与篡改/CLI generate+validate）；本机私有模板 smoke 生成/校验通过（186,084 B，sha256 `9e670987…`，nodes 259 / props 3383，证据 `调试记录/2026-12-28-adt-smoke/`，输出不入库）。
-- M1 配置真相与校验规则（T-M1-01，待主控验收）：新增 `boards/profiles/{daily,debug,recovery}.toml`（`schema_version = 1`、`name`/`purpose`、`bootargs` 仅引用已登记 boot-arg 名称，初始空）、`boards/raphael/modules.toml`（`[profiles]` → 启用模块，初始仅 M0 链接验证 `common/hello`）、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`（A.2 最小字段：`schema_version`/`name`/`status`/`description`/`depends`/`modules`/`host_tests`/`device_smoke`/`boot_args`/`evidence`/`next_action`/`limits`；`core-kernel` 为 `porting`，其余为 `todo`，`evidence` 为空不虚构，`depends` 为 `platform→core-kernel`、`cpu/storage/usb→platform`）；`tools/check` 新增 `validate_config_truth`：profile/modules/manifest schema 缺字段/坏类型/未知字段失败、`depends` 引用存在且依赖图无环、模块引用存在且禁止路径穿越/绝对路径、boot-arg 全局唯一且 `kind ∈ {daily,debug-only,diagnostic-temp}`、`owner`/`source` 非空、profile 只能引用已登记 boot-arg、`daily` 禁止 `debug-only`/`diagnostic-temp` 并保留诊断参数模式拒绝、未知 profile/arg 失败；新增 `tests/test_profiles_manifests.py`（16 项）覆盖重复 boot-arg、诊断参数进 daily、依赖环/未知依赖、缺 owner/source、坏 profile/manifest/modules 与真实仓库校验；`tests/test_check.py` fixture 同步新 schema；测试总数 115 项。
+- M1 配置真相与校验规则（T-M1-01，验收 commit `0c49448`）：新增 `boards/profiles/{daily,debug,recovery}.toml`（`schema_version = 1`、`name`/`purpose`、`bootargs` 仅引用已登记 boot-arg 名称，初始空）、`boards/raphael/modules.toml`（`[profiles]` → 启用模块，初始仅 M0 链接验证 `common/hello`）、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`（A.2 最小字段：`schema_version`/`name`/`status`/`description`/`depends`/`modules`/`host_tests`/`device_smoke`/`boot_args`/`evidence`/`next_action`/`limits`；`core-kernel` 为 `porting`，其余为 `todo`，`evidence` 为空不虚构，`depends` 为 `platform→core-kernel`、`cpu/storage/usb→platform`）；`tools/check` 新增 `validate_config_truth`：profile/modules/manifest schema 缺字段/坏类型/未知字段失败、`depends` 引用存在且依赖图无环、模块引用存在且禁止路径穿越/绝对路径、boot-arg 全局唯一且 `kind ∈ {daily,debug-only,diagnostic-temp}`、`owner`/`source` 非空、profile 只能引用已登记 boot-arg、`daily` 禁止 `debug-only`/`diagnostic-temp` 并保留诊断参数模式拒绝、未知 profile/arg 失败；新增 `tests/test_profiles_manifests.py`（16 项）覆盖重复 boot-arg、诊断参数进 daily、依赖环/未知依赖、缺 owner/source、坏 profile/manifest/modules 与真实仓库校验；`tests/test_check.py` fixture 同步新 schema；测试总数 115 项。
 
 ## 待办（M0）
 
@@ -56,8 +56,8 @@
 
 ## 待办（M1）
 
-- [ ] `boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest 与 `tools/check` 校验规则（T-M1-01，实现已提交，待主控验收）。
-- [ ] 其余 M1 任务（T-M1-02～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)。
+- [x] `boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest 与 `tools/check` 校验规则（T-M1-01，验收 commit `0c49448`）。
+- [ ] 其余 M1 任务（T-M1-02～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-02`。
 
 ## 待取证项（board.toml）
 
@@ -99,7 +99,7 @@
 - 2026-12-28 T-M0-08：新增 macOS `kernel.yml`、link hook patch、`drivers/common/hello`、`kernel/manifest.py` 与主机测试；CI run `52243104410` 构建 `kernel.macho`（sha256 `07f3d8b7…`）含 hello marker；更新待办与 core-kernel 状态；验收 commit `27d8dc5`。
 - 2026-12-28 T-M0-09：新增 `boot/pack` Android boot v2 packer/parser/validator 与 `tests/test_boot_pack.py`（10 项）；更新待办；验收 commit `a916db7`。
 - 2026-12-28 T-M0-10：新增 `boot/adt` ADT 生成/校验器与 `tests/test_boot_adt.py`（10 项）；本机私有模板 smoke 通过（生成 186,084 B，证据 `调试记录/2026-12-28-adt-smoke/`）；更新待办；验收 commit `5eb854a`。
-- 2026-12-28 T-M1-01：新增 `boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`；`tools/check` 增加 profile/modules/manifest/boot-arg/依赖图/模块引用校验；新增 `tests/test_profiles_manifests.py`（16 项）并同步 `tests/test_check.py` fixture；`./tools/check` 115 项通过；待主控验收。
+- 2026-12-28 T-M1-01：新增 `boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、`kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`；`tools/check` 增加 profile/modules/manifest/boot-arg/依赖图/模块引用校验；新增 `tests/test_profiles_manifests.py`（16 项）并同步 `tests/test_check.py` fixture；`./tools/check` 115 项通过；验收 commit `0c49448`。
 
 ## 已知限制/决定
 
