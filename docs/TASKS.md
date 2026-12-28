@@ -270,7 +270,7 @@
 
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
-| T-M1-01 | profiles/bootargs/子系统清单与校验规则 | todo | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试 |
+| T-M1-01 | profiles/bootargs/子系统清单与校验规则 | doing | M0 Gate | `boards/profiles/*.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest、`tools/check` 规则与测试 |
 | T-M1-02 | 驱动模块框架与主机测试/CI 扩展 | todo | T-M1-01 | `module.json` 校验、`tools/build drivers`、通用化 `kernel.yml`/`kernel-manifest.json` |
 | T-M1-03 | `power-policy` 可移植策略模块 | todo | T-M1-02 | `drivers/protocol/power-policy`（restart/PON/halt 纯逻辑）+ host tests |
 | T-M1-04 | `tools/device` 只读骨架 | todo | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests |
@@ -303,7 +303,7 @@
 
 ### T-M1-01 — profiles/bootargs/子系统清单与校验规则
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：M0 Gate（`b89830e`）
 - **目标**：建立 M1 配置真相：`boards/profiles/{daily,debug,recovery}.toml`、`boards/raphael/modules.toml`、M1 子系统 manifest，并把 schema/依赖/启动参数规则接入 `tools/check`。
 - **范围**：
