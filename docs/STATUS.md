@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-28
 > 阶段：**M0 工程底座**
-> 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（任务看板）；当前派发任务为 `T-M0-04`。
+> 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（任务看板）；下一待派发任务为 `T-M0-05`。
 
 ## 已完成
 
@@ -31,13 +31,13 @@
 - 文档口径同步与 `VERSION`（`0.1.0`，T-M0-01，验收 commit `a3bebb4`）：按 ADR-0003/0004/0005 修正 STATUS/SUBSYSTEMS/AGENTS/ARCHITECTURE/README 中与自研引导链、自研 TurnipMetal 式 GPU、mainline mac80211 + wpa_supplicant Wi-Fi 冲突的表述；`AGENTS.md`/`README.md`/`docs/STATUS.md` 均指向 [`docs/TASKS.md`](TASKS.md)。
 - 源锁定 `pins/*.toml`（T-M0-02，验收 commit `c3be5b4`）：新增 `pins/{xnu,boot,linux-reference,wifi,gpu-userland,tooling}.toml`，锁定 XNU `xnu-11215.81.4`（annotated tag/deref commit）、darwin-xnu-build、macOS runner 记录、自研引导链参考规范/Apple D22AP 输入声明、Linux/raphael DTS 参考、mainline cfg80211/mac80211 + wpa_supplicant 2.11、Mesa 24.3.0/LLVM 19.1.0、ldid `v2.1.5-procursus8` 与 Python 依赖/主机工具基线；新增 `tests/test_pins.py` 校验 pin 完整性、格式与私有路径泄漏。
 - `boards/raphael/board.toml` 核心 schema（T-M0-03，验收 commit `f85929a`）：`schema_version = 1`，覆盖 `project`（name/device/soc）、`adt`（D22AP 逻辑模板引用与模型/兼容/产品名/crypto-hash 等身份字段）、`memory`（bootloader 上报物理 RAM、XNU owned window 基线）、`storage`（UFS、`boot`/`userdata` 分区、LBA/大小/HFS+ 根卷）；每个关键数字带 `sources` 引用（`linux:` 固定 pin 路径+行号、`apple:` 模板逻辑属性、`spec:` 仓库规范、`evidence:` 工作区证据）；`tools/check` 扩展校验 section/`schema_version`/类型/来源格式/存储几何自洽/私有值泄漏，新增 `tests/test_board.py` 覆盖缺 section、缺来源、坏来源、非法类型、几何不一致、私有 MAC/路径泄漏等失败用例；取证记录 `调试记录/2026-12-28-board-toml/`。
-- `boards/raphael/board.toml` 外设最小事实与来源（T-M0-04）：新增 `display`（Visionox R66456 F11 1080×2340 AMOLED 命令模式面板/DSI/DCS 0x51、0x11、0x29、0x28、0x10 与 vddio/vcie/复位/TE 来源）、`touch`（GT9886/`goodix,gt9889`/qupv3_se19 I2C 0x5d/GPIO 54/122/98/100/配置与固件文件名来源）、`power`（PM8150 PON/RTC、PM8150B SMB5 充电/USB ICL 2.8A/USB_IN ADC、FG gen4 来源）、`keys`（KPDPWR 电源键、PM8150 GPIO6 音量上、RESIN 音量下）、`usb`（DWC3 0xa600000 high-speed、CDC-ECM）、`wifi`（WCN3990 SNOC/基址/`wlan_mem`/时钟/驱动供电名）、`bluetooth`（WCN3990 UART `qupv3_se12_2uart`/H4BC/PM8150 LDO 供电）最小字段；每个字段附固定 commit `linux:` 或仓库 `spec:` 来源。`pins/linux-reference.toml` 同步登记经核验的 7 个 raphael-dts 新路径与 mainline `hci_qca.c`；`tools/check` 扩展 board schema 校验，`tests/test_board.py` 新增外设 section 缺失/缺来源/类型/格式/地址范围失败用例。取证记录 `调试记录/2026-12-28-board-peripherals/`。
+- `boards/raphael/board.toml` 外设最小事实与来源（T-M0-04，验收 commit `5f93f77`）：新增 `display`（Visionox R66456 F11 1080×2340 AMOLED 命令模式面板/DSI/DCS 0x51、0x11、0x29、0x28、0x10 与 vddio/vcie/复位/TE 来源）、`touch`（GT9886/`goodix,gt9889`/qupv3_se19 I2C 0x5d/GPIO 54/122/98/100/配置与固件文件名来源）、`power`（PM8150 PON/RTC、PM8150B SMB5 充电/USB ICL 2.8A/USB_IN ADC、FG gen4 来源）、`keys`（KPDPWR 电源键、PM8150 GPIO6 音量上、RESIN 音量下）、`usb`（DWC3 0xa600000 high-speed、CDC-ECM）、`wifi`（WCN3990 SNOC/基址/`wlan_mem`/时钟/驱动供电名）、`bluetooth`（WCN3990 UART `qupv3_se12_2uart`/H4BC/PM8150 LDO 供电）最小字段；每个字段附固定 commit `linux:` 或仓库 `spec:` 来源。`pins/linux-reference.toml` 同步登记经核验的 7 个 raphael-dts 新路径与 mainline `hci_qca.c`；`tools/check` 扩展 board schema 校验，`tests/test_board.py` 新增外设 section 缺失/缺来源/类型/格式/地址范围失败用例。取证记录 `调试记录/2026-12-28-board-peripherals/`。
 
 ## 待办（M0）
 
 - [x] `VERSION`（`0.1.0`）与文档口径同步（T-M0-01，验收 commit `a3bebb4`）。
 - [x] `boards/raphael/board.toml` 核心 schema（身份/ADT/内存/存储，含来源引用）（T-M0-03，验收 commit `f85929a`）。
-- [x] `boards/raphael/board.toml` 外设字段（display/touch/platform power/keys/usb/wifi/bt 等，T-M0-04）。
+- [x] `boards/raphael/board.toml` 外设字段（display/touch/platform power/keys/usb/wifi/bt 等，T-M0-04，验收 commit `5f93f77`）。
 - [x] `pins/*.toml`：自研引导链参考规范/测试基线、XNU、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明（T-M0-02，验收 commit `c3be5b4`）。
 - [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展（已含 T-M0-03/T-M0-04 board schema 校验）。
 - [ ] `tools/xnu-tree` sync/verify/export 原型 + 主机测试。
@@ -79,7 +79,7 @@
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
 - 2026-12-28 T-M0-02：新增 `pins/*.toml` 源锁定与 `tests/test_pins.py` 主机测试；更新 pins 待办为已完成；验收 commit `c3be5b4`。
 - 2026-12-28 T-M0-03：新增 `boards/raphael/board.toml`（核心 schema + `sources`）与 `tests/test_board.py`；`tools/check` 增加 board schema/来源/几何/敏感值校验；登记 `xnu_owned_size` 等待取证项；验收 commit `f85929a`。
-- 2026-12-28 T-M0-04：补全 `boards/raphael/board.toml` 外设（display/touch/power/keys/usb/wifi/bluetooth）最小事实与 `sources`；扩展 `pins/linux-reference.toml` 路径、`tools/check` schema 与 `tests/test_board.py` 失败用例；登记外设待取证项；取证记录 `调试记录/2026-12-28-board-peripherals/`。
+- 2026-12-28 T-M0-04：补全 `boards/raphael/board.toml` 外设（display/touch/power/keys/usb/wifi/bluetooth）最小事实与 `sources`；扩展 `pins/linux-reference.toml` 路径、`tools/check` schema 与 `tests/test_board.py` 失败用例；登记外设待取证项；取证记录 `调试记录/2026-12-28-board-peripherals/`；验收 commit `5f93f77`。
 
 ## 已知限制/决定
 

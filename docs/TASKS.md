@@ -51,7 +51,7 @@
 | T-M0-01 | 文档口径同步 + `VERSION` | done | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板（已验收 `a3bebb4`） |
 | T-M0-02 | `pins/*.toml` 源锁定 | done | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源（已验收 `c3be5b4`） |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | done | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验（已验收 `f85929a`） |
-| T-M0-04 | `board.toml` 外设字段与来源 | doing | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
+| T-M0-04 | `board.toml` 外设字段与来源 | done | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处（已验收 `5f93f77`） |
 | T-M0-05 | `tools/xnu-tree` 原型 | todo | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
 | T-M0-06 | `tools/fetch-inputs` | todo | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试 |
 | T-M0-07 | `tools/build` preflight + runtime 骨架 | todo | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试 |
@@ -67,7 +67,7 @@
 - [x] 主机 preflight 与 macOS runner 探测记录（`docs/HOST-SETUP.md`）
 - [x] `VERSION` 与文档口径同步（T-M0-01，验收 commit `a3bebb4`）
 - [x] `pins/*.toml` 源锁定（T-M0-02，验收 commit `c3be5b4`）
-- [ ] `boards/raphael/board.toml` 最小 schema 与来源引用（T-M0-03, T-M0-04）
+- [x] `boards/raphael/board.toml` 最小 schema 与来源引用（T-M0-03 验收 `f85929a`、T-M0-04 验收 `5f93f77`）
 - [ ] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05, T-M0-06）
 - [ ] `tools/build` preflight/runtime 骨架（T-M0-07）
 - [ ] macOS CI 从 pin 构建 `kernel.macho`（含 hello 外部模块）与 `kernel-manifest.json`（T-M0-08）
@@ -143,7 +143,7 @@
 
 ### T-M0-04 — `board.toml` 外设字段与来源
 
-- **状态**：doing
+- **状态**：done（验收 commit `5f93f77`）
 - **依赖**：T-M0-03
 - **目标**：补齐 M0 要求的板级外设最小事实与来源引用（display/touch/platform power/keys/usb/wifi/bt），维持单一事实来源。
 - **范围**：
@@ -157,10 +157,10 @@
   - 更新 `docs/STATUS.md`（及 `docs/SUBSYSTEMS.md` 如状态变化）。
 - **非目标**：不写驱动代码、ADT 生成器或完整面板命令序列。
 - **验收**：
-  - [ ] `./tools/check` 全绿；新增/修改字段均有来源引用。
-  - [ ] 私有值（真实 MAC/序列号/校准）未入库。
-  - [ ] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
-- **证据**：`board.toml` diff、来源引用摘要、测试输出。
+  - [x] `./tools/check` 全绿；新增/修改字段均有来源引用。
+  - [x] 私有值（真实 MAC/序列号/校准）未入库。
+  - [x] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `5f93f77`、`./tools/check` 输出（44 项主机测试全绿）、CI run `52226003213` 成功、证据 `调试记录/2026-12-28-board-peripherals/`、`tools/inputs` 65 entries 通过。
 
 ### T-M0-05 — `tools/xnu-tree` sync/verify/export 原型
 
