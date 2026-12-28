@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Tooling, signing utility, and Python dependency pins for raphael-ios18.
+#
+# Source verification (2026-12-28):
+#   git ls-remote https://github.com/ProcursusTeam/ldid refs/tags/v2.1.5-procursus8
+#   ldid_linux_x86_64 release asset downloaded and SHA-256 checked locally.
+#   PyPI JSON metadata and sdist downloads used for Python package pins.
+schema_version = 1
+
+[ldid]
+name = "ProcursusTeam/ldid"
+version = "v2.1.5-procursus8"
+url = "https://github.com/ProcursusTeam/ldid"
+tag = "v2.1.5-procursus8"
+commit = "18255c55405ab1702d8677bf42018eadc76e0b87"
+release_url = "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64"
+asset = "ldid_linux_x86_64"
+platform = "linux-x86_64"
+size = 3785216
+sha256 = "d7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9"
+license = "AGPL-3.0"
+verified_with = "git ls-remote <url> refs/tags/v2.1.5-procursus8"
+
+[python]
+minimum_version = "3.12"
+stdlib_toml = "tomllib"
+
+[[python.package]]
+name = "remotezip"
+version = "0.12.6"
+source = "sdist"
+url = "https://files.pythonhosted.org/packages/2d/59/fce81d37a393329b4604a3095fe8aa2df216f2de8d70fafced6c57ee7b24/remotezip-0.12.6.tar.gz"
+sha256 = "54a9d93bfe015ec79aa3a3869f0666360aa8d02626c16956e65ca7f33274b4fa"
+license = "MIT"
+
+[[python.package]]
+name = "lzfse"
+version = "0.4.2.post1"
+source = "sdist"
+url = "https://files.pythonhosted.org/packages/bf/96/b3ec0dfc3cd408e3bdd2f28f1bf12cd14bbfac35e25adabe88acabf64e87/lzfse-0.4.2.post1.tar.gz"
+sha256 = "4120481728af8a1d12e73b59173ccf1941896bf2fb593b7758aec99e60a16ced"
+license = "MIT"
+
+[host_baseline]
+os = "Ubuntu 24.04"
+os_version = "24.04.4"
+arch = "x86_64"
+python = "3.12.3"
+clang = "18.1.3"
+gcc = "13.3.0"
+git = "2.43.0"
+docker = "29.1.3"
+qemu = "8.2.2"
+mtools = "4.0.43"
+hfsprogs = "540.1.linux3-5build3"
+lzfse_cli = "1.0-1"
+zstd = "1.5.5"
+
+[rootfs_guest]
+base_image = "ubuntu:24.04"
+strategy = "ephemeral-vm-or-container"
+
+[[ci_runner]]
+name = "ubuntu-24.04"
+workflow = ".github/workflows/host.yml"
+image = "ubuntu-24.04"
+
+[[ci_runner]]
+name = "macos-15-intel"
+workflow = ".github/workflows/kernel.yml"
+image = "macos-15"
+image_version = "20261215.0925.1"
+xcode = "16.4 (16F6)"

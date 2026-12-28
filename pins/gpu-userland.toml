@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# GPU userland pins for the self-developed TurnipMetal-style stack (ADR-0004).
+# Third-party reference/build sources only; no prebuilt black-box binaries.
+#
+# Source verification (2026-12-28):
+#   git ls-remote https://gitlab.freedesktop.org/mesa/mesa.git refs/tags/mesa-24.3.0 refs/tags/mesa-24.3.0^{}
+#   git ls-remote https://github.com/llvm/llvm-project refs/tags/llvmorg-19.1.0 refs/tags/llvmorg-19.1.0^{}
+schema_version = 1
+
+[policy]
+architecture = "self-developed TurnipMetal-style"
+adr = "docs/adr/0004-gpu-turnipmetal-style.md"
+prebuilt_binaries_allowed = false
+
+[mesa]
+name = "Mesa (Turnip/freedreno)"
+url = "https://gitlab.freedesktop.org/mesa/mesa.git"
+tag = "mesa-24.3.0"
+tag_object = "ae41063cd236bd9242c2e7e54583d0ed4b00e641"
+commit = "f1f246cfda65eff82fba3be1caf2d23bdeda60cc"
+license = "MIT"
+verified_with = "git ls-remote <url> refs/tags/mesa-24.3.0 refs/tags/mesa-24.3.0^{}"
+reference_paths = [
+  "src/freedreno/vulkan",
+  "src/freedreno/ir3",
+  "src/freedreno/registers/adreno/a6xx.xml",
+]
+
+[llvm]
+name = "LLVM"
+url = "https://github.com/llvm/llvm-project"
+version = "19.1.0"
+tag = "llvmorg-19.1.0"
+tag_object = "4adc0e424295c1744456663d0809a71647321aed"
+commit = "a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4"
+license = "Apache-2.0 WITH LLVM-exception"
+release_url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.0/llvm-19.1.0.src.tar.xz"
+verified_with = "git ls-remote <url> refs/tags/llvmorg-19.1.0 refs/tags/llvmorg-19.1.0^{}"

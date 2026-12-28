@@ -29,12 +29,13 @@
   - GitHub Actions：`host.yml` 已通过；`macos-15-intel` 探测通过（macOS 15.8.3 / Xcode 16.4 / Apple clang 17.0.0 / 15 GiB RAM / 104 GiB avail）；
   - rootfs 构建策略：一次性 Linux VM/容器（不依赖宿主 sudo loop mount）。
 - 文档口径同步与 `VERSION`（`0.1.0`，T-M0-01，验收 commit `a3bebb4`）：按 ADR-0003/0004/0005 修正 STATUS/SUBSYSTEMS/AGENTS/ARCHITECTURE/README 中与自研引导链、自研 TurnipMetal 式 GPU、mainline mac80211 + wpa_supplicant Wi-Fi 冲突的表述；`AGENTS.md`/`README.md`/`docs/STATUS.md` 均指向 [`docs/TASKS.md`](TASKS.md)。
+- 源锁定 `pins/*.toml`（T-M0-02）：新增 `pins/{xnu,boot,linux-reference,wifi,gpu-userland,tooling}.toml`，锁定 XNU `xnu-11215.81.4`（annotated tag/deref commit）、darwin-xnu-build、macOS runner 记录、自研引导链参考规范/Apple D22AP 输入声明、Linux/raphael DTS 参考、mainline cfg80211/mac80211 + wpa_supplicant 2.11、Mesa 24.3.0/LLVM 19.1.0、ldid `v2.1.5-procursus8` 与 Python 依赖/主机工具基线；新增 `tests/test_pins.py` 校验 pin 完整性、格式与私有路径泄漏（待主控验收）。
 
 ## 待办（M0）
 
 - [x] `VERSION`（`0.1.0`）与文档口径同步（T-M0-01，验收 commit `a3bebb4`）。
 - [ ] `boards/raphael/board.toml` 最小 schema（身份/内存/分区/面板/触控/PMIC/WiFi/BT，含来源引用）。
-- [ ] `pins/*.toml`：自研引导链参考规范/测试基线、XNU、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明。
+- [x] `pins/*.toml`：自研引导链参考规范/测试基线、XNU、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明（T-M0-02，待主控验收）。
 - [x] `tools/check` 基线版本（禁项/敏感内容/启动参数/语法）+ `tests/`；后续随 schema/依赖规则扩展。
 - [ ] `tools/xnu-tree` sync/verify/export 原型 + 主机测试。
 - [ ] `pins/` 下载校验工具 `tools/fetch-inputs`。
@@ -60,6 +61,7 @@
 ## 变更记录
 
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
+- 2026-12-28 T-M0-02：新增 `pins/*.toml` 源锁定与 `tests/test_pins.py` 主机测试；更新 pins 待办为已完成（待主控验收）。
 
 ## 已知限制/决定
 

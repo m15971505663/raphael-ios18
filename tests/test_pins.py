@@ -1,0 +1,490 @@
+"""Host tests for pins/*.toml source lock files.
+
+These tests catch missing pin files, incomplete or malformed pin entries
+(missing/malformed commits, empty versions/tags, missing checksums), private
+input/key path leakage, and accidental pinning of upstream boot-chain code.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PIN_FILES = (
+    "xnu.toml",
+    "boot.toml",
+    "linux-reference.toml",
+    "wifi.toml",
+    "gpu-userland.toml",
+    "tooling.toml",
+)
+
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PACKAGE_VERSION_RE = re.compile(r"^\d+(?:\.\d+)+(?:[A-Za-z0-9._+-]*)$")
+BOOT_FORBIDDEN_URL_RE = re.compile(r"aloha|unixnu|darwinboot", re.IGNORECASE)
+PRIVATE_VALUE_PATTERNS = (
+    ("private input path", re.compile(r"(?:^|/)inputs/")),
+    ("private lock file path", re.compile(r"(?:device|firmware)\.lock\.toml")),
+    ("home directory path", re.compile(r"(?:/home/|/Users/|~[/\\]\.ssh)")),
+    ("private key file path", re.compile(r"(?:^|/)(?:id_rsa|id_ed25519|id_ecdsa)(?:\.pub)?$")),
+    ("private key suffix", re.compile(r"\.(?:pem|key)$")),
+)
+
+
+def _walk_items(value: object, path: str = "") -> list[tuple[str, str, object]]:
+    items: list[tuple[str, str, object]] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            child_path = f"{path}.{key}" if path else str(key)
+            items.append((child_path, str(key), child))
+            items.extend(_walk_items(child, child_path))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            items.extend(_walk_items(child, f"{path}[{index}]"))
+    return items
+
+
+def _walk_strings(value: object) -> list[tuple[str, str]]:
+    return [
+        (path, item)
+        for path, _key, item in _walk_items(value)
+        if isinstance(item, str)
+    ]
+
+
+def _require_str(table: dict, key: str, where: str, errors: list[str]) -> str | None:
+    value = table.get(key)
+    if not isinstance(value, str) or not value.strip():
+        errors.append(f"{where}: missing or empty {key}")
+        return None
+    return value
+
+
+def _require_table(data: dict, key: str, where: str, errors: list[str]) -> dict:
+    value = data.get(key)
+    if not isinstance(value, dict):
+        errors.append(f"{where}: missing table [{key}]")
+        return {}
+    return value
+
+
+def _require_commit(table: dict, key: str, where: str, errors: list[str]) -> str | None:
+    value = _require_str(table, key, where, errors)
+    if value is not None and not COMMIT_RE.fullmatch(value):
+        errors.append(f"{where}: {key} must be a 40-char lowercase hex commit, got {value!r}")
+    return value
+
+
+def _require_sha256(table: dict, key: str, where: str, errors: list[str]) -> str | None:
+    value = _require_str(table, key, where, errors)
+    if value is not None and not SHA256_RE.fullmatch(value):
+        errors.append(f"{where}: {key} must be a 64-char lowercase hex sha256, got {value!r}")
+    return value
+
+
+def _require_str_list(table: dict, key: str, where: str, errors: list[str]) -> list[str]:
+    value = table.get(key)
+    if not isinstance(value, list) or not value:
+        errors.append(f"{where}: {key} must be a non-empty list")
+        return []
+    result: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            errors.append(f"{where}: {key}[{index}] must be a non-empty string")
+        else:
+            result.append(item)
+    return result
+
+
+def _validate_xnu(data: dict, errors: list[str]) -> None:
+    where = "pins/xnu.toml"
+    xnu = _require_table(data, "xnu", where, errors)
+    _require_str(xnu, "url", f"{where} [xnu]", errors)
+    _require_str(xnu, "version", f"{where} [xnu]", errors)
+    _require_str(xnu, "tag", f"{where} [xnu]", errors)
+    tag_object = _require_commit(xnu, "tag_object", f"{where} [xnu]", errors)
+    commit = _require_commit(xnu, "commit", f"{where} [xnu]", errors)
+    if tag_object and commit and tag_object == commit:
+        errors.append(f"{where} [xnu]: annotated tag_object and dereferenced commit must differ")
+
+    dxb = _require_table(data, "darwin-xnu-build", where, errors)
+    _require_str(dxb, "url", f"{where} [darwin-xnu-build]", errors)
+    _require_str(dxb, "ref", f"{where} [darwin-xnu-build]", errors)
+    _require_commit(dxb, "commit", f"{where} [darwin-xnu-build]", errors)
+    _require_str(dxb, "xnu_series", f"{where} [darwin-xnu-build]", errors)
+    _require_str(dxb, "patch_dir", f"{where} [darwin-xnu-build]", errors)
+
+    runner = _require_table(data, "runner", where, errors)
+    for key in (
+        "label",
+        "image",
+        "image_version",
+        "os_version",
+        "xcode_version",
+        "xcode_build",
+        "apple_clang_version",
+        "python_version",
+    ):
+        _require_str(runner, key, f"{where} [runner]", errors)
+
+    config = _require_table(data, "config", where, errors)
+    _require_str(config, "kernel_config", f"{where} [config]", errors)
+    _require_str(config, "target_arch", f"{where} [config]", errors)
+
+
+def _validate_boot(data: dict, errors: list[str]) -> None:
+    where = "pins/boot.toml"
+    policy = _require_table(data, "policy", where, errors)
+    _require_str(policy, "mode", f"{where} [policy]", errors)
+    _require_str(policy, "adr", f"{where} [policy]", errors)
+    if policy and policy.get("upstream_boot_code_pinned") is not False:
+        errors.append(f"{where} [policy]: upstream_boot_code_pinned must be false")
+
+    references = _require_table(data, "references", where, errors)
+    if not references:
+        errors.append(f"{where}: [references] must define at least one reference spec")
+    for name, ref in references.items():
+        if not isinstance(ref, dict):
+            errors.append(f"{where}: reference {name!r} must be a table")
+            continue
+        _require_str(ref, "version", f"{where} [references.{name}]", errors)
+        _require_str(ref, "url", f"{where} [references.{name}]", errors)
+
+    components = data.get("components")
+    if not isinstance(components, list) or not components:
+        errors.append(f"{where}: [[components]] must be a non-empty list")
+        components = []
+    for index, component in enumerate(components):
+        label = f"{where} components[{index}]"
+        if not isinstance(component, dict):
+            errors.append(f"{label}: must be a table")
+            continue
+        _require_str(component, "name", label, errors)
+        _require_str(component, "owner", label, errors)
+        _require_str(component, "test_baseline", label, errors)
+        if component.get("external_source") is not False:
+            errors.append(f"{label}: external_source must be false")
+
+    apple = _require_table(data, "apple", where, errors)
+    d22ap = _require_table(apple, "d22ap", f"{where} [apple]", errors)
+    for key in ("logical_name", "kind", "lock_entry", "storage_policy", "format"):
+        _require_str(d22ap, key, f"{where} [apple.d22ap]", errors)
+    _require_str_list(d22ap, "validation", f"{where} [apple.d22ap]", errors)
+
+    for path, key, value in _walk_items(data):
+        if key == "commit":
+            errors.append(f"{where}: must not pin upstream boot-chain code commit ({path})")
+    for path, value in _walk_strings(data):
+        if value.startswith("http") and BOOT_FORBIDDEN_URL_RE.search(value):
+            errors.append(f"{where}: forbidden upstream boot-chain URL at {path}: {value}")
+
+
+def _validate_linux_reference(data: dict, errors: list[str]) -> None:
+    where = "pins/linux-reference.toml"
+    mainline = _require_table(data, "mainline", where, errors)
+    _require_str(mainline, "url", f"{where} [mainline]", errors)
+    _require_str(mainline, "tag", f"{where} [mainline]", errors)
+    _require_commit(mainline, "tag_object", f"{where} [mainline]", errors)
+    _require_commit(mainline, "commit", f"{where} [mainline]", errors)
+    _require_str_list(mainline, "paths", f"{where} [mainline]", errors)
+
+    raphael = _require_table(data, "raphael-dts", where, errors)
+    _require_str(raphael, "url", f"{where} [raphael-dts]", errors)
+    _require_str(raphael, "branch", f"{where} [raphael-dts]", errors)
+    _require_commit(raphael, "commit", f"{where} [raphael-dts]", errors)
+    _require_str_list(raphael, "paths", f"{where} [raphael-dts]", errors)
+
+
+def _validate_wifi(data: dict, errors: list[str]) -> None:
+    where = "pins/wifi.toml"
+    linux = _require_table(data, "cfg80211_mac80211", where, errors)
+    _require_str(linux, "url", f"{where} [cfg80211_mac80211]", errors)
+    _require_str(linux, "tag", f"{where} [cfg80211_mac80211]", errors)
+    _require_commit(linux, "tag_object", f"{where} [cfg80211_mac80211]", errors)
+    _require_commit(linux, "commit", f"{where} [cfg80211_mac80211]", errors)
+    _require_str_list(linux, "paths", f"{where} [cfg80211_mac80211]", errors)
+
+    wpa = _require_table(data, "wpa_supplicant", where, errors)
+    _require_str(wpa, "url", f"{where} [wpa_supplicant]", errors)
+    _require_str(wpa, "version", f"{where} [wpa_supplicant]", errors)
+    _require_str(wpa, "tag", f"{where} [wpa_supplicant]", errors)
+    _require_commit(wpa, "tag_object", f"{where} [wpa_supplicant]", errors)
+    _require_commit(wpa, "commit", f"{where} [wpa_supplicant]", errors)
+    _require_str(wpa, "release_url", f"{where} [wpa_supplicant]", errors)
+    _require_sha256(wpa, "release_sha256", f"{where} [wpa_supplicant]", errors)
+
+
+def _validate_gpu_userland(data: dict, errors: list[str]) -> None:
+    where = "pins/gpu-userland.toml"
+    policy = _require_table(data, "policy", where, errors)
+    if policy and policy.get("prebuilt_binaries_allowed") is not False:
+        errors.append(f"{where} [policy]: prebuilt_binaries_allowed must be false")
+
+    mesa = _require_table(data, "mesa", where, errors)
+    _require_str(mesa, "url", f"{where} [mesa]", errors)
+    _require_str(mesa, "tag", f"{where} [mesa]", errors)
+    _require_commit(mesa, "tag_object", f"{where} [mesa]", errors)
+    _require_commit(mesa, "commit", f"{where} [mesa]", errors)
+    _require_str_list(mesa, "reference_paths", f"{where} [mesa]", errors)
+
+    llvm = _require_table(data, "llvm", where, errors)
+    _require_str(llvm, "url", f"{where} [llvm]", errors)
+    _require_str(llvm, "version", f"{where} [llvm]", errors)
+    _require_str(llvm, "tag", f"{where} [llvm]", errors)
+    _require_commit(llvm, "tag_object", f"{where} [llvm]", errors)
+    _require_commit(llvm, "commit", f"{where} [llvm]", errors)
+    _require_str(llvm, "release_url", f"{where} [llvm]", errors)
+
+
+def _validate_tooling(data: dict, errors: list[str]) -> None:
+    where = "pins/tooling.toml"
+    ldid = _require_table(data, "ldid", where, errors)
+    for key in ("version", "url", "tag", "release_url", "asset", "platform"):
+        _require_str(ldid, key, f"{where} [ldid]", errors)
+    _require_commit(ldid, "commit", f"{where} [ldid]", errors)
+    _require_sha256(ldid, "sha256", f"{where} [ldid]", errors)
+    size = ldid.get("size")
+    if not isinstance(size, int) or size <= 0:
+        errors.append(f"{where} [ldid]: size must be a positive integer")
+
+    python = _require_table(data, "python", where, errors)
+    _require_str(python, "minimum_version", f"{where} [python]", errors)
+    packages = python.get("package")
+    if not isinstance(packages, list) or not packages:
+        errors.append(f"{where}: [[python.package]] must be a non-empty list")
+        packages = []
+    for index, package in enumerate(packages):
+        label = f"{where} python.package[{index}]"
+        if not isinstance(package, dict):
+            errors.append(f"{label}: must be a table")
+            continue
+        _require_str(package, "name", label, errors)
+        version = _require_str(package, "version", label, errors)
+        if version is not None and not PACKAGE_VERSION_RE.fullmatch(version):
+            errors.append(f"{label}: invalid version {version!r}")
+        _require_str(package, "source", label, errors)
+        _require_str(package, "url", label, errors)
+        _require_sha256(package, "sha256", label, errors)
+
+    host = _require_table(data, "host_baseline", where, errors)
+    for key in (
+        "os",
+        "os_version",
+        "arch",
+        "python",
+        "clang",
+        "gcc",
+        "git",
+        "docker",
+        "qemu",
+        "mtools",
+        "hfsprogs",
+        "lzfse_cli",
+        "zstd",
+    ):
+        _require_str(host, key, f"{where} [host_baseline]", errors)
+
+    guest = _require_table(data, "rootfs_guest", where, errors)
+    _require_str(guest, "base_image", f"{where} [rootfs_guest]", errors)
+    _require_str(guest, "strategy", f"{where} [rootfs_guest]", errors)
+
+    runners = data.get("ci_runner")
+    if not isinstance(runners, list) or not runners:
+        errors.append(f"{where}: [[ci_runner]] must be a non-empty list")
+        runners = []
+    for index, runner in enumerate(runners):
+        label = f"{where} ci_runner[{index}]"
+        if not isinstance(runner, dict):
+            errors.append(f"{label}: must be a table")
+            continue
+        _require_str(runner, "name", label, errors)
+        _require_str(runner, "workflow", label, errors)
+        _require_str(runner, "image", label, errors)
+        name = runner.get("name", "")
+        if isinstance(name, str) and name.startswith("macos"):
+            _require_str(runner, "image_version", label, errors)
+            _require_str(runner, "xcode", label, errors)
+
+
+VALIDATORS = {
+    "xnu.toml": _validate_xnu,
+    "boot.toml": _validate_boot,
+    "linux-reference.toml": _validate_linux_reference,
+    "wifi.toml": _validate_wifi,
+    "gpu-userland.toml": _validate_gpu_userland,
+    "tooling.toml": _validate_tooling,
+}
+
+
+def validate_pins(root: Path) -> list[str]:
+    errors: list[str] = []
+    pins_dir = root / "pins"
+    for name in PIN_FILES:
+        path = pins_dir / name
+        if not path.is_file():
+            errors.append(f"missing pin file: pins/{name}")
+            continue
+        rel = f"pins/{name}"
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - report any parse failure
+            errors.append(f"invalid TOML {rel}: {exc}")
+            continue
+        if data.get("schema_version") != 1:
+            errors.append(f"{rel}: schema_version must be 1")
+        VALIDATORS[name](data, errors)
+
+        for item_path, value in _walk_strings(data):
+            for label, pattern in PRIVATE_VALUE_PATTERNS:
+                if pattern.search(value):
+                    errors.append(f"{rel}: {label} leaked at {item_path}: {value!r}")
+        for item_path, key, value in _walk_items(data):
+            if isinstance(value, str) and key in {"url", "release_url"}:
+                if not value.startswith("https://"):
+                    errors.append(f"{rel}: {item_path} must be an https URL, got {value!r}")
+    return errors
+
+
+def _copy_pins(tmp: Path) -> Path:
+    pins_dir = tmp / "pins"
+    shutil.copytree(ROOT / "pins", pins_dir)
+    return pins_dir
+
+
+def _replace_key(text: str, section: str, key: str, replacement: str) -> str:
+    lines = text.splitlines(keepends=True)
+    in_section = False
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped == f"[{section}]":
+            in_section = True
+            continue
+        if in_section and stripped.startswith("["):
+            break
+        if in_section and stripped.startswith(f"{key} ="):
+            lines[index] = f"{replacement}\n"
+            break
+    return "".join(lines)
+
+
+def _remove_key(text: str, section: str, key: str) -> str:
+    lines = text.splitlines(keepends=True)
+    in_section = False
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped == f"[{section}]":
+            in_section = True
+            continue
+        if in_section and stripped.startswith("["):
+            break
+        if in_section and stripped.startswith(f"{key} ="):
+            del lines[index]
+            break
+    return "".join(lines)
+
+
+class PinsValidationTest(unittest.TestCase):
+    def test_repository_pins_are_valid(self) -> None:
+        self.assertEqual(validate_pins(ROOT), [])
+
+    def test_missing_pin_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            (pins_dir / "linux-reference.toml").unlink()
+            errors = validate_pins(root)
+            self.assertTrue(any("missing pin file: pins/linux-reference.toml" in e for e in errors))
+
+    def test_missing_commit_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "xnu.toml"
+            path.write_text(_remove_key(path.read_text(encoding="utf-8"), "xnu", "commit"), encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(any("missing or empty commit" in e for e in errors))
+
+    def test_malformed_commit_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "xnu.toml"
+            text = _replace_key(path.read_text(encoding="utf-8"), "xnu", "commit", 'commit = "deadbeef"')
+            path.write_text(text, encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(any("40-char lowercase hex commit" in e for e in errors))
+
+    def test_empty_version_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "xnu.toml"
+            text = _replace_key(path.read_text(encoding="utf-8"), "xnu", "version", 'version = ""')
+            path.write_text(text, encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(any("missing or empty version" in e for e in errors))
+
+    def test_empty_package_version_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "tooling.toml"
+            text = path.read_text(encoding="utf-8")
+            text = text.replace('version = "0.12.6"', 'version = ""', 1)
+            path.write_text(text, encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(any("missing or empty version" in e for e in errors))
+
+    def test_private_input_and_key_paths_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "tooling.toml"
+            text = path.read_text(encoding="utf-8")
+            text += '\n[leaked]\ninput_path = "inputs/apple/d22ap/base-d22ap.adt"\n'
+            path.write_text(text, encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(any("private input path leaked" in e for e in errors))
+
+            path.write_text(
+                path.read_text(encoding="utf-8") + 'key_path = "/home/user/.ssh/id_ed25519"\n',
+                encoding="utf-8",
+            )
+            errors = validate_pins(root)
+            joined = "\n".join(errors)
+            self.assertIn("private key file path", joined)
+            self.assertIn("home directory path", joined)
+
+    def test_boot_toml_rejects_upstream_boot_code_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "boot.toml"
+            text = path.read_text(encoding="utf-8")
+            text += (
+                '\n[forbidden]\n'
+                'url = "https://github.com/UniXNU/UniXNU"\n'
+                'commit = "0123456789abcdef0123456789abcdef01234567"\n'
+            )
+            path.write_text(text, encoding="utf-8")
+            errors = validate_pins(root)
+            joined = "\n".join(errors)
+            self.assertIn("must not pin upstream boot-chain code commit", joined)
+            self.assertIn("forbidden upstream boot-chain URL", joined)
+
+    def test_invalid_toml_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            (pins_dir / "wifi.toml").write_text("not = [valid", encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(any("invalid TOML pins/wifi.toml" in e for e in errors))
+
+
+if __name__ == "__main__":
+    unittest.main()

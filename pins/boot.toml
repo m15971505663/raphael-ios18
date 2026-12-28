@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Boot-chain baseline for the self-developed implementation (ADR-0003).
+# No upstream boot-chain code repository or commit is pinned here.
+schema_version = 1
+
+[policy]
+mode = "self-developed"
+adr = "docs/adr/0003-boot-chain-self-developed.md"
+upstream_boot_code_pinned = false
+
+[references.uefi]
+title = "UEFI Specification"
+version = "2.10"
+url = "https://uefi.org/specs/UEFI/2.10/"
+
+[references.devicetree]
+title = "Devicetree Specification"
+version = "0.4"
+url = "https://github.com/devicetree-org/devicetree-specification/releases/tag/v0.4"
+
+[references.android-boot-image]
+title = "Android boot image header"
+version = "v2 (Android 10+)"
+url = "https://source.android.com/docs/core/architecture/bootloader/boot-image-header"
+
+[apple.d22ap]
+logical_name = "apple-d22ap-adt-template"
+kind = "private-input"
+lock_entry = "apple.d22ap"
+storage_policy = "gitignored-local-inputs"
+format = "im4p-lzfse-adt"
+source_platform = "iPhone10,3 (D22AP)"
+validation = [
+  "resolved from gitignored local input store by tools/inputs",
+  "sha256 verified against the gitignored local lock",
+  "IM4P container and lzfse payload decode cleanly",
+  "generated ADT fields match boards/raphael/board.toml",
+]
+
+[[components]]
+name = "stage0"
+owner = "boot/stage0"
+external_source = false
+test_baseline = "Host tests for Android boot v2 entry payload handling and one-shot boot request selection."
+
+[[components]]
+name = "uefi"
+owner = "boot/uefi"
+external_source = false
+test_baseline = "Host tests for memory map, device path, FAT parsing, and minimal runtime service logic."
+
+[[components]]
+name = "menu"
+owner = "boot/menu"
+external_source = false
+test_baseline = "Host tests for profile-driven boot entries, default selection, and fallback entry ordering."
+
+[[components]]
+name = "darwin-loader"
+owner = "boot/darwin"
+external_source = false
+test_baseline = "Host tests for bootargs assembly, memory handoff, and ADT/device-tree transfer structures."
+
+[[components]]
+name = "adt"
+owner = "boot/adt"
+external_source = false
+test_baseline = "Host tests for ADT field generation, structure validation, and deterministic output."
+
+[[components]]
+name = "pack"
+owner = "boot/pack"
+external_source = false
+test_baseline = "Host tests for Android boot v2 headers, page alignment, section layout, and validation failures."

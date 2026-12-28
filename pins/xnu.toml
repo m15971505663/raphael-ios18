@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# XNU source and macOS build-chain pins for raphael-ios18.
+#
+# Source verification (2026-12-28):
+#   git ls-remote https://github.com/apple-oss-distributions/xnu \
+#     refs/tags/xnu-11215.81.4 refs/tags/xnu-11215.81.4^{}
+#   -> annotated tag object ccee93b0..., dereferenced commit d4514f0b...
+#   git ls-remote https://github.com/blacktop/darwin-xnu-build refs/heads/main
+#   -> 663906528d1cd5ea8fde7de6f16de73db9511549 (build.sh selects patches/15.0 for 15.x)
+schema_version = 1
+
+[xnu]
+name = "apple-oss-distributions/xnu"
+url = "https://github.com/apple-oss-distributions/xnu"
+version = "xnu-11215.81.4"
+tag = "xnu-11215.81.4"
+# Annotated tag object (refs/tags/xnu-11215.81.4) and the commit it points to.
+tag_object = "ccee93b09f6eb7f8c29517a3cc5dfd39ea743c11"
+commit = "d4514f0bc1d3f944c22d92e68b646ac3fb40d452"
+license = "APSL-2.0"
+verified_with = "git ls-remote <url> refs/tags/xnu-11215.81.4 refs/tags/xnu-11215.81.4^{}"
+
+[darwin-xnu-build]
+name = "blacktop/darwin-xnu-build"
+url = "https://github.com/blacktop/darwin-xnu-build"
+ref = "main"
+commit = "663906528d1cd5ea8fde7de6f16de73db9511549"
+xnu_series = "xnu-11215"
+patch_dir = "patches/15.0"
+license = "MIT"
+verified_with = "git ls-remote <url> refs/heads/main"
+
+[runner]
+provider = "github-actions"
+label = "macos-15-intel"
+image = "macos-15"
+image_version = "20261215.0925.1"
+os_version = "15.8.3"
+os_build = "24H241"
+arch = "x86_64"
+xcode_version = "16.4"
+xcode_build = "16F6"
+apple_clang_version = "17.0.0"
+python_version = "3.14.7"
+verified_with = "docs/HOST-SETUP.md macOS probe run 52214468734"
+
+[config]
+kernel_config = "DEVELOPMENT"
+target_arch = "arm64"
