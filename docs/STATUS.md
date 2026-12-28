@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-13 + T-M1-PRE-01 已验收，T-M1-14 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-13 + T-M1-PRE-01 已验收，T-M1-14 实现完成待主控验收）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -74,7 +74,8 @@
 - [x] 设备只读基线与 `device.lock.toml` 补全（T-M1-PRE-01，验收 commit `bf254e9` 已由主控回填，验收 commit `21476c9` 记录；未写闪存）。
 - [x] `cpu` PSCI 8 核 bring-up 与拓扑（T-M1-12，验收 commit `61e2f94`，kernel CI run `52298523161`）。
 - [x] `storage` UFS + HFS+ 只读根卷最小核心（T-M1-13，验收 commit `eef349a`，kernel CI run `52307900697`）。
-- [ ] 其余 M1 任务（T-M1-14～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-14`。
+- [x] `usb` DWC3 device + CDC-ECM + 内核日志 UDP 5140 可移植核心（T-M1-14，实现完成待主控验收；内核胶水/真机枚举与 UDP 5140 证据归 T-M1-16）。
+- [ ] 其余 M1 任务（T-M1-15～T-M1-16）见 [`docs/TASKS.md`](TASKS.md)。
 
 ## 待取证项（board.toml）
 
@@ -85,7 +86,7 @@
   - `touch`：`goodix_gt9886_cfg_f11.bin`/`goodix_gt9886_fw_f11.bin` 及 limit 文件为私有固件输入，其内容/长度/校验和未写入 board.toml；逐 GPIO 上电/复位时序需真机或驱动证据。
   - `power`：PON bootloader/recovery spare magic 已按 DTS `mode-bootloader=0x2`/`mode-recovery=0x1` 落入 `protocol/power-policy`（T-M1-03，纯策略）；T-M1-10 已把 mainline `pm8941-pwrkey.c`（PON_REV2/PS_HOLD_RST_CTL/CTL2/类型掩码与 1/4/7/100..1000us）、`qcom-pon.c`（spare 0x8f 与 shift 1）和 `rtc-pm8xxx.c`（RTC ctrl/write/read/alarm_ctrl 偏移、4 字节与 bit7）转录进 `board.toml [power]` 与 `soc/sm8150/platform`，来源随字段登记；仍待取证：PS_HOLD 写序列与 100..1000us 间隔/gpio 实际行为、normal restart spare 清理语义、warm reset 触发路径、IMEM magic（pins 无固定来源）、重置/关机触发后端（PSCI 或等价路径，由后续 boot/CPU 集成提供回调）、RTC 直接写与 NVMEM offset/`allow-set-time` 策略差异与 alarm 功能、SPMI PMIC arbiter 硬件传输（T-M1-11 时钟/RPMh 之后）、充电 step/温控/电池曲线与 fuel gauge 校准（M2）；`usb_icl_ua=2800000` 仅记录 DTS 值。
   - `keys`：音量上使用 `pm8150_gpios 6`（active-low/debounce 15 ms），音量下来自 PM8150 PON RESIN；长按复位/PON 组合语义待真机验证。
-  - `usb`：`usb2_phy0` 的 `param-override-seq` 未写入 board.toml；Type-C/extcon 角色检测与 CDC-ECM gadget 细节待 M1 USB 子系统取证。
+  - `usb`：T-M1-14 已把 `sm8150.dtsi`/raphael-dts 的 wrapper/DWC3/HS PHY 窗口、reset/clock/assigned rate、USB2 quirk、`usb2_phy0` `param-override-seq`（`0x83:0x70`,`0x2c:0x74`）、高速/设备模式、CDC-ECM、网络通道（192.168.7.1/192.168.7.2/UDP 5140）写入 board.toml `[usb]` 并落可移植核心；仍待取证/后续：HS PHY 寄存器编程序列/供电轨与 Type-C/extcon 角色检测、DWC3 事件/TRB/EP0 控制传输引擎与 XNU IOKit MMIO/DMA 胶水绑定、运行时本机 MAC 注入（不落库），以及真机 USB 枚举/UDP 5140 证据（T-M1-16）。
   - `clock`/RPMh（T-M1-11 已落有来源的最小集合）：GPLL0 main/even 实际频率未读取/未真机确认（rate 表按 Linux 父选择器/分频器编程，UFS/USB 实际输出频率与 min/max 约束留 T-M1-13/T-M1-14/T-M1-16）；RPMh RSC/TCS 寄存器/IRQ 硬件传输后端未实现（当前为回调接口）；其余 RPMh 时钟（LN_BB/RF/IPA/QPIC 等）、RPMh power domains（CX/MX 等 `rpmhpds`）、BCM 状态机、复位 BCR、PHY 时钟、UFS ICE 配置、分组 MND 分数分频、DFS/DVFS/温控/显示/GPU 时钟均待对应任务取证/实现。
   - `cpu`/PSCI（T-M1-12 已落有来源的拓扑与 PSCI 封装）：DTS 声明 `arm,psci-1.0`、`method = "smc"` 与 8 核 MPIDR/容量/频域，但真实 raphael ATF/PSCI 固件版本、SMC 实际行为、CPU_ON 入口/context 契约与 8 核启动成功与否尚未真机取证（T-M1-16）；pins 无安全世界/ATF 源码 pin；`qcom,cpufreq-hw` OSM 硬件 DVFS（3 个频域、OPP 表、RPMh/LMH/温控依赖）未纳入本任务，未硬填频率/电压表，后续最小 cpufreq/DVFS 任务待主控拆卡取证。
   - `wifi`：驱动要求的 5 个 supply 名（`vdd-0.8-cx-mx` 等）的板级 PMIC/GPIO 映射与上电时序未在固定 board DTS 中定位；固件加载/QMI 校准为私有输入，后续按 `firmware.toml`/模块阶段处理。
@@ -182,8 +183,18 @@
 - 验证：`./tools/build drivers`（6/6 模块通过，含 `sm8150_ufs_host`）；`./tools/check` 268 项全绿；`kernel/ci_modules.py build-objects` 经本地 aarch64-none-elf clang wrapper 编译全部 6 个启用模块对象并校验 link_check symbol（`sm8150_ufs.o` 5,248 B / text 1,730 B，sha256 `1c2d5df6c9112888e370244bc283e2f74e8e7062b0ed122131fd5643d6aabbe9`，`sm8150_ufs_init`/`sm8150_ufs_validate_geometry`/`sm8150_ufs_read_partition` 等符号与 marker `raphael-ios18-sm8150-ufs-module` 均存在）；无 macOS/kernel CI 实际构建与真机证据。
 - 未测/遗留：macOS kernel CI 编译链接与 manifest（由主控验收后统一 push/运行）；UFS 控制器/PHY/时钟/电源轨/SMMU 内核胶水与 XNU HFS+ 挂载胶水钩子；真机只读根卷挂载证据（T-M1-16）；写/flush/durability/恢复 journal（后续）。
 
+## usb DWC3 device + CDC-ECM + 内核日志 UDP 5140（T-M1-14，实现完成待主控验收）
+
+- 新增 `drivers/soc/sm8150/usb/{module.json,README.md,include/sm8150_usb.h,src/sm8150_usb.c,tests/test_usb.c}`：可移植 C11 模块（无 libc/动态分配/锁/IOKit/硬编码真实 MAC/密钥），包含 `sm8150_usb_board_config`/`sm8150_usb_phy_config`/`sm8150_usb_validate_config`（board 事实与窗口/速率/地址/端口校验）、`sm8150_usb_prepare_clocks`（经 `soc/sm8150/clock-rpmh` 设置 mock_utmi 19.2 MHz/master 200 MHz 并依 DT 顺序启用 cfg_noc/core/iface/sleep/mock_utmi/xo 六时钟）、`sm8150_usb_init/deinit`（要求 backend 的 MMIO read/write、delay、reset、PHY 回调与 4096 B event-buffer DMA；复位 wrapper → clocks → PHY → 校验 `GSNPSID` → GCTL device mode → USB2 quirk → soft reset 1000×1us → DCFG high-speed → event buffer 地址/大小/清旧计数 → EP0 OUT/IN 64B 配置 → DEVTEN 公共中断掩码 → RunStop 2000×1000us 轮询；失败保持未初始化并按 RESET/CLOCK/PHY/MMIO/DELAY/TIMEOUT/ENDPOINT/UNSUPPORTED 传播）、`sm8150_usb_dwc3_ep_enable`（physical EP 0..31 / DEPCFG/DEPXFERCFG/DALEPENA 编码，拒绝非法 EP/类型/包长/interval）、`sm8150_usb_ecm_*`（18B device/88B config/26B MAC string 描述符、configuration/interface 状态、SET_ETHERNET_PACKET_FILTER、network-connection/speed-change 通知、14..1514B 帧边界、Linux CDC filter、max-packet 整数倍的 ZLP/零填充与 TX/RX 缓冲边界）、`sm8150_usb_log_*`（Ethernet+IPv4+UDP 帧构建/解析、192.168.7.2→192.168.7.1:5140、最大 1472B payload/1514B 帧、IPv4/UDP 校验和、长度/截断/地址/端口/校验和错误传播、错误不改输出）。
+- 来源与配置：`boards/raphael/board.toml [usb]` 新增来源化 `dwc3_size`/wrapper/hs_phy 窗口与 reset/clock、六时钟列表、assigned rate、`dis_u2_susphy_quirk`/`dis_enblslpm_quirk`、`hs_phy` 节点/compatible/base/size/clock/reset/`param-override-seq`、`host_address`/`device_address`/`log_udp_port`；引用 pinned mainline `sm8150.dtsi:3449-3460,3609-3684` 与 raphael-dts `raphael-sm8150.dtsi:219-247`；`pins/linux-reference.toml` mainline 增补并 raw HTTP 200 核验 `drivers/usb/dwc3/{core.h,gadget.h}`, `drivers/usb/gadget/function/{f_ecm.c,u_ether.c,u_ether.h}`, `include/uapi/linux/usb/{cdc,ch9}.h`, `include/uapi/linux/if_ether.h`, `include/linux/usb/composite.h`（固定 commit `adc218676eef25575469234709c2d87185ca223a`）；`tools/check` 新增 `[usb]` 校验（hex/32-bit 窗口、rate>0、UDP 端口 1..65535、clocks 引用 `[clock]` branch、override `0xNN:0xNN` 格式、dotted IPv4 且 host≠device、来源 pin）。DWC3 寄存器/命令/轮询边界引用 `core.h:54-171,252-275,...`/`core.c:134-144,304-355,544-565,969-987`/`gadget.c:250-278,308-451,...`，CDC-ECM 引用 `f_ecm.c`/`uapi linux/usb/cdc.h`/`ch9.h`/`composite.h:55`/`u_ether.c`/`u_ether.h`/`if_ether.h`，日志帧引用 RFC 791/768 与 ETH_DATA_LEN=1500（1472B 上限）。
+- 未实现/边界：HS PHY 实际寄存器序列（含 DTS override pairs）、wrapper/PHY 供电与时序、DWC3 事件/TRB/EP0 控制传输引擎、XNU IOKit MMIO/DMA 胶水与运行时 MAC 注入均由内核胶水/后续任务提供，本模块只用 backend 回调与可测可移植逻辑；USB3/QMP PHY 明确不支持（board 为 high-speed USB2 + `usb_nop_phy`、QMP USB3/DP PHY disabled）；不实现 SSH server（T-M1-15）、Wi-Fi、USB host/mass storage、无来源重试/延迟/boot-arg。
+- 接入与测试：`boards/raphael/modules.toml` 全 profile 启用 `soc/sm8150/usb`；`kernel/subsystems/usb/manifest.toml` 登记模块、C/Python host tests、status `porting`、limits/next_action；`tests/test_module_contract.py`/`tests/test_kernel_manifest.py`/`tests/test_check.py` fixture 同步；`tests/test_usb_driver.py` 12 项（board/schema、公开常量与 board 同步、DTS 记录事实、pinned 来源/citation、validator 9 类负例、模块/依赖接线，以及基线通过 + 描述符长度/容量边界/MAC 长度/notify interval、ECM min/max 边界/ZLP 对齐/TX/RX 容量、日志最大 payload/帧容量/IPv4+UDP 校验和/UDP 截断、reset/PHY/MMIO/EP 命令错误传播共 18 个 mutation 必须失败）。
+- 验证：`./tools/build drivers`（7/7 模块、`sm8150_usb_host: all checks passed`）；`./tools/check` 280 项全绿；`kernel/ci_modules.py build-objects --cc <本地 aarch64-none-elf wrapper>` 编译全部 7 个启用模块对象并校验 link_check symbol（`sm8150_usb.o` 17,120 B sha256 `259ac062c18002e57d55458cd7879e80d2f9d4a902865e7e3850c7feaeaba888`，AArch64 ELF64 REL，`sm8150_usb_init`/`sm8150_usb_ecm_init`/`sm8150_usb_log_build_frame` 符号与 marker `raphael-ios18-sm8150-usb-module` 存在，仅依赖 `sm8150_clock_enable`/`sm8150_clock_set_rate`）；无 macOS kernel CI 实际构建与真机证据。
+- 未测/遗留：macOS kernel CI 编译链接与 manifest（由主控验收后统一 push/运行）；HS PHY/时钟/MMIO/DMA 内核胶水与 XNU IOKit 绑定、运行时 MAC 注入；真机 USB 枚举与 UDP 5140 日志证据归 T-M1-16；SSH server 归 T-M1-15。
+
 ## 变更记录
 
+- 2026-12-28 T-M1-14：新增 `drivers/soc/sm8150/usb`（DWC3 device 初始化/时钟/EP 配置 + CDC-ECM 描述符/状态/通知/帧过滤/ZLP + 内核日志 UDP 5140 Ethernet/IPv4/UDP 构建/解析）、`board.toml [usb]` 来源化配置、`tools/check` usb 校验、pins 新增核验 DWC3/CDC/ECM/UDP 路径、`tests/test_usb_driver.py` 12 项（含 18 mutation）、modules/usb manifest 接线与 STATUS/SUBSYSTEMS 更新；`./tools/check` 280 项全绿、`./tools/build drivers` 7/7 通过、`kernel/ci_modules.py` 本地 aarch64 对象/符号/marker 检查通过（`sm8150_usb.o` sha256 `259ac062…`）；无 macOS kernel CI/真机证据，真机枚举/UDP 5140 归 T-M1-16。
 - 2026-12-28 T-M0-01：按 ADR-0003/0004/0005 同步文档口径；新增 `VERSION`（`0.1.0`）；接入 `docs/TASKS.md` 任务看板入口；待办移除已完成的 `host.yml` 项。
 - 2026-12-28 T-M0-02：新增 `pins/*.toml` 源锁定与 `tests/test_pins.py` 主机测试；更新 pins 待办为已完成；验收 commit `c3be5b4`。
 - 2026-12-28 T-M0-03：新增 `boards/raphael/board.toml`（核心 schema + `sources`）与 `tests/test_board.py`；`tools/check` 增加 board schema/来源/几何/敏感值校验；登记 `xnu_owned_size` 等待取证项；验收 commit `f85929a`。

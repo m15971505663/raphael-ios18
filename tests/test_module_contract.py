@@ -121,6 +121,7 @@ class ModuleContractTest(unittest.TestCase):
                 "soc/sm8150/platform",
                 "soc/sm8150/cpu",
                 "soc/sm8150/ufs",
+                "soc/sm8150/usb",
             ],
         )
         self.assertEqual(enabled[0].data["name"], "hello")
@@ -128,10 +129,12 @@ class ModuleContractTest(unittest.TestCase):
         self.assertEqual(enabled[3].data["name"], "sm8150_platform")
         self.assertEqual(enabled[4].data["name"], "sm8150_cpu")
         self.assertEqual(enabled[5].data["name"], "sm8150_ufs")
+        self.assertEqual(enabled[6].data["name"], "sm8150_usb")
         self.assertIn("protocol/power-policy", enabled[3].data["depends"])
         self.assertIn("soc/sm8150/platform", enabled[4].data["depends"])
         self.assertIn("soc/sm8150/clock-rpmh", enabled[4].data["depends"])
         self.assertIn("soc/sm8150/clock-rpmh", enabled[5].data["depends"])
+        self.assertIn("soc/sm8150/clock-rpmh", enabled[6].data["depends"])
 
     def test_valid_two_module_fixture_passes(self) -> None:
         self._write_module(

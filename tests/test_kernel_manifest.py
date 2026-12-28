@@ -361,6 +361,7 @@ class KernelManifestTest(unittest.TestCase):
                     "soc/sm8150/platform",
                     "soc/sm8150/cpu",
                     "soc/sm8150/ufs",
+                    "soc/sm8150/usb",
                 ],
             )
             self.assertTrue(out.is_file())

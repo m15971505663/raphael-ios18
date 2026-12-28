@@ -150,7 +150,20 @@ BOARD_STRING_FIELDS = {
         "volume_down_source",
         "volume_down_code",
     ),
-    "usb": ("controller", "dwc3_compatible", "mode", "max_speed", "gadget"),
+    "usb": (
+        "controller",
+        "dwc3_compatible",
+        "mode",
+        "max_speed",
+        "gadget",
+        "reset_name",
+        "hs_phy",
+        "hs_phy_compatible",
+        "hs_phy_clock",
+        "hs_phy_reset_name",
+        "host_address",
+        "device_address",
+    ),
     "wifi": ("chip", "transport", "compatible", "memory_region", "firmware_group"),
     "bluetooth": (
         "chip",
@@ -197,6 +210,7 @@ BOARD_INT_FIELDS = {
         "usb_icl_ua",
     ),
     "keys": ("volume_up_debounce_ms",),
+    "usb": ("assigned_mock_utmi_hz", "assigned_master_hz", "log_udp_port"),
     "bluetooth": ("core_supply_uv", "pa_supply_uv", "ldo_supply_uv"),
 }
 BOARD_HEX_STRING_FIELDS = {
@@ -232,15 +246,23 @@ BOARD_HEX_STRING_FIELDS = {
         "rtc_read_offset",
         "rtc_alarm_ctrl_offset",
     ),
-    "usb": ("dwc3_base",),
+    "usb": (
+        "dwc3_base",
+        "dwc3_size",
+        "wrapper_base",
+        "wrapper_size",
+        "hs_phy_base",
+        "hs_phy_size",
+    ),
     "wifi": ("base", "memory_base", "memory_size"),
     "bluetooth": ("uart_base",),
 }
 BOARD_BOOL_FIELDS = {
     "keys": ("volume_up_active_low",),
+    "usb": ("dis_u2_susphy_quirk", "dis_enblslpm_quirk"),
 }
 BOARD_STRING_LIST_FIELDS = {
-    "usb": ("phys",),
+    "usb": ("phys", "clocks", "hs_phy_param_override"),
     "wifi": ("clocks", "supplies"),
 }
 BOARD_REQUIRED_SOURCES = {
@@ -365,10 +387,29 @@ BOARD_REQUIRED_SOURCES = {
         "controller",
         "dwc3_compatible",
         "dwc3_base",
+        "dwc3_size",
+        "wrapper_base",
+        "wrapper_size",
         "mode",
         "max_speed",
         "phys",
         "gadget",
+        "reset_name",
+        "clocks",
+        "assigned_mock_utmi_hz",
+        "assigned_master_hz",
+        "dis_u2_susphy_quirk",
+        "dis_enblslpm_quirk",
+        "hs_phy",
+        "hs_phy_compatible",
+        "hs_phy_base",
+        "hs_phy_size",
+        "hs_phy_clock",
+        "hs_phy_reset_name",
+        "hs_phy_param_override",
+        "host_address",
+        "device_address",
+        "log_udp_port",
     ),
     "wifi": (
         "chip",
@@ -843,6 +884,8 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         _validate_clock_section(root, data.get("clock"), errors)
     if "cpu" in data:
         _validate_cpu_section(root, data.get("cpu"), errors)
+    if "usb" in data:
+        _validate_usb_section(root, data.get("usb"), data.get("clock"), errors)
 
     for item_path, text in _walk_strings(data):
         for label, pattern in BOARD_PRIVATE_PATTERNS:
@@ -1137,6 +1180,101 @@ def _validate_cpu_section(root: Path, cpu: object, errors: list[str]) -> None:
         ]
         if missing and len(cores) == core_count:
             errors.append(f"{rel}.core missing core index(es): {missing}")
+
+
+def _is_ipv4_dotted(text: object) -> bool:
+    if not _is_nonempty_str(text):
+        return False
+    parts = str(text).split(".")
+    if len(parts) != 4:
+        return False
+    for part in parts:
+        if not part.isdigit() or (len(part) > 1 and part.startswith("0")):
+            return False
+        if not 0 <= int(part) <= 255:
+            return False
+    return True
+
+
+def _validate_usb_section(
+    root: Path, usb: object, clock: object, errors: list[str]
+) -> None:
+    """Validate optional [usb] facts (T-M1-14) and their pinned sources."""
+    rel = f"{BOARD_REL}: [usb]"
+    if not isinstance(usb, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field, size_field in (
+        ("dwc3_base", "dwc3_size"),
+        ("wrapper_base", "wrapper_size"),
+        ("hs_phy_base", "hs_phy_size"),
+    ):
+        base = usb.get(field)
+        size = usb.get(size_field)
+        if not _is_nonempty_str(base) or not HEX_STRING_RE.fullmatch(str(base)):
+            continue
+        if not _is_nonempty_str(size) or not HEX_STRING_RE.fullmatch(str(size)):
+            continue
+        base_value = int(str(base), 16)
+        size_value = int(str(size), 16)
+        if base_value <= 0:
+            errors.append(f"{rel}.{field} must be > 0")
+        if base_value > 0xFFFFFFFF:
+            errors.append(f"{rel}.{field} exceeds 32-bit range")
+        if size_value <= 0:
+            errors.append(f"{rel}.{size_field} must be > 0")
+        if size_value > 0xFFFFFFFF:
+            errors.append(f"{rel}.{size_field} exceeds 32-bit range")
+        if base_value + size_value - 1 > 0xFFFFFFFF:
+            errors.append(
+                f"{rel}.{field}+{size_field} exceeds 32-bit range"
+            )
+    for field in ("assigned_mock_utmi_hz", "assigned_master_hz"):
+        value = usb.get(field)
+        if _is_int(value) and value <= 0:
+            errors.append(f"{rel}.{field} must be > 0")
+    port = usb.get("log_udp_port")
+    if _is_int(port) and not 1 <= port <= 65535:
+        errors.append(f"{rel}.log_udp_port must be in 1..65535 range")
+    clocks = usb.get("clocks")
+    if isinstance(clocks, list) and all(_is_nonempty_str(item) for item in clocks):
+        branch_names: set[str] = set()
+        if isinstance(clock, dict):
+            branches = clock.get("gcc_branch")
+            if isinstance(branches, list):
+                branch_names = {
+                    str(b.get("name"))
+                    for b in branches
+                    if isinstance(b, dict) and _is_nonempty_str(b.get("name"))
+                }
+        if branch_names:
+            for name in clocks:
+                if name not in branch_names:
+                    errors.append(
+                        f"{rel}.clocks references unknown GCC clock {name!r}"
+                    )
+    overrides = usb.get("hs_phy_param_override")
+    if isinstance(overrides, list):
+        for index, item in enumerate(overrides):
+            if not _is_nonempty_str(item) or not re.fullmatch(
+                r"0x[0-9A-Fa-f]{1,2}:0x[0-9A-Fa-f]{1,2}", str(item)
+            ):
+                errors.append(
+                    f"{rel}.hs_phy_param_override[{index}] must be '0xNN:0xNN', "
+                    f"got {item!r}"
+                )
+    host = usb.get("host_address")
+    device = usb.get("device_address")
+    if _is_nonempty_str(host) and not _is_ipv4_dotted(host):
+        errors.append(f"{rel}.host_address must be a dotted IPv4 address")
+    if _is_nonempty_str(device) and not _is_ipv4_dotted(device):
+        errors.append(f"{rel}.device_address must be a dotted IPv4 address")
+    if (
+        _is_nonempty_str(host)
+        and _is_nonempty_str(device)
+        and host == device
+    ):
+        errors.append(f"{rel}.host_address must differ from device_address")
 
 
 def validate_board(root: Path) -> list[str]:

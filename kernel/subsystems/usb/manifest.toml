@@ -1,15 +1,21 @@
 schema_version = 1
 name = "usb"
-status = "todo"
-description = "DWC3 device mode, CDC-ECM gadget and kernel log/SSH transport"
+status = "porting"
+description = "SM8150/raphael DWC3 device mode core, CDC-ECM gadget and kernel log UDP 5140 framing"
 depends = ["platform"]
-modules = []
-host_tests = []
+modules = ["soc/sm8150/usb"]
+host_tests = [
+  "drivers/soc/sm8150/usb/tests/test_usb.c",
+  "tests/test_usb_driver.py",
+]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-14: implement DWC3 device, CDC-ECM gadget and UDP 5140 log transport"
+next_action = "T-M1-16: bind DWC3/PHY/clock MMIO and event/TRB/IOKit glue plus runtime MAC, then collect USB enumeration and UDP 5140 log evidence on device"
 limits = [
-  "No USB driver implementation yet",
-  "SSH server payload deferred to T-M1-15",
+  "Portable core only: kernel glue must supply DWC3 wrapper/PHY/clock MMIO/reset/PHY callbacks, event-buffer DMA, DWC3 event/TRB endpoint data path and XNU IOKit attachment; no HS PHY register sequence or event/control-transfer engine is implemented in this task",
+  "High-speed USB2 only (board max_speed=high-speed, usb_nop_phy, QMP USB3/DP PHY disabled); USB host/mass storage/SSH server (T-M1-15) and Wi-Fi are out of scope",
+  "Local MAC addresses are runtime/private-lock injected only; no real MAC, keys or secrets are stored in the repository",
+  "No unsourced delay/retry value or diagnostic boot-arg is added; polling bounds are copied from the pinned Linux DWC3 sources",
+  "No on-device USB enumeration/UDP 5140 evidence until T-M1-16",
 ]

@@ -279,22 +279,74 @@ volume_down_source = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150.dtsi:58-
 volume_down_code = "linux:raphael-dts:arch/arm64/boot/dts/qcom/pm8150.dtsi:58-62"
 
 [usb]
+# SM8150/raphael primary USB DWC3 device-mode / CDC-ECM facts (T-M1-14).
+# The wrapper/DWC3/HS PHY resources and quirks are transcribed from the
+# pinned sm8150.dtsi; the raphael overlay forces high-speed USB2 with
+# usb_nop_phy (QMP USB3/DP PHY disabled) and the HS PHY tuning sequence.
+# Local MAC addresses are never stored here (runtime/private-lock injected).
 controller = "qcom,sm8150-dwc3"
 dwc3_compatible = "snps,dwc3"
 dwc3_base = "0xa600000"
+dwc3_size = "0xcd00"
+wrapper_base = "0xa6f8800"
+wrapper_size = "0x400"
 mode = "device"
 max_speed = "high-speed"
 phys = ["usb2_phy0", "usb_nop_phy"]
 gadget = "cdc-ecm"
+reset_name = "GCC_USB30_PRIM_BCR"
+clocks = [
+  "gcc_cfg_noc_usb3_prim_axi_clk",
+  "gcc_usb30_prim_master_clk",
+  "gcc_aggre_usb3_prim_axi_clk",
+  "gcc_usb30_prim_sleep_clk",
+  "gcc_usb30_prim_mock_utmi_clk",
+  "gcc_usb3_sec_clkref_clk",
+]
+assigned_mock_utmi_hz = 19200000
+assigned_master_hz = 200000000
+dis_u2_susphy_quirk = true
+dis_enblslpm_quirk = true
+hs_phy = "usb2_phy0"
+hs_phy_compatible = "qcom,sm8150-usb-hs-phy"
+hs_phy_base = "0x88e2000"
+hs_phy_size = "0x400"
+hs_phy_clock = "RPMH_CXO_CLK"
+hs_phy_reset_name = "GCC_QUSB2PHY_PRIM_BCR"
+hs_phy_param_override = ["0x83:0x70", "0x2c:0x74"]
+# Project network channel (docs/ARCHITECTURE.md#8.2): host 192.168.7.1,
+# device 192.168.7.2, kernel log UDP port 5140.
+host_address = "192.168.7.1"
+device_address = "192.168.7.2"
+log_udp_port = 5140
 
 [usb.sources]
 controller = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3609-3611"
 dwc3_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3654-3655"
 dwc3_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3654-3656"
+dwc3_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3654-3656"
+wrapper_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3609-3611"
+wrapper_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3609-3611"
 mode = "spec:docs/ARCHITECTURE.md#3.2"
 max_speed = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:219-224"
 phys = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:219-224"
 gadget = "spec:docs/ARCHITECTURE.md#3.2"
+reset_name = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3648"
+clocks = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3618-3629"
+assigned_mock_utmi_hz = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3631-3633"
+assigned_master_hz = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3631-3633"
+dis_u2_susphy_quirk = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3659"
+dis_enblslpm_quirk = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3660"
+hs_phy = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3449"
+hs_phy_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3449-3451"
+hs_phy_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3452"
+hs_phy_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3452"
+hs_phy_clock = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3456-3457"
+hs_phy_reset_name = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3459"
+hs_phy_param_override = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:226-230"
+host_address = "spec:docs/ARCHITECTURE.md#8.2"
+device_address = "spec:docs/ARCHITECTURE.md#8.2"
+log_udp_port = "spec:docs/ARCHITECTURE.md#8.2"
 
 [wifi]
 chip = "WCN3990"

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "name": "sm8150_usb",
+  "subsystem": "usb",
+  "description": "Minimal SM8150/raphael DWC3 device-mode core, CDC-ECM gadget descriptor/frame logic and kernel log UDP 5140 framing.",
+  "sources": [
+    "src/sm8150_usb.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [
+    "soc/sm8150/clock-rpmh"
+  ],
+  "exports": [
+    "include/sm8150_usb.h"
+  ],
+  "link_check": {
+    "symbol": "sm8150_usb_init",
+    "marker": "raphael-ios18-sm8150-usb-module"
+  },
+  "tests": [
+    {
+      "name": "sm8150_usb_host",
+      "sources": [
+        "tests/test_usb.c",
+        "src/sm8150_usb.c"
+      ]
+    }
+  ]
+}
