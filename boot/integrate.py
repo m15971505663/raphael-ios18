@@ -708,6 +708,7 @@ def build_boot(
             kernel=kernel_bytes,
             ramdisk=payload,
             dtb=adt_bytes,
+            header_version=2,
             base=0,
             kernel_offset=0,
             ramdisk_offset=0,

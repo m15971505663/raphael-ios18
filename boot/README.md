@@ -7,7 +7,8 @@ Self-developed boot chain for raphael-ios18 (ADR-0003, `docs/ARCHITECTURE.md`
 ## Data flow
 
 ```text
-ABL (stock, Android boot image v2 from boot/pack)
+ABL (stock boot image is Android boot v0; boot/pack supports v0/v2 and
+     boot/integrate.py packs v2 whose ABL acceptance is unverified until T-M1-16)
   └─▶ boot/stage0
         - ABL entry, payload bounds, one-shot boot request parsing
         - builds initial handoff block (raphael_boot_handoff_t)
@@ -25,8 +26,10 @@ ABL (stock, Android boot image v2 from boot/pack)
 ```
 
 `boot/adt` (Python host tool) generates `kernel.adt` from `board.toml` plus
-the local private D22AP template; `boot/pack` (Python host tool) creates the
-Android boot v2 image that ABL loads. Neither runs on device.
+the local private D22AP template; `boot/pack` (Python host tool) packs and
+validates Android boot v0/v2 images consuming `board.toml [boot]` defaults
+(stock observed v0; boot/integrate.py packs v2 with ABL acceptance pending
+T-M1-16). Neither runs on device.
 
 ## Contract and ownership boundaries
 
@@ -60,8 +63,8 @@ Android boot v2 image that ABL loads. Neither runs on device.
 - `boot/darwin/` owns deterministic bootargs assembly, memory handoff, ADT
   transfer, the XNU arm64 `boot_args` mapping and the XNU entry jump
   (T-M1-08/T-M1-18).
-- `boot/adt/` and `boot/pack/` own host-side ADT generation and boot v2
-  packaging (T-M0-09/T-M0-10).
+- `boot/adt/` and `boot/pack/` own host-side ADT generation and Android boot
+  v0/v2 packaging/validation (T-M0-09/T-M0-10/T-M1-20).
 - `boot/integrate.py` owns T-M1-09 host-side boot-chain integration/packaging
   and `boot-manifest.json` validation; it consumes prebuilt artifacts plus the
   repository profile/subsystem/module truth and never writes into tracked

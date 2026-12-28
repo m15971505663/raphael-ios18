@@ -1,2 +1,2 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Minimal Android boot image v2 packer/parser/validator for raphael-ios18."""
+"""Android boot image v0/v2 packer/parser/validator for raphael-ios18."""
