@@ -45,5 +45,7 @@ python_version = "3.14.7"
 verified_with = "GitHub Actions macOS 15 runner image 20261215.0925.1; xnu-11215.81.4 kernel CI uses Xcode 16.2 era toolchain"
 
 [config]
-kernel_config = "DEVELOPMENT"
+# M0 vanilla XNU CI spike uses RELEASE; DEVELOPMENT's XNUPOST ABI tests trip
+# the open-source-toolchain UBSan verifier and need an explicit follow-up fix.
+kernel_config = "RELEASE"
 target_arch = "arm64"

@@ -22,6 +22,14 @@ jobs:
   vanilla-xnu-hello:
     runs-on: macos-15-intel
     timeout-minutes: 180
+    env:
+      MACOS_VERSION: "15.3"
+      # M0 spike uses the upstream-tested RELEASE config: DEVELOPMENT's
+      # XNUPOST ABI tests in vm_sanitize.c trip the open-source-toolchain
+      # UBSan verifier; a DEVELOPMENT config needs a separate explicit fix.
+      KERNEL_CONFIG: "RELEASE"
+      ARCH_CONFIG: "ARM64"
+      MACHINE_CONFIG: "VMAPPLE"
     steps:
       - uses: actions/checkout@v4
 
@@ -82,10 +90,6 @@ jobs:
       - name: Build XNU with external module link hook
         working-directory: kernel-ci/dxb
         env:
-          MACOS_VERSION: "15.3"
-          KERNEL_CONFIG: "DEVELOPMENT"
-          ARCH_CONFIG: "ARM64"
-          MACHINE_CONFIG: "VMAPPLE"
           EXTERNAL_MODULE_OBJECTS: ${{ github.workspace }}/kernel-ci/hello.o
         run: |
           export PATH="$RUNNER_TEMP/dxb-shims:$PATH"
@@ -103,8 +107,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          test -f kernel-ci/dxb/build/xnu.obj/kernel.development.vmapple
-          cp kernel-ci/dxb/build/xnu.obj/kernel.development.vmapple out/kernel.macho
+          test -f kernel-ci/dxb/build/xnu.obj/kernel.release.vmapple
+          cp kernel-ci/dxb/build/xnu.obj/kernel.release.vmapple out/kernel.macho
           python3 - <<'PY'
           import hashlib, json, os, tomllib
           from pathlib import Path
