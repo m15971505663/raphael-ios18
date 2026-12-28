@@ -18,6 +18,10 @@
   - 固件 61 个文件（wifi 39 / bt 2 / adsp 15 / gpu 5）全部 SHA256 校验通过；
   - 关键分区备份 `MANIFEST.sha256` 52/52 通过；官方线刷包 SHA256+MD5 通过；原 GPT 备份哈希已记录；
   - 本机私有 lock：`boards/raphael/firmware.lock.toml`、`boards/raphael/device.lock.toml`（均 gitignored）。
+- 主机与 CI 环境已就绪（详见 `docs/HOST-SETUP.md`）：
+  - `tools/preflight` 全绿：Python 3.12、clang、ldid `v2.1.5-procursus8`（`~/.local/bin/ldid`）、mtools、`mkfs/fsck.hfsplus`、lzfse、zstd、unzip、QEMU 8.2.2、Docker 29.1.3、`/dev/kvm` 读写可用、磁盘余量约 349 GiB；
+  - GitHub Actions：`host.yml` 已通过；`macos-15-intel` 探测通过（macOS 15.8.3 / Xcode 16.4 / Apple clang 17.0.0 / 15 GiB RAM / 104 GiB avail）；
+  - rootfs 构建策略：一次性 Linux VM/容器（不依赖宿主 sudo loop mount）。
 
 ## 待办（M0）
 
