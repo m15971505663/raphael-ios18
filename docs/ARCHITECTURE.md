@@ -1,4 +1,4 @@
-# UniXNU-raphael-next 架构方案（重开发版）
+# raphael-ios18 架构方案（重开发版）
 
 > 日期：2026-12-28
 > 目标设备：Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150，Adreno 640，WCN3990）
@@ -112,7 +112,7 @@
 ```
 原厂 XBL/ABL（不改）
   └─▶ boot 分区 Android boot image v2（boot/pack 生成）
-        └─ Aloha UEFI（SM8150）+ UniXNU 启动菜单 + DarwinBoot（boot/）
+        └─ 自研引导链（boot/，ADR-0003）：stage0 → SM8150 UEFI → 启动菜单 → DarwinLoader/DarwinBoot
              ├─ kernel.macho = XNU（pin）+ 外部驱动模块链接产物
              ├─ kernel.adt = boot/adt 由 board.toml + Apple D22AP 模板生成
              └─ bootargs = profiles + 子系统登记组合，manifest 记录
@@ -132,14 +132,14 @@
 
 **职责边界**：
 
-- 启动镜像/ADT/UniXNU 配置归 `boot/`；内核源码与驱动归 `kernel/` + `drivers/`；用户态原生组件（HAL/插件/守护工具）归 `userland/`；iOS rootfs 修改与覆盖归 `runtime/`；rootfs 底包构建归 `image/`。
+- 启动镜像/自研引导链/ADT/启动菜单配置归 `boot/`；内核源码与驱动归 `kernel/` + `drivers/`；用户态原生组件（HAL/插件/守护工具）归 `userland/`；iOS rootfs 修改与覆盖归 `runtime/`；rootfs 底包构建归 `image/`。
 - 电源/关机/重启语义唯一归 `platform` 子系统；其它模块只调用语义接口，不直接写 PON/PS_HOLD。
 - 显示/触摸/背光归 `display` + `touch`；GPU 归 `gpu`；Wi-Fi 上层只面对 `wifi` 稳定接口；跨模块调用走 `drivers/common/include/` 显式头文件。
 
 ### 3.3 目标仓库结构
 
 ```
-UniXNU-raphael-next/
+raphael-ios18/
 ├── VERSION                          # 项目版本（如 0.1.0）
 ├── boards/raphael/
 │   ├── board.toml                   # 硬件事实中心：ADT 标识/内存/分区/面板/触控/PMIC/USB/WiFi/BT/音频/相机/按键/传感器/时钟
@@ -153,14 +153,16 @@ UniXNU-raphael-next/
 │   └── recovery.toml                # 恢复/看门狗模式
 ├── pins/
 │   ├── xnu.toml                     # XNU tag/commit + darwin-xnu-build commit + macOS runner/config
-│   ├── boot.toml                    # Aloha UEFI / UniXNU / DarwinBoot 源与 commit
+│   ├── boot.toml                    # 自研引导链参考规范/测试基线 + Apple ADT 模板等输入锁定
 │   ├── linux-reference.toml         # 用于取证的 Linux/msm DTS 与驱动参考 commit
 │   ├── tooling.toml                 # ldid、lzfse、mtools 等工具/版本/校验
-│   └── gpu-userland.toml            # Mesa/freedreno/Metal 后端等的来源与构建锁定（优先源码构建）
+│   └── gpu-userland.toml            # 自研 GPU 栈所需第三方/参考源码/工具链锁定（优先源码构建）
 ├── boot/
+│   ├── stage0/                      # ABL 装载的早期入口/启动选择 + tests
+│   ├── uefi/                        # 自研 SM8150 UEFI（存储/FAT/显示/按键/基础运行时）
+│   ├── menu/                        # 自研启动菜单与配置
+│   ├── darwin/                      # 自研 DarwinLoader/DarwinBoot（内存表/参数/ADT 交接）
 │   ├── adt/                         # board.toml + Apple 模板 → ADT 生成器 + tests
-│   ├── darwin/                      # DarwinBoot 集成/参数/内存交接 + tests
-│   ├── uefi/                        # Aloha UEFI/UniXNU 构建集成与配置（来源 pin）
 │   ├── pack/                        # Android boot v2 打包器（内核/ADT/bootargs/FAT payload）+ tests
 │   └── README.md
 ├── kernel/
@@ -249,12 +251,14 @@ UniXNU-raphael-next/
 - **audio/camera/sensors**：ADSP/编解码器/扬声器/麦克风路由、相机 CSID/ISP/前摄升降马达/闪光灯/按键/手电/振动/光感/霍尔等模块参数。
 - 每个字段可带 `source`（Linux 文件行号/Apple 模板/实测 evidence ID）；`tools/check` 对关键数字强制要求来源。
 
-### 4.2 `boot/` 模块
+### 4.2 `boot/` 模块（全部自研，ADR-0003）
 
-- **`boot/adt/`**：`board.toml` + Apple D22AP 模板（用户自备，不入库）→ ADT 二进制；带主机测试（字段/哈希/结构校验）；禁止随意用未验证 ADT 覆盖基线。
-- **`boot/darwin/`**：DarwinBoot/DarwinLoader 集成与配置（启动参数注入、内存信息交接、设备树传递）；如引用上游 `onepluspad` 的 DarwinLoader 思路，按 import 规则记录 `Origin`。
-- **`boot/uefi/`**：Aloha UEFI / UniXNU 菜单 / SM8150 固件构建集成；来源与 commit 锁定在 `pins/boot.toml`；菜单配置由 `board.toml`/profile 生成。
-- **`boot/pack/`**：Android boot v2 镜像打包器（复现 `boot` 分区格式；内核、ADT、bootargs、FAT payload）；主机测试覆盖头/对齐/大小/哈希。
+- **`boot/stage0/`**：ABL 装载的早期入口与启动选择；读取一次性启动请求/按键，把控制权交给自研 UEFI/菜单；主机测试覆盖参数块/选择逻辑。
+- **`boot/uefi/`**：自研 SM8150 UEFI 环境（UFS/FAT、显示、按键、最小运行时与设备树/内存信息传递）；不引入上游 Aloha UEFI/UniXNU/DarwinBoot 代码。
+- **`boot/menu/`**：自研启动菜单与配置（profile/默认启动项/回退入口）；配置由 `board.toml`/profile 生成，带主机测试。
+- **`boot/darwin/`**：自研 DarwinLoader/DarwinBoot（启动参数注入、内存信息交接、Apple 设备树/ADT 传递、启动健康/回退标记的可选实现）；可参考公开规范与 `onepluspad` 接口设计，导入任何第三方代码按来源规则记录 `Origin`。
+- **`boot/adt/`**：`board.toml` + Apple D22AP 模板（用户自备，不入库）→ ADT 二进制；主机测试（字段/哈希/结构校验）；禁止随意用未验证 ADT 覆盖基线。
+- **`boot/pack/`**：Android boot v2 镜像打包器（复现 `boot` 分区格式与 ABL/AVB 尾部约束；内核、ADT、bootargs、FAT payload）；主机测试覆盖头/对齐/大小/哈希。
 - **Profile 与 bootargs**：`boards/profiles/*.toml` 定义基础参数；每个 boot-arg 在子系统 manifest 登记 `name/kind/default/owner/description/source`；`kind = daily | debug-only | diagnostic-temp`；`daily` 发布前与上一版 diff 审查。
 
 ### 4.3 构建与产物 manifest
@@ -316,8 +320,8 @@ UniXNU-raphael-next/
 | `usb` | DWC3 device、CDC-ECM、日志/SSH/控制传输 | platform | Linux DWC3、真机 |
 | `display` | AMOLED DSI/MDP、上电/初始化时序、亮度 DCS、扫描输出/缩放 | platform | Linux panel 驱动、board.toml、证据 |
 | `touch` | GT9886 I2C/HID、坐标、按键 | platform | Linux goodix 驱动、board.toml |
-| `gpu` | Adreno 640 GMU/HFI/zap/CP、SMMU/MMU、GPU ABI；用户态 Metal/Mesa 后端 | platform, display | 参考项目 GPU 架构；Linux MSM/Adreno 源码；真机 |
-| `wifi` | WCN3990 SNOC/QMI/ath10k 或等价后端、wifi-core、Apple80211 桥；2.4/5G、WPA2/WPA3 | platform, usb（可选） | Linux ath10k/WCN3990、hackios 实现思路、真机 |
+| `gpu` | Adreno 640 GMU/HFI/zap/CP、SMMU/MMU、GPU ABI；用户态自研 TurnipMetal 式 Metal 栈（driver/backend/compiler） | platform, display | 参考项目 GPU 架构；Linux MSM/Adreno 源码；真机 |
+| `wifi` | WCN3990 SNOC/QMI + mainline mac80211/cfg80211 + wpa_supplicant 兼容层、wifi-core、Apple80211 桥；2.4/5G、WPA2/WPA3 | platform, usb（可选） | mainline Linux mac80211/wpa_supplicant/WCN3990、无线规范、真机 |
 | `bluetooth` | WCN3990 UART H4BC、固件下载、HCI 传输；BTServer 用户态配置 | platform | Linux BT 驱动、hci-core、真机 |
 | `audio` | ADSP/音频 DSP、扬声器/麦克风/路由/音量、用户态 HAL | platform | hackios 音频实现、Linux ASoC/ADSP 资料、真机 |
 | `camera` | CSID/ISP、前后摄/升降马达、闪光灯、用户态相机插件 | platform, gpu | hackios 相机实现、Linux CAMSS、真机 |
@@ -336,9 +340,10 @@ UniXNU-raphael-next/
 #### `wifi` / `bluetooth`
 - 上层：Apple80211/wifid/configd/DHCP 面对稳定 `wifi` 接口（scan/assoc/current/status/key_done）。
 - 中间：`drivers/protocol/wifi-core` 承担全部可主机测试的协议/状态机；Apple80211 桥薄。
-- 下层：后端可在同接口后替换（先评估 Linux ath10k + WCN3990 + 最小 LinuxKPI/兼容层；若复杂/受限评估 mainline mac80211 + wpa_supplicant），要求：
+- 下层（ADR-0005，用户决定）：采用 **mainline `cfg80211/mac80211` + `wpa_supplicant`** 作为 Wi-Fi 后端，通过受控 LinuxKPI/兼容层运行在 XNU 上；WCN3990 SNOC/QMI、固件加载/供电/时钟由独立模块适配。不使用 ath10k/LinuxKPI 旧路线作为主后端。
+  - `wpa_supplicant`/mac80211 版本与来源 pin 记录在 `pins/`；兼容层薄且可主机测试；
   - 固件由 `firmware.lock.toml` 校验并从本机提供，不入库；
-  - 扫描/关联/握手/密钥安装全链路状态机可测试；WMI/HTT key-install 完成事件必须有明确完成源；
+  - 扫描/关联/握手/密钥安装全链路状态机可测试；事件/密钥安装完成源明确；
   - 5G/WPA3 与 2.4G/WPA2 同等第一等公民，不使用“禁用 5G”作为 workaround；若遇到闭源固件限制，用最小复现+证据登记 `blocked` 并评估其他固件版本/上游修复；
   - 临时隔离开关只存在于 debug 构建与证据记录，不进 daily/代码长期路径。
 - 蓝牙：`drivers/protocol/hci-core` 解析 H4BC/HCI；UART 驱动负责固件下载/波特率/流控/唤醒；用户态 BTServer 配置与默认上电策略归 `runtime/` overlay（plist/env）。
@@ -346,10 +351,11 @@ UniXNU-raphael-next/
 #### `display` / `touch` / `gpu`
 - `display`：面板上电/初始化/亮度/睡眠序列由 `board.toml` 数据驱动；`display` 驱动只实现通用 DSI/MDP 管线；扫描输出/同步模式由 profile 与子系统参数决定，主机测试检查配置/时序。
 - `touch`：`touch-core` 解析/配置校验主机测试；I2C/HID 胶水薄；错误只按真实硬件路径处理，不写无限重试。
-- `gpu`：参考 `onepluspad` 的模块化 GPU 分层（内核驱动负责内存/时间线/队列；用户态 Metal 驱动/后端/编译器分离，通过明确 ABI 头文件交互），适配 Adreno 640 + iOS 18 的 Metal/Chlorophyll/Mesa 生态：
+- `gpu`（ADR-0004，用户决定）：采用**自研 TurnipMetal 式**完整 GPU 用户态栈，参考 `onepluspad` 的四层模块化结构（内核驱动负责内存/时间线/队列；用户态 Metal driver/backend/compiler 分离，通过明确 ABI 头文件交互），适配 Adreno 640 + iOS 18：
   - 内核：GMU 固件、HFI、zap、CP、SMMU/MMU、GPU ABI；带最小提交/回收测试与超时/故障路径；
-  - 用户态：优先从源码构建 Mesa freedreno/Metal 兼容层（锁定 `pins/gpu-userland.toml`），禁止无法溯源的预编译 dylib；
-  - 分支实现（如 Chlorophyll/backboardd 注入）归 `runtime/` 覆盖层声明，带源码/签名/回滚；以 `kern.sweet_gpu` 式可观测计数（提交/完成/恢复/丢帧）作为证据。
+  - 用户态：`userland/gpu/driver`（Metal/Metal 4 入口、资源/编码器/屏障，复用系统 Metal 框架对象与缓存）、`userland/gpu/backend`（Metal 命令 → Adreno 命令流，可参考 Mesa Turnip/freedreno 实现并按规定 pin/Origin/许可引入）、`userland/gpu/compiler`（AIR → GPU 机器码插件，由系统 Metal 编译服务加载）；
+  - 不依赖无法溯源的预编译 dylib；各层有主机测试/夹具与版本化 ABI；仅当实现依赖/注入系统进程时在 `runtime/` 声明并保留回滚；
+  - 以 GPU 提交/完成/恢复/丢帧计数、帧率/温度/功耗作为证据。
 
 #### `audio` / `camera` / `cellular` / `sensors`
 - 从 `hackios-raphael` 的验证结果提取硬件事实与协议流程，重写为模块化驱动 + `userland/` 组件；每模块先有主机测试与 RAM 冒烟，再进 daily。
@@ -442,7 +448,7 @@ UniXNU-raphael-next/
   2. **Rootfs 健康标记**：开机早期 job 写 `/private/var/tmp/raphael-boot-healthy`；`device smoke` 检查；若新镜像无法到 SSH/主屏，设备超时并提示回退。
   3. **Rootfs 覆盖回滚**：overlay `rollback` 可恢复任意已安装版本；关键文件备份在手机 `/private/var/tmp/raphael-overlay-backup/`。
   4. **现有分区备份 + 官方线刷包**只读保留；禁止 `oem lock`、`fastboot fetch`。
-  5. 可选后续：若引导链允许，在 boot payload/rootfs 做启动尝试计数与 UniXNU 自动选上一版；不阻塞当前发布。
+  5. 可选后续：在自研 boot/菜单与 rootfs 配合下做启动尝试计数，失败时自动选上一版；不阻塞当前发布。
 
 ---
 
@@ -510,16 +516,16 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 | 阶段 | 目标 | 主要交付 | 退出条件（Gate） |
 | --- | --- | --- | --- |
 | **M0 工程底座** | 仓库/工具链/锁定/CI 骨架 | 目录结构；`boards/raphael/board.toml` 初版；`pins/*.toml`；`tools/check` + host tests；`host.yml`；`tools/xnu-tree` + `tools/build` 骨架；`kernel.yml` 编出纯 XNU + 最小外部模块链接验证；`boot/pack`、`boot/adt` 生成器 + tests | Linux `tools/check` 全绿；macOS CI 从 pin 构建出 `kernel.macho`（含一个 hello 模块）；纯工具主机测试通过；不依赖旧仓代码 |
-| **M1 引导与内核地基** | 从 fastboot 到内核日志 | Aloha UEFI/UniXNU/DarwinBoot 集成（pins）；ADT 生成；boot v2 打包；CPU 8 核/PSCI；platform 最小时钟/PMIC/PON/RTC；UFS + HFS+ 只读挂载；USB ECM + 内核日志/SSH；recovery profile | RAM 启动进入内核 + USB 日志/UDP 5140 + SSH 可用；RTC/时间正确；无 panic；恢复/回退镜像可启动 |
+| **M1 引导与内核地基** | 从 fastboot 到内核日志 | **自研引导链最小链路**（boot/stage0 → boot/uefi → boot/darwin；boot/menu 可先最小）；ADT 生成；boot v2 打包；CPU 8 核/PSCI；platform 最小时钟/PMIC/PON/RTC；UFS + HFS+ 只读挂载；USB ECM + 内核日志/SSH；recovery profile | RAM 启动：自研引导链加载内核并进入内核日志 + USB 日志/UDP 5140 + SSH 可用；RTC/时间正确；无 panic；恢复/回退镜像可启动 |
 | **M2 存储/显示/触控/I/O 基础** | 进入 iOS 用户态并点亮屏幕 | UFS/HFS+ 读写与根卷挂载；PMIC 电量计/充电输入；display DSI/MDP + 上电/背光/亮度；touch GT9886 + 按键；`image/build_rootfs.py` 产出可启动 rootfs；CPU 合成下 SpringBoard/Settings；runtime overlay 最小集（容器权限/early job/工具） | 普通重启进入主屏/锁屏；触控/按键可用；Settings 可打开；SSH/截图/摄像头证据归档；rootfs 校验通过；回退演练 |
-| **M3 GPU 合成与核心日常** | 完整 UI 流畅 + 网络/蓝牙/浏览器 | `gpu` 模块（GMU/HFI/zap/CP/SMMU）+ 源码构建的 Mesa/Metal 后端；scanout/合成稳定（帧率/无接缝/无丢帧计数）；`wifi` 2.4G（扫描/关联/DHCP/HTTP 200）+ `wifi-core` 主机测试；`bluetooth` H4BC/驱动 + BTServer 配置；Safari/WebContent 修复从源码构建；Settings 全功能页 | RAM 启动 + 持久验证：主屏/Settings/Safari 正常；2.4G 自动/手动连接 + DHCP + HTTP 200；蓝牙开/扫描稳定；GPU 计数健康；发布首个 preview release |
+| **M3 GPU 合成与核心日常** | 完整 UI 流畅 + 网络/蓝牙/浏览器 | `gpu` 模块（GMU/HFI/zap/CP/SMMU）+ **自研 TurnipMetal 式 Metal 栈**（kernel ABI/driver/backend/compiler 分层）；scanout/合成稳定（帧率/无接缝/无丢帧计数）；`wifi` 2.4G（**mainline mac80211 + wpa_supplicant** 兼容层 + `wifi-core`）扫描/关联/DHCP/HTTP 200；`bluetooth` H4BC/驱动 + BTServer 配置；Safari/WebContent 修复从源码构建；Settings 全功能页 | RAM 启动 + 持久验证：主屏/Settings/Safari 正常；2.4G 自动/手动连接 + DHCP + HTTP 200；蓝牙开/扫描稳定；GPU 计数健康；发布首个 preview release |
 | **M4 全功能补齐** | 音频/相机/蜂窝/传感器/5GHz | audio（ADSP/扬声器/麦克风/HAL）；camera（前后摄/升降）；cellular（MPSS/IPA/QMI/数据）；sensors（手电/振动/光感/霍尔）；Wi-Fi 5GHz/WPA3、断开重连；充电策略/温控/待机 | 各子系统 RAM 冒烟通过并进 daily；Wi-Fi 2.4/5G + WPA2/WPA3 验证；音频/相机/蜂窝/传感器逐项证据；已知限制明确记录 |
 | **M5 稳定与日用固化** | 可长期日用的 release | 回归/性能/功耗基线；72h 烤机/20 次冷启动/10 次切换；完整发布/回退 manifest；文档/状态自动生成；`功能清单.md` 验收映射 | P0 全过、P1 ≥90%；新仓可完全重建发布；回退/救砖演练通过；旧仓不参与构建 |
 
 **立即可执行的初始任务（M0）**：
 
 1. 建新仓骨架与 `VERSION`、`boards/raphael/board.toml` 最小 schema（先填身份/内存/分区/面板/触控/PMIC/WiFi-BT 字段与来源）。
-2. 写 `pins/*.toml`（XNU `xnu-11215.81.4`、darwin-xnu-build、Aloha UEFI/UniXNU/DarwinBoot、Linux 参考 DTS 仓库、工具链）。
+2. 写 `pins/*.toml`（XNU `xnu-11215.81.4`、darwin-xnu-build、Linux 参考 DTS 仓库、工具链、Apple ADT 模板等私有输入；引导链自研不再 pin 上游 UEFI/UniXNU/DarwinBoot）。
 3. 实现 `tools/check`（schema/禁项/SPDX/敏感内容/依赖/参数校验）与 `tools/xnu-tree` sync/verify/export 原型，加主机测试。
 4. 实现 `tools/build` preflight + runtime 构建最小骨架；`host.yml` 跑通。
 5. 在 macOS CI 打通 vanilla XNU 编译 + 最小外部模块链接 hook + `kernel-manifest.json`。
@@ -534,7 +540,9 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 | 重开发从头验证硬件耗时 | 周期长 | 按 M0→M5 分层；每层只做当前 Gate 所需最小功能；旧仓记录只作线索不等依赖；优先复现关键事实（显示/触控/存储/USB/GPU/Wi-Fi） |
 | 外部模块链接/XNU ABI 不稳定 | 编译/加载失败 | M0 先做 hello 模块 spike；链接 hook 单补丁、带 ABI 版本/校验；模块 manifest 检查符号/依赖 |
 | 5G WCN3990 闭源固件限制 | 5G 不可用 | 与 2.4G 同等架构设计；按根因取证 + 上游修复/其他固件版本评估；每日以 2.4G 兜底并明确限制 |
-| GPU 用户态/Mesa 复杂度高 | 合成不可用/性能差 | 先 CPU 合成保证 M2 可用；GPU 模块独立里程碑；优先源码构建、模块 ABI 明确；先点亮+稳定计数，再优化帧率 |
+| 引导链全部自研风险高 | 无法进入内核/变砖 | M1 先做最小链路（stage0→UEFI→DarwinLoader→内核日志）；每层 host tests + RAM 启动；保留旧可用 boot/备份作为回退；分阶段补齐菜单/显示/存储 |
+| GPU 用户态自研 TurnipMetal 式复杂度高 | 合成不可用/性能差 | 先 CPU 合成保证 M2 可用；GPU 内核驱动→backend→compiler 逐层点亮；模块 ABI 与主机测试先行；绑定 Mesa/参考源码，避免闭源预编译；先稳定计数再优化帧率 |
+| Wi-Fi 改走 mac80211/wpa_supplicant 无现成 raphael 路径 | 进度/兼容层风险 | M3 前先做最小 LinuxKPI/mac80211/wpa_supplicant 编译+主机测试 spike；wifi-core/Apple80211 桥保持稳定边界；WCN3990 固件/供电单独模块化；每日以可验证后端为准并记录限制 |
 | Rootfs 构建资源大（IPSW/稀疏镜像/loop） | 本地难构建 | 用一次性 Linux VM/CI 构建；主机测试覆盖算法；构建产物不入库；支持 `--dry-run`/缓存 |
 | HFS+ 无 journal/异常断电 | 数据损坏 | 正常关机/重启；覆盖层事务备份/回滚；研究机不做主数据存储 |
 | 无 PAC 的 JIT/签名问题 | Safari/WebContent 崩溃 | 源码级修复（容器 URL/NoJIT 注入），按 SDK/entitlements 重新签名，纳入 overlay 与 CI 构建校验 |
@@ -559,6 +567,15 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 | ADR-009 | 不引入 SM8750/4K 页/Gunyah/完整安装器体系；只借鉴工程方法与接口设计 | 控制复杂度，适配 raphael 现实 |
 | ADR-010 | 所有可执行/固件/用户态组件可溯源或从源码构建；Apple/私有数据不出本机 | 安全边界与可维护性 |
 | ADR-011 | 不做默认地域 IP 屏蔽（geoblock 不进入新内核默认路径） | 境内日用优先，避免历史包袱 |
+| ADR-012 | **引导链全部自研重写**（stage0/UEFI/菜单/DarwinLoader/DarwinBoot/ADT/pack），不复用上游 Aloha/UniXNU/DarwinBoot 代码 | 用户决定（2026-12-28）；详见 `docs/adr/0003-boot-chain-self-developed.md` |
+| ADR-013 | **GPU 用户态采用自研 TurnipMetal 式架构**（内核驱动 + driver/backend/compiler 分层，共享 GPU ABI） | 用户决定（2026-12-28）；详见 `docs/adr/0004-gpu-turnipmetal-style.md` |
+| ADR-014 | **Wi-Fi 后端采用 mainline mac80211/cfg80211 + wpa_supplicant**，经受控 LinuxKPI/兼容层运行；wifi-core/Apple80211 桥保持稳定边界 | 用户决定（2026-12-28）；详见 `docs/adr/0005-wifi-mac80211-wpa-supplicant.md` |
+| ADR-015 | Rootfs 构建在一次性 Linux VM/容器完成，不依赖宿主 sudo/loop | 参考项目方法与本机验证；详见 `docs/adr/0006-rootfs-vm-container-build.md` |
+| ADR-016 | 许可证 BSD-2-Clause-Patent；第三方代码按 Origin/许可/来源 pin 规则导入，预编译必须可溯源 | 合规与供应链；详见 `docs/adr/0007-license-and-provenance.md` |
+| ADR-017 | `main` + 特性分支、小步直接提交、提交前 `tools/check`；`host.yml` + `macos-15-intel` 验证 | 轻量工作流；详见 `docs/adr/0008-branch-and-ci.md` |
+| ADR-018 | 私有输入放 gitignored `inputs/`，由 `tools/inputs` 按本机 lock 校验；Apple/固件/密钥/设备标识不入库 | 安全边界；详见 `docs/adr/0008-branch-and-ci.md` |
+
+> ADR 详细文档位于 `docs/adr/0001-…` 至 `0008-…`（文件名与上表对应）。
 
 ---
 

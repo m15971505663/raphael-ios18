@@ -18,6 +18,11 @@
   - 固件 61 个文件（wifi 39 / bt 2 / adsp 15 / gpu 5）全部 SHA256 校验通过；
   - 关键分区备份 `MANIFEST.sha256` 52/52 通过；官方线刷包 SHA256+MD5 通过；原 GPT 备份哈希已记录；
   - 本机私有 lock：`boards/raphael/firmware.lock.toml`、`boards/raphael/device.lock.toml`（均 gitignored）。
+- 关键架构决策已定并写入 `docs/adr/`（ADR-0001~0008）：
+  - 引导链全部自研重写（stage0/UEFI/菜单/DarwinLoader/DarwinBoot，不复用上游 Aloha/UniXNU/DarwinBoot）；
+  - GPU 用户态自研 TurnipMetal 式（内核驱动 + driver/backend/compiler 分层）；
+  - Wi-Fi 后端采用 mainline mac80211/cfg80211 + wpa_supplicant；
+  - 外部驱动模块 + 最小树内补丁模型（M0 spike 验证链接 hook）；rootfs 一次性 VM/容器构建；BSD-2-Clause-Patent；main + 特性分支；私有输入 gitignored。
 - 主机与 CI 环境已就绪（详见 `docs/HOST-SETUP.md`）：
   - `tools/preflight` 全绿：Python 3.12、clang、ldid `v2.1.5-procursus8`（`~/.local/bin/ldid`）、mtools、`mkfs/fsck.hfsplus`、lzfse、zstd、unzip、QEMU 8.2.2、Docker 29.1.3、`/dev/kvm` 读写可用、磁盘余量约 349 GiB；
   - GitHub Actions：`host.yml` 已通过；`macos-15-intel` 探测通过（macOS 15.8.3 / Xcode 16.4 / Apple clang 17.0.0 / 15 GiB RAM / 104 GiB avail）；
