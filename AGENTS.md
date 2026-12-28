@@ -63,6 +63,7 @@ tools/xnu-tree sync|verify|export <dir>
 tools/build preflight
 tools/build kernel|drivers|boot|rootfs|runtime|release ...
 tools/device state|preflight|ram-boot|smoke|logs|ssh|shot|overlay|flash-boot|reboot
+tools/inputs            # 校验 gitignored 的私有输入与本机 lock 文件
 ```
 
 > 没有实现的命令不要假称存在；按当前实际工具为准，必要时在文档/STATUS 标注“待实现”。

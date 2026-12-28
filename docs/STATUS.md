@@ -11,6 +11,13 @@
 - 许可证：BSD-2-Clause-Patent（`LICENSE`）；初始基线已提交并推送至私有远端 `origin/main`。
 - `docs/SUBSYSTEMS.md` 初始子系统表。
 - `tools/check` 基线门禁 + `tests/test_check.py`：禁止旧仓引用进入代码/配置、禁止 `stage-*.sh`、禁止诊断/临时 boot-arg 进入 `daily`、禁止私钥/硬编码口令、禁止私有输入/产物/固件与 lock 文件入库、TOML/JSON 语法检查。
+- `tools/inputs` 私有输入校验器 + `tests/test_inputs.py`：按本机 `boards/raphael/firmware.lock.toml`（gitignored）校验固件/Apple 输入/备份 manifest。
+- 私有输入已准备并校验（全部在 `inputs/`，gitignored）：
+  - iOS 18.7.8 iPhone11,8 (22H352) IPSW：8,683,785,175 B，SHA256 `aa6426a4…` 校验通过；
+  - D22AP 模板（iPhone10,3 16.7.16 20H392 的 `DeviceTree.d22ap.im4p`）：ZIP CRC32 + IM4P/lzfse 校验，`base-d22ap.adt` 186,084 B SHA256 `9e670987…`；
+  - 固件 61 个文件（wifi 39 / bt 2 / adsp 15 / gpu 5）全部 SHA256 校验通过；
+  - 关键分区备份 `MANIFEST.sha256` 52/52 通过；官方线刷包 SHA256+MD5 通过；原 GPT 备份哈希已记录；
+  - 本机私有 lock：`boards/raphael/firmware.lock.toml`、`boards/raphael/device.lock.toml`（均 gitignored）。
 
 ## 待办（M0）
 
@@ -23,12 +30,14 @@
 - [ ] macOS CI：vanilla XNU 编译 + 最小外部模块链接 hook → `kernel-manifest.json`。
 - [ ] `boot/adt`、`boot/pack` 最小生成/校验/打包 + 测试。
 
-## 私有输入准备（仓库外/`inputs/`）
+## 私有输入准备（仓库外/`inputs/`，不入库）
 
-- [ ] iOS 18.7.8 IPSW 与 SHA256。
-- [ ] Apple D22AP ADT 模板来源。
-- [ ] Wi-Fi/ADSP/BT/GPU 等固件盘点与哈希（本机已有 `../备份/wifi-fw-raphael`、`../备份/adsp-fw-raphael`、`../备份/raphael-backup-20261225-234843`）。
-- [ ] 备份 `MANIFEST.sha256` 校验、当前设备状态与回退镜像记录。
+- [x] iOS 18.7.8 iPhone11,8 (22H352) IPSW 与 SHA256（8.68 GB，校验通过）。
+- [x] Apple D22AP ADT 模板（`DeviceTree.d22ap.im4p` + `base-d22ap.adt`，校验通过）。
+- [x] Wi-Fi/ADSP/BT/GPU 固件盘点、复制到 `inputs/firmware/` 并生成 SHA256 manifest + 本机 lock（61 个文件全部通过）。
+- [x] 关键分区备份 `MANIFEST.sha256` 52/52、官方线刷包 SHA256+MD5、原 GPT 备份哈希校验。
+- [ ] 当前设备状态/回退镜像现场记录（设备当前未连接；连接后补齐 `device.lock.toml` 并做一次只读 preflight）。
+- 说明：私有输入细节见本地 `inputs/README.md`、`inputs/manifests/verification.txt` 与 `boards/raphael/firmware.lock.toml`（均 gitignored）。
 
 ## 设计线索（来自旧 `tools/device.py` 审查，不复制旧代码）
 

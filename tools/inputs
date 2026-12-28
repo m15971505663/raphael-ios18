@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Verify local private inputs against boards/raphael/firmware.lock.toml.
+
+The lock file and inputs/ are gitignored; this tool never prints secret values.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import sys
+import tomllib
+from pathlib import Path
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_file(root: Path, rel: str, size: int | None, digest: str) -> list[str]:
+    errors: list[str] = []
+    path = root / rel
+    if not path.is_file():
+        return [f"missing file: {rel}"]
+    if size is not None and path.stat().st_size != size:
+        errors.append(f"size mismatch: {rel} (got {path.stat().st_size}, expected {size})")
+    actual = sha256_file(path)
+    if actual != digest.lower():
+        errors.append(f"sha256 mismatch: {rel}")
+    return errors
+
+
+def verify_lock(root: Path, lock_path: Path) -> tuple[int, list[str]]:
+    errors: list[str] = []
+    data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+    checked = 0
+
+    files = data.get("file", [])
+    if not isinstance(files, list) or not files:
+        errors.append("lock has no [[file]] entries")
+        files = []
+    for entry in files:
+        rel = entry.get("path")
+        digest = entry.get("sha256")
+        if not rel or not digest:
+            errors.append(f"invalid [[file]] entry: {entry!r}")
+            continue
+        size = entry.get("size")
+        errors.extend(verify_file(root, rel, size, digest))
+        checked += 1
+
+    d22 = data.get("apple", {}).get("d22ap", {})
+    for key, field in (("im4p", "im4p_sha256"), ("adt", "adt_sha256")):
+        rel, digest = d22.get(key), d22.get(field)
+        if rel and digest:
+            errors.extend(verify_file(root, rel, None, digest))
+            checked += 1
+        elif d22:
+            errors.append(f"apple.d22ap missing {key}/{field}")
+
+    ios = data.get("apple", {}).get("ios1878", {})
+    if ios:
+        rel, digest = ios.get("ipsw"), ios.get("sha256")
+        size = ios.get("size")
+        if rel and digest:
+            errors.extend(verify_file(root, rel, size, digest))
+            checked += 1
+        else:
+            errors.append("apple.ios1878 missing ipsw/sha256")
+
+    backup = data.get("backup", {})
+    if backup:
+        manifest = backup.get("manifest")
+        digest = backup.get("manifest_sha256")
+        if manifest and digest:
+            errors.extend(verify_file(root, manifest, None, digest))
+            checked += 1
+        else:
+            errors.append("backup missing manifest/manifest_sha256")
+
+    rescue = data.get("rescue", {})
+    if rescue:
+        rom = rescue.get("rom")
+        if rom and not (root / rom).is_file():
+            errors.append(f"missing rescue ROM: {rom}")
+
+    return checked, errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=str(default_root), help="repository root")
+    parser.add_argument(
+        "--lock",
+        default="boards/raphael/firmware.lock.toml",
+        help="lock file path relative to root (or absolute)",
+    )
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    lock_path = Path(args.lock)
+    if not lock_path.is_absolute():
+        lock_path = root / lock_path
+    if not lock_path.is_file():
+        print(f"missing lock file: {lock_path}", file=sys.stderr)
+        return 2
+
+    checked, errors = verify_lock(root, lock_path)
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        print(f"inputs: {len(errors)} error(s)", file=sys.stderr)
+        return 1
+    print(f"inputs: OK ({checked} entries checked)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
