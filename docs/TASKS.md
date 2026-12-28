@@ -49,7 +49,7 @@
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
 | T-M0-01 | 文档口径同步 + `VERSION` | done | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板（已验收 `a3bebb4`） |
-| T-M0-02 | `pins/*.toml` 源锁定 | todo | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源 |
+| T-M0-02 | `pins/*.toml` 源锁定 | doing | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源 |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | todo | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验 |
 | T-M0-04 | `board.toml` 外设字段与来源 | todo | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
 | T-M0-05 | `tools/xnu-tree` 原型 | todo | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
@@ -102,7 +102,7 @@
 
 ### T-M0-02 — `pins/*.toml` 源锁定
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-01
 - **目标**：把 M0 构建/取证需要的外部来源与工具固定为可复现 pin；所有 URL/commit/版本必须真实核验，不猜不抄旧仓。
 - **范围**：
