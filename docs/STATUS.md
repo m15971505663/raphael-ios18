@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-06 已验收，T-M1-07 执行中）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-07 已验收，T-M1-08 执行中）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -66,7 +66,8 @@
 - [x] `tools/device` 只读骨架（T-M1-04，验收 commit `43951a3`）。
 - [x] Boot 交接契约与 `boot/menu` 选择器（T-M1-05，验收 commit `71cd8ef`）。
 - [x] `boot/stage0` 最小入口（T-M1-06，验收 commit `8a9b3a5`）。
-- [ ] 其余 M1 任务（T-M1-07～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-07`。
+- [x] `boot/uefi` 最小环境（T-M1-07，验收 commit `aefddae`）。
+- [ ] 其余 M1 任务（T-M1-08～T-M1-16、T-M1-PRE-01）见 [`docs/TASKS.md`](TASKS.md)；当前派发 `T-M1-08`。
 
 ## 待取证项（board.toml）
 
@@ -111,7 +112,7 @@
 - 交叉编译（产物仅输出 gitignored `artifacts/boot-stage0/`，不入库）：`./boot/stage0/build.sh [output-dir]`，显式 flags 为 `clang --target=aarch64-none-elf -std=c11 -Wall -Wextra -Werror -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only` + `ld.lld -m aarch64elf --no-undefined --fatal-warnings -T boot/stage0/arch/aarch64/linker.ld -e raphael_stage0_entry` + `llvm-objcopy -O binary`；本机验证见本轮报告（对象/ELF/bin 哈希由主控回填）。
 - 未测/遗留：ABL payload/加载地址集成与 `tools/build boot` 打包归 T-M1-09；UEFI 入口/运行时归 T-M1-07；DarwinLoader/XNU 入口/内核 jump 归 T-M1-08；真机 RAM 行为归 T-M1-16；无内核入口/jump 实现。
 
-## 引导 UEFI 最小环境（T-M1-07，待主控验收）
+## 引导 UEFI 最小环境（T-M1-07，验收 commit `aefddae`）
 
 - 新增 `boot/uefi/` 自研 freestanding 最小环境（不引入 EDK2/Aloha/UniXNU 上游代码）：`include/uefi_types.h`、`uefi_mem.h`（freestanding memory/string primitives）、`uefi_memory.h`（UEFI 2.10 4 KiB page 对齐、溢出/重叠/合并/范围查询/contract view）、`uefi_device_path.h`（4 字节 LE 节点头/end 节点严格解析、Media FilePath UTF-16LE→ASCII 路径解码）、`uefi_handle.h`（固定容量 handle/protocol GUID 数据库）、`uefi_block.h`（只读块设备抽象、边界/参数校验与后端错误原样传播）、`uefi_fat.h`（FAT16/FAT32 BPB 校验、按 cluster count 分类并拒绝 FAT12、固定根/FAT32 cluster 链根与子目录、8.3+ASCII LFN 校验回退、嵌套大小写无关路径、链验证（坏/越界/EOC/环/截断）、文件加载与容量预检）、`uefi_console/input/timer/runtime.h`（回调 console/逻辑键/单调毫秒 wrap-safe/运行时聚合）；实现位于 `src/`，`tests/test_uefi.c` 用内存中合成 FAT16/FAT32 fixture（无二进制 fixture 入库）。
 - 参考/来源：设备路径节点/end 编码与 4 KiB `UEFI_PAGE_SIZE` 依据 `pins/boot.toml` 固定 `[references.uefi]` UEFI 2.10；FAT 分类阈值 4085/65525、链 EOC/bad 标记、LFN 最大 255 字符依据 Microsoft FAT32 File System Specification；按键逻辑名对应 `board.toml [keys]`，未在通用代码硬编码板级地址/时序/魔数。
@@ -138,7 +139,7 @@
 - 2026-12-28 T-M1-04：新增可执行 `tools/device`（只读 `state`/`preflight`/`logs`/`ssh`；未实现子命令明确拒绝）与 `tests/test_device_tool.py`（21 项，mock fastboot/ssh/loopback UDP fixture）；更新 `docs/HOST-SETUP.md` 使用说明与 `docs/SUBSYSTEMS.md` 设备只读观测入口说明；`./tools/check` 164 项通过；验收 commit `43951a3`。
 - 2026-12-28 T-M1-05：新增 `boot/common/include/raphael_boot_contract.h`、`boot/README.md`、`boot/menu/{menu.toml,config.py,include/boot_menu.h,src/boot_menu.c,tests/test_boot_menu.c,run_tests.sh,README.md}` 与 `tests/test_boot_menu.py`（13 项）；`docs/ARCHITECTURE.md` 目标树补 `boot/common/include/`、`docs/SUBSYSTEMS.md` 记录引导契约与菜单状态；`./tools/check` 177 项通过、`./boot/menu/run_tests.sh` 通过、生成器确定性；验收 commit `71cd8ef`。
 - 2026-12-28 T-M1-06：新增 `boot/stage0/{include/stage0.h,include/stage0_arch.h,include/stage0_arch_defs.h,src/stage0.c,src/stage0_main.c,arch/aarch64/entry.S,arch/aarch64/linker.ld,tests/test_stage0.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_stage0.py`（9 项）；更新 `boot/README.md`、`pins/boot.toml` stage0 测试基线；`./boot/stage0/run_tests.sh` 通过、`./boot/stage0/build.sh` aarch64-none-elf 交叉编译双次字节一致且无未定义符号、`./tools/check` 186 项通过；验收 commit `8a9b3a5`。
-- 2026-12-28 T-M1-07（待主控验收）：新增 `boot/uefi/{include/*.h,src/*.c,tests/test_uefi.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_uefi.py`（7 项）；实现内存图/设备路径/handle/只读块设备/FAT16+FAT32 只读加载/console+input+timer+runtime 回调最小环境，更新 `boot/README.md`、`pins/boot.toml` uefi 测试基线、`docs/STATUS.md` 待取证项；C host 测试、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 全绿。
+- 2026-12-28 T-M1-07：新增 `boot/uefi/{include/*.h,src/*.c,tests/test_uefi.c,run_tests.sh,build.sh,README.md}` 与 `tests/test_boot_uefi.py`（7 项）；实现内存图/设备路径/handle/只读块设备/FAT16+FAT32 只读加载/console+input+timer+runtime 回调最小环境，更新 `boot/README.md`、`pins/boot.toml` uefi 测试基线、`docs/STATUS.md` 待取证项；C host 测试、aarch64-none-elf 交叉编译双次字节一致/无未定义符号、`./tools/check` 193 项全绿；验收 commit `aefddae`。
 
 ## 已知限制/决定
 

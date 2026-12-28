@@ -276,8 +276,8 @@
 | T-M1-04 | `tools/device` 只读骨架 | done | M0 Gate | `state`/`preflight`/`logs`/`ssh`（只读）+ mock tests（已验收 `43951a3`） |
 | T-M1-05 | Boot 交接契约与 `boot/menu` 选择器 | done | T-M1-01 | 自研 stage0/UEFI/menu/darwin 共享契约头 + profile 选择逻辑 + host tests（已验收 `71cd8ef`） |
 | T-M1-06 | `boot/stage0` 最小入口 | done | T-M1-05 | ABL 入口/一次性启动请求/交接 UEFI 的最小 freestanding 实现 + host tests（已验收 `8a9b3a5`） |
-| T-M1-07 | `boot/uefi` 最小环境 | doing | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests |
-| T-M1-08 | `boot/darwin` 最小交接 | todo | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests |
+| T-M1-07 | `boot/uefi` 最小环境 | done | T-M1-05 | 内存图/设备路径/块设备/FAT 只读/基础运行时最小实现 + host tests（已验收 `aefddae`） |
+| T-M1-08 | `boot/darwin` 最小交接 | doing | T-M1-05 | bootargs 组装、内存交接、ADT 传递、XNU 入口交接 + host tests |
 | T-M1-09 | `tools/build boot` 与引导链集成打包 | todo | T-M1-06/07/08 | 自研引导链组件 + kernel + ADT + profile bootargs → 确定性 boot v2 镜像/manifest |
 | T-M1-10 | `platform`：SPMI/PMIC/PON/RTC 最小驱动 | todo | T-M1-02, T-M1-03 | SPMI/PMIC/PON/RTC 最小驱动、platform 语义接口、host tests、CI 链接 |
 | T-M1-11 | `platform`：最小时钟/RPMh | todo | T-M1-10 | UFS/USB/CPU bring-up 所需最小时钟/RPMh vote 模块 + host tests |
@@ -404,7 +404,7 @@
 
 ### T-M1-07 — `boot/uefi` 最小环境
 
-- **状态**：doing
+- **状态**：done（验收 commit `aefddae`）
 - **依赖**：T-M1-05
 - **目标**：实现自研最小 UEFI-like 启动环境，支撑 M1 引导链：内存图、设备路径、块设备抽象、FAT 只读文件加载、最小运行时/按键/控制台。
 - **范围**：
@@ -414,13 +414,13 @@
   - 交叉编译产出对象/binary 到 gitignored 输出；不提交预编译二进制。更新 `docs/STATUS.md`；不改 `docs/TASKS.md`。
 - **非目标**：不实现完整 UEFI Shell/网络/OS loader 协议；不做显示面板驱动（除非 M1 菜单最小输入必需且已单独立项说明）；不实现内核驱动。
 - **验收**：
-  - 交叉编译成功；host tests 通过；`./tools/check` 全绿。
-  - 测试能抓到坏 FAT/越界读/内存页错误/错误指针泄漏等缺陷。
-- **证据**：验收后由主控回填 commit/测试/产物哈希。
+  - [x] 交叉编译成功；host tests 通过；`./tools/check` 全绿。
+  - [x] 测试能抓到坏 FAT/越界读/内存页错误/错误指针泄漏等缺陷。
+- **证据**：commit `aefddae`；`./tools/check`（193 项主机测试全绿，新增 `tests/test_boot_uefi.py` 7 项）、`./boot/uefi/run_tests.sh`（`uefi_host: PASS`）、`./boot/uefi/build.sh`（aarch64-none-elf 交叉编译成功、双次字节一致且无未定义符号，`raphael_uefi.o` sha256 `734c1291b3d284bb9b3d8feeeb55b6e16375f867130bef92c7c82a7776929ee1`，产物仅 gitignored `artifacts/boot-uefi/`）；硬件 UFS/定时器/按键/控制台后端待来源接入。
 
 ### T-M1-08 — `boot/darwin` 最小交接
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M1-05
 - **目标**：实现自研 DarwinLoader/DarwinBoot 最小交接：按 profile/子系统登记组装 bootargs、构造内存交接、传递 ADT、跳转到 XNU 入口。
 - **范围**：
