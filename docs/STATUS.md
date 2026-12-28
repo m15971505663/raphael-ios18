@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-29
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17/T-M1-18 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-19 真机布局只读取证实现完成待主控验收；T-M1-16 阻塞待真机胶水）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-19 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-20 boot/pack v0/v2 执行中；T-M1-16 阻塞待真机胶水）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -78,7 +78,8 @@
 - [x] `T-M1-17` 引导链 host 端到端集成与 stage0 payload 生成（验收 commit `2e4f63f`，`./tools/check` 292 项 + `./boot/e2e/run_tests.sh`）。
 - [x] `T-M1-18` DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配（验收 commit `925070e`，XNU commit `d4514f0b…` 来源核验，`./tools/check` 295 项 + `./boot/darwin/run_tests.sh` + `./boot/e2e/run_tests.sh`）。
 - [ ] `T-M1-16` M1 RAM 启动冒烟与 Gate 证据：`blocked`，依赖真机内核/引导链胶水任务拆分（XNU platform/clock/RPMh/SPMI/CPU/UFS/USB glue、boot chain payload/加载地址/AVB、真机内存窗口与设备只读取证）；`T-M1-15` SSH/recovery 载荷延后至 M2。
-- [x] `T-M1-19` 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB/分区约束）：实现完成待主控验收（设备 fastboot 只读 + 备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml [boot]` 来源化 + `tools/check` schema/测试；证据 `调试记录/2026-12-29-boot-layout/`；未写闪存）。
+- [x] `T-M1-19` 真机 boot/ABL 布局只读取证（验收 commit `9f0d2d7`；设备 fastboot 只读 + 备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml [boot]` 来源化 + `tools/check` schema/测试；证据 `调试记录/2026-12-29-boot-layout/`；未写闪存）。
+- [ ] `T-M1-20` `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费：执行中。
 
 ## 待取证项（board.toml）
 
@@ -214,7 +215,7 @@
 - 验证：`./tools/check` 全绿（295 测试）；`./boot/darwin/run_tests.sh` PASS；`./boot/e2e/run_tests.sh` PASS；`tests/test_boot_integrate.py` 8 项保持通过且 `boot/integrate.py` 私有输入策略/确定性未改；`./boot/darwin/build.sh` 双次字节一致、无未定义符号；证据归档工作区 `调试记录/2026-12-28-tm1-18-boot-args/{README.md,commands.txt,evidence.json}`（未入库）。
 - 未测/遗留：不改 `kernel/patches/`、不构建/修改 XNU；不实现真机 UEFI/驱动/硬件；真机 `virtBase/physBase/memSize/topOfKernelData/memSizeActual` 窗口事实、`Video`/machineType 含义、入口 MMU/异常级/缓存状态与 RAM 启动证据仍待 T-M1-16/后续内核胶水任务；`tests/test_pins.py` 未扩展校验 `[boot_args]` 新表（由 `tests/test_boot_darwin.py` 校验）。
 
-## 真机 boot/ABL 布局只读取证（T-M1-19，实现完成待主控验收）
+## 真机 boot/ABL 布局只读取证（T-M1-19，验收 commit `9f0d2d7`）
 
 - 只读采集（设备 fastboot；未写闪存、未 `fastboot boot/flash/erase/format`、未 reboot、未改 GPT、未 `oem lock`/`fetch`）：`tools/device state` → `fastboot`；单字段 `fastboot getvar` 与 `fastboot getvar all`（后者仅重定向到 gitignored 0600 `inputs/device/getvar-all-20261229-boot-layout.txt`，绝不接管道；原始输出未打印/未入库/未写入证据）确认 `product=raphael`、`variant=SDM UFS`、`unlocked=yes`、`secure=yes`、`logical-block-size=0x1000`、`erase-block-size=0x1000`、`max-download-size=0x30000000`、`partition-size:boot=0x8000000`/`partition-type:boot=raw`、`partition-size:vbmeta=0x20000`/`partition-type:vbmeta=raw`；`slot-count`/`current-slot`/`has-slot:boot` 均 GetVar Not found（非 A/B）。
 - 备份校验与解析（只读，不复制镜像进仓、不作为构建输入）：`../备份/raphael-backup-20261225-234843/MANIFEST.sha256` `sha256sum -c --quiet` 52/52 通过；`boot.img` 134,217,728 B sha256 `f68f1842b3907ec01ce95028c6026224a31dd4cf543bf47876527163c421475a`；`vbmeta.img` 131,072 B sha256 `9f6cf42b95cadea5d92c872a0c06082c04a9d31718971cbd020e41040f8617b6`；`gpt-sde.bin` 9728 B sha256 `f8712dbeaae8377c654f2e58b87c0949bce8caff03e9001fc877df5bce6d78aa`。GPT `gpt-sde.bin`（entry table 位于备份文件偏移 1536，LBA 单位 4096 B）确认 `boot`=sde49 LBA 81920..114687（32768×4096=`0x8000000`，与 fastboot/备份大小一致）、`vbmeta`=sde10 LBA 256..287（32×4096=`0x20000`）、`dtbo`=sde45 LBA 24576..32767（`0x2000000`）、`abl`=sde35 LBA 8192..8703（`0x200000`），与 `by-name.txt` 匹配。
