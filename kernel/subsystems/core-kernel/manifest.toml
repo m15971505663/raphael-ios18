@@ -4,11 +4,17 @@ status = "porting"
 description = "XNU 11215 generic adaptation, external-module link hook, logging/trace"
 depends = []
 modules = ["common/hello"]
-host_tests = ["tests/test_hello_module.py", "tests/test_kernel_manifest.py"]
+host_tests = [
+  "tests/test_hello_module.py",
+  "tests/test_module_contract.py",
+  "tests/test_drivers_build.py",
+  "tests/test_kernel_manifest.py",
+  "tests/test_ci_modules.py",
+]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-02: generalize module.json validation and macOS CI module build/link manifest"
+next_action = "M1: add power-policy and platform/storage/usb driver modules on the module framework"
 limits = [
   "M0 hello link spike only; no business drivers yet",
   "macOS CI uses RELEASE config; DEVELOPMENT toolchain path not yet resolved",

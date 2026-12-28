@@ -7,6 +7,8 @@ content, config syntax) and then the host unit tests.
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
+import importlib.util
 import json
 import re
 import subprocess
@@ -14,6 +16,23 @@ import sys
 import tomllib
 from datetime import date
 from pathlib import Path
+
+
+def _load_local_module(name: str, rel: str):
+    path = Path(__file__).resolve().parent.parent / rel
+    if not path.is_file():
+        return None
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+MODULE_CONTRACT = _load_local_module("raphael_module_contract_check", "kernel/module_contract.py")
 
 REQUIRED_FILES = (
     "AGENTS.md",
@@ -989,6 +1008,10 @@ def validate_config_truth(root: Path) -> list[str]:
     errors.extend(subsystem_errors)
     errors.extend(validate_modules_config(root))
     errors.extend(validate_profiles(root, registry))
+    if MODULE_CONTRACT is None:
+        errors.append("missing required file: kernel/module_contract.py")
+    else:
+        errors.extend(MODULE_CONTRACT.validate_modules(root))
     return errors
 
 

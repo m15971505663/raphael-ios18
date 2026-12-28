@@ -1,11 +1,15 @@
-"""Host tests for kernel/manifest.py manifest schema validation.
+"""Host tests for kernel/manifest.py generic kernel CI manifest build/validation.
 
-These tests catch malformed/partial kernel-manifest.json fields, bad hashes,
-empty module lists, and a false hello link check result.
+These tests catch hard-coded hello assumptions, module list/hash mismatches
+between module.json/sources and the manifest, missing or false link_check
+results, malformed manifest fields, missing kernel/object artifacts and CLI
+validation failures.
 """
 from __future__ import annotations
 
 import copy
+import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import subprocess
@@ -16,79 +20,230 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_TOOL = ROOT / "kernel" / "manifest.py"
-
-SPEC = importlib.util.spec_from_file_location("raphael_kernel_manifest", MANIFEST_TOOL)
-assert SPEC is not None and SPEC.loader is not None
-manifest = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(manifest)
-
-SHA = "a" * 64
 COMMIT = "b" * 40
+DXB_COMMIT = "c" * 40
+GIT_COMMIT = "d" * 40
+SHA = "a" * 64
+BUILD_INFO = {
+    "runner": "macos-15-intel",
+    "host_macos": "15.8.3",
+    "xcode_version": "Xcode 16.2",
+    "target_macos": "15.3",
+    "kernel_config": "RELEASE",
+    "arch": "ARM64",
+    "machine_config": "VMAPPLE",
+}
 
 
-def _valid_manifest() -> dict:
-    return {
-        "schema_version": 1,
-        "git_commit": COMMIT,
-        "xnu": {"version": "xnu-11215.81.4", "tag": "xnu-11215.81.4", "commit": COMMIT},
-        "darwin_xnu_build": {"commit": COMMIT},
-        "patch_series": {
-            "patches": ["link/0001-add-external-module-object-link-hook.patch"],
-            "patch_tree_sha256": SHA,
-        },
-        "build": {
-            "runner": "macos-15-intel",
-            "host_macos": "15.8.3",
-            "xcode_version": "Xcode 16.4",
-            "target_macos": "15.3",
-            "kernel_config": "RELEASE",
-            "arch": "ARM64",
-            "machine_config": "VMAPPLE",
-        },
-        "kernel": {"file": "kernel.macho", "size": 1234, "sha256": SHA},
-        "modules": [
-            {
-                "name": "hello",
-                "subsystem": "core-kernel",
-                "source": "drivers/common/hello/hello.c",
-                "module_json_sha256": SHA,
-                "source_sha256": SHA,
-                "object_sha256": SHA,
-                "object_size": 456,
-                "marker": "raphael-ios18-hello-module",
-            }
-        ],
-        "tests": {"hello_module_linked": True},
-    }
+def _load(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+manifest = _load("raphael_kernel_manifest_test", MANIFEST_TOOL)
+contract = _load("raphael_module_contract_manifest_test", ROOT / "kernel" / "module_contract.py")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 class KernelManifestTest(unittest.TestCase):
-    def test_valid_manifest_passes(self) -> None:
-        self.assertEqual(manifest.validate_manifest(_valid_manifest()), [])
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self._make_fixture()
 
-    def test_missing_or_bad_fields_fail(self) -> None:
-        data = _valid_manifest()
-        data.pop("git_commit")
-        self.assertTrue(any("missing or empty git_commit" in e for e in manifest.validate_manifest(data)))
+    def _write(self, rel: str, data: str | bytes) -> Path:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, bytes):
+            path.write_bytes(data)
+        else:
+            path.write_text(data, encoding="utf-8")
+        return path
 
-        data = _valid_manifest()
-        data["schema_version"] = 2
-        self.assertTrue(any("schema_version" in e for e in manifest.validate_manifest(data)))
+    def _module_json(
+        self,
+        path: str,
+        *,
+        name: str,
+        sources: list[str],
+        depends: list[str] | None = None,
+        exports: list[str] | None = None,
+        include_dirs: list[str] | None = None,
+        tests: list[dict] | None = None,
+        symbol: str,
+        marker: str,
+    ) -> dict:
+        data = {
+            "schema_version": 1,
+            "name": name,
+            "subsystem": "core-kernel",
+            "description": f"fixture module {name}",
+            "sources": sources,
+            "include_dirs": include_dirs or [],
+            "depends": depends or [],
+            "exports": exports or [],
+            "tests": tests or [],
+            "link_check": {"symbol": symbol, "marker": marker},
+        }
+        self._write(f"drivers/{path}/module.json", json.dumps(data, indent=2) + "\n")
+        return data
 
-        data = _valid_manifest()
-        data["kernel"]["sha256"] = "short"
-        self.assertTrue(any("kernel: sha256" in e for e in manifest.validate_manifest(data)))
+    def _make_fixture(self) -> None:
+        self._write(
+            "pins/xnu.toml",
+            "[xnu]\n"
+            'version = "xnu-11215.81.4"\n'
+            'tag = "xnu-11215.81.4"\n'
+            f'commit = "{COMMIT}"\n\n'
+            "[darwin-xnu-build]\n"
+            f'commit = "{DXB_COMMIT}"\n',
+        )
+        self._write("kernel/patches/xnu-11215.81.4/series", "link/0001-test.patch\n")
+        self._write("kernel/patches/xnu-11215.81.4/link/0001-test.patch", "patch body\n")
+        self._write(
+            "kernel/patches/xnu-11215.81.4/link/0001-test.patch.license",
+            "SPDX-License-Identifier: APSL-2.0\n",
+        )
+        self._write("kernel/subsystems/core-kernel/manifest.toml", "schema_version = 1\n")
+        self._module_json(
+            "common/hello",
+            name="hello",
+            sources=["hello.c"],
+            symbol="raphael_hello_probe",
+            marker="raphael-ios18-hello-module",
+        )
+        self._write(
+            "drivers/common/hello/hello.c",
+            'const char raphael_hello_marker[] = "raphael-ios18-hello-module";\n'
+            "int raphael_hello_probe(void) { return 0; }\n",
+        )
+        self._module_json(
+            "protocol/extra",
+            name="extra",
+            sources=["src/extra.c"],
+            depends=["common/hello"],
+            exports=["include/extra.h"],
+            include_dirs=["include"],
+            symbol="raphael_extra_probe",
+            marker="raphael-ios18-extra-module",
+        )
+        self._write(
+            "drivers/protocol/extra/src/extra.c",
+            'const char extra_marker[] = "raphael-ios18-extra-module";\n'
+            "int raphael_extra_probe(void) { return 0; }\n",
+        )
+        self._write("drivers/protocol/extra/include/extra.h", "int raphael_extra_probe(void);\n")
+        self._write(
+            "boards/raphael/modules.toml",
+            "schema_version = 1\n\n[profiles]\n"
+            'daily = ["protocol/extra", "common/hello"]\n'
+            'debug = ["protocol/extra", "common/hello"]\n'
+            'recovery = ["protocol/extra", "common/hello"]\n',
+        )
+        self.kernel_path = self._write(
+            "out/kernel.macho",
+            b"\x7fKERNEL raphael-ios18-hello-module raphael-ios18-extra-module tail",
+        )
+        self.objects_dir = self.root / "kernel-ci" / "objects"
+        hello_obj = self.objects_dir / contract.object_rel_path("common/hello", "hello.c")
+        hello_obj.parent.mkdir(parents=True, exist_ok=True)
+        hello_obj.write_bytes(b"\x7fOBJ _raphael_hello_probe\0")
+        extra_obj = self.objects_dir / contract.object_rel_path("protocol/extra", "src/extra.c")
+        extra_obj.parent.mkdir(parents=True, exist_ok=True)
+        extra_obj.write_bytes(b"\x7fOBJ _raphael_extra_probe\0")
+        self.hello_obj = hello_obj
+        self.extra_obj = extra_obj
 
-        data = _valid_manifest()
-        data["modules"] = []
-        self.assertTrue(any("modules must be a non-empty list" in e for e in manifest.validate_manifest(data)))
+    def _build(self, output: Path | None = None) -> dict:
+        return manifest.build_manifest(
+            self.root,
+            self.kernel_path,
+            self.objects_dir,
+            GIT_COMMIT,
+            BUILD_INFO,
+            output=output,
+        )
 
-        data = _valid_manifest()
-        data["tests"]["hello_module_linked"] = False
-        self.assertTrue(any("hello_module_linked" in e for e in manifest.validate_manifest(data)))
+    def test_valid_manifest_builds_passes_and_matches_hashes(self) -> None:
+        result = self._build()
+        self.assertEqual(manifest.validate_manifest(result, root=self.root), [])
+        self.assertEqual(
+            [m["path"] for m in result["modules"]], ["common/hello", "protocol/extra"]
+        )
+        self.assertEqual([m["name"] for m in result["modules"]], ["hello", "extra"])
+        self.assertEqual(result["xnu"]["commit"], COMMIT)
+        self.assertEqual(result["darwin_xnu_build"]["commit"], DXB_COMMIT)
+        self.assertEqual(result["patch_series"]["patches"], ["link/0001-test.patch"])
+        expected_patch_hash = hashlib.sha256()
+        patches_dir = self.root / "kernel" / "patches" / "xnu-11215.81.4"
+        expected_patch_hash.update((patches_dir / "series").read_bytes())
+        expected_patch_hash.update((patches_dir / "link/0001-test.patch").read_bytes())
+        expected_patch_hash.update((patches_dir / "link/0001-test.patch.license").read_bytes())
+        self.assertEqual(result["patch_series"]["patch_tree_sha256"], expected_patch_hash.hexdigest())
+        self.assertEqual(result["kernel"]["sha256"], _sha256(self.kernel_path))
+        self.assertEqual(result["kernel"]["size"], self.kernel_path.stat().st_size)
+        self.assertEqual(
+            result["tests"], {"modules_built": True, "modules_linked": True}
+        )
+        hello = result["modules"][0]
+        self.assertEqual(
+            hello["module_json_sha256"],
+            _sha256(self.root / "drivers/common/hello/module.json"),
+        )
+        self.assertEqual(len(hello["sources"]), 1)
+        self.assertEqual(hello["sources"][0]["file"], "drivers/common/hello/hello.c")
+        self.assertEqual(
+            hello["sources"][0]["sha256"],
+            _sha256(self.root / "drivers/common/hello/hello.c"),
+        )
+        self.assertEqual(hello["sources"][0]["object_sha256"], _sha256(self.hello_obj))
+        self.assertEqual(hello["sources"][0]["object_size"], self.hello_obj.stat().st_size)
+        self.assertTrue(hello["link_check"]["marker_found"])
+        self.assertEqual(hello["link_check"]["symbol"], "raphael_hello_probe")
+
+    def test_structural_failures(self) -> None:
+        valid = self._build()
+
+        def errors_for(mutator) -> list[str]:
+            data = copy.deepcopy(valid)
+            mutator(data)
+            return manifest.validate_manifest(data)
+
+        cases = [
+            (lambda d: d.pop("git_commit"), "missing or empty git_commit"),
+            (lambda d: d.__setitem__("schema_version", 2), "schema_version"),
+            (lambda d: d["kernel"].__setitem__("sha256", "short"), "kernel: sha256"),
+            (lambda d: d.__setitem__("modules", []), "modules must be a non-empty list"),
+            (lambda d: d["modules"][0].__setitem__("name", d["modules"][1]["name"]), "duplicate module name"),
+            (lambda d: d["modules"][0]["link_check"].__setitem__("marker_found", False), "marker_found must be true"),
+            (
+                lambda d: d["modules"][0]["sources"][0].__setitem__("object", "../escape.o"),
+                "invalid object path",
+            ),
+            (
+                lambda d: d["modules"][0]["sources"][0].__setitem__("file", "drivers/other/hello.c"),
+                "must stay inside the module directory",
+            ),
+            (lambda d: d["modules"][0].__setitem__("module_json_sha256", "short"), "module_json_sha256"),
+            (lambda d: d["tests"].__setitem__("modules_built", False), "tests.modules_built must be true"),
+            (lambda d: d["tests"].__setitem__("modules_linked", False), "tests.modules_linked must be true"),
+        ]
+        for mutator, expected in cases:
+            with self.subTest(expected=expected):
+                errors = errors_for(mutator)
+                self.assertTrue(any(expected in err for err in errors), errors)
 
     def test_missing_tables_fail_together(self) -> None:
-        data = _valid_manifest()
+        data = self._build()
         for key in ("xnu", "darwin_xnu_build", "patch_series", "build", "kernel", "tests"):
             data.pop(key)
         errors = manifest.validate_manifest(data)
@@ -96,28 +251,173 @@ class KernelManifestTest(unittest.TestCase):
         for key in ("xnu", "darwin_xnu_build", "patch_series", "build", "kernel", "tests"):
             self.assertIn(key, joined)
 
-    def test_cli_validate(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "kernel-manifest.json"
-            path.write_text(json.dumps(_valid_manifest()), encoding="utf-8")
-            cp = subprocess.run(
-                [sys.executable, str(MANIFEST_TOOL), "validate", str(path)],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(cp.returncode, 0, cp.stderr)
-            self.assertIn("kernel-manifest: OK", cp.stdout)
+    def test_root_cross_checks_fail_on_mismatch(self) -> None:
+        valid = self._build()
 
-            bad = copy.deepcopy(_valid_manifest())
-            bad["tests"]["hello_module_linked"] = False
-            path.write_text(json.dumps(bad), encoding="utf-8")
-            cp = subprocess.run(
-                [sys.executable, str(MANIFEST_TOOL), "validate", str(path)],
-                capture_output=True,
-                text=True,
+        def root_errors_for(mutator) -> list[str]:
+            data = copy.deepcopy(valid)
+            mutator(data)
+            return manifest.validate_manifest(data, root=self.root)
+
+        cases = [
+            (lambda d: d["modules"].pop(), "modules list does not match enabled modules"),
+            (lambda d: d["modules"][0].__setitem__("name", "other"), "name does not match module.json"),
+            (
+                lambda d: d["modules"][0].__setitem__("module_json_sha256", "0" * 64),
+                "module_json_sha256 does not match module.json",
+            ),
+            (
+                lambda d: d["modules"][0]["sources"][0].__setitem__("sha256", "0" * 64),
+                "sha256 does not match source",
+            ),
+            (
+                lambda d: d["modules"][0]["link_check"].__setitem__("marker", "other-marker"),
+                "marker does not match module.json",
+            ),
+            (lambda d: d["patch_series"].__setitem__("patches", []), "patch_series.patches does not match"),
+            (lambda d: d["patch_series"].__setitem__("patch_tree_sha256", "0" * 64), "patch_tree_sha256 does not match"),
+            (lambda d: d["xnu"].__setitem__("commit", "e" * 40), "xnu.commit does not match pins/xnu.toml"),
+        ]
+        for mutator, expected in cases:
+            with self.subTest(expected=expected):
+                errors = root_errors_for(mutator)
+                self.assertTrue(any(expected in err for err in errors), errors)
+
+        # On-disk module source changes invalidate the manifest.
+        self._write(
+            "drivers/common/hello/hello.c",
+            'const char raphael_hello_marker[] = "raphael-ios18-hello-module";\n'
+            "int raphael_hello_probe(void) { return 1; }\n",
+        )
+        errors = manifest.validate_manifest(valid, root=self.root)
+        self.assertTrue(any("sha256 does not match source" in err for err in errors), errors)
+
+    def test_build_fails_on_missing_marker_symbol_or_object(self) -> None:
+        self.kernel_path.write_bytes(b"\x7fKERNEL raphael-ios18-hello-module only")
+        with self.assertRaises(manifest.ManifestError) as ctx:
+            self._build()
+        self.assertIn("raphael-ios18-extra-module", str(ctx.exception))
+        self.kernel_path.write_bytes(
+            b"\x7fKERNEL raphael-ios18-hello-module raphael-ios18-extra-module tail"
+        )
+
+        self.extra_obj.write_bytes(b"\x7fOBJ no symbol here")
+        with self.assertRaises(manifest.ManifestError) as ctx:
+            self._build()
+        self.assertIn("link_check symbol 'raphael_extra_probe' not found", str(ctx.exception))
+        self.extra_obj.write_bytes(b"\x7fOBJ _raphael_extra_probe\0")
+
+        self.extra_obj.unlink()
+        with self.assertRaises(manifest.ManifestError) as ctx:
+            self._build()
+        self.assertIn("missing module object for protocol/extra", str(ctx.exception))
+
+        self.kernel_path.unlink()
+        with self.assertRaises(manifest.ManifestError) as ctx:
+            self._build()
+        self.assertIn("missing kernel image", str(ctx.exception))
+
+    def test_build_rejects_bad_inputs(self) -> None:
+        with self.assertRaises(manifest.ManifestError):
+            manifest.build_manifest(self.root, self.kernel_path, self.objects_dir, "short", BUILD_INFO)
+        bad_info = dict(BUILD_INFO)
+        bad_info.pop("runner")
+        with self.assertRaises(manifest.ManifestError):
+            manifest.build_manifest(self.root, self.kernel_path, self.objects_dir, GIT_COMMIT, bad_info)
+        bad_info = dict(BUILD_INFO)
+        bad_info["runner"] = "  "
+        with self.assertRaises(manifest.ManifestError):
+            manifest.build_manifest(self.root, self.kernel_path, self.objects_dir, GIT_COMMIT, bad_info)
+        (self.root / "pins" / "xnu.toml").unlink()
+        with self.assertRaises(manifest.ManifestError):
+            self._build()
+
+    def test_repository_manifest_build_smoke(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            objects = tmpdir / "objects"
+            obj = objects / contract.object_rel_path("common/hello", "hello.c")
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            obj.write_bytes(b"\x7fOBJ _raphael_hello_probe\0")
+            kernel = tmpdir / "kernel.macho"
+            kernel.write_bytes(b"\x7fKERNEL raphael-ios18-hello-module")
+            out = tmpdir / "kernel-manifest.json"
+            result = manifest.build_manifest(
+                ROOT, kernel, objects, GIT_COMMIT, BUILD_INFO, output=out
             )
-            self.assertEqual(cp.returncode, 1)
-            self.assertIn("FAIL:", cp.stderr)
+            self.assertEqual(manifest.validate_manifest(result, root=ROOT), [])
+            self.assertEqual([m["path"] for m in result["modules"]], ["common/hello"])
+            self.assertTrue(out.is_file())
+            self.assertEqual(
+                manifest.load_and_validate(out, root=ROOT), []
+            )
+
+    def test_cli_build_and_validate(self) -> None:
+        out_file = self.root / "out" / "kernel-manifest.json"
+        cmd = [
+            sys.executable,
+            str(MANIFEST_TOOL),
+            "build",
+            "--root",
+            str(self.root),
+            "--kernel",
+            "out/kernel.macho",
+            "--objects-dir",
+            "kernel-ci/objects",
+            "--output",
+            str(out_file),
+            "--git-commit",
+            GIT_COMMIT,
+            "--runner",
+            BUILD_INFO["runner"],
+            "--host-macos",
+            BUILD_INFO["host_macos"],
+            "--xcode-version",
+            BUILD_INFO["xcode_version"],
+            "--target-macos",
+            BUILD_INFO["target_macos"],
+            "--kernel-config",
+            BUILD_INFO["kernel_config"],
+            "--arch",
+            BUILD_INFO["arch"],
+            "--machine-config",
+            BUILD_INFO["machine_config"],
+        ]
+        cp = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(cp.returncode, 0, msg=f"stdout={cp.stdout}\nstderr={cp.stderr}")
+        self.assertTrue(out_file.is_file())
+        cp = subprocess.run(
+            [
+                sys.executable,
+                str(MANIFEST_TOOL),
+                "validate",
+                str(out_file),
+                "--root",
+                str(self.root),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        self.assertIn("kernel-manifest: OK", cp.stdout)
+
+        bad = json.loads(out_file.read_text(encoding="utf-8"))
+        bad["modules"][0]["link_check"]["marker_found"] = False
+        out_file.write_text(json.dumps(bad), encoding="utf-8")
+        cp = subprocess.run(
+            [
+                sys.executable,
+                str(MANIFEST_TOOL),
+                "validate",
+                str(out_file),
+                "--root",
+                str(self.root),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("FAIL:", cp.stderr)
 
 
 if __name__ == "__main__":

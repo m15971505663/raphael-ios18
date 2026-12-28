@@ -13,5 +13,13 @@
     "symbol": "raphael_hello_probe",
     "marker": "raphael-ios18-hello-module"
   },
-  "tests": []
+  "tests": [
+    {
+      "name": "hello_host",
+      "sources": [
+        "tests/test_hello.c",
+        "hello.c"
+      ]
+    }
+  ]
 }

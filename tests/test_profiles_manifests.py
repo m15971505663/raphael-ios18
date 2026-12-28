@@ -109,7 +109,32 @@ class ConfigTruthTest(unittest.TestCase):
     def _make_repo(self) -> None:
         hello = self.root / "drivers" / "common" / "hello"
         hello.mkdir(parents=True)
-        (hello / "module.json").write_text("{}\n", encoding="utf-8")
+        (hello / "module.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "name": "hello",
+                    "subsystem": "core-kernel",
+                    "description": "fixture hello module",
+                    "sources": ["hello.c"],
+                    "include_dirs": [],
+                    "depends": [],
+                    "exports": [],
+                    "tests": [],
+                    "link_check": {
+                        "symbol": "raphael_hello_probe",
+                        "marker": "raphael-hello-fixture",
+                    },
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (hello / "hello.c").write_text(
+            'const char raphael_hello_marker[] = "raphael-hello-fixture";\n'
+            "int raphael_hello_probe(void) { return 0; }\n",
+            encoding="utf-8",
+        )
         for name in check.PROFILE_NAMES:
             self._write_profile(name)
         self._write(
@@ -498,6 +523,20 @@ class ConfigTruthTest(unittest.TestCase):
         errors = self._errors()
         self.assertTrue(
             any("missing subsystem manifest: kernel/subsystems/cpu/manifest.toml" in err for err in errors),
+            errors,
+        )
+
+    def test_bad_module_definition_fails_config_truth(self) -> None:
+        module_json = self.root / "drivers" / "common" / "hello" / "module.json"
+        data = json.loads(module_json.read_text(encoding="utf-8"))
+        data["sources"] = ["missing.c"]
+        module_json.write_text(json.dumps(data), encoding="utf-8")
+        errors = self._errors()
+        self.assertTrue(
+            any(
+                "drivers/common/hello/module.json: sources[0]: missing file 'missing.c'" in err
+                for err in errors
+            ),
             errors,
         )
 

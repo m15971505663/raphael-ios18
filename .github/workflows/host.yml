@@ -14,5 +14,7 @@ jobs:
           python-version: "3.12"
       - name: Repository checks and host tests
         run: ./tools/check
+      - name: Driver module host tests
+        run: ./tools/build drivers --output /tmp/raphael-drivers
       - name: Runtime overlay skeleton build
         run: ./tools/build runtime --output /tmp/raphael-runtime

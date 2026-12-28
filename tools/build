@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Unified build entry for raphael-ios18 (M0 skeleton).
+"""Unified build entry for raphael-ios18.
 
 Commands:
   preflight   aggregate host, private-input, pin-config, and output checks
   runtime     build the minimal deterministic runtime overlay payload
+  drivers     compile and run declared driver module host tests
 """
 from __future__ import annotations
 
@@ -13,12 +14,34 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 MIN_FREE_BYTES = 1 * 1024**3  # M0 runtime skeleton minimum; rootfs builds need more
+C_TEST_FLAGS = ("-std=c11", "-Wall", "-Wextra", "-Werror", "-O2")
+CXX_TEST_FLAGS = ("-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2")
+
+
+def _load_local_module(name: str, rel: str):
+    path = Path(__file__).resolve().parent.parent / rel
+    if not path.is_file():
+        return None
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+MODULE_CONTRACT = _load_local_module(
+    "raphael_module_contract_build", "kernel/module_contract.py"
+)
 
 
 def _load_fetch_inputs(root: Path):
@@ -194,6 +217,137 @@ def run_runtime(root: Path, version: str | None, output: Path | None) -> int:
     return cp.returncode
 
 
+def _compiler_command(cxx: bool) -> list[str]:
+    env_value = os.environ.get("CXX" if cxx else "CC")
+    if env_value and env_value.strip():
+        return shlex.split(env_value)
+    candidates = ("clang++", "g++", "c++") if cxx else ("clang", "gcc", "cc")
+    for candidate in candidates:
+        found = shutil.which(candidate)
+        if found:
+            return [found]
+    raise RuntimeError(
+        f"no {'C++ ' if cxx else ''}host compiler found"
+        f" (tried {', '.join(candidates)}; set {'CXX' if cxx else 'CC'})"
+    )
+
+
+def _run_driver_target(
+    root: Path,
+    info,
+    target: dict,
+    all_modules: dict,
+    output: Path,
+) -> tuple[bool, str]:
+    name = target["name"]
+    sources = target["sources"]
+    include_dirs = MODULE_CONTRACT.module_include_dirs(info, all_modules)
+    include_flags = [f"-I{d}" for d in include_dirs]
+    module_out = output / info.path.replace("/", "__") / name
+    module_out.mkdir(parents=True, exist_ok=True)
+
+    objects: list[Path] = []
+    needs_cxx = False
+    for source_rel in sources:
+        source_path = info.directory / source_rel
+        is_cxx = Path(source_rel).suffix in MODULE_CONTRACT.CXX_SUFFIXES
+        needs_cxx = needs_cxx or is_cxx
+        compiler = _compiler_command(is_cxx)
+        flags = CXX_TEST_FLAGS if is_cxx else C_TEST_FLAGS
+        obj_rel = source_rel.replace("/", "__") + ".o"
+        obj_path = module_out / obj_rel
+        cmd = [
+            *compiler,
+            *flags,
+            *include_flags,
+            "-c",
+            str(source_path),
+            "-o",
+            str(obj_path),
+        ]
+        cp = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+        if cp.returncode != 0:
+            detail = (cp.stderr or cp.stdout).strip()
+            return False, f"compile failed for {source_rel} ({' '.join(flags)}): {detail}"
+        objects.append(obj_path)
+
+    linker = _compiler_command(needs_cxx)
+    exe = module_out / name
+    link_cmd = [*linker, *[str(obj) for obj in objects], "-o", str(exe)]
+    cp = subprocess.run(link_cmd, cwd=root, capture_output=True, text=True)
+    if cp.returncode != 0:
+        detail = (cp.stderr or cp.stdout).strip()
+        return False, f"link failed: {detail}"
+
+    run = subprocess.run([str(exe)], cwd=root, capture_output=True, text=True)
+    if run.returncode != 0:
+        detail = (run.stderr or run.stdout).strip()
+        return False, f"test exited {run.returncode}: {detail}"
+    return True, ""
+
+
+def run_drivers(root: Path, output: Path) -> int:
+    if MODULE_CONTRACT is None:
+        print("build drivers: missing kernel/module_contract.py", file=sys.stderr)
+        return 2
+    root = root.resolve()
+    output = output.resolve()
+    if output.exists() and not output.is_dir():
+        print(f"build drivers: output path is not a directory: {output}", file=sys.stderr)
+        return 2
+    validation_errors = MODULE_CONTRACT.validate_modules(root)
+    if validation_errors:
+        for err in validation_errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        print(
+            f"drivers: FAIL ({len(validation_errors)} module validation error(s))",
+            file=sys.stderr,
+        )
+        return 1
+
+    modules, parse_errors = MODULE_CONTRACT.load_all_modules(root)
+    if parse_errors:
+        for err in parse_errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
+    if output.exists():
+        shutil.rmtree(output)
+    output.mkdir(parents=True)
+
+    passed = 0
+    failed = 0
+    total_tests = 0
+    for path in sorted(modules):
+        info = modules[path]
+        targets = info.data.get("tests", [])
+        if not targets:
+            print(f"==> {path}: no host tests")
+            continue
+        print(f"==> {path}: {len(targets)} host test target(s)")
+        for target in targets:
+            total_tests += 1
+            ok, detail = _run_driver_target(root, info, target, modules, output)
+            if ok:
+                passed += 1
+                print(f"PASS {path}:{target['name']}")
+            else:
+                failed += 1
+                print(f"FAIL {path}:{target['name']}: {detail}", file=sys.stderr)
+    if failed:
+        print(
+            f"drivers: FAIL ({len(modules)} module(s), {passed}/{total_tests} test(s) passed, "
+            f"{failed} failed)",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"drivers: OK ({len(modules)} module(s), {passed}/{total_tests} test(s) passed, "
+        f"output {output})"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     default_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(
@@ -212,6 +366,14 @@ def main(argv: list[str] | None = None) -> int:
     rt.add_argument("--version", default=None)
     rt.add_argument("--output", default=None)
 
+    drv = sub.add_parser("drivers", help="compile and run driver module host tests")
+    drv.add_argument("--root", default=str(default_root))
+    drv.add_argument(
+        "--output",
+        default=None,
+        help="output directory (default: <root>/artifacts/drivers)",
+    )
+
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     if args.command == "preflight":
@@ -228,6 +390,13 @@ def main(argv: list[str] | None = None) -> int:
         if output is not None and not output.is_absolute():
             output = root / output
         return run_runtime(root, args.version, output)
+    if args.command == "drivers":
+        output = (
+            Path(args.output) if args.output else root / "artifacts" / "drivers"
+        )
+        if not output.is_absolute():
+            output = root / output
+        return run_drivers(root, output)
     parser.error(f"unknown command: {args.command}")
     return 2
 

@@ -50,9 +50,9 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 仓库：`m15971505663/raphael-ios18`（私有）。
 - Actions：已启用；默认 `GITHUB_TOKEN` 权限 `read`。
 - Workflows：
-  - `host.yml`：Ubuntu 24.04，push/PR 运行 `./tools/check`（静态检查 + 14 项主机测试）；已验证通过（run 52213718281、52214468088）。
+  - `host.yml`：Ubuntu 24.04，push/PR 运行 `./tools/check`（静态检查 + 当前 139 项主机测试）与 `./tools/build drivers`、`./tools/build runtime` 骨架构建。
   - macOS 工具链探测（临时 `macos-probe`，run 52214468734；已记录后移除 workflow）：`macos-15-intel` 可用，runner image `macos-15` 20261215.0925.1 → **macOS 15.8.3 (24H241)**、**Xcode 16.4 (16F6)**、Apple clang 17.0.0、Python 3.14.7、15 GiB RAM / 4 vCPU、根卷可用约 104 GiB。`kernel.yml` 固定使用 `macos-15-intel`；xnu-11215.81.4 构建按 pins/xnu.toml 选用 runner 上的 **Xcode 16.2 (16C5032a)** 作为 era-matched 工具链（RELEASE VMAPPLE，run 52243104410 成功；DEVELOPMENT 的 UBSan verifier 需后续单独处理）。
-  - `kernel.yml`（T-M0-08）：push 修改 pins/xnu、kernel/patches、drivers/common/hello、tools/xnu-tree 或 workflow 时触发，也可手动 `workflow_dispatch`；产出 `kernel-macho` artifact（`kernel.macho` + `kernel-manifest.json`）。
+  - `kernel.yml`（T-M0-08 / T-M1-02）：push 修改 pins/xnu、kernel/patches、kernel/module_contract.py、kernel/ci_modules.py、kernel/manifest.py、kernel/subsystems/**、drivers/**、boards/raphael/modules.toml、boards/profiles/**、tools/build 或 workflow 时触发，也可手动 `workflow_dispatch`；运行 driver 主机测试、按 `modules.toml` + `module.json` 通用编译/链接启用模块，产出 `kernel-macho` artifact（`kernel.macho` + `kernel-manifest.json`）。
   - `rootfs.yml` / `release.yml`：待 `image/`、`release` 工具落地后接入；Apple 文件/私有固件只放本地或私有 runner 缓存/secret，不入 artifact 公开分发。
 - 推送注意：当前环境直连 GitHub 超时，`git push` 需要 `https_proxy=http://127.0.0.1:7897`；`gh`/Actions 调用正常。
 

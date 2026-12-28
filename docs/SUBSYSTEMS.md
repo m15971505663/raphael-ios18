@@ -7,7 +7,7 @@
 
 | 子系统 | 状态 | 关键模块/职责 | 依赖 | 已归档证据 | 下一步 |
 | --- | --- | --- | --- | --- | --- |
-| `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello 外部模块 marker（commit `27d8dc5`） | M1：T-M1-02 模块框架/CI；保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案 |
+| `core-kernel` | porting | XNU 11215 通用适配、外部模块链接 hook、日志/trace、驱动模块框架（`module.json` v1 / `tools/build drivers` / 通用 kernel CI manifest） | — | CI run 52243104410：vanilla XNU `kernel.macho` + hello 外部模块 marker（commit `27d8dc5`）；T-M1-02 模块框架本地验证待主控验收 | M1：T-M1-02 验收后保持 RELEASE CI 绿灯，补 DEVELOPMENT 工具链方案；后续模块按 `module.json` 接入 |
 | `platform` | todo | SM8150 时钟/RPMh/SPMI/TLMM、PON/按键/RTC/电量计/充电、重启/关机语义 | core-kernel | — | M1：T-M1-10/11 最小 SPMI/PMIC/PON/RTC 与时钟/RPMh |
 | `cpu` | todo | 8 核 PSCI、cpufreq/DVFS、拓扑 | platform | — | M1：T-M1-12 8 核 PSCI bring-up |
 | `storage` | todo | UFS、HFS+ root、flush/durability | platform | — | M1：T-M1-13 UFS + HFS+ 只读根卷挂载 |
@@ -22,4 +22,4 @@
 | `cellular` | todo | MPSS、IPA/GSI2、QMI、CommCenter 适配 | platform, usb | — | M4：数据上网 |
 | `sensors` | todo | 手电、振动、按键、光感、霍尔 | platform | — | M4：基础传感器 |
 
-> 当前为手工初始表；M1 阶段已建立 `kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`、`boards/profiles/*.toml`、`boards/raphael/modules.toml`（T-M1-01），由 `tools/check` 校验 schema/依赖/模块引用/boot-arg；各子系统证据落地后由 `tools/evidence` 生成/校验，避免手工漂移。
+> 当前为手工初始表；M1 阶段已建立 `kernel/subsystems/{core-kernel,platform,cpu,storage,usb}/manifest.toml`、`boards/profiles/*.toml`、`boards/raphael/modules.toml`（T-M1-01）与驱动模块契约/主机测试/CI 框架（T-M1-02：`drivers/README.md`、`kernel/module_contract.py`、`tools/build drivers`、`kernel/ci_modules.py`、通用 `kernel/manifest.py`），由 `tools/check` 校验 schema/依赖/模块引用/boot-arg/module.json；各子系统证据落地后由 `tools/evidence` 生成/校验，避免手工漂移。

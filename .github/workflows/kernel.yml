@@ -6,7 +6,13 @@ on:
       - "pins/xnu.toml"
       - "kernel/patches/**"
       - "kernel/manifest.py"
-      - "drivers/common/hello/**"
+      - "kernel/module_contract.py"
+      - "kernel/ci_modules.py"
+      - "kernel/subsystems/**"
+      - "drivers/**"
+      - "boards/raphael/modules.toml"
+      - "boards/profiles/**"
+      - "tools/build"
       - "tools/xnu-tree"
       - ".github/workflows/kernel.yml"
   workflow_dispatch:
@@ -19,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  vanilla-xnu-hello:
+  vanilla-xnu-modules:
     runs-on: macos-15-intel
     timeout-minutes: 180
     env:
@@ -78,21 +84,23 @@ jobs:
           printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/dxb-shims/xcodes"
           chmod +x "$RUNNER_TEMP/dxb-shims/gum" "$RUNNER_TEMP/dxb-shims/xcodes"
 
-      - name: Build hello module object
+      - name: Run driver module host tests
+        run: ./tools/build drivers --output "$RUNNER_TEMP/raphael-drivers"
+
+      - name: Build enabled driver module objects
         run: |
           set -euo pipefail
-          xcrun --sdk macosx clang -c -arch arm64e -mkernel -mmacosx-version-min=15.2 -O2 \
-            -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
-            -o kernel-ci/hello.o drivers/common/hello/hello.c
-          ls -l kernel-ci/hello.o
-          xcrun nm kernel-ci/hello.o | grep -E '_raphael_hello_(probe|marker)'
+          python3 kernel/ci_modules.py build-objects \
+            --root . \
+            --output-dir kernel-ci/objects \
+            --object-list kernel-ci/external_objects.txt
+          cat kernel-ci/external_objects.txt
 
       - name: Build XNU with external module link hook
         working-directory: kernel-ci/dxb
-        env:
-          EXTERNAL_MODULE_OBJECTS: ${{ github.workspace }}/kernel-ci/hello.o
         run: |
           export PATH="$RUNNER_TEMP/dxb-shims:$PATH"
+          export EXTERNAL_MODULE_OBJECTS="$(tr '\n' ' ' < "$GITHUB_WORKSPACE/kernel-ci/external_objects.txt")"
           set +e
           bash build.sh > "$GITHUB_WORKSPACE/kernel-ci/build.log" 2>&1
           rc=$?
@@ -109,94 +117,20 @@ jobs:
           mkdir -p out
           test -f kernel-ci/dxb/build/xnu.obj/kernel.release.vmapple
           cp kernel-ci/dxb/build/xnu.obj/kernel.release.vmapple out/kernel.macho
-          python3 - <<'PY'
-          import hashlib, json, os, tomllib
-          from pathlib import Path
-
-          def sha256_file(path):
-              h = hashlib.sha256()
-              with open(path, "rb") as f:
-                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                      h.update(chunk)
-              return h.hexdigest()
-
-          root = Path(".")
-          pin = tomllib.loads((root / "pins/xnu.toml").read_text(encoding="utf-8"))
-          version = pin["xnu"]["version"]
-          patches_dir = root / "kernel/patches" / version
-          series = [
-              line.strip()
-              for line in (patches_dir / "series").read_text(encoding="utf-8").splitlines()
-              if line.strip() and not line.lstrip().startswith("#")
-          ]
-          patch_hash = hashlib.sha256()
-          patch_hash.update((patches_dir / "series").read_bytes())
-          for rel in series:
-              patch_hash.update((patches_dir / rel).read_bytes())
-              patch_hash.update((patches_dir / (rel + ".license")).read_bytes())
-
-          module_dir = root / "drivers/common/hello"
-          module_json_path = module_dir / "module.json"
-          module = json.loads(module_json_path.read_text(encoding="utf-8"))
-          source_rel = module["sources"][0]
-          source_path = module_dir / source_rel
-          marker = module["link_check"]["marker"].encode()
-          kernel_path = root / "out/kernel.macho"
-          kernel_bytes = kernel_path.read_bytes()
-          marker_found = marker in kernel_bytes
-
-          manifest = {
-              "schema_version": 1,
-              "git_commit": os.environ["GITHUB_SHA"],
-              "xnu": {
-                  "version": pin["xnu"]["version"],
-                  "tag": pin["xnu"]["tag"],
-                  "commit": pin["xnu"]["commit"],
-              },
-              "darwin_xnu_build": {
-                  "commit": pin["darwin-xnu-build"]["commit"],
-              },
-              "patch_series": {
-                  "patches": series,
-                  "patch_tree_sha256": patch_hash.hexdigest(),
-              },
-              "build": {
-                  "runner": "macos-15-intel",
-                  "host_macos": os.environ["HOST_MACOS"],
-                  "xcode_version": os.environ["XCODE_VERSION"],
-                  "target_macos": os.environ["MACOS_VERSION"],
-                  "kernel_config": os.environ["KERNEL_CONFIG"],
-                  "arch": os.environ["ARCH_CONFIG"],
-                  "machine_config": os.environ["MACHINE_CONFIG"],
-              },
-              "kernel": {
-                  "file": "kernel.macho",
-                  "size": len(kernel_bytes),
-                  "sha256": sha256_file(kernel_path),
-              },
-              "modules": [
-                  {
-                      "name": module["name"],
-                      "subsystem": module["subsystem"],
-                      "source": str(Path("drivers/common/hello") / source_rel),
-                      "module_json_sha256": sha256_file(module_json_path),
-                      "source_sha256": sha256_file(source_path),
-                      "object_sha256": sha256_file(root / "kernel-ci/hello.o"),
-                      "object_size": (root / "kernel-ci/hello.o").stat().st_size,
-                      "marker": module["link_check"]["marker"],
-                  }
-              ],
-              "tests": {
-                  "hello_module_linked": marker_found,
-              },
-          }
-          (root / "out/kernel-manifest.json").write_text(
-              json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-          )
-          if not marker_found:
-              raise SystemExit("hello marker not found in kernel.macho")
-          PY
-          python3 kernel/manifest.py validate out/kernel-manifest.json
+          python3 kernel/manifest.py build \
+            --root . \
+            --kernel out/kernel.macho \
+            --objects-dir kernel-ci/objects \
+            --output out/kernel-manifest.json \
+            --git-commit "$GITHUB_SHA" \
+            --runner "macos-15-intel" \
+            --host-macos "$HOST_MACOS" \
+            --xcode-version "$XCODE_VERSION" \
+            --target-macos "$MACOS_VERSION" \
+            --kernel-config "$KERNEL_CONFIG" \
+            --arch "$ARCH_CONFIG" \
+            --machine-config "$MACHINE_CONFIG"
+          python3 kernel/manifest.py validate out/kernel-manifest.json --root .
           cat out/kernel-manifest.json
 
       - name: Compress build log
