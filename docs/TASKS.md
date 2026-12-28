@@ -51,7 +51,7 @@
 | T-M0-01 | 文档口径同步 + `VERSION` | done | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板（已验收 `a3bebb4`） |
 | T-M0-02 | `pins/*.toml` 源锁定 | done | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源（已验收 `c3be5b4`） |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | done | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验（已验收 `f85929a`） |
-| T-M0-04 | `board.toml` 外设字段与来源 | todo | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
+| T-M0-04 | `board.toml` 外设字段与来源 | doing | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
 | T-M0-05 | `tools/xnu-tree` 原型 | todo | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
 | T-M0-06 | `tools/fetch-inputs` | todo | T-M0-02 | 按 pins 下载/校验上游输入工具 + 测试 |
 | T-M0-07 | `tools/build` preflight + runtime 骨架 | todo | T-M0-02 | `tools/build preflight`、runtime 最小构建 + 测试 |
@@ -143,7 +143,7 @@
 
 ### T-M0-04 — `board.toml` 外设字段与来源
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-M0-03
 - **目标**：补齐 M0 要求的板级外设最小事实与来源引用（display/touch/platform power/keys/usb/wifi/bt），维持单一事实来源。
 - **范围**：
