@@ -291,7 +291,7 @@
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
 | T-M1-20 | `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费 | done | T-M1-09, T-M1-19 | v0 header pack/parse/validate + v0/v2 地址/页大小/校验公式 + CLI 自动识别 + 测试（已验收 `ebe83c4`） |
 | T-M1-21 | `tools/device` 受控 `ram-boot`（RAM 启动，不写闪存） | done | T-M1-04, T-M1-20 | `fastboot boot` 安全封装（校验镜像/设备/超时/恢复提示/合并输出/绝不写 flash）+ mock tests（已验收 `c5c06b4`） |
-| T-M1-22 | M1 启动初始化序列 host 集成测试（platform/clock/CPU/UFS/USB 后端串接） | doing | T-M1-10～T-M1-14 | 跨模块 mock 后端初始化顺序/失败传播/只读挂载/USB 日志帧 host harness + tests |
+| T-M1-22 | M1 启动初始化序列 host 集成测试（platform/clock/CPU/UFS/USB 后端串接） | done | T-M1-10～T-M1-14 | 跨模块 mock 后端初始化顺序/失败传播/只读挂载/USB 日志帧 host harness + tests（已验收 `57cfdae`） |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
@@ -660,7 +660,7 @@
 
 ### T-M1-22 — M1 启动初始化序列 host 集成测试（platform/clock/CPU/UFS/USB 后端串接）
 
-- **状态**：doing
+- **状态**：done（验收 commit `57cfdae`）
 - **依赖**：T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14
 - **目标**：在不依赖真机/私有输入的 host 环境中，把已实现的 `clock-rpmh`、`platform`、`cpu`、`ufs`、`usb` 可移植模块通过同一套合成后端/状态机串起来，验证 M1 启动初始化顺序、跨模块依赖和失败传播，提前暴露模块接口/契约不一致（为后续 XNU 真机胶水提供参照）。
 - **范围**：
@@ -669,9 +669,9 @@
   - 提供可重复执行入口并接入 `./tools/check`（或明确记录独立脚本），不修改各模块已验收 API/不回归现有 7 个模块测试；不改 `boards/raphael/board.toml` 真机事实；更新 `docs/STATUS.md`、`docs/SUBSYSTEMS.md`（如适用）；不改 `docs/TASKS.md`。
 - **非目标**：不实现 XNU/IOKit/真实 MMIO/中断/固件加载、不接触设备、不写闪存、不声明真机 bring-up 通过、不引入私有输入/旧仓代码。
 - **验收**：
-  - `./tools/check` 全绿（新增 host 集成测试通过且 mutation/负例能失败）；现有 `./tools/build drivers` 7/7 保持通过。
-  - 文档记录测试覆盖的启动序列/失败矩阵与未覆盖的真机胶水部分（留后续内核胶水/T-M1-16）。
-- **证据**：验收后由主控回填 commit/测试输出。
+  - [x] `./tools/check` 全绿（新增 host 集成测试通过且 mutation/负例能失败）；现有 `./tools/build drivers` 7/7 保持通过。
+  - [x] 文档记录测试覆盖的启动序列/失败矩阵与未覆盖的真机胶水部分（留后续内核胶水/T-M1-16）。
+- **证据**：commit `57cfdae`；`./tools/check`（337 项主机测试全绿，新增 `tests/test_m1_bringup.py` 12 项含 8 个模块源码 mutation）、`./drivers/soc/sm8150/tests/run_tests.sh`（`m1_bringup_host: all checks passed`）、`./tools/build drivers` 7/7 通过；覆盖 clock-rpmh→platform→CPU→UFS→USB/ECM/log UDP 5140 初始化顺序、board 参数、失败传播/回滚/只读保护；host 合成后端，不声明真机 bring-up。
 
 ---
 
@@ -680,7 +680,7 @@
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 需重新拆卡定义 recovery 载荷 ABI（XNU/Darwin userland 或 Linux initramfs）与 sshd 构建链。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；当前各驱动为可移植核心+backend 回调，真机仍缺 XNU 侧平台/时钟/RPMh/SPMI/CPU PSCI/UFS/HFS+ 挂载/USB DWC3 事件与 IOKit 胶水、boot chain 真机集成（payload/加载地址/AVB）以及 XNU boot_args/入口适配；主控需在派发 `T-M1-16` 前拆出对应真机胶水任务。
-- **真机胶水任务线已启动（2026-12-29）**：用户确认拆分并执行真机胶水任务；`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，只 `fastboot boot` 的受控 RAM 启动入口，mock 测试，未执行真机）；`T-M1-22` 在主机侧串接 platform/clock/CPU/UFS/USB 后端做启动初始化序列集成测试；后续再按证据拆引导镜像真机布局、XNU/驱动胶水与 `T-M1-16` RAM 冒烟任务。`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
+- **真机胶水任务线进度（2026-12-29）**：`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，受控 RAM-only `ram-boot`，mock 测试，未执行真机）；`T-M1-22` 已验收（`57cfdae`，host 合成后端串接 platform/clock/CPU/UFS/USB 初始化序列）；当前主机侧可执行任务已完成，下一步需拆真机胶水实现任务（引导镜像真机布局/stage0 入口与 AVB、XNU kernel/IOKit backend 胶水与真机内存窗口取证），再进入 `T-M1-16` RAM 冒烟；`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
 - **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
 - **不做持久写入**：M1 Gate 全程只用 `fastboot boot`；任何写 `boot`/overlay/分区操作必须另行用户确认、有回退镜像与发布 manifest。
