@@ -360,6 +360,7 @@ class KernelManifestTest(unittest.TestCase):
                     "soc/sm8150/clock-rpmh",
                     "soc/sm8150/platform",
                     "soc/sm8150/cpu",
+                    "soc/sm8150/ufs",
                 ],
             )
             self.assertTrue(out.is_file())

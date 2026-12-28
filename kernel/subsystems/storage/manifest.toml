@@ -1,15 +1,21 @@
 schema_version = 1
 name = "storage"
-status = "todo"
+status = "porting"
 description = "UFS controller, read-only HFS+ root volume mount, flush/durability"
 depends = ["platform"]
-modules = []
-host_tests = []
+modules = ["soc/sm8150/ufs"]
+host_tests = [
+  "drivers/soc/sm8150/ufs/tests/test_ufs.c",
+  "tests/test_ufs_driver.py",
+]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-13: implement minimal UFS driver and read-only HFS+ root mount"
+next_action = "T-M1-16: bind the kernel glue controller/PHY/clock MMIO backend and XNU HFS+ read-only root mount hook, then collect read-only mount evidence on device"
 limits = [
-  "No storage driver implementation yet",
-  "Write/flush/durability paths deferred",
+  "Portable core only: kernel glue must supply UFS controller/PHY/reset/clock MMIO bring-up, sector reads and the XNU HFS+ root mount binding; no UFSHCI/QMP PHY/ICE register programming or exact clock rates are implemented in this task",
+  "Read-only path only: all writes return WRITE_PROTECTED with no write callback; no flush/durability/recovery journal (deferred)",
+  "Root filesystem is reused from XNU's existing HFS+ implementation via the kernel glue callback; no custom filesystem parser is added. XNU configuration/patches are unchanged, so the final XNU VFS mount glue hook is pending integration",
+  "Only the userdata root LBA range from board.toml is addressable; boot has only a size constraint (no LBA range in board.toml) and is not readable here; no other partitions are touched",
+  "No full rootfs image build (M2) and no on-device evidence until T-M1-16",
 ]

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "name": "sm8150_ufs",
+  "subsystem": "storage",
+  "description": "Minimal SM8150/raphael UFS block-device geometry, read-only root block path and read-only HFS+ root mount contract core.",
+  "sources": [
+    "src/sm8150_ufs.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [
+    "soc/sm8150/clock-rpmh"
+  ],
+  "exports": [
+    "include/sm8150_ufs.h"
+  ],
+  "link_check": {
+    "symbol": "sm8150_ufs_init",
+    "marker": "raphael-ios18-sm8150-ufs-module"
+  },
+  "tests": [
+    {
+      "name": "sm8150_ufs_host",
+      "sources": [
+        "tests/test_ufs.c",
+        "src/sm8150_ufs.c"
+      ]
+    }
+  ]
+}

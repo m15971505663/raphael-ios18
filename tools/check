@@ -121,7 +121,14 @@ BOARD_STRING_FIELDS = {
         "unique_chip_id",
     ),
     "memory": ("physical_ram", "xnu_owned_size"),
-    "storage": ("medium", "controller", "boot_partition", "root_partition", "root_fs"),
+    "storage": (
+        "medium",
+        "controller",
+        "reset_name",
+        "boot_partition",
+        "root_partition",
+        "root_fs",
+    ),
     "display": ("panel", "panel_model", "panel_type", "mode"),
     "touch": ("ic", "compatible", "i2c_bus", "cfg_name", "fw_name"),
     "power": (
@@ -159,6 +166,7 @@ BOARD_STRING_FIELDS = {
     ),
 }
 BOARD_INT_FIELDS = {
+    "storage": ("lanes_per_direction",),
     "display": ("bpp", "dsi_lanes", "vddio_uv", "vcie_uv", "reset_gpio", "te_gpio"),
     "touch": (
         "i2c_addr",
@@ -192,6 +200,12 @@ BOARD_INT_FIELDS = {
     "bluetooth": ("core_supply_uv", "pa_supply_uv", "ldo_supply_uv"),
 }
 BOARD_HEX_STRING_FIELDS = {
+    "storage": (
+        "controller_base",
+        "controller_size",
+        "phy_base",
+        "phy_size",
+    ),
     "display": (
         "dcs_brightness",
         "dcs_sleep_out",
@@ -245,6 +259,12 @@ BOARD_REQUIRED_SOURCES = {
     "storage": (
         "medium",
         "controller",
+        "controller_base",
+        "controller_size",
+        "phy_base",
+        "phy_size",
+        "lanes_per_direction",
+        "reset_name",
         "boot_partition",
         "boot_size_bytes",
         "root_partition",
@@ -697,7 +717,14 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
 
     storage = sections.get("storage")
     if storage is not None:
-        for field in ("boot_size_bytes", "root_size_bytes"):
+        for field in (
+            "boot_size_bytes",
+            "root_size_bytes",
+            "controller_base",
+            "controller_size",
+            "phy_base",
+            "phy_size",
+        ):
             value = storage.get(field)
             if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
                 errors.append(
@@ -710,6 +737,39 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
             and int(str(boot_size), 16) <= 0
         ):
             errors.append(f"{rel}: [storage].boot_size_bytes must be > 0")
+        for field, limit in (
+            ("controller_base", 0xFFFFFFFF),
+            ("controller_size", 0xFFFFFFFF),
+            ("phy_base", 0xFFFFFFFF),
+            ("phy_size", 0xFFFFFFFF),
+        ):
+            value = storage.get(field)
+            if _is_nonempty_str(value) and HEX_STRING_RE.fullmatch(str(value)):
+                if int(str(value), 16) <= 0:
+                    errors.append(f"{rel}: [storage].{field} must be > 0")
+                elif int(str(value), 16) > limit:
+                    errors.append(f"{rel}: [storage].{field} exceeds 32-bit range")
+        for base_field, size_field in (
+            ("controller_base", "controller_size"),
+            ("phy_base", "phy_size"),
+        ):
+            base = storage.get(base_field)
+            size = storage.get(size_field)
+            if (
+                _is_nonempty_str(base)
+                and _is_nonempty_str(size)
+                and HEX_STRING_RE.fullmatch(str(base))
+                and HEX_STRING_RE.fullmatch(str(size))
+            ):
+                base_value = int(str(base), 16)
+                size_value = int(str(size), 16)
+                if size_value > 0 and base_value + size_value - 1 > 0xFFFFFFFF:
+                    errors.append(
+                        f"{rel}: [storage].{base_field}+{size_field} exceeds 32-bit range"
+                    )
+        lanes = storage.get("lanes_per_direction")
+        if _is_int(lanes) and lanes <= 0:
+            errors.append(f"{rel}: [storage].lanes_per_direction must be > 0")
         for field in ("root_lba_start", "root_lba_end", "sector_size"):
             value = storage.get(field)
             if not _is_int(value) or value < 0:
@@ -719,6 +779,19 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         sector_size = storage.get("sector_size")
         if _is_int(sector_size) and sector_size <= 0:
             errors.append(f"{rel}: [storage].sector_size must be > 0")
+        elif _is_int(sector_size) and (sector_size & (sector_size - 1)) != 0:
+            errors.append(f"{rel}: [storage].sector_size must be a power of two")
+        root_fs = storage.get("root_fs")
+        if _is_nonempty_str(root_fs) and root_fs != "hfsplus":
+            errors.append(f"{rel}: [storage].root_fs must be hfsplus (XNU HFS+ reuse)")
+        boot_partition = storage.get("boot_partition")
+        root_partition = storage.get("root_partition")
+        if (
+            _is_nonempty_str(boot_partition)
+            and _is_nonempty_str(root_partition)
+            and boot_partition == root_partition
+        ):
+            errors.append(f"{rel}: [storage].root_partition must differ from boot_partition")
         start = storage.get("root_lba_start")
         end = storage.get("root_lba_end")
         root_size = storage.get("root_size_bytes")
@@ -730,6 +803,8 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
             and _is_nonempty_str(root_size)
             and HEX_STRING_RE.fullmatch(str(root_size))
         ):
+            if int(str(root_size), 16) <= 0:
+                errors.append(f"{rel}: [storage].root_size_bytes must be > 0")
             if end < start:
                 errors.append(
                     f"{rel}: [storage].root_lba_end must be >= root_lba_start"
