@@ -49,7 +49,7 @@
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
 | T-M0-01 | 文档口径同步 + `VERSION` | done | — | 修正与 ADR 冲突的文档、补 `VERSION`、接入任务看板（已验收 `a3bebb4`） |
-| T-M0-02 | `pins/*.toml` 源锁定 | doing | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源 |
+| T-M0-02 | `pins/*.toml` 源锁定 | done | T-M0-01 | 固定 XNU/工具链/Linux 参考/引导基线/Wi-Fi/GPU 来源（已验收 `c3be5b4`） |
 | T-M0-03 | `board.toml` 核心 schema 与校验 | todo | T-M0-02 | `boards/raphael/board.toml` 核心字段 + `tools/check` schema 校验 |
 | T-M0-04 | `board.toml` 外设字段与来源 | todo | T-M0-03 | display/touch/power/keys/usb/wifi/bt 最小字段与出处 |
 | T-M0-05 | `tools/xnu-tree` 原型 | todo | T-M0-02 | `sync`/`verify`/`export` + 主机测试 |
@@ -66,7 +66,7 @@
 - [x] 私有输入准备与 `tools/inputs` 校验通过
 - [x] 主机 preflight 与 macOS runner 探测记录（`docs/HOST-SETUP.md`）
 - [x] `VERSION` 与文档口径同步（T-M0-01，验收 commit `a3bebb4`）
-- [ ] `pins/*.toml` 源锁定（T-M0-02）
+- [x] `pins/*.toml` 源锁定（T-M0-02，验收 commit `c3be5b4`）
 - [ ] `boards/raphael/board.toml` 最小 schema 与来源引用（T-M0-03, T-M0-04）
 - [ ] `tools/xnu-tree` / `tools/fetch-inputs` 主机测试通过（T-M0-05, T-M0-06）
 - [ ] `tools/build` preflight/runtime 骨架（T-M0-07）
@@ -102,7 +102,7 @@
 
 ### T-M0-02 — `pins/*.toml` 源锁定
 
-- **状态**：doing
+- **状态**：done（验收 commit `c3be5b4`）
 - **依赖**：T-M0-01
 - **目标**：把 M0 构建/取证需要的外部来源与工具固定为可复现 pin；所有 URL/commit/版本必须真实核验，不猜不抄旧仓。
 - **范围**：
@@ -118,11 +118,11 @@
   - 更新 `docs/STATUS.md` 中 pins 待办为已完成（只更新本任务范围）。
 - **非目标**：不实现 `tools/fetch-inputs` 或构建工具；不把上游源码复制进仓库；不写入真实私有锁值。
 - **验收**：
-  - [ ] `./tools/check` 全绿（含新增 pins 测试）。
-  - [ ] 每个来源的 URL/commit/tag 经 `git ls-remote`、释放页或本地已存在固定文件核验，核验结果写入返回报告。
-  - [ ] `pins/boot.toml` 无上游 UEFI/UniXNU/DarwinBoot 代码 commit。
-  - [ ] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
-- **证据**：新增 pins 文件、测试代码、核验命令输出摘要（不贴私有值）。
+  - [x] `./tools/check` 全绿（含新增 pins 测试）。
+  - [x] 每个来源的 URL/commit/tag 经 `git ls-remote`、释放页或本地已存在固定文件核验，核验结果写入返回报告。
+  - [x] `pins/boot.toml` 无上游 UEFI/UniXNU/DarwinBoot 代码 commit。
+  - [x] 更新 `docs/STATUS.md`；不改 `docs/TASKS.md` 状态。
+- **证据**：commit `c3be5b4`、`./tools/check` 输出（23 项主机测试全绿）、CI run `52223192236` 成功、各 pin 核验摘要见任务报告。
 
 ### T-M0-03 — `board.toml` 核心 schema 与校验
 
