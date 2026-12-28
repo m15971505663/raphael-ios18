@@ -1,7 +1,7 @@
 # 当前状态
 
-> 更新时间：2026-12-28
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17/T-M1-18 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-19 真机布局取证执行中；T-M1-16 阻塞待真机胶水）**
+> 更新时间：2026-12-29
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17/T-M1-18 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-19 真机布局只读取证实现完成待主控验收；T-M1-16 阻塞待真机胶水）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -78,7 +78,7 @@
 - [x] `T-M1-17` 引导链 host 端到端集成与 stage0 payload 生成（验收 commit `2e4f63f`，`./tools/check` 292 项 + `./boot/e2e/run_tests.sh`）。
 - [x] `T-M1-18` DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配（验收 commit `925070e`，XNU commit `d4514f0b…` 来源核验，`./tools/check` 295 项 + `./boot/darwin/run_tests.sh` + `./boot/e2e/run_tests.sh`）。
 - [ ] `T-M1-16` M1 RAM 启动冒烟与 Gate 证据：`blocked`，依赖真机内核/引导链胶水任务拆分（XNU platform/clock/RPMh/SPMI/CPU/UFS/USB glue、boot chain payload/加载地址/AVB、真机内存窗口与设备只读取证）；`T-M1-15` SSH/recovery 载荷延后至 M2。
-- [ ] `T-M1-19` 真机 boot/ABL 布局只读取证（boot v2 加载地址/AVB/分区约束）：执行中（设备 fastboot 只读 + 本机 boot 备份解析；不写闪存）。
+- [x] `T-M1-19` 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB/分区约束）：实现完成待主控验收（设备 fastboot 只读 + 备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml [boot]` 来源化 + `tools/check` schema/测试；证据 `调试记录/2026-12-29-boot-layout/`；未写闪存）。
 
 ## 待取证项（board.toml）
 
@@ -95,7 +95,8 @@
   - `wifi`：驱动要求的 5 个 supply 名（`vdd-0.8-cx-mx` 等）的板级 PMIC/GPIO 映射与上电时序未在固定 board DTS 中定位；固件加载/QMI 校准为私有输入，后续按 `firmware.toml`/模块阶段处理。
   - `bluetooth`：UART 基址/时钟与三条 BT LDO 供电已记录；UART 波特率/流控/唤醒 GPIO 与 H4BC 传输细节待 M3 蓝牙阶段取证。
   - `boot/uefi` 硬件后端：UFS 块设备（控制器寄存器/时钟/供电与 FAT 逻辑扇区视图，T-M1-13 已落 UFS 几何/只读块路径核心，控制器/PHY MMIO 后端仍待取证并接入）、物理内存图发现来源（ABL/stage0 payload 与平台固件接口）、硬件单调定时器 tick/寄存器、按键 GPIO/PMIC 轮询与消抖、最小控制台物理输出后端均未在 T-M1-07 臆造，待对应任务以固定 Linux/规格书/真机证据接入。
-  - `storage`（T-M1-13 已落可移植核心）：UFSHCI 控制器寄存器初始化、QMP UFS PHY 初始化/上电序列、reset BCR 触发与电源轨时序、精确时钟频率（DT 仅给 `37500000..300000000` 范围，未选具体档位）、`GCC_UFS_PHY_PHY_AUX_CLK`/`GCC_UFS_MEM_CLKREF_CLK`、SMMU/ICE 配置、`boot` 分区 LBA 范围（board.toml 仅有大小约束）以及 XNU HFS+ VFS 挂载胶水回调绑定均未在本任务臆造，登记待后续内核胶水任务/T-M1-16 取证；真机只读根卷挂载证据归 T-M1-16。
+  - `storage`（T-M1-13 已落可移植核心）：UFSHCI 控制器寄存器初始化、QMP UFS PHY 初始化/上电序列、reset BCR 触发与电源轨时序、精确时钟频率（DT 仅给 `37500000..300000000` 范围，未选具体档位）、`GCC_UFS_PHY_PHY_AUX_CLK`/`GCC_UFS_MEM_CLKREF_CLK`、SMMU/ICE 配置以及 XNU HFS+ VFS 挂载胶水回调绑定均未在本任务臆造，登记待后续内核胶水任务/T-M1-16 取证；`boot` 分区 LBA 范围已由 T-M1-19 只读 GPT 取证落 `[boot].partition_lba_start/end`（`sde49` LBA 81920..114687，4096 B sectors = `0x8000000`）；真机只读根卷挂载证据归 T-M1-16。
+  - `boot`（T-M1-19 已落只读事实）：从备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` + fastboot 确证 stock boot 为 Android boot header v0（`page_size=4096`、`kernel_addr=0x8000`、`ramdisk_addr=0x0`、`second_addr=0x0`、`tags_addr=0x100`、无 dtb/dtbo/second、无 AVB footer；`boot` 分区 0x8000000、非 A/B），独立 `vbmeta` 为 AVB0 v1.0（0x20000，sha256 hash descriptor for boot/dtbo、chain system、hashtree vendor）；仍待取证：ABL 对 `header_version=2` 与 v2 `dtb` 段/地址的接受度、自研引导镜像自定义加载地址、AVB footer/vbmeta 签名与解锁 BL 下校验强制策略（本任务严格只读，不能 `fastboot boot/flash`；待 T-M1-16 RAM 启动单变量验证）。
 
 ## 私有输入准备（仓库外/`inputs/`，不入库）
 
@@ -213,8 +214,20 @@
 - 验证：`./tools/check` 全绿（295 测试）；`./boot/darwin/run_tests.sh` PASS；`./boot/e2e/run_tests.sh` PASS；`tests/test_boot_integrate.py` 8 项保持通过且 `boot/integrate.py` 私有输入策略/确定性未改；`./boot/darwin/build.sh` 双次字节一致、无未定义符号；证据归档工作区 `调试记录/2026-12-28-tm1-18-boot-args/{README.md,commands.txt,evidence.json}`（未入库）。
 - 未测/遗留：不改 `kernel/patches/`、不构建/修改 XNU；不实现真机 UEFI/驱动/硬件；真机 `virtBase/physBase/memSize/topOfKernelData/memSizeActual` 窗口事实、`Video`/machineType 含义、入口 MMU/异常级/缓存状态与 RAM 启动证据仍待 T-M1-16/后续内核胶水任务；`tests/test_pins.py` 未扩展校验 `[boot_args]` 新表（由 `tests/test_boot_darwin.py` 校验）。
 
+## 真机 boot/ABL 布局只读取证（T-M1-19，实现完成待主控验收）
+
+- 只读采集（设备 fastboot；未写闪存、未 `fastboot boot/flash/erase/format`、未 reboot、未改 GPT、未 `oem lock`/`fetch`）：`tools/device state` → `fastboot`；单字段 `fastboot getvar` 与 `fastboot getvar all`（后者仅重定向到 gitignored 0600 `inputs/device/getvar-all-20261229-boot-layout.txt`，绝不接管道；原始输出未打印/未入库/未写入证据）确认 `product=raphael`、`variant=SDM UFS`、`unlocked=yes`、`secure=yes`、`logical-block-size=0x1000`、`erase-block-size=0x1000`、`max-download-size=0x30000000`、`partition-size:boot=0x8000000`/`partition-type:boot=raw`、`partition-size:vbmeta=0x20000`/`partition-type:vbmeta=raw`；`slot-count`/`current-slot`/`has-slot:boot` 均 GetVar Not found（非 A/B）。
+- 备份校验与解析（只读，不复制镜像进仓、不作为构建输入）：`../备份/raphael-backup-20261225-234843/MANIFEST.sha256` `sha256sum -c --quiet` 52/52 通过；`boot.img` 134,217,728 B sha256 `f68f1842b3907ec01ce95028c6026224a31dd4cf543bf47876527163c421475a`；`vbmeta.img` 131,072 B sha256 `9f6cf42b95cadea5d92c872a0c06082c04a9d31718971cbd020e41040f8617b6`；`gpt-sde.bin` 9728 B sha256 `f8712dbeaae8377c654f2e58b87c0949bce8caff03e9001fc877df5bce6d78aa`。GPT `gpt-sde.bin`（entry table 位于备份文件偏移 1536，LBA 单位 4096 B）确认 `boot`=sde49 LBA 81920..114687（32768×4096=`0x8000000`，与 fastboot/备份大小一致）、`vbmeta`=sde10 LBA 256..287（32×4096=`0x20000`）、`dtbo`=sde45 LBA 24576..32767（`0x2000000`）、`abl`=sde35 LBA 8192..8703（`0x200000`），与 `by-name.txt` 匹配。
+- **boot.img 实际为 Android boot header v0（非 v2）**：`header_version=0`、`page_size=4096`、`kernel_addr=0x8000`、`ramdisk_addr=0x0`、`second_addr=0x0`、`tags_addr=0x100`、`second_size=dtb_size=recovery_dtbo_size=0`（v2 独有的 `header_size`/`recovery_dtbo`/`dtb` 字段在 v0 不存在，读取为 0）；`kernel_size=20,185,814`、`ramdisk_size=934,192`；`id` SHA-1 与 v0 公式 `SHA1(kernel||ksize||ramdisk||rsize||second||ssize)` 一致；`cmdline` 为 MIUI Android 11 字符串（仅记证据，不写入 board.toml），`extra_cmdline` 空，`os_version=0x1a00016b`；有效载荷止于 `0x1427000`，其后至 `0x8000000` 全 0。无 AVB footer（末 64 B 全 0，全镜像无 `AVBf`/`AVB0`）。
+- **vbmeta.img**：独立 `AVB0` v1.0 镜像（`algorithm_type=1`、auth 320/aux 2752、`release_string="avbtool 1.1.0"`、rollback_index=0、flags=0），含 chain descriptor `system`（rollback loc 1）、sha256 hash descriptor `boot`（image_size `0x29ee000`=43,966,464 B）与 `dtbo`（`0x4da0d9`=5,087,449 B）、hashtree descriptor `vendor`（sha1）及 build properties。因此 stock 方案是独立 `vbmeta` hash 校验 `boot`，boot 分区自身无 AVB footer。
+- 配置与门禁：`boards/raphael/board.toml` 新增 `[boot]`（`page_size`/`header_version`/`kernel_addr`/`ramdisk_addr`/`second_addr`/`tags_addr`/`dtb_addr`/`partition_lba_start`/`partition_lba_end`/`avb_footer_present`/`vbmeta_partition`/`vbmeta_partition_size`/`vbmeta_hash_algorithm`/`vbmeta_boot_hash_descriptor`，全部来源 `evidence:2026-12-29-boot-layout`）；`tools/check` 新增 `_validate_boot_section`（字段类型/hex/幂次页大小/工具链算法/来源表/`boot` LBA 范围与 `[storage].sector_size`/`boot_size_bytes` 一致性）；`tests/test_board.py` 新增 6 项 boot schema/来源/LBA 自洽负例测试。
+- 验证：`./tools/check` 301 项主机测试全绿；`./tools/inputs` 65 entries 通过；`git diff` 无私有内容/未改 `docs/TASKS.md`。
+- 证据归档工作区 `调试记录/2026-12-29-boot-layout/{README.md,commands.txt,evidence.json}`（脱敏，未入库）。
+- 未测/遗留：ABL 对 `header_version=2` 的接受度、v2 `dtb` 段/地址、自研引导链自定义加载地址、AVB footer/vbmeta 签名及解锁 BL 下校验强制策略均未在真机验证（本任务严格只读，禁止 `fastboot boot/flash`；留 T-M1-16 RAM 启动单变量验证）；不实现 AVB 签名/尾部生成（后续 boot/pack 任务）。
+
 ## 变更记录
 
+- 2026-12-29 T-M1-19：设备 fastboot 只读与备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml` 新增来源化 `[boot]` 事实（stock v0 header、加载地址/页大小、boot/vbmeta 分区 LBA/大小、无 AVB footer、vbmeta sha256 boot hash descriptor）；`tools/check` 增加 `[boot]` schema/来源/LBA 自洽校验，`tests/test_board.py` 增加 6 项负例；文档/证据归档 `调试记录/2026-12-29-boot-layout/`；未写闪存、未改 `docs/TASKS.md`。
 - 2026-12-28 T-M1-18：新增 `boot/darwin/include/xnu_boot_args.h`（pinned XNU arm64 `boot_args` 1152 B/align 8 布局镜像、字段偏移静态断言、错误语义）与 `boot/darwin/src/darwin_xnu.c`（`raphael_darwin_xnu_prepare/enter`：XNU 内存窗口/ADT/entry/CommandLine 校验与确定性字段映射）；`boot/darwin/arch/aarch64/jump.S` 切换为 XNU 入口 ABI（x0=boot_args），`darwin_arch_glue.c`/`darwin.h`/`darwin_arch.h`/`build.sh`/`run_tests.sh` 同步；`pins/xnu.toml` 新增 `[boot_args]` 来源引用；新增/扩展 `tests/test_boot_darwin.py`（3 项+9 个映射 mutation、`jump.S` 机器码 ABI/旧 staging 负例）；`./tools/check` 295 项全绿、`./boot/darwin/run_tests.sh`/`./boot/e2e/run_tests.sh`/`tests/test_boot_integrate.py` 通过、aarch64-none-elf 交叉编译双次一致且无未定义符号；来源：pinned XNU `xnu-11215.81.4` commit `d4514f0bc1d3f944c22d92e68b646ac3fb40d452`（`osfmk/arm64/start.s:460-472`、`pexpert/pexpert/arm64/boot.h:57-71` 等）；验收 commit `925070e`；真机内存窗口/Video/machineType 仍待 T-M1-16/胶水任务取证。
 
 - 2026-12-28 T-M1-18（实现完成待主控验收）：新增 `boot/darwin/include/xnu_boot_args.h` 与 `boot/darwin/src/darwin_xnu.c`（pinned XNU arm64 `boot_args` 布局 mirror/窗口校验/确定性映射/CommandLine 上限/失败不写输出不跳转），更新 `boot/darwin/arch/aarch64/jump.S` 为 XNU `x0=boot_args` 入口 ABI、`darwin_arch_glue.c`/`darwin.h`/`darwin_arch.h`、`build.sh`/`run_tests.sh`、`boot/darwin/README.md`、`boot/README.md`、`pins/xnu.toml [boot_args]` 来源引用、`tests/test_boot_darwin.py`（14 项，含 9 个新 mutation、源 pin 校验、jump.S 机器码 ABI 校验）与 `boot/darwin/tests/test_darwin.c`；`./tools/check` 295 项全绿、`./boot/darwin/run_tests.sh` PASS、`./boot/e2e/run_tests.sh` PASS、交叉编译双次一致无未定义符号；未改 `docs/TASKS.md`、`kernel/patches/`、`boot/integrate.py`。

@@ -109,6 +109,26 @@ CPU_STRING_FIELDS = (
 CPU_SCALAR_INT_FIELDS = ("core_count", "cluster_count", "freq_domain_count")
 CPU_SCALAR_FIELDS = CPU_STRING_FIELDS + CPU_SCALAR_INT_FIELDS
 CPU_PSCI_METHODS = ("smc", "hvc")
+BOOT_STRING_FIELDS = ("vbmeta_partition", "vbmeta_hash_algorithm")
+BOOT_HEX_FIELDS = (
+    "kernel_addr",
+    "ramdisk_addr",
+    "second_addr",
+    "tags_addr",
+    "dtb_addr",
+    "vbmeta_partition_size",
+)
+BOOT_INT_FIELDS = (
+    "page_size",
+    "header_version",
+    "partition_lba_start",
+    "partition_lba_end",
+)
+BOOT_BOOL_FIELDS = ("avb_footer_present", "vbmeta_boot_hash_descriptor")
+BOOT_SCALAR_FIELDS = (
+    BOOT_STRING_FIELDS + BOOT_HEX_FIELDS + BOOT_INT_FIELDS + BOOT_BOOL_FIELDS
+)
+BOOT_HASH_ALGORITHMS = ("sha1", "sha256", "sha512")
 BOARD_STRING_FIELDS = {
     "project": ("name", "device", "soc"),
     "adt": (
@@ -886,6 +906,8 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         _validate_cpu_section(root, data.get("cpu"), errors)
     if "usb" in data:
         _validate_usb_section(root, data.get("usb"), data.get("clock"), errors)
+    if "boot" in data:
+        _validate_boot_section(root, data.get("boot"), data.get("storage"), errors)
 
     for item_path, text in _walk_strings(data):
         for label, pattern in BOARD_PRIVATE_PATTERNS:
@@ -1180,6 +1202,92 @@ def _validate_cpu_section(root: Path, cpu: object, errors: list[str]) -> None:
         ]
         if missing and len(cores) == core_count:
             errors.append(f"{rel}.core missing core index(es): {missing}")
+
+
+def _validate_boot_section(
+    root: Path, boot: object, storage: object, errors: list[str]
+) -> None:
+    """Validate optional [boot] layout facts (T-M1-19) and pinned sources."""
+    rel = f"{BOARD_REL}: [boot]"
+    if not isinstance(boot, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field in BOOT_STRING_FIELDS:
+        if not _is_nonempty_str(boot.get(field)):
+            errors.append(f"{rel}.{field} must be a non-empty string")
+    algorithm = boot.get("vbmeta_hash_algorithm")
+    if _is_nonempty_str(algorithm) and algorithm not in BOOT_HASH_ALGORITHMS:
+        errors.append(
+            f"{rel}.vbmeta_hash_algorithm must be one of "
+            f"{', '.join(BOOT_HASH_ALGORITHMS)}, got {algorithm!r}"
+        )
+    for field in BOOT_HEX_FIELDS:
+        value = boot.get(field)
+        if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+            errors.append(
+                f"{rel}.{field} must be a hex string (0x...), got {value!r}"
+            )
+    vbmeta_size = boot.get("vbmeta_partition_size")
+    if (
+        _is_nonempty_str(vbmeta_size)
+        and HEX_STRING_RE.fullmatch(str(vbmeta_size))
+        and int(str(vbmeta_size), 16) <= 0
+    ):
+        errors.append(f"{rel}.vbmeta_partition_size must be > 0")
+    for field in BOOT_INT_FIELDS:
+        value = boot.get(field)
+        if not _is_int(value) or value < 0:
+            errors.append(
+                f"{rel}.{field} must be a non-negative integer, got {value!r}"
+            )
+    page_size = boot.get("page_size")
+    if _is_int(page_size):
+        if page_size <= 0:
+            errors.append(f"{rel}.page_size must be > 0")
+        elif (page_size & (page_size - 1)) != 0:
+            errors.append(f"{rel}.page_size must be a power of two")
+    for field in BOOT_BOOL_FIELDS:
+        if type(boot.get(field)) is not bool:
+            errors.append(f"{rel}.{field} must be a boolean, got {boot.get(field)!r}")
+
+    start = boot.get("partition_lba_start")
+    end = boot.get("partition_lba_end")
+    if _is_int(start) and _is_int(end):
+        if end < start:
+            errors.append(
+                f"{rel}.partition_lba_end must be >= partition_lba_start"
+            )
+        elif isinstance(storage, dict):
+            sector = storage.get("sector_size")
+            boot_size = storage.get("boot_size_bytes")
+            if (
+                _is_int(sector)
+                and sector > 0
+                and _is_nonempty_str(boot_size)
+                and HEX_STRING_RE.fullmatch(str(boot_size))
+            ):
+                expected = (end - start + 1) * sector
+                actual = int(str(boot_size), 16)
+                if expected != actual:
+                    errors.append(
+                        f"{rel} partition LBA range size ({hex(expected)}) != "
+                        f"[storage].boot_size_bytes ({boot_size})"
+                    )
+
+    sources = boot.get("sources")
+    if not isinstance(sources, dict):
+        errors.append(f"{rel}.sources must be a table")
+    else:
+        for field in BOOT_SCALAR_FIELDS:
+            if field not in sources:
+                errors.append(f"{rel}.sources missing source for {field}")
+        for field, ref in sources.items():
+            if field not in BOOT_SCALAR_FIELDS:
+                errors.append(
+                    f"{rel}.sources.{field} does not name a field in [boot]"
+                )
+                continue
+            errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
 
 
 def _is_ipv4_dotted(text: object) -> bool:

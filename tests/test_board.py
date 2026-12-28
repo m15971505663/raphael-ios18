@@ -274,6 +274,92 @@ class BoardSchemaTest(unittest.TestCase):
         errors = self.validate(data)
         self.assertTrue(any("[power].pon_reset_enable_bit out of 0..7 range" in e for e in errors))
 
+    def test_boot_missing_field_fails(self) -> None:
+        cases = (
+            ("page_size", "[boot].page_size must be a non-negative integer"),
+            ("kernel_addr", "[boot].kernel_addr must be a hex string"),
+            ("vbmeta_partition", "[boot].vbmeta_partition must be a non-empty string"),
+            ("avb_footer_present", "[boot].avb_footer_present must be a boolean"),
+            ("partition_lba_end", "[boot].partition_lba_end must be a non-negative integer"),
+        )
+        for field, message in cases:
+            data = copy.deepcopy(self.data)
+            del data["boot"][field]
+            errors = self.validate(data)
+            self.assertTrue(any(message in e for e in errors), (field, errors))
+
+    def test_boot_missing_source_fails(self) -> None:
+        cases = ("page_size", "kernel_addr", "avb_footer_present", "vbmeta_hash_algorithm")
+        for field in cases:
+            data = copy.deepcopy(self.data)
+            del data["boot"]["sources"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(f"[boot].sources missing source for {field}" in e for e in errors),
+                (field, errors),
+            )
+
+    def test_boot_missing_sources_table_fails(self) -> None:
+        data = copy.deepcopy(self.data)
+        del data["boot"]["sources"]
+        errors = self.validate(data)
+        self.assertTrue(any("missing table [boot]" in e or "[boot].sources must be a table" in e for e in errors))
+
+    def test_boot_wrong_types_fail(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["boot"]["header_version"] = "0"
+        errors = self.validate(data)
+        self.assertTrue(any("[boot].header_version must be a non-negative integer" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["ramdisk_addr"] = 0x0
+        errors = self.validate(data)
+        self.assertTrue(any("[boot].ramdisk_addr must be a hex string" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["vbmeta_partition_size"] = "0x0"
+        errors = self.validate(data)
+        self.assertTrue(any("[boot].vbmeta_partition_size must be > 0" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["page_size"] = 4095
+        errors = self.validate(data)
+        self.assertTrue(any("[boot].page_size must be a power of two" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["vbmeta_boot_hash_descriptor"] = 1
+        errors = self.validate(data)
+        self.assertTrue(any("[boot].vbmeta_boot_hash_descriptor must be a boolean" in e for e in errors))
+
+    def test_boot_bad_sources_and_algorithm_fail(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["boot"]["sources"]["kernel_addr"] = "not-a-source"
+        errors = self.validate(data)
+        self.assertTrue(any("invalid source reference format" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["sources"]["typo_field"] = "evidence:2026-12-29-boot-layout"
+        errors = self.validate(data)
+        self.assertTrue(any("does not name a field in [boot]" in e for e in errors))
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["vbmeta_hash_algorithm"] = "md5"
+        errors = self.validate(data)
+        self.assertTrue(any("vbmeta_hash_algorithm must be one of" in e for e in errors))
+
+    def test_boot_lba_range_must_match_storage_boot_size(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["boot"]["partition_lba_end"] = data["boot"]["partition_lba_end"] - 1
+        errors = self.validate(data)
+        self.assertTrue(
+            any("partition LBA range size" in e and "boot_size_bytes" in e for e in errors)
+        )
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["partition_lba_start"] = data["boot"]["partition_lba_end"] + 1
+        errors = self.validate(data)
+        self.assertTrue(any("partition_lba_end must be >= partition_lba_start" in e for e in errors))
+
     def test_invalid_toml_file_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

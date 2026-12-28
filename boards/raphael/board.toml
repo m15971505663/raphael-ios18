@@ -97,6 +97,48 @@ root_lba_end = "evidence:2026-12-28-board-toml"
 root_size_bytes = "evidence:2026-12-28-board-toml"
 sector_size = "evidence:2026-12-28-board-toml"
 
+[boot]
+# raphael boot partition / ABL layout facts observed read-only (T-M1-19).
+# The stock boot backup (MIUI V12.5.6.0) is an Android boot image with
+# header_version=0 (v0), not a v2 header; v2-only fields (recovery_dtbo, dtb)
+# are absent and read as zero. page_size/addresses below are the header values
+# accepted by the installed ABL; ABL acceptance of a v2 header and custom load
+# addresses remains an untested T-M1-16 RAM-boot item (docs/STATUS.md).
+# Partition geometry is GPT entry 49 (sde49, LBA 81920..114687, 4096 B sectors)
+# and matches fastboot partition-size:boot = 0x8000000.
+page_size = 4096
+header_version = 0
+kernel_addr = "0x8000"
+ramdisk_addr = "0x0"
+second_addr = "0x0"
+tags_addr = "0x100"
+dtb_addr = "0x0"
+partition_lba_start = 81920
+partition_lba_end = 114687
+# Stock boot partition has no AVB footer; standalone vbmeta (sde10,
+# 0x20000 bytes) is an AVB0 image with a SHA-256 hash descriptor for boot.
+avb_footer_present = false
+vbmeta_partition = "vbmeta"
+vbmeta_partition_size = "0x20000"
+vbmeta_hash_algorithm = "sha256"
+vbmeta_boot_hash_descriptor = true
+
+[boot.sources]
+page_size = "evidence:2026-12-29-boot-layout"
+header_version = "evidence:2026-12-29-boot-layout"
+kernel_addr = "evidence:2026-12-29-boot-layout"
+ramdisk_addr = "evidence:2026-12-29-boot-layout"
+second_addr = "evidence:2026-12-29-boot-layout"
+tags_addr = "evidence:2026-12-29-boot-layout"
+dtb_addr = "evidence:2026-12-29-boot-layout"
+partition_lba_start = "evidence:2026-12-29-boot-layout"
+partition_lba_end = "evidence:2026-12-29-boot-layout"
+avb_footer_present = "evidence:2026-12-29-boot-layout"
+vbmeta_partition = "evidence:2026-12-29-boot-layout"
+vbmeta_partition_size = "evidence:2026-12-29-boot-layout"
+vbmeta_hash_algorithm = "evidence:2026-12-29-boot-layout"
+vbmeta_boot_hash_descriptor = "evidence:2026-12-29-boot-layout"
+
 
 [display]
 # raphael/F11 command-mode AMOLED panel (Visionox R66456 F11) from the pinned
