@@ -29,10 +29,20 @@ jobs:
         id: host
         run: |
           set -euo pipefail
+          # xnu-11215.81.4 (macOS 15.3) needs the era-matched Xcode 16.2 clang;
+          # newer clang emits UBSan pointer-overflow checks rejected by the
+          # xnu DEVELOPMENT UBSan verifier.
+          XC=/Applications/Xcode_16.2.app
+          if [ ! -d "$XC" ]; then
+            echo "Xcode 16.2 not found on runner; available:" >&2
+            ls -d /Applications/Xcode*.app >&2
+            exit 1
+          fi
+          DEVELOPER_DIR="$XC/Contents/Developer" xcodebuild -version
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
           sw_vers
-          xcodebuild -version
           echo "macos_product=$(sw_vers -productVersion)" >> "$GITHUB_OUTPUT"
-          echo "xcode_version=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
+          echo "xcode_version=$(DEVELOPER_DIR="$XC/Contents/Developer" xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
           for t in jq cmake ninja python3 git curl; do
             command -v "$t" >/dev/null || { echo "missing required host tool: $t"; exit 1; }
           done
