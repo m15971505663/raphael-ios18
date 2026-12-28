@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-29
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-20 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-21 ram-boot 工具实现完成待主控验收；T-M1-16 阻塞待真机胶水）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-21 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；T-M1-22 启动序列 host 集成执行中；T-M1-16 阻塞待真机胶水）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -80,7 +80,8 @@
 - [ ] `T-M1-16` M1 RAM 启动冒烟与 Gate 证据：`blocked`，依赖真机内核/引导链胶水任务拆分（XNU platform/clock/RPMh/SPMI/CPU/UFS/USB glue、boot chain payload/加载地址/AVB、真机内存窗口与设备只读取证）；`T-M1-15` SSH/recovery 载荷延后至 M2。
 - [x] `T-M1-19` 真机 boot/ABL 布局只读取证（验收 commit `9f0d2d7`；设备 fastboot 只读 + 备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml [boot]` 来源化 + `tools/check` schema/测试；证据 `调试记录/2026-12-29-boot-layout/`；未写闪存）。
 - [x] `T-M1-20` `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费（验收 commit `ebe83c4`，`./tools/check` 311 项全绿；ABL 对 v2 的接受度仍待 T-M1-16）。
-- [ ] `T-M1-21` `tools/device` 受控 `ram-boot`（仅 `fastboot boot`、mock 测试、不写闪存）：实现完成待主控验收（`./tools/check` 325 项全绿；未执行真机 `fastboot boot`，留 T-M1-16）。
+- [x] `T-M1-21` `tools/device` 受控 `ram-boot`（验收 commit `c5c06b4`；在完整提交 `docs: accept T-M1-21 and start T-M1-22` 后推送；`./tools/check` 325 项全绿；仅 mock 测试，真机 `fastboot boot` 留 T-M1-16）。
+- [ ] `T-M1-22` M1 启动初始化序列 host 集成测试（platform/clock/CPU/UFS/USB 后端串接）：执行中。
 
 ## 待取证项（board.toml）
 
@@ -236,7 +237,7 @@
 - 验证：`./tools/check` 311 项全绿；CLI 合成 fixture 双次 pack 确定性 v0 16,384 B sha256 `a7e2a16e9e515653563a9d36b74df607bee120eff4e41059715822a71210db99`（boot id sha1 `cd94ab060548028b4f65a1c1bfbed0558ed41f2a`）、v2 20,480 B sha256 `a5bfac33c49b94150b3cec6b6a525dd5b21337ea2b4f0f6cefc6d25812ee48c7`（boot id sha1 `5030460b06f3f72984c86aa412dbf33c114dc433`），`validate` 自动识别 `header v0`/`header v2`；证据归档工作区 `调试记录/2026-12-29-tm1-20-boot-pack/`（未入库，无私有输入）。
 - 边界：T-M1-19 只读观测的 raphael stock `boot` 为 v0（page 4096、kernel_addr 0x8000、tags_addr 0x100、无 dtb/dtbo/second、无 AVB footer）；ABL 对 v2 header/v2 dtb/自定义加载地址的接受度与 AVB 签名策略仍未真机验证（留 T-M1-16 RAM 启动）；未执行 fastboot/未写设备、未改 `boards/raphael/board.toml` 真机事实、未改 `docs/TASKS.md`、未实现 AVB/vbmeta 签名生成。
 
-## tools/device 受控 ram-boot（T-M1-21，实现完成待主控验收）
+## tools/device 受控 ram-boot（T-M1-21，验收 commit `c5c06b4`）
 
 - 在 `tools/device` 新增 `ram-boot --image <img>`（支持 `--board`/`--rollback-index`/`--log-out`/`--json`/`--command-timeout`）：严格 RAM-only，仅执行 `fastboot boot <abs-image>`（从不调用 fastboot `flash`/`erase`/`format`/`oem lock`/`fetch`/`reboot`，不写 GPT/分区，不自动 reboot）；显式守卫 `_assert_ram_boot_only` 只允许 `fastboot boot <absolute-image>`。
 - 前置校验：镜像存在且可读；经 `boot/pack`（`validate_boot_image` + `read_board_boot`）自动识别 Android boot v0/v2、校验 SHA-1 id/结构/段边界并强制镜像大小 ≤ board `[storage].boot_size_bytes`（同时消费 `[boot]` LBA 几何交叉校验，不改 `boot/pack`/`board.toml` 事实）；要求 fastboot 设备处于 fastboot 模式（无设备/非 fastboot/缺少 fastboot 二进制明确非零失败）；只读读取当前 boot/回退索引（默认 `artifacts/boots/index.json`，`--rollback-index`/环境/config 可覆盖）并在结果/日志记录 current sha256、rollback 数量与索引 sha256，绝不覆盖/修改索引（缺失/非法同样失败且不写）。
@@ -247,7 +248,7 @@
 
 ## 变更记录
 
-- 2026-12-29 T-M1-21：`tools/device` 新增受控 RAM-only `ram-boot --image <img>`（镜像存在/可读 + `boot/pack` v0/v2 解析 + board boot 分区大小校验 + fastboot 设备检查 + 回退索引只读记录不覆盖 + 仅 `fastboot boot <abs-image>` + stdout/stderr 合并识别 OKAY + 绝对日志/脱敏 + 进程组超时杀与恢复提示 + `--json`），`tests/test_device_tool.py` 增至 35 项（14 项新增 mock 测试）、`./tools/check` 325 项全绿；更新 `docs/HOST-SETUP.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；未执行真机 `fastboot boot`/未写设备、未改 `boot/pack`/`boards/raphael/board.toml`/`docs/TASKS.md`。
+- 2026-12-29 T-M1-21：`tools/device` 新增受控 RAM-only `ram-boot --image <img>`（验收 commit `c5c06b4`）（镜像存在/可读 + `boot/pack` v0/v2 解析 + board boot 分区大小校验 + fastboot 设备检查 + 回退索引只读记录不覆盖 + 仅 `fastboot boot <abs-image>` + stdout/stderr 合并识别 OKAY + 绝对日志/脱敏 + 进程组超时杀与恢复提示 + `--json`），`tests/test_device_tool.py` 增至 35 项（14 项新增 mock 测试）、`./tools/check` 325 项全绿；更新 `docs/HOST-SETUP.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；未执行真机 `fastboot boot`/未写设备、未改 `boot/pack`/`boards/raphael/board.toml`/`docs/TASKS.md`。
 - 2026-12-29 T-M1-20：扩展 `boot/pack/{bootimg.py,pack.py}` 支持 Android boot v0（验收 commit `ebe83c4`）（1632 B 头/kernel/ramdisk/second/v0 id 公式）与 v2（1660 B 头/recovery_dtbo/dtb），`inspect`/`validate` 自动识别 0/2，消费 `board.toml [boot]` 默认页大小/header_version/加载地址与 `[storage].boot_size_bytes` + `partition_lba_start/end × sector_size` 一致性校验，拒绝 v1/坏页/地址溢出/段越界/v0 携带 dtb 或 recovery_dtbo；`boot/integrate.py` 显式传 v2；`tests/test_boot_pack.py` 增至 20 项、`./tools/check` 311 项全绿、双次 pack 字节一致；更新 `boot/pack/README.md`、`boot/README.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；证据 `调试记录/2026-12-29-tm1-20-boot-pack/`；未改 `boards/raphael/board.toml`、未写设备、未改 `docs/TASKS.md`。
 - 2026-12-29 T-M1-19：设备 fastboot 只读与备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml` 新增来源化 `[boot]` 事实（stock v0 header、加载地址/页大小、boot/vbmeta 分区 LBA/大小、无 AVB footer、vbmeta sha256 boot hash descriptor）；`tools/check` 增加 `[boot]` schema/来源/LBA 自洽校验，`tests/test_board.py` 增加 6 项负例；文档/证据归档 `调试记录/2026-12-29-boot-layout/`；未写闪存、未改 `docs/TASKS.md`。
 - 2026-12-28 T-M1-18：新增 `boot/darwin/include/xnu_boot_args.h`（pinned XNU arm64 `boot_args` 1152 B/align 8 布局镜像、字段偏移静态断言、错误语义）与 `boot/darwin/src/darwin_xnu.c`（`raphael_darwin_xnu_prepare/enter`：XNU 内存窗口/ADT/entry/CommandLine 校验与确定性字段映射）；`boot/darwin/arch/aarch64/jump.S` 切换为 XNU 入口 ABI（x0=boot_args），`darwin_arch_glue.c`/`darwin.h`/`darwin_arch.h`/`build.sh`/`run_tests.sh` 同步；`pins/xnu.toml` 新增 `[boot_args]` 来源引用；新增/扩展 `tests/test_boot_darwin.py`（3 项+9 个映射 mutation、`jump.S` 机器码 ABI/旧 staging 负例）；`./tools/check` 295 项全绿、`./boot/darwin/run_tests.sh`/`./boot/e2e/run_tests.sh`/`tests/test_boot_integrate.py` 通过、aarch64-none-elf 交叉编译双次一致且无未定义符号；来源：pinned XNU `xnu-11215.81.4` commit `d4514f0bc1d3f944c22d92e68b646ac3fb40d452`（`osfmk/arm64/start.s:460-472`、`pexpert/pexpert/arm64/boot.h:57-71` 等）；验收 commit `925070e`；真机内存窗口/Video/machineType 仍待 T-M1-16/胶水任务取证。
