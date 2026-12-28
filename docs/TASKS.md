@@ -289,7 +289,8 @@
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
-| T-M1-20 | `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费 | doing | T-M1-09, T-M1-19 | v0 header pack/parse/validate + v0/v2 地址/页大小/校验公式 + CLI 自动识别 + 测试 |
+| T-M1-20 | `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费 | done | T-M1-09, T-M1-19 | v0 header pack/parse/validate + v0/v2 地址/页大小/校验公式 + CLI 自动识别 + 测试（已验收 `ebe83c4`） |
+| T-M1-21 | `tools/device` 受控 `ram-boot`（RAM 启动，不写闪存） | doing | T-M1-04, T-M1-20 | `fastboot boot` 安全封装（校验镜像/设备/超时/恢复提示/合并输出/绝不写 flash）+ mock tests |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
@@ -628,7 +629,7 @@
 
 ### T-M1-20 — `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费
 
-- **状态**：doing
+- **状态**：done（验收 commit `ebe83c4`）
 - **依赖**：T-M1-09, T-M1-19
 - **目标**：扩展 `boot/pack` 支持 Android boot header **v0**（实机 stock 格式，1632 B 头）与现有 **v2**（1660 B 头），消费 `boards/raphael/board.toml [boot]` 的页大小/加载地址/头版本/分区约束，提供自动识别 inspect/validate 与确定性 pack；为后续真机引导镜像布局与 RAM 启动提供可信打包器。
 - **范围**：
@@ -637,8 +638,23 @@
   - 新增/扩展测试（`tests/test_boot_pack.py` 等）：v0/v2 roundtrip、v0 id 公式、自动识别、v0/v2 地址/page/V0 无 dtb 约束、坏头/越界/超分区/错误 header_version 失败；测试必须能失败；更新 `boot/pack/README.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`（如适用）；不改 `docs/TASKS.md`。
 - **非目标**：不实现 AVB footer/vbmeta 签名生成（后续任务）、不 `fastboot boot`/不写闪存、不改 `boot/integrate.py` 的私有输入策略/不声称 ABL 已接受 v2、不改 `boards/raphael/board.toml` 真机事实（除非发现校验缺口，单独报告）。
 - **验收**：
-  - `./tools/check` 全绿；host 测试覆盖 v0/v2 pack/parse/validate/CLI/board 默认与失败场景；双次 pack 同输入字节一致。
-  - 文档列明 v0 实机事实与 v2 未验证边界；无私有内容入库。
+  - [x] `./tools/check` 全绿；host 测试覆盖 v0/v2 pack/parse/validate/CLI/board 默认与失败场景；双次 pack 同输入字节一致。
+  - [x] 文档列明 v0 实机事实与 v2 未验证边界；无私有内容入库。
+- **证据**：commit `ebe83c4`；`./tools/check`（311 项主机测试全绿，`tests/test_boot_pack.py` 20 项、`tests/test_boot_integrate.py` 8 项）；合成 fixture 双次 pack 一致：v0 16,384 B sha256 `a7e2a16e9e515653563a9d36b74df607bee120eff4e41059715822a71210db99`（id `cd94ab06…`）、v2 20,480 B sha256 `a5bfac33c49b94150b3cec6b6a525dd5b21337ea2b4f0f6cefc6d25812ee48c7`（id `5030460b…`）；`boot/integrate.py` 显式 v2；证据 `调试记录/2026-12-29-tm1-20-boot-pack/`；ABL 对 v2 的接受度/AVB 签名仍待 T-M1-16。
+
+### T-M1-21 — `tools/device` 受控 `ram-boot`（RAM 启动，不写闪存）
+
+- **状态**：doing
+- **依赖**：T-M1-04, T-M1-20
+- **目标**：扩展 `tools/device` 实现只通过 `fastboot boot` 的 RAM 启动命令，为 T-M1-16 提供安全、可审计、不会误写闪存的设备启动入口（主机 mock 测试；本任务不实际启动手机）。
+- **范围**：
+  - 给 `tools/device` 增加 `ram-boot --image <img>`（可接受 `--root/--board` 等已有约定）：先做只读前置检查（镜像存在/可读、经 `boot/pack` v0/v2 解析与 board boot 分区大小校验、设备处于 fastboot、当前 boot/回退信息记录不覆盖），再执行 **仅** `fastboot boot <image>`（绝不调用 flash/erase/format/oem lock/fetch；不写 GPT/分区；不自动 reboot）；合并 stdout/stderr 捕获以正确识别 stderr 中的 `OKAY`（项目既有设计线索）；记录绝对路径日志（脱敏/不打印 serial），超时杀进程组并输出恢复提示（杀 fastboot、长按电源+音量下 10–15 s 重进 fastboot）。
+  - 失败/中断行为明确非零退出并提示；提供 `--json` 或机器可读结果（如与现有风格一致）便于 T-M1-16 采集；不添加诊断 boot-arg/私有默认值。
+  - 新增 mock tests（`tests/test_device_tool.py`）：成功（含 OKAY 在 stderr）、无设备/非 fastboot、镜像缺失/非法/超 boot 分区、超时杀进程+恢复提示、拒绝任何写命令/参数、日志绝对路径/脱敏；测试必须能失败。更新 `docs/HOST-SETUP.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不执行真实 `fastboot boot`/不写设备、不实现 `flash-boot`/`erase`/overlay/`reboot`/`shot`；不改 boot/pack/board.toml 事实；不自动确认或绕过用户对持久写入的限制。
+- **验收**：
+  - `./tools/check` 全绿；mock 测试覆盖成功/失败/超时/写命令拒绝/参数校验；`tools/device --help` 明确 RAM-only 语义。
+  - 文档记录 RAM 启动前置条件、日志/证据路径约定与未测项（真机 fastboot boot 留 T-M1-16）。
 - **证据**：验收后由主控回填 commit/测试输出。
 
 ---
@@ -648,7 +664,7 @@
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 需重新拆卡定义 recovery 载荷 ABI（XNU/Darwin userland 或 Linux initramfs）与 sshd 构建链。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；当前各驱动为可移植核心+backend 回调，真机仍缺 XNU 侧平台/时钟/RPMh/SPMI/CPU PSCI/UFS/HFS+ 挂载/USB DWC3 事件与 IOKit 胶水、boot chain 真机集成（payload/加载地址/AVB）以及 XNU boot_args/入口适配；主控需在派发 `T-M1-16` 前拆出对应真机胶水任务。
-- **真机胶水任务线已启动（2026-12-29）**：用户确认拆分并执行真机胶水任务；`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 接着扩展 `boot/pack` v0/v2 与 `board [boot]` 事实消费；后续再按证据拆引导镜像真机布局、XNU/驱动胶水与 `T-M1-16` RAM 冒烟任务。`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
+- **真机胶水任务线已启动（2026-12-29）**：用户确认拆分并执行真机胶水任务；`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 提供只 `fastboot boot` 的受控 RAM 启动入口（主机 mock 测试，不执行真机）。后续再按证据拆引导镜像真机布局、XNU/驱动胶水与 `T-M1-16` RAM 冒烟任务。`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
 - **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
 - **不做持久写入**：M1 Gate 全程只用 `fastboot boot`；任何写 `boot`/overlay/分区操作必须另行用户确认、有回退镜像与发布 manifest。
