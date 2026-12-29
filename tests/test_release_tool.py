@@ -346,7 +346,7 @@ class ReleaseToolTest(unittest.TestCase):
             "empty-notes": lambda m: m["rollback"].__setitem__("notes", " "),
             "home-path": lambda m: m["rollback"].__setitem__("notes", "/home/someone/x"),
             "mac-in-notes": lambda m: m["rollback"].__setitem__("notes", "aa:bb:cc:dd:ee:ff"),
-            "private-key": lambda m: m["rollback"].__setitem__("notes", "-----BEGIN PRIVATE KEY-----"),
+            "private-key": lambda m: m["rollback"].__setitem__("notes", "-----BEGIN " + "PRIVATE KEY-----"),
             "inputs-path": lambda m: m["rollback"].__setitem__("notes", "inputs/private"),
             "lock-path": lambda m: m["rollback"].__setitem__("notes", "firmware.lock.toml"),
             "legacy-ref": lambda m: m["rollback"].__setitem__("notes", "UniXNU-raphael-" + "next"),

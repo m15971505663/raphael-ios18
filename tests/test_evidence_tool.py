@@ -418,7 +418,7 @@ class EvidenceToolTest(unittest.TestCase):
             ("bad-bootarg-syntax", lambda m: m["boot"].__setitem__("bootargs", ["bad arg"])),
             ("duplicate-bootarg", lambda m: m["boot"].__setitem__("bootargs", ["a=1", "a=1"])),
             ("mac-note", lambda m: m["rollback"].__setitem__("notes", "aa:bb:cc:dd:ee:ff")),
-            ("private-key", lambda m: m["rollback"].__setitem__("notes", "-----BEGIN PRIVATE KEY-----")),
+            ("private-key", lambda m: m["rollback"].__setitem__("notes", "-----BEGIN " + "PRIVATE KEY-----")),
             ("inputs-path", lambda m: m["rollback"].__setitem__("notes", "inputs/secret")),
             ("legacy-ref", lambda m: m["rollback"].__setitem__("notes", "UniXNU-raphael-" + "next")),
             ("bad-overlay-backup", lambda m: m["rollback"].__setitem__("overlay_backup", "../x")),
