@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Release manifest validation and release-plan skeleton (T-M2-15).
+
+`tools/build release` delegates to this module:
+
+  validate-manifest <path>   strict release manifest schema validation
+  plan --profile <p>         validate repo inputs + existing kernel/runtime/
+                             boot/rootfs artifact manifests and report what is
+                             missing; never writes artifacts and never claims a
+                             release was assembled (assembly is not implemented
+                             in this skeleton)
+
+No private inputs, firmware contents, keys or device identifiers are read or
+printed.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PROFILE_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+BOARD_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+BOOTARG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:=[A-Za-z0-9_.,:/@+-]+)?$")
+TESTS_REQUIRED_KEYS = ("host", "kernel_ci", "ram_smoke")
+DIAG_BOOTARG_RE = re.compile(
+    r"^(?:wifi_loud|wifi_no_[a-z0-9_]+|wifi_ptk4way|sweetctl|"
+    r".*(?:diag|debug|trace|temp).*)$",
+    re.IGNORECASE,
+)
+PRIVATE_PATTERNS = (
+    ("home directory path", re.compile(r"(?:/home/|/Users/|~[/\\]\.ssh)")),
+    ("private input path", re.compile(r"(?:^|/)inputs/")),
+    ("private lock file path", re.compile(r"(?:device|firmware)\.lock\.toml")),
+    ("private key material", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("MAC address", re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")),
+    ("legacy repository reference", re.compile(r"UniXNU-raphael-" r"(?:iOS18-K20Pro|next)")),
+)
+
+TOP_KEYS = frozenset(
+    (
+        "schema",
+        "version",
+        "date",
+        "board",
+        "profile",
+        "commit",
+        "kernel",
+        "boot",
+        "adt",
+        "rootfs",
+        "runtime",
+        "firmware_lock_sha256",
+        "tests",
+        "rollback",
+    )
+)
+KERNEL_KEYS = frozenset(
+    ("ci_run", "sha256", "xnu", "patch_tree_sha256", "modules_manifest_sha256")
+)
+BOOT_KEYS = frozenset(("sha256", "bootargs"))
+ADT_KEYS = frozenset(("sha256",))
+ROOTFS_KEYS = frozenset(("base_sha256", "overlay_manifest_sha256"))
+RUNTIME_KEYS = frozenset(("version", "manifest_sha256"))
+ROLLBACK_KEYS = frozenset(("previous_boot_sha256", "overlay_backup", "notes"))
+
+
+class ReleaseError(RuntimeError):
+    """User-facing release manifest/plan failure."""
+
+
+def load_json_strict(path: Path) -> object:
+    """Load JSON rejecting NaN/Infinity and duplicate top-level ambiguities."""
+    def _reject_constant(value: str):
+        raise ValueError(f"invalid JSON constant: {value}")
+
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ReleaseError(f"cannot read {path}: {exc}") from exc
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReleaseError(f"invalid UTF-8 in {path.name}: {exc}") from exc
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except ValueError as exc:
+        raise ReleaseError(f"invalid JSON in {path.name}: {exc}") from exc
+
+
+def _check_exact_keys(obj: object, expected: frozenset[str], where: str, errors: list[str]) -> bool:
+    if not isinstance(obj, dict):
+        errors.append(f"{where}: must be an object")
+        return False
+    keys = set(obj.keys())
+    missing = sorted(expected - keys)
+    extra = sorted(keys - expected)
+    if missing:
+        errors.append(f"{where}: missing key(s): {', '.join(missing)}")
+    if extra:
+        errors.append(f"{where}: unknown key(s): {', '.join(extra)}")
+    return not missing and not extra
+
+
+def _is_str(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _check_sha(obj: dict, key: str, where: str, errors: list[str]) -> None:
+    value = obj.get(key)
+    if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+        errors.append(f"{where}.{key}: must be a 64-char lowercase sha256")
+
+
+def _check_commit(obj: dict, key: str, where: str, errors: list[str]) -> None:
+    value = obj.get(key)
+    if not isinstance(value, str) or not COMMIT_RE.fullmatch(value):
+        errors.append(f"{where}.{key}: must be a 40-char lowercase git commit")
+
+
+def _walk_strings(value: object, where: str = "") -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            child_where = f"{where}.{key}" if where else str(key)
+            if isinstance(child, str):
+                items.append((child_where, child))
+            else:
+                items.extend(_walk_strings(child, child_where))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            child_where = f"{where}[{index}]"
+            if isinstance(child, str):
+                items.append((child_where, child))
+            else:
+                items.extend(_walk_strings(child, child_where))
+    return items
+
+
+def validate_release_manifest(data: object) -> list[str]:
+    """Return validation errors for a release manifest object (schema 1)."""
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["manifest: must be a JSON object"]
+    _check_exact_keys(data, TOP_KEYS, "manifest", errors)
+
+    if type(data.get("schema")) is not int or data.get("schema") != SCHEMA_VERSION:
+        errors.append(f"manifest.schema: must be integer {SCHEMA_VERSION}")
+    version = data.get("version")
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        errors.append("manifest.version: must be a valid version string")
+    date_value = data.get("date")
+    if not isinstance(date_value, str) or not DATE_RE.fullmatch(date_value):
+        errors.append("manifest.date: must be YYYY-MM-DD")
+    else:
+        try:
+            datetime.date.fromisoformat(date_value)
+        except ValueError:
+            errors.append("manifest.date: invalid calendar date")
+    board = data.get("board")
+    if not isinstance(board, str) or not BOARD_RE.fullmatch(board):
+        errors.append("manifest.board: must be a lowercase board name")
+    profile = data.get("profile")
+    if profile not in ("daily", "debug", "recovery"):
+        errors.append("manifest.profile: must be daily|debug|recovery")
+    _check_commit(data, "commit", "manifest", errors)
+    _check_sha(data, "firmware_lock_sha256", "manifest", errors)
+
+    kernel = data.get("kernel")
+    if _check_exact_keys(kernel, KERNEL_KEYS, "manifest.kernel", errors):
+        assert isinstance(kernel, dict)
+        ci_run = kernel.get("ci_run")
+        if not isinstance(ci_run, str) or not ci_run.strip() or len(ci_run) > 128:
+            errors.append("manifest.kernel.ci_run: must be a non-empty string")
+        _check_sha(kernel, "sha256", "manifest.kernel", errors)
+        _check_sha(kernel, "patch_tree_sha256", "manifest.kernel", errors)
+        _check_sha(kernel, "modules_manifest_sha256", "manifest.kernel", errors)
+        xnu = kernel.get("xnu")
+        if _check_exact_keys(xnu, frozenset(("version", "commit")), "manifest.kernel.xnu", errors):
+            assert isinstance(xnu, dict)
+            if not _is_str(xnu.get("version")):
+                errors.append("manifest.kernel.xnu.version: must be a non-empty string")
+            _check_commit(xnu, "commit", "manifest.kernel.xnu", errors)
+
+    boot = data.get("boot")
+    if _check_exact_keys(boot, BOOT_KEYS, "manifest.boot", errors):
+        assert isinstance(boot, dict)
+        _check_sha(boot, "sha256", "manifest.boot", errors)
+        bootargs = boot.get("bootargs")
+        if not isinstance(bootargs, list) or not all(isinstance(a, str) for a in bootargs):
+            errors.append("manifest.boot.bootargs: must be a list of strings")
+        else:
+            seen: set[str] = set()
+            for index, arg in enumerate(bootargs):
+                if not BOOTARG_RE.fullmatch(arg):
+                    errors.append(f"manifest.boot.bootargs[{index}]: invalid bootarg syntax")
+                    continue
+                if arg in seen:
+                    errors.append(f"manifest.boot.bootargs[{index}]: duplicate bootarg")
+                seen.add(arg)
+                name, sep, value = arg.partition("=")
+                if name.lower() == "geoblock" and (not sep or value != "0"):
+                    errors.append("manifest.boot.bootargs: geoblock must be disabled (geoblock=0)")
+                if profile == "daily" and DIAG_BOOTARG_RE.match(name):
+                    errors.append(
+                        f"manifest.boot.bootargs[{index}]: diagnostic bootarg forbidden in daily release"
+                    )
+
+    adt = data.get("adt")
+    if _check_exact_keys(adt, ADT_KEYS, "manifest.adt", errors):
+        assert isinstance(adt, dict)
+        _check_sha(adt, "sha256", "manifest.adt", errors)
+
+    rootfs = data.get("rootfs")
+    if _check_exact_keys(rootfs, ROOTFS_KEYS, "manifest.rootfs", errors):
+        assert isinstance(rootfs, dict)
+        _check_sha(rootfs, "base_sha256", "manifest.rootfs", errors)
+        _check_sha(rootfs, "overlay_manifest_sha256", "manifest.rootfs", errors)
+
+    runtime = data.get("runtime")
+    if _check_exact_keys(runtime, RUNTIME_KEYS, "manifest.runtime", errors):
+        assert isinstance(runtime, dict)
+        if not isinstance(runtime.get("version"), str) or not VERSION_RE.fullmatch(
+            runtime["version"]
+        ):
+            errors.append("manifest.runtime.version: must be a valid version string")
+        _check_sha(runtime, "manifest_sha256", "manifest.runtime", errors)
+
+    tests = data.get("tests")
+    if _check_exact_keys(tests, frozenset(TESTS_REQUIRED_KEYS), "manifest.tests", errors):
+        assert isinstance(tests, dict)
+        for key in TESTS_REQUIRED_KEYS:
+            value = tests.get(key)
+            if value not in ("pass", "fail", "not_run", "pending"):
+                errors.append(
+                    f"manifest.tests.{key}: must be pass|fail|not_run|pending"
+                )
+            elif value != "pass":
+                errors.append(f"manifest.tests.{key}: release manifest requires pass")
+
+    rollback = data.get("rollback")
+    if _check_exact_keys(rollback, ROLLBACK_KEYS, "manifest.rollback", errors):
+        assert isinstance(rollback, dict)
+        _check_sha(rollback, "previous_boot_sha256", "manifest.rollback", errors)
+        overlay_backup = rollback.get("overlay_backup")
+        if not isinstance(overlay_backup, str) or not VERSION_RE.fullmatch(overlay_backup):
+            errors.append("manifest.rollback.overlay_backup: must be a version string")
+        notes = rollback.get("notes")
+        if not _is_str(notes) or len(notes) > 1024:
+            errors.append("manifest.rollback.notes: must be a non-empty string (<=1024 chars)")
+
+    for where, text in _walk_strings(data):
+        if "\x00" in text or "\n" in text or "\r" in text:
+            errors.append(f"{where}: control/newline characters are not allowed")
+            continue
+        for label, pattern in PRIVATE_PATTERNS:
+            if pattern.search(text):
+                errors.append(f"{where}: contains forbidden {label}")
+    return errors
+
+
+def validate_release_manifest_file(path: Path) -> list[str]:
+    try:
+        data = load_json_strict(path)
+    except ReleaseError as exc:
+        return [str(exc)]
+    return validate_release_manifest(data)
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _display(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _artifact_path(root: Path, value: str | None, default_rel: str) -> Path:
+    if value is None:
+        return (root / default_rel).resolve()
+    path = Path(value)
+    if not path.is_absolute():
+        path = root / path
+    return path.resolve()
+
+
+def _check_boot_manifest(data: object, profile: str, errors: list[str]) -> dict | None:
+    if not isinstance(data, dict):
+        errors.append("boot manifest: must be a JSON object")
+        return None
+    image = data.get("image")
+    if not isinstance(image, dict):
+        errors.append("boot manifest: missing image object")
+        return None
+    sha = image.get("sha256")
+    if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+        errors.append("boot manifest: image.sha256 must be a 64-char lowercase sha256")
+        return None
+    manifest_profile = data.get("profile")
+    if manifest_profile is not None and manifest_profile != profile:
+        errors.append(
+            f"boot manifest: profile {manifest_profile!r} does not match requested {profile!r}"
+        )
+        return None
+    bootargs = data.get("bootargs", [])
+    if not isinstance(bootargs, list) or not all(isinstance(a, str) for a in bootargs):
+        errors.append("boot manifest: bootargs must be a list of strings")
+        return None
+    summary: dict[str, object] = {"image_sha256": sha, "bootargs": list(bootargs)}
+    if manifest_profile is not None:
+        summary["profile"] = manifest_profile
+    if isinstance(data.get("version"), str):
+        summary["version"] = data["version"]
+    return summary
+
+
+def _check_kernel_manifest(data: object, errors: list[str]) -> dict | None:
+    if not isinstance(data, dict):
+        errors.append("kernel manifest: must be a JSON object")
+        return None
+    kernel = data.get("kernel")
+    if not isinstance(kernel, dict) or not isinstance(kernel.get("sha256"), str) or not SHA256_RE.fullmatch(kernel["sha256"]):
+        errors.append("kernel manifest: missing valid kernel.sha256")
+        return None
+    xnu = data.get("xnu")
+    if not isinstance(xnu, dict):
+        errors.append("kernel manifest: missing xnu object")
+        return None
+    version = xnu.get("version")
+    commit = xnu.get("commit")
+    if not _is_str(version):
+        errors.append("kernel manifest: xnu.version missing")
+        return None
+    if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+        errors.append("kernel manifest: xnu.commit must be a 40-char lowercase commit")
+        return None
+    patch_series = data.get("patch_series")
+    if not isinstance(patch_series, dict) or not isinstance(patch_series.get("patch_tree_sha256"), str) or not SHA256_RE.fullmatch(patch_series["patch_tree_sha256"]):
+        errors.append("kernel manifest: missing valid patch_series.patch_tree_sha256")
+        return None
+    modules = data.get("modules")
+    if not isinstance(modules, list):
+        errors.append("kernel manifest: modules must be a list")
+        return None
+    return {
+        "kernel_sha256": kernel["sha256"],
+        "xnu": {"version": version, "commit": commit},
+        "patch_tree_sha256": patch_series["patch_tree_sha256"],
+        "modules": len(modules),
+    }
+
+
+def _check_runtime_manifest(data: object, version: str, errors: list[str]) -> dict | None:
+    if not isinstance(data, dict):
+        errors.append("runtime manifest: must be a JSON object")
+        return None
+    if data.get("schema_version") != 1:
+        errors.append("runtime manifest: schema_version must be 1")
+        return None
+    manifest_version = data.get("version")
+    if manifest_version != version:
+        errors.append(
+            f"runtime manifest: version {manifest_version!r} does not match requested {version!r}"
+        )
+        return None
+    overlay_sha = data.get("overlay_sha256")
+    if not isinstance(overlay_sha, str) or not SHA256_RE.fullmatch(overlay_sha):
+        errors.append("runtime manifest: overlay_sha256 must be a 64-char lowercase sha256")
+        return None
+    entries = data.get("entries")
+    if not isinstance(entries, list):
+        errors.append("runtime manifest: entries must be a list")
+        return None
+    return {"version": manifest_version, "overlay_sha256": overlay_sha, "entries": len(entries)}
+
+
+def _check_rootfs_manifest(data: object, version: str, errors: list[str]) -> dict | None:
+    if not isinstance(data, dict):
+        errors.append("rootfs manifest: must be a JSON object")
+        return None
+    if data.get("schema_version") != 1 or data.get("kind") != "raphael-rootfs-base":
+        errors.append("rootfs manifest: invalid schema_version/kind")
+        return None
+    manifest_version = data.get("version")
+    if manifest_version != version:
+        errors.append(
+            f"rootfs manifest: version {manifest_version!r} does not match requested {version!r}"
+        )
+        return None
+    image = data.get("image")
+    if not isinstance(image, dict) or not isinstance(image.get("sha256"), str) or not SHA256_RE.fullmatch(image["sha256"]):
+        errors.append("rootfs manifest: missing valid image.sha256")
+        return None
+    commit = data.get("commit")
+    if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+        errors.append("rootfs manifest: commit must be a 40-char lowercase commit")
+        return None
+    return {"version": manifest_version, "image_sha256": image["sha256"], "commit": commit}
+
+
+def build_plan(
+    root: Path,
+    profile: str,
+    *,
+    version: str | None = None,
+    boot_manifest: str | None = None,
+    kernel_manifest: str | None = None,
+    runtime_manifest: str | None = None,
+    rootfs_manifest: str | None = None,
+) -> tuple[dict | None, list[str]]:
+    """Validate inputs/artifacts and return (plan, errors); never writes files."""
+    root = Path(root).resolve()
+    errors: list[str] = []
+    if not PROFILE_RE.fullmatch(profile):
+        return None, [f"invalid profile name: {profile!r}"]
+    if version is None:
+        version_file = root / "VERSION"
+        if not version_file.is_file():
+            errors.append(f"missing VERSION file: {_display(version_file, root)}")
+            version = None
+        else:
+            version = version_file.read_text(encoding="utf-8").strip()
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        errors.append("version must be a valid version string")
+        version = None
+
+    profile_path = root / "boards" / "profiles" / f"{profile}.toml"
+    if not profile_path.is_file():
+        errors.append(f"missing profile: boards/profiles/{profile}.toml")
+    else:
+        try:
+            profile_data = tomllib.loads(profile_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"invalid profile TOML: {exc}")
+        else:
+            if profile_data.get("schema_version") != 1 or profile_data.get("name") != profile:
+                errors.append(f"profile {profile}: invalid schema_version/name")
+            if not isinstance(profile_data.get("bootargs"), list):
+                errors.append(f"profile {profile}: bootargs must be a list")
+
+    board_path = root / "boards" / "raphael" / "board.toml"
+    board_name = None
+    board_sha = None
+    if not board_path.is_file():
+        errors.append("missing board file: boards/raphael/board.toml")
+    else:
+        try:
+            board_data = tomllib.loads(board_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"invalid board TOML: {exc}")
+        else:
+            project = board_data.get("project")
+            if not isinstance(project, dict) or not _is_str(project.get("device")):
+                errors.append("board.toml: missing project.device")
+            else:
+                board_name = project["device"]
+            board_sha = _sha256_file(board_path)
+
+    xnu_pin_path = root / "pins" / "xnu.toml"
+    xnu_summary = None
+    if not xnu_pin_path.is_file():
+        errors.append("missing xnu pin: pins/xnu.toml")
+    else:
+        try:
+            xnu_pin = tomllib.loads(xnu_pin_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"invalid pins/xnu.toml: {exc}")
+        else:
+            xnu = xnu_pin.get("xnu")
+            if not isinstance(xnu, dict) or not _is_str(xnu.get("version")):
+                errors.append("pins/xnu.toml: missing xnu.version")
+            elif not isinstance(xnu.get("commit"), str) or not COMMIT_RE.fullmatch(xnu["commit"]):
+                errors.append("pins/xnu.toml: xnu.commit must be a 40-char lowercase commit")
+            else:
+                xnu_summary = {"version": xnu["version"], "commit": xnu["commit"]}
+
+    if errors:
+        return None, errors
+
+    assert isinstance(version, str) and isinstance(board_name, str)
+    assert isinstance(board_sha, str) and xnu_summary is not None
+
+    def _entry(path: Path, summary: dict | None, ok: bool) -> dict:
+        entry: dict[str, object] = {
+            "path": _display(path, root),
+            "present": ok,
+        }
+        if ok and summary is not None:
+            entry["manifest_sha256"] = _sha256_file(path)
+            entry.update(summary)
+        return entry
+
+    artifacts = {
+        "boot": (
+            _artifact_path(root, boot_manifest, f"artifacts/boot/{profile}/boot-manifest.json"),
+            lambda data: _check_boot_manifest(data, profile, errors),
+        ),
+        "kernel": (
+            _artifact_path(root, kernel_manifest, f"artifacts/kernel/{version}/kernel-manifest.json"),
+            lambda data: _check_kernel_manifest(data, errors),
+        ),
+        "rootfs": (
+            _artifact_path(root, rootfs_manifest, f"artifacts/rootfs/{version}/manifest.json"),
+            lambda data: _check_rootfs_manifest(data, version, errors),
+        ),
+        "runtime": (
+            _artifact_path(root, runtime_manifest, f"artifacts/runtime/{version}/manifest.json"),
+            lambda data: _check_runtime_manifest(data, version, errors),
+        ),
+    }
+    inputs: dict[str, dict] = {}
+    missing: list[str] = []
+    for name in ("boot", "kernel", "rootfs", "runtime"):
+        path, validator = artifacts[name]
+        if not path.is_file():
+            missing.append(name)
+            inputs[name] = {"path": _display(path, root), "present": False}
+            continue
+        try:
+            data = load_json_strict(path)
+        except ReleaseError as exc:
+            errors.append(f"{name} manifest: {exc}")
+            inputs[name] = {"path": _display(path, root), "present": False}
+            continue
+        before = len(errors)
+        summary = validator(data)
+        if summary is None or len(errors) != before:
+            inputs[name] = {"path": _display(path, root), "present": True}
+            continue
+        inputs[name] = _entry(path, summary, True)
+
+    if errors:
+        return None, errors
+    plan = {
+        "schema_version": 1,
+        "kind": "raphael-release-plan",
+        "version": version,
+        "profile": profile,
+        "board": board_name,
+        "board_sha256": board_sha,
+        "xnu": xnu_summary,
+        "inputs": inputs,
+        "missing": missing,
+        "ready": not missing,
+        "assembly": "not_implemented",
+        "note": (
+            "T-M2-15 release skeleton: validates existing inputs and artifact "
+            "manifests only; does not assemble release artifacts or fabricate "
+            "missing inputs"
+        ),
+    }
+    return plan, []
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    val = sub.add_parser("validate-manifest", help="validate a release manifest JSON file")
+    val.add_argument("manifest")
+    val.add_argument("--json", action="store_true")
+
+    plan = sub.add_parser("plan", help="validate inputs/artifact manifests and report readiness")
+    plan.add_argument("--root", default=str(default_root))
+    plan.add_argument("--profile", required=True)
+    plan.add_argument("--version", default=None)
+    plan.add_argument("--boot-manifest", default=None)
+    plan.add_argument("--kernel-manifest", default=None)
+    plan.add_argument("--runtime-manifest", default=None)
+    plan.add_argument("--rootfs-manifest", default=None)
+    plan.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    if args.command == "validate-manifest":
+        path = Path(args.manifest)
+        errors = validate_release_manifest_file(path)
+        if args.json:
+            print(json.dumps({"ok": not errors, "errors": errors}, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            for err in errors:
+                print(f"FAIL: {err}", file=sys.stderr)
+            print(
+                f"release-manifest: {'OK' if not errors else f'FAIL ({len(errors)} error(s))'}"
+            )
+        return 0 if not errors else 1
+    if args.command == "plan":
+        result, errors = build_plan(
+            Path(args.root),
+            args.profile,
+            version=args.version,
+            boot_manifest=args.boot_manifest,
+            kernel_manifest=args.kernel_manifest,
+            runtime_manifest=args.runtime_manifest,
+            rootfs_manifest=args.rootfs_manifest,
+        )
+        if errors:
+            if args.json:
+                print(json.dumps({"ok": False, "errors": errors}, ensure_ascii=False, indent=2, sort_keys=True))
+            else:
+                for err in errors:
+                    print(f"FAIL: {err}", file=sys.stderr)
+                print(f"release plan: FAIL ({len(errors)} error(s))", file=sys.stderr)
+            return 1
+        assert result is not None
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            status = "READY" if result["ready"] else f"NOT READY (missing: {', '.join(result['missing'])})"
+            print(
+                f"release plan: {args.profile} {result['version']} -> {status}; "
+                "assembly not implemented (plan only)"
+            )
+        return 0
+    parser.error(f"unknown command: {args.command}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

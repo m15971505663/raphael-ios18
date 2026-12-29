@@ -170,6 +170,10 @@ JSON `{"checked": N, "errors": [...], "ok": bool}`（CLI 始终打印 JSON，
 创建且为空的目录与 `applied.json`，追加 `rollback.log`，成功时写
 `rolled_back.json`；备份目录与日志保留作审计。缺失/坏备份清单明确失败。
 
+### 设备工具对接（T-M2-15）
+
+`tools/device overlay install|verify|rollback` 必选 `--via local --local-root <dir>` 或 `--via ssh`；install/rollback 需要 `--confirm`，`--dry-run` 只校验/计划不连接不修改。SSH 路径由 `tools/device` 将固定 bootstrap、`runtime/remote_agent.py`、`runtime/build.py`、`runtime/transaction.py` 与覆盖包打成流式 USTAR 经 stdin 送入远端（仅标准库、无 shell、不落密钥），远端 `LocalTransport("/")` 调事务引擎并把结果以 `RAPHAEL_OVERLAY_RESULT=` JSON 返回；不自动重试，超时杀进程组并提示。`remote_agent.py` 本身可独立测试。
+
 ## 测试
 
 - `tests/test_runtime_overlay.py`：overlay schema/各 kind 正负例、ldid

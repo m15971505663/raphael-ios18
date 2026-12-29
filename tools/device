@@ -8,12 +8,19 @@ Implemented commands:
   ram-boot   RAM-only `fastboot boot` with image/board/device preflight and log
   logs       capture USB CDC-ECM kernel logs from UDP 5140 to an absolute path
   ssh        run a remote command: USB ECM SSH first, Wi-Fi fallback
+  overlay    transactional overlay install/verify/rollback (requires explicit
+             --via local|ssh; install/rollback require --confirm; --dry-run
+             validates/plans without connecting or changing anything)
+  shot       controlled screenshot capture via SSH `sweetshot` (or --dry-run)
+  reboot     controlled SSH reboot/halt (requires --confirm; bootloader/recovery
+             have no verified device mechanism yet and fail explicitly)
+  smoke      deterministic smoke matrix (+ read-only SSH health probe/evidence)
 
 This tool never writes device flash: `ram-boot` only runs `fastboot boot <image>`
 and never invokes fastboot flash/erase/format/oem/fetch/reboot.  `fastboot
 getvar all` output is always redirected to an absolute regular file, never
-piped.  Not implemented commands (flash-boot, erase, overlay, reboot, shot) fail
-explicitly and never pretend to succeed.
+piped.  `flash-boot`/`erase` remain unimplemented and fail explicitly; no
+command pretends to succeed or connects to a device by default.
 
 SSH targets and identity paths have no built-in private defaults; they come
 from CLI options, RAPHAEL_DEVICE_* environment variables, or an explicit local
@@ -23,15 +30,18 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
@@ -60,9 +70,47 @@ ENV_ROLLBACK_INDEX = "RAPHAEL_DEVICE_ROLLBACK_INDEX"
 UNIMPLEMENTED_COMMANDS = (
     "flash-boot",
     "erase",
-    "overlay",
-    "reboot",
-    "shot",
+)
+
+REMOTE_OVERLAY_MARKER = "RAPHAEL_OVERLAY_RESULT="
+REMOTE_HEALTH_MARKER_PATHS = ("/private/var/tmp/raphael-boot-healthy",)
+REMOTE_SHOT_COMMAND = "/usr/local/bin/sweetshot"
+REBOOT_REMOTE_COMMANDS = {
+    "normal": ("/sbin/reboot",),
+    "poweroff": ("/sbin/halt",),
+}
+REBOOT_UNSUPPORTED_MODES = ("bootloader", "recovery")
+OVERLAY_WRITE_ACTIONS = ("install", "rollback")
+PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+EVIDENCE_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# Fixed bootstrap passed to remote `python3 -c` over SSH. It contains no user
+# data and accepts no remote arguments: the request + transaction engine +
+# package arrive as a streamed USTAR payload on stdin. Extracted members are
+# restricted to relative regular files/directories under a fresh temp dir.
+REMOTE_OVERLAY_BOOTSTRAP = (
+    "import runpy,sys,tarfile,tempfile\n"
+    "from pathlib import Path\n"
+    "d=Path(tempfile.mkdtemp(prefix='raphael-overlay-'))\n"
+    "t=tarfile.open(fileobj=sys.stdin.buffer,mode='r|')\n"
+    "for m in t:\n"
+    "    n=m.name\n"
+    "    if not (m.isfile() or m.isdir()) or n.startswith('/') or '..' in n.split('/') or chr(92) in n:\n"
+    "        raise SystemExit('invalid remote payload member')\n"
+    "    if m.isdir():\n"
+    "        (d/n).mkdir(parents=True,exist_ok=True)\n"
+    "    else:\n"
+    "        p=d/n; p.parent.mkdir(parents=True,exist_ok=True)\n"
+    "        s=t.extractfile(m)\n"
+    "        with open(p,'wb') as o:\n"
+    "            while True:\n"
+    "                b=s.read(65536)\n"
+    "                if not b: break\n"
+    "                o.write(b)\n"
+    "t.close()\n"
+    "a=d/'runtime'/'remote_agent.py'\n"
+    "sys.argv=[str(a),str(d/'request.json'),str(d/'runtime')]\n"
+    "runpy.run_path(str(a),run_name='__main__')\n"
 )
 
 FASTBOOT_TIMEOUT_HINT = (
@@ -142,6 +190,16 @@ class CapturedResult:
     started: bool
     stdout: str = ""
     stderr: str = ""
+    error: str | None = None
+
+
+@dataclass
+class CapturedBytesResult:
+    rc: int | None
+    timed_out: bool
+    started: bool
+    stdout: bytes = b""
+    stderr: bytes = b""
     error: str | None = None
 
 
@@ -265,6 +323,51 @@ def run_captured(
     return CapturedResult(
         proc.returncode, False, True, out or "", "" if merge_output else (err or "")
     )
+
+
+def _run_binary_captured(
+    argv: list[str], timeout: float, stdin_handle
+) -> CapturedBytesResult:
+    """Run argv with binary stdout/stderr capture and bounded timeout."""
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=stdin_handle if stdin_handle is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return CapturedBytesResult(None, False, False, error=str(exc))
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        try:
+            out, err = proc.communicate(timeout=1)
+        except Exception:  # noqa: BLE001 - best-effort drain after kill
+            out, err = b"", b""
+        return CapturedBytesResult(None, True, True, out or b"", err or b"")
+    return CapturedBytesResult(proc.returncode, False, True, out or b"", err or b"")
+
+
+def run_captured_bytes(argv: list[str], timeout: float) -> CapturedBytesResult:
+    """Run argv capturing raw bytes (for screenshot binary output)."""
+    return _run_binary_captured(argv, timeout, None)
+
+
+def run_captured_file_stdin(
+    argv: list[str], timeout: float, stdin_path: Path
+) -> CapturedBytesResult:
+    """Run argv feeding a regular file on stdin (streamed overlay payload)."""
+    try:
+        handle = open(stdin_path, "rb")
+    except OSError as exc:
+        return CapturedBytesResult(None, False, False, error=str(exc))
+    try:
+        return _run_binary_captured(argv, timeout, handle)
+    finally:
+        handle.close()
 
 
 def _temp_absolute_file(prefix: str, suffix: str) -> Path:
@@ -907,6 +1010,743 @@ def cmd_ssh(args: argparse.Namespace) -> int:
     return EXIT_FAIL
 
 
+def _tool_repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def _load_transaction_module():
+    path = _tool_repo_root() / "runtime" / "transaction.py"
+    if not path.is_file():
+        raise DeviceError(f"runtime transaction module not found: {path}")
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader(
+        "raphael_device_transaction", str(path)
+    )
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise DeviceError("cannot load runtime transaction module")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _overlay_package_info(package_path: Path) -> tuple[dict, object]:
+    """Validate a built overlay package locally without touching any device."""
+    transaction = _load_transaction_module()
+    try:
+        package = transaction.load_package(package_path)
+    except transaction.TransactionError as exc:
+        raise DeviceError(f"overlay package invalid: {exc}") from exc
+    manifest = package.manifest
+    if not isinstance(manifest, dict):
+        raise DeviceError("overlay package manifest is not an object")
+    info = {
+        "version": manifest.get("version"),
+        "manifest_sha256": package.manifest_sha256,
+        "entries": len(manifest.get("entries", [])),
+    }
+    return info, transaction
+
+
+def _tar_add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
+    info = tarfile.TarInfo(name=name)
+    info.size = len(data)
+    info.mode = 0o644
+    info.uid = 0
+    info.gid = 0
+    info.uname = ""
+    info.gname = ""
+    info.mtime = 0
+    tar.addfile(info, io.BytesIO(data))
+
+
+def _write_overlay_package_tar(package_path: Path, dest: Path) -> None:
+    """Copy/package an overlay output dir as deterministic package.tar bytes."""
+    if package_path.is_file():
+        shutil.copyfile(package_path, dest)
+        return
+    if not package_path.is_dir():
+        raise DeviceError(f"overlay package not found: {package_path}")
+    manifest = package_path / "manifest.json"
+    if not manifest.is_file() or manifest.is_symlink():
+        raise DeviceError(f"overlay package missing manifest.json: {package_path}")
+    entries: list[tuple[str, Path]] = [("manifest.json", manifest)]
+    payload_dir = package_path / "payload"
+    if payload_dir.is_dir():
+        for path in sorted(payload_dir.rglob("*")):
+            if path.is_symlink():
+                raise DeviceError("overlay package payload must not contain symlinks")
+            if path.is_file():
+                rel = path.relative_to(package_path).as_posix()
+                entries.append((rel, path))
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        with tarfile.open(fileobj=handle, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for rel, path in entries:
+                data = path.read_bytes()
+                _tar_add_bytes(tar, rel, data)
+
+
+def _write_remote_overlay_payload(
+    dest: Path, action: str, package_path: Path | None, version: str | None
+) -> None:
+    """Write the deterministic streamed payload for the remote overlay agent."""
+    repo = _tool_repo_root()
+    runtime_dir = repo / "runtime"
+    required = [
+        ("runtime/remote_agent.py", runtime_dir / "remote_agent.py"),
+        ("runtime/build.py", runtime_dir / "build.py"),
+        ("runtime/transaction.py", runtime_dir / "transaction.py"),
+    ]
+    for name, path in required:
+        if not path.is_file():
+            raise DeviceError(f"missing remote overlay runtime file: {path} (for {name})")
+    request = {"action": action, "root": "/", "version": version}
+    request_bytes = (
+        json.dumps(request, ensure_ascii=False, sort_keys=True) + "\n"
+    ).encode("utf-8")
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        with tarfile.open(fileobj=handle, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            _tar_add_bytes(tar, "request.json", request_bytes)
+            for name, path in required:
+                _tar_add_bytes(tar, name, path.read_bytes())
+            if package_path is not None:
+                package_tar = dest.with_suffix(".package.tar")
+                try:
+                    _write_overlay_package_tar(package_path, package_tar)
+                    info = tarfile.TarInfo(name="package.tar")
+                    info.mode = 0o644
+                    info.uid = 0
+                    info.gid = 0
+                    info.uname = ""
+                    info.gname = ""
+                    info.mtime = 0
+                    info.size = package_tar.stat().st_size
+                    with open(package_tar, "rb") as src:
+                        tar.addfile(info, src)
+                finally:
+                    try:
+                        package_tar.unlink()
+                    except OSError:
+                        pass
+
+
+SSH_OVERLAY_TIMEOUT_HINT = (
+    "recovery: verify the USB CDC-ECM link or the configured Wi-Fi SSH "
+    "target/identity; the remote overlay transaction result is unknown and was "
+    "not retried automatically; inspect the device overlay backup/log; no "
+    "flash was written"
+)
+SSH_REBOOT_TIMEOUT_HINT = (
+    "recovery: verify the device reconnects (USB CDC-ECM or Wi-Fi SSH) and "
+    "check power/boot state; the reboot command was not retried automatically; "
+    "no flash was written"
+)
+
+
+def _single_ssh_target(settings: Settings) -> tuple[str, str]:
+    if settings.usb_target:
+        return "usb", settings.usb_target
+    if settings.wifi_target:
+        return "wifi", settings.wifi_target
+    raise DeviceError(
+        "no SSH target configured (use --usb-target/--wifi-target, "
+        f"{ENV_USB_TARGET}/{ENV_WIFI_TARGET}, or --config)",
+        EXIT_USAGE,
+    )
+
+
+def _resolve_ssh_identity_checked(settings: Settings) -> str | None:
+    try:
+        return _resolve_identity(settings.identity)
+    except DeviceError as exc:
+        raise DeviceError(str(exc), EXIT_USAGE) from exc
+
+
+def cmd_overlay(args: argparse.Namespace) -> int:
+    action = args.overlay_action
+    via = args.via
+    package_path = absolute_path(args.package) if getattr(args, "package", None) else None
+    version = getattr(args, "version", None)
+    if via is None:
+        raise DeviceError(
+            "overlay: explicit --via local|ssh is required (no device connection "
+            "was attempted; use --dry-run to validate/plan)",
+            EXIT_USAGE,
+        )
+    if via == "local" and not args.local_root:
+        raise DeviceError(
+            "overlay: --via local requires --local-root <dir>", EXIT_USAGE
+        )
+    if action in OVERLAY_WRITE_ACTIONS and not args.confirm and not args.dry_run:
+        raise DeviceError(
+            f"overlay {action}: --confirm is required for write operations; "
+            "no device connection or changes were performed",
+            EXIT_USAGE,
+        )
+    if action in ("install", "verify") and package_path is None:
+        raise DeviceError(f"overlay {action}: --package is required", EXIT_USAGE)
+    if action == "rollback" and not version:
+        raise DeviceError("overlay rollback: --version is required", EXIT_USAGE)
+
+    package_info: dict | None = None
+    transaction = None
+    if action in ("install", "verify"):
+        assert package_path is not None
+        if not package_path.exists():
+            raise DeviceError(f"overlay package not found: {package_path}")
+        package_info, transaction = _overlay_package_info(package_path)
+        if action == "install" and version is not None and version != package_info["version"]:
+            raise DeviceError(
+                f"package version {package_info['version']!r} does not match "
+                f"expected version {version!r}"
+            )
+    else:
+        transaction = _load_transaction_module()
+        if not isinstance(version, str) or not transaction.VERSION_RE.fullmatch(version):
+            raise DeviceError(f"invalid overlay version: {version!r}", EXIT_USAGE)
+
+    target_label: str | None = None
+    if via == "ssh":
+        settings = resolve_settings(args)
+        if args.dry_run:
+            target_label = "usb" if settings.usb_target else ("wifi" if settings.wifi_target else None)
+        else:
+            target_label, _target = _single_ssh_target(settings)
+    else:
+        settings = resolve_settings(args, require_timeout=False)
+        local_root = absolute_path(args.local_root)
+        if not local_root.is_dir():
+            raise DeviceError(
+                f"overlay: --local-root is not a directory: {local_root}", EXIT_USAGE
+            )
+
+    if args.dry_run:
+        result: dict[str, object] = {
+            "ok": True,
+            "dry_run": True,
+            "executed": False,
+            "action": action,
+            "transport": via,
+            "target": target_label,
+            "version": version if version is not None else (
+                package_info["version"] if package_info else None
+            ),
+            "package": str(package_path) if package_path else None,
+            "package_manifest_sha256": (
+                package_info["manifest_sha256"] if package_info else None
+            ),
+            "entries": package_info["entries"] if package_info else None,
+            "note": "dry-run: no device connection and no changes performed",
+        }
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(
+                f"overlay {action}: dry-run OK (transport={via}"
+                + (f", target={target_label}" if target_label else "")
+                + "; no device connection, no changes)"
+            )
+        return EXIT_OK
+
+    if via == "local":
+        try:
+            transport = transaction.LocalTransport(local_root)
+        except transaction.TransportError as exc:
+            raise DeviceError(f"overlay: local transport failed: {exc}") from exc
+        try:
+            if action == "install":
+                result = transaction.install_overlay(
+                    transport, package_path, expected_version=version
+                )
+            elif action == "verify":
+                result = transaction.verify_overlay(transport, package_path)
+            else:
+                result = transaction.rollback_overlay(transport, version)
+        except transaction.TransactionError as exc:
+            raise DeviceError(f"overlay {action}: FAIL: {exc}") from exc
+        result = dict(result)
+        result.update({"transport": "local", "action": action, "executed": True, "dry_run": False})
+        ok = bool(result.get("ok"))
+    else:
+        settings = resolve_settings(args)
+        label, target = _single_ssh_target(settings)
+        ssh_bin = shutil.which("ssh")
+        if not ssh_bin:
+            raise DeviceError("overlay: ssh not found in PATH")
+        identity = _resolve_ssh_identity_checked(settings)
+        connect_timeout = min(DEFAULT_CONNECT_TIMEOUT_S, settings.command_timeout)
+        argv = _ssh_argv(
+            ssh_bin,
+            target,
+            identity,
+            connect_timeout,
+            ["python3", "-c", shlex.quote(REMOTE_OVERLAY_BOOTSTRAP)],
+        )
+        tmpdir = tempfile.mkdtemp(prefix="raphael-overlay-upload-")
+        payload_path = Path(tmpdir) / "payload.tar"
+        try:
+            _write_remote_overlay_payload(
+                payload_path,
+                action,
+                package_path if action in ("install", "verify") else None,
+                version,
+            )
+            res = run_captured_file_stdin(argv, settings.command_timeout, payload_path)
+        finally:
+            try:
+                payload_path.unlink()
+            except OSError:
+                pass
+            try:
+                os.rmdir(tmpdir)
+            except OSError:
+                pass
+        if res.timed_out:
+            print(
+                f"overlay {action}: SSH command timed out after "
+                f"{settings.command_timeout}s",
+                file=sys.stderr,
+            )
+            print(SSH_OVERLAY_TIMEOUT_HINT, file=sys.stderr)
+            return EXIT_FAIL
+        if not res.started:
+            raise DeviceError(
+                f"overlay {action}: could not start ssh: {res.error}"
+            )
+        stdout_text = res.stdout.decode("utf-8", errors="replace")
+        remote_result = None
+        for line in stdout_text.splitlines():
+            if line.startswith(REMOTE_OVERLAY_MARKER):
+                candidate = line[len(REMOTE_OVERLAY_MARKER) :]
+                try:
+                    parsed = json.loads(candidate)
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    remote_result = parsed
+        if remote_result is None:
+            detail = f"SSH connection failed rc={res.rc}" if res.rc == 255 else (
+                f"remote overlay agent returned no result (rc={res.rc})"
+            )
+            raise DeviceError(f"overlay {action}: {detail}")
+        result = dict(remote_result)
+        result.update(
+            {
+                "transport": "ssh",
+                "target": label,
+                "action": action,
+                "executed": True,
+                "dry_run": False,
+                "remote_rc": res.rc,
+            }
+        )
+        ok = bool(result.get("ok")) and res.rc == 0
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        if ok:
+            if action == "install":
+                print(
+                    f"overlay install: OK version={result.get('version')} "
+                    f"applied={len(result.get('applied', []))} "
+                    f"transport={result.get('transport')}"
+                )
+            elif action == "verify":
+                print(
+                    f"overlay verify: OK checked={result.get('checked')} "
+                    f"transport={result.get('transport')}"
+                )
+            else:
+                print(
+                    f"overlay rollback: OK version={result.get('version')} "
+                    f"restored={len(result.get('restored', []))} "
+                    f"removed={len(result.get('removed', []))} "
+                    f"transport={result.get('transport')}"
+                )
+        else:
+            errors = result.get("errors") or []
+            if isinstance(errors, list):
+                for item in errors:
+                    print(f"overlay {action}: error: {item}", file=sys.stderr)
+            if result.get("error"):
+                print(f"overlay {action}: FAIL: {result['error']}", file=sys.stderr)
+            print(f"overlay {action}: FAIL", file=sys.stderr)
+    return EXIT_OK if ok else EXIT_FAIL
+
+
+def cmd_shot(args: argparse.Namespace) -> int:
+    settings = resolve_settings(args)
+    out_path = absolute_path(args.out)
+    if out_path.exists() and out_path.is_dir():
+        raise DeviceError(f"shot: --out must be a file path: {out_path}", EXIT_USAGE)
+    if args.dry_run:
+        result = {
+            "ok": True,
+            "dry_run": True,
+            "executed": False,
+            "out": str(out_path),
+            "remote_command": REMOTE_SHOT_COMMAND,
+            "note": (
+                "dry-run: no device connection; software screenshots may show a "
+                "stale scanout under GPU direct-copy modes, confirm visuals with camera"
+            ),
+        }
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(
+                f"shot: dry-run OK (out={out_path}; no device connection)"
+            )
+        return EXIT_OK
+    label, target = _single_ssh_target(settings)
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        raise DeviceError("shot: ssh not found in PATH")
+    identity = _resolve_ssh_identity_checked(settings)
+    argv = _ssh_argv(
+        ssh_bin,
+        target,
+        identity,
+        min(DEFAULT_CONNECT_TIMEOUT_S, settings.command_timeout),
+        [REMOTE_SHOT_COMMAND],
+    )
+    res = run_captured_bytes(argv, settings.command_timeout)
+    if res.timed_out:
+        print(
+            f"shot: SSH capture timed out after {settings.command_timeout}s",
+            file=sys.stderr,
+        )
+        print(SSH_TIMEOUT_HINT, file=sys.stderr)
+        return EXIT_FAIL
+    if not res.started:
+        raise DeviceError(f"shot: could not start ssh: {res.error}")
+    if res.rc != 0:
+        print(
+            f"shot: remote capture failed rc={res.rc} via {label}-ssh "
+            f"({REMOTE_SHOT_COMMAND})",
+            file=sys.stderr,
+        )
+        print(SSH_TIMEOUT_HINT, file=sys.stderr)
+        return EXIT_FAIL
+    data = res.stdout
+    if not data:
+        print("shot: remote capture returned empty output", file=sys.stderr)
+        return EXIT_FAIL
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:
+        raise DeviceError(f"shot: cannot write {out_path}: {exc}") from exc
+    result = {
+        "ok": True,
+        "dry_run": False,
+        "executed": True,
+        "out": str(out_path),
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "transport": f"{label}-ssh",
+        "remote_command": REMOTE_SHOT_COMMAND,
+        "camera_note": (
+            "software screenshots may read a stale scanout under GPU "
+            "direct-copy modes; confirm visuals with a camera frame"
+        ),
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(
+            f"shot: OK ({len(data)} bytes, sha256 {result['sha256'][:12]}…, "
+            f"transport={label}-ssh) -> {out_path}"
+        )
+    return EXIT_OK
+
+
+def _reboot_remote_command(mode: str) -> tuple[str, ...] | None:
+    if mode in REBOOT_UNSUPPORTED_MODES:
+        return None
+    return REBOOT_REMOTE_COMMANDS.get(mode)
+
+
+def cmd_reboot(args: argparse.Namespace) -> int:
+    mode = args.mode
+    remote_command = _reboot_remote_command(mode)
+    if not args.dry_run:
+        if remote_command is None:
+            raise DeviceError(
+                f"reboot: mode '{mode}' is not implemented in this host-side "
+                "release (no verified device-side reboot-to-mode mechanism); "
+                "no device state was changed",
+                EXIT_USAGE,
+            )
+        if not args.confirm:
+            raise DeviceError(
+                f"reboot {mode}: --confirm is required; no device state was changed",
+                EXIT_USAGE,
+            )
+        settings = resolve_settings(args)
+    else:
+        settings = resolve_settings(args, require_timeout=False)
+    if args.dry_run:
+        result = {
+            "ok": True,
+            "dry_run": True,
+            "executed": False,
+            "mode": mode,
+            "remote_command": list(remote_command) if remote_command else None,
+            "supported": remote_command is not None,
+            "note": "dry-run: no device connection and no device state changed",
+        }
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(
+                f"reboot: dry-run OK (mode={mode}, supported="
+                f"{'yes' if remote_command else 'no'}; no device connection)"
+            )
+        return EXIT_OK
+    assert remote_command is not None
+    label, target = _single_ssh_target(settings)
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        raise DeviceError("reboot: ssh not found in PATH")
+    identity = _resolve_ssh_identity_checked(settings)
+    argv = _ssh_argv(
+        ssh_bin,
+        target,
+        identity,
+        min(DEFAULT_CONNECT_TIMEOUT_S, settings.command_timeout),
+        list(remote_command),
+    )
+    res = run_captured(argv, settings.command_timeout)
+    if res.timed_out:
+        print(
+            f"reboot {mode}: SSH command timed out after {settings.command_timeout}s",
+            file=sys.stderr,
+        )
+        print(SSH_REBOOT_TIMEOUT_HINT, file=sys.stderr)
+        return EXIT_FAIL
+    if not res.started:
+        raise DeviceError(f"reboot: could not start ssh: {res.error}")
+    if res.rc == 0:
+        ok = True
+        note = "remote command accepted"
+    elif res.rc == 255:
+        # OpenSSH returns 255 when the transport closes; for a reboot this can
+        # happen because the device started rebooting after accepting the command.
+        ok = True
+        note = "SSH transport closed after reboot command (device may be rebooting)"
+    else:
+        ok = False
+        note = f"remote command failed rc={res.rc}"
+    result = {
+        "ok": ok,
+        "dry_run": False,
+        "executed": True,
+        "mode": mode,
+        "transport": f"{label}-ssh",
+        "remote_command": list(remote_command),
+        "remote_rc": res.rc,
+        "timed_out": False,
+        "note": note,
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        if ok:
+            print(f"reboot {mode}: accepted via {label}-ssh ({note})")
+        else:
+            print(f"reboot {mode}: FAIL ({note})", file=sys.stderr)
+    return EXIT_OK if ok else EXIT_FAIL
+
+
+def _load_profile_and_smoke_matrix(root: Path, profile: str) -> tuple[dict, dict, list[dict]]:
+    """Validate profile/board and build a deterministic smoke check matrix."""
+    if not PROFILE_NAME_RE.fullmatch(profile):
+        raise DeviceError(f"smoke: invalid profile name: {profile!r}", EXIT_USAGE)
+    profile_path = root / "boards" / "profiles" / f"{profile}.toml"
+    if not profile_path.is_file():
+        raise DeviceError(f"smoke: profile not found: {profile_path}", EXIT_USAGE)
+    try:
+        profile_data = tomllib.loads(profile_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise DeviceError(f"smoke: invalid profile TOML {profile_path}: {exc}", EXIT_USAGE) from exc
+    if profile_data.get("schema_version") != 1:
+        raise DeviceError("smoke: profile schema_version must be 1", EXIT_USAGE)
+    if profile_data.get("name") != profile:
+        raise DeviceError("smoke: profile name mismatch", EXIT_USAGE)
+    bootargs = profile_data.get("bootargs")
+    if not isinstance(bootargs, list) or not all(isinstance(a, str) for a in bootargs):
+        raise DeviceError("smoke: profile bootargs must be a list of strings", EXIT_USAGE)
+    board_path = root / "boards" / "raphael" / "board.toml"
+    if not board_path.is_file():
+        raise DeviceError(f"smoke: board.toml not found: {board_path}", EXIT_USAGE)
+    try:
+        board_data = tomllib.loads(board_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise DeviceError(f"smoke: invalid board TOML {board_path}: {exc}", EXIT_USAGE) from exc
+    board_sha = hashlib.sha256(board_path.read_bytes()).hexdigest()
+    checks: list[dict] = [
+        {"id": "ssh_probe", "kind": "transport", "status": "not_run"},
+        {"id": "boot_health_marker", "kind": "read-only", "path": REMOTE_HEALTH_MARKER_PATHS[0], "status": "not_run"},
+    ]
+    subsystems_dir = root / "kernel" / "subsystems"
+    if subsystems_dir.is_dir():
+        for manifest_path in sorted(subsystems_dir.glob("*/manifest.toml")):
+            try:
+                data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001 - matrix stays usable; check reports errors
+                continue
+            name = data.get("name")
+            smoke = data.get("device_smoke", [])
+            if not isinstance(name, str) or not isinstance(smoke, list):
+                continue
+            for item in sorted(str(x) for x in smoke):
+                checks.append(
+                    {"id": f"{name}:{item}", "kind": "device-smoke", "status": "not_run"}
+                )
+    plan = {
+        "schema_version": 1,
+        "kind": "raphael-smoke-plan",
+        "profile": profile,
+        "profile_path": f"boards/profiles/{profile}.toml",
+        "board_sha256": board_sha,
+        "bootargs": list(bootargs),
+        "checks": checks,
+        "executed": False,
+        "verdict": "not_run",
+        "device_writes": False,
+    }
+    return profile_data, plan, checks
+
+
+def _parse_health_marker(text: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or "=" not in line:
+            continue
+        key, _sep, value = line.partition("=")
+        key = key.strip()
+        if re.fullmatch(r"[a-z][a-z0-9_]*", key):
+            values[key] = value.strip()
+    return values
+
+
+def cmd_smoke(args: argparse.Namespace) -> int:
+    settings = resolve_settings(args)
+    _profile_data, plan, checks = _load_profile_and_smoke_matrix(settings.root, args.profile)
+    out_dir = (
+        absolute_path(args.out)
+        if args.out
+        else absolute_path(settings.root / "artifacts" / "smoke" / args.profile)
+    )
+    if out_dir.exists() and not out_dir.is_dir():
+        raise DeviceError(f"smoke: --out is not a directory: {out_dir}", EXIT_USAGE)
+    run_live = bool(args.via_ssh) and not args.dry_run
+    if not run_live:
+        plan = dict(plan)
+        plan["dry_run"] = True
+        plan["note"] = "dry-run: no device connection; use --via ssh to run the read-only health probe"
+        if args.json:
+            print(json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(
+                f"smoke: dry-run profile={args.profile} checks={len(checks)} "
+                "(no device connection)"
+            )
+        return EXIT_OK
+    label, target = _single_ssh_target(settings)
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        raise DeviceError("smoke: ssh not found in PATH")
+    identity = _resolve_ssh_identity_checked(settings)
+    argv = _ssh_argv(
+        ssh_bin,
+        target,
+        identity,
+        min(DEFAULT_CONNECT_TIMEOUT_S, settings.command_timeout),
+        ["cat", REMOTE_HEALTH_MARKER_PATHS[0]],
+    )
+    res = run_captured(argv, settings.command_timeout)
+    if res.timed_out:
+        print(
+            f"smoke: SSH probe timed out after {settings.command_timeout}s",
+            file=sys.stderr,
+        )
+        print(SSH_TIMEOUT_HINT, file=sys.stderr)
+        return EXIT_FAIL
+    if not res.started:
+        raise DeviceError(f"smoke: could not start ssh: {res.error}")
+    marker: dict[str, str] = {}
+    if res.rc == 0:
+        marker = _parse_health_marker(res.stdout)
+    checks = [dict(item) for item in checks]
+    transport_ok = res.rc == 0
+    checks[0]["status"] = "pass" if transport_ok else "fail"
+    health_ok = (
+        transport_ok
+        and marker.get("status") == "ok"
+        and marker.get("rowalign") == "ok"
+    )
+    checks[1]["status"] = "pass" if health_ok else "fail"
+    verdict = "pass" if all(c.get("status") == "pass" for c in checks) else "fail"
+    evidence = {
+        "schema_version": 1,
+        "kind": "raphael-smoke-evidence",
+        "mode": "smoke",
+        "profile": args.profile,
+        "board_sha256": plan["board_sha256"],
+        "bootargs": plan["bootargs"],
+        "checks": checks,
+        "verdict": verdict,
+        "device_writes": False,
+        "health_marker": {
+            "status": marker.get("status"),
+            "rowalign": marker.get("rowalign"),
+            "failed": marker.get("failed"),
+        },
+    }
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        evidence_path = out_dir / "evidence.json"
+        fd = os.open(evidence_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    except OSError as exc:
+        raise DeviceError(f"smoke: cannot write evidence in {out_dir}: {exc}") from exc
+    result = {
+        "ok": verdict == "pass",
+        "executed": True,
+        "dry_run": False,
+        "mode": "smoke",
+        "profile": args.profile,
+        "transport": f"{label}-ssh",
+        "verdict": verdict,
+        "evidence": str(out_dir / "evidence.json"),
+        "checks": checks,
+        "device_writes": False,
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(
+            f"smoke: {verdict.upper()} profile={args.profile} "
+            f"transport={label}-ssh evidence={out_dir / 'evidence.json'}"
+        )
+    return EXIT_OK if verdict == "pass" else EXIT_FAIL
+
+
 def _bootimg_module():
     pack_dir = Path(__file__).resolve().parent.parent / "boot" / "pack"
     pack_dir_str = str(pack_dir)
@@ -1205,16 +2045,18 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "RAM-only safety: ram-boot validates a boot v0/v2 image against the "
-            "board boot partition size, then runs only `fastboot boot <image>` "
-            "(never writes flash, erases, formats, reboots, locks or fetches). "
-            "state, preflight, logs and ssh are read-only. "
-            "flash-boot, erase, overlay, reboot and shot are not implemented and "
-            "fail with a clear error."
+            "Safety: ram-boot validates a boot v0/v2 image against the board boot "
+            "partition size, then runs only `fastboot boot <image>` (never writes "
+            "flash, erases, formats, reboots, locks or fetches). state, preflight, "
+            "logs and ssh are read-only. overlay requires explicit --via local|ssh "
+            "and --confirm for install/rollback (--dry-run validates/plans without "
+            "connecting); shot/reboot/smoke default to safe dry-run/no connection "
+            "unless explicitly targeted via SSH. flash-boot and erase are not "
+            "implemented and fail with a clear error."
         ),
     )
     sub = parser.add_subparsers(
-        dest="command", metavar="{state,preflight,ram-boot,logs,ssh}"
+        dest="command", metavar="{state,preflight,ram-boot,logs,ssh,overlay,shot,reboot,smoke}"
     )
 
     state_p = sub.add_parser(
@@ -1322,6 +2164,86 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="remote command after --",
     )
+
+    overlay_p = sub.add_parser(
+        "overlay",
+        help="transactional overlay install/verify/rollback (explicit transport; confirm for writes)",
+        description=(
+            "Drive the runtime transaction engine: install/verify/rollback. "
+            "Requires explicit --via local --local-root <dir> (offline fixture/root) "
+            "or --via ssh (explicit USB/Wi-Fi SSH target; remote stdlib agent "
+            "streams the transaction engine + package over stdin). install and "
+            "rollback require --confirm; --dry-run validates/plans without "
+            "connecting or changing anything. No automatic retries."
+        ),
+    )
+    overlay_p.add_argument("--root", default=str(default_root), help="repository root")
+    overlay_p.add_argument("--config", default=None, help=f"local TOML config path (or {ENV_CONFIG})")
+    overlay_p.add_argument("--via", choices=("local", "ssh"), default=None, help="explicit transport")
+    overlay_p.add_argument("--local-root", default=None, help="offline root directory for --via local")
+    overlay_p.add_argument("--usb-target", default=None, help=f"USB-ECM SSH target (or {ENV_USB_TARGET}/config)")
+    overlay_p.add_argument("--wifi-target", default=None, help=f"Wi-Fi SSH target (or {ENV_WIFI_TARGET}/config)")
+    overlay_p.add_argument("--identity", default=None, help=f"SSH identity file (or {ENV_IDENTITY}/config)")
+    overlay_p.add_argument(
+        "--command-timeout",
+        type=float,
+        default=DEFAULT_COMMAND_TIMEOUT_S,
+        help=f"per-command timeout seconds (default: {DEFAULT_COMMAND_TIMEOUT_S:g})",
+    )
+    overlay_p.add_argument("--dry-run", action="store_true", help="validate/plan only; no connection, no changes")
+    overlay_p.add_argument("--confirm", action="store_true", help="explicit confirmation for write actions (install/rollback)")
+    overlay_p.add_argument("--json", action="store_true", help="print JSON result")
+    overlay_p.add_argument("overlay_action", choices=("install", "verify", "rollback"), help="overlay transaction action")
+    overlay_p.add_argument("--package", default=None, help="built runtime output dir or runtime.tar (install/verify)")
+    overlay_p.add_argument("--version", default=None, help="expected manifest version (install) or backup version (rollback)")
+
+    shot_p = sub.add_parser(
+        "shot",
+        parents=[base, ssh_parent, timeout_parent],
+        help="controlled software screenshot via SSH `sweetshot` (or --dry-run)",
+        description=(
+            "Capture software screenshot output from the device-side `sweetshot` "
+            "command over SSH into an absolute 0600 file. Requires a configured "
+            "SSH target; --dry-run prints the plan without connecting. Software "
+            "screenshots may read stale scanout under GPU direct-copy modes."
+        ),
+    )
+    shot_p.add_argument("--out", required=True, help="output file path (resolved to absolute)")
+    shot_p.add_argument("--dry-run", action="store_true", help="plan only; no connection/writes")
+    shot_p.add_argument("--json", action="store_true", help="print JSON result")
+
+    reboot_p = sub.add_parser(
+        "reboot",
+        parents=[base, ssh_parent, timeout_parent],
+        help="controlled SSH reboot/halt (requires --confirm; dry-run supported)",
+        description=(
+            "Reboot or power off the device over SSH. Modes normal/poweroff map "
+            "to fixed remote commands; bootloader/recovery have no verified "
+            "device-side mechanism yet and fail explicitly. --confirm is "
+            "required unless --dry-run; never uses fastboot and never retries."
+        ),
+    )
+    reboot_p.add_argument("mode", choices=("normal", "bootloader", "recovery", "poweroff"))
+    reboot_p.add_argument("--confirm", action="store_true", help="explicit confirmation for device state change")
+    reboot_p.add_argument("--dry-run", action="store_true", help="plan only; no connection/state change")
+    reboot_p.add_argument("--json", action="store_true", help="print JSON result")
+
+    smoke_p = sub.add_parser(
+        "smoke",
+        parents=[base, ssh_parent, timeout_parent],
+        help="deterministic smoke matrix; read-only SSH health probe with evidence.json",
+        description=(
+            "Build a deterministic smoke check matrix for a profile and (only "
+            "with --via ssh) run a read-only health-marker probe over SSH. "
+            "Without --via ssh (or with --dry-run) it prints the plan and does "
+            "not connect. Writes evidence.json into --out only for executed runs."
+        ),
+    )
+    smoke_p.add_argument("--profile", required=True, help="profile name under boards/profiles/")
+    smoke_p.add_argument("--via-ssh", dest="via_ssh", action="store_true", help="execute the read-only SSH health probe")
+    smoke_p.add_argument("--dry-run", action="store_true", help="plan only; no connection/writes")
+    smoke_p.add_argument("--out", default=None, help="evidence output directory (default: <root>/artifacts/smoke/<profile>)")
+    smoke_p.add_argument("--json", action="store_true", help="print JSON result")
     return parser
 
 
@@ -1351,6 +2273,14 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_logs(args)
         if args.command == "ssh":
             return cmd_ssh(args)
+        if args.command == "overlay":
+            return cmd_overlay(args)
+        if args.command == "shot":
+            return cmd_shot(args)
+        if args.command == "reboot":
+            return cmd_reboot(args)
+        if args.command == "smoke":
+            return cmd_smoke(args)
         parser.error(f"unknown command: {args.command}")
         return EXIT_USAGE
     except DeviceError as exc:

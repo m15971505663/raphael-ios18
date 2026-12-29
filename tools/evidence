@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Evidence aggregator and status matrix generator (T-M2-15).
+
+Scans `调试记录/<YYYY-MM-DD>-<topic>/evidence.json` (or --evidence-dir),
+optionally validates release manifests, and writes a deterministic status
+matrix under `status/` (or --out):
+
+  evidence.json            machine-readable evidence/release/subsystem matrix
+  SUBSYSTEMS.generated.md  human-readable subsystem matrix from manifests
+
+Only evidence.json files, release manifest JSON files, subsystem manifests and
+(optionally) docs/SUBSYSTEMS.md are read. Logs/camera/screenshot contents are
+never opened, and the output uses a fixed safe projection (no raw notes or
+arbitrary evidence fields), so private values cannot leak.
+
+--check-subsystems additionally verifies that every kernel/subsystems/*
+manifest row is present in docs/SUBSYSTEMS.md with the same status.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+MAX_EVIDENCE_BYTES = 1024 * 1024
+DIR_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+TASK_RE = re.compile(r"^T-[A-Z0-9]+(?:-[A-Z0-9]+)*$")
+VERDICTS = ("pass", "fail", "blocked", "warn")
+RESULTS = ("ok", "pass", "fail", "error", "blocked")
+SUBSYSTEM_STATUSES = ("todo", "porting", "done", "blocked")
+DOC_ROW_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([a-z]+)\s*\|")
+
+
+class EvidenceError(RuntimeError):
+    """Aggregation/validation error."""
+
+
+def _load_release_module():
+    path = Path(__file__).resolve().parent / "release"
+    if not path.is_file():
+        raise EvidenceError(f"missing release validator: {path.name}")
+    loader = importlib.machinery.SourceFileLoader("raphael_evidence_release", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise EvidenceError("cannot load release validator")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _load_json_bytes(raw: bytes, where: str) -> object:
+    def _reject_constant(value: str):
+        raise ValueError(f"invalid JSON constant: {value}")
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise EvidenceError(f"invalid UTF-8: {where}") from exc
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except ValueError as exc:
+        raise EvidenceError(f"invalid JSON in {where}: {exc}") from exc
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.tmp"
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def _derive_status(data: dict) -> str:
+    verdict = data.get("verdict")
+    if isinstance(verdict, str):
+        if verdict == "pass":
+            return "pass"
+        if verdict in ("fail", "blocked", "warn"):
+            return verdict
+    result = data.get("result")
+    if isinstance(result, str):
+        if result in ("ok", "pass"):
+            return "pass"
+        if result in ("fail", "error"):
+            return "fail"
+        if result == "blocked":
+            return "blocked"
+    local_checks = data.get("local_checks")
+    if isinstance(local_checks, dict):
+        tools_check = local_checks.get("tools_check")
+        if isinstance(tools_check, dict) and tools_check.get("ok") is True:
+            return "pass"
+    return "unknown"
+
+
+def scan_evidence_dir(evidence_dir: Path) -> tuple[list[dict], list[str]]:
+    errors: list[str] = []
+    items: list[dict] = []
+    if not evidence_dir.is_dir():
+        return [], [f"evidence directory not found: {evidence_dir}"]
+    for child in sorted(evidence_dir.iterdir(), key=lambda p: p.name):
+        if not child.is_dir():
+            continue
+        match = DIR_RE.fullmatch(child.name)
+        if not match:
+            continue
+        date_part, topic_part = match.group(1), match.group(2)
+        try:
+            datetime.date.fromisoformat(date_part)
+        except ValueError:
+            errors.append(f"{child.name}: invalid date in directory name")
+            continue
+        evidence_path = child / "evidence.json"
+        if evidence_path.is_symlink():
+            errors.append(f"{child.name}/evidence.json: symlink is not allowed")
+            continue
+        if not evidence_path.is_file():
+            errors.append(f"{child.name}: missing evidence.json")
+            continue
+        try:
+            raw = evidence_path.read_bytes()
+        except OSError as exc:
+            errors.append(f"{child.name}/evidence.json: cannot read: {exc}")
+            continue
+        if len(raw) > MAX_EVIDENCE_BYTES:
+            errors.append(f"{child.name}/evidence.json: exceeds {MAX_EVIDENCE_BYTES} bytes")
+            continue
+        try:
+            data = _load_json_bytes(raw, f"{child.name}/evidence.json")
+        except EvidenceError as exc:
+            errors.append(str(exc))
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"{child.name}/evidence.json: root must be a JSON object")
+            continue
+        file_errors: list[str] = []
+        task = data.get("task")
+        if task is not None:
+            if not isinstance(task, str) or not TASK_RE.fullmatch(task):
+                file_errors.append(f"{child.name}/evidence.json: invalid task field")
+                task = None
+        date_value = data.get("date")
+        if date_value is not None:
+            if not isinstance(date_value, str) or not DATE_RE.fullmatch(date_value):
+                file_errors.append(f"{child.name}/evidence.json: invalid date field")
+            elif date_value != date_part:
+                file_errors.append(
+                    f"{child.name}/evidence.json: date field does not match directory name"
+                )
+        topic_value = data.get("topic")
+        if topic_value is not None:
+            if not isinstance(topic_value, str) or not TOPIC_RE.fullmatch(topic_value):
+                file_errors.append(f"{child.name}/evidence.json: invalid topic field")
+            elif topic_value != topic_part:
+                file_errors.append(
+                    f"{child.name}/evidence.json: topic field does not match directory name"
+                )
+        verdict = data.get("verdict")
+        if verdict is not None and verdict not in VERDICTS:
+            file_errors.append(f"{child.name}/evidence.json: invalid verdict field")
+        result = data.get("result")
+        if result is not None and result not in RESULTS:
+            file_errors.append(f"{child.name}/evidence.json: invalid result field")
+        for key in ("readonly", "device_writes", "device_flash_writes", "host_only"):
+            if key in data and type(data[key]) is not bool:
+                file_errors.append(f"{child.name}/evidence.json: {key} must be boolean")
+        if file_errors:
+            errors.extend(file_errors)
+            continue
+        items.append(
+            {
+                "date": date_part,
+                "topic": topic_part,
+                "dir": child.name,
+                "task": task,
+                "status": _derive_status(data),
+                "evidence_sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
+    items.sort(key=lambda item: (item["date"], item["topic"], item["dir"]))
+    return items, errors
+
+
+def scan_release_manifests(paths: list[str], release_mod) -> tuple[list[dict], list[str]]:
+    errors: list[str] = []
+    releases: list[dict] = []
+    for raw_path in paths:
+        path = Path(raw_path)
+        if not path.is_file():
+            errors.append(f"release manifest not found: {path.name}")
+            continue
+        try:
+            data = release_mod.load_json_strict(path)
+        except release_mod.ReleaseError as exc:
+            errors.append(f"release manifest {path.name}: {exc}")
+            continue
+        manifest_errors = release_mod.validate_release_manifest(data)
+        if manifest_errors:
+            for err in manifest_errors:
+                errors.append(f"release manifest {path.name}: {err}")
+            continue
+        assert isinstance(data, dict)
+        releases.append(
+            {
+                "manifest_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "version": data["version"],
+                "profile": data["profile"],
+                "commit": data["commit"],
+                "kernel_sha256": data["kernel"]["sha256"],
+                "boot_sha256": data["boot"]["sha256"],
+                "adt_sha256": data["adt"]["sha256"],
+                "rootfs_base_sha256": data["rootfs"]["base_sha256"],
+                "rootfs_overlay_manifest_sha256": data["rootfs"]["overlay_manifest_sha256"],
+                "runtime_version": data["runtime"]["version"],
+                "runtime_manifest_sha256": data["runtime"]["manifest_sha256"],
+                "firmware_lock_sha256": data["firmware_lock_sha256"],
+                "tests": {key: data["tests"][key] for key in ("host", "kernel_ci", "ram_smoke")},
+                "rollback_previous_boot_sha256": data["rollback"]["previous_boot_sha256"],
+            }
+        )
+    releases.sort(key=lambda item: (item["version"], item["manifest_sha256"]))
+    return releases, errors
+
+
+def scan_subsystems(root: Path) -> tuple[list[dict], list[str]]:
+    errors: list[str] = []
+    subsystems_dir = root / "kernel" / "subsystems"
+    if not subsystems_dir.is_dir():
+        return [], [f"subsystems directory not found: {subsystems_dir.name}"]
+    items: list[dict] = []
+    for manifest_path in sorted(subsystems_dir.glob("*/manifest.toml")):
+        where = manifest_path.relative_to(root).as_posix()
+        try:
+            data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{where}: invalid TOML: {exc}")
+            continue
+        name = data.get("name")
+        status = data.get("status")
+        if not isinstance(name, str) or not name:
+            errors.append(f"{where}: missing name")
+            continue
+        if status not in SUBSYSTEM_STATUSES:
+            errors.append(f"{where}: invalid status {status!r}")
+            continue
+        evidence_refs: list[str] = []
+        evidence = data.get("evidence", [])
+        if not isinstance(evidence, list):
+            errors.append(f"{where}: evidence must be a list")
+            continue
+        for entry in evidence:
+            if isinstance(entry, dict) and isinstance(entry.get("ref"), str):
+                evidence_refs.append(entry["ref"])
+        device_smoke = data.get("device_smoke", [])
+        if not isinstance(device_smoke, list) or not all(
+            isinstance(x, str) for x in device_smoke
+        ):
+            errors.append(f"{where}: device_smoke must be a list of strings")
+            continue
+        items.append(
+            {
+                "name": name,
+                "status": status,
+                "evidence": sorted(evidence_refs),
+                "device_smoke": sorted(device_smoke),
+            }
+        )
+    items.sort(key=lambda item: item["name"])
+    return items, errors
+
+
+def check_subsystems_docs(root: Path, subsystems: list[dict]) -> list[str]:
+    errors: list[str] = []
+    docs_path = root / "docs" / "SUBSYSTEMS.md"
+    if not docs_path.is_file():
+        return ["docs/SUBSYSTEMS.md not found"]
+    rows: dict[str, str] = {}
+    for line in docs_path.read_text(encoding="utf-8").splitlines():
+        match = DOC_ROW_RE.match(line)
+        if match:
+            rows[match.group(1)] = match.group(2)
+    for item in subsystems:
+        name = item["name"]
+        expected = item["status"]
+        found = rows.get(name)
+        if found is None:
+            errors.append(f"docs/SUBSYSTEMS.md: missing row for subsystem {name}")
+        elif found != expected:
+            errors.append(
+                f"docs/SUBSYSTEMS.md: subsystem {name} status {found} != manifest {expected}"
+            )
+    return errors
+
+
+def render_subsystems_markdown(subsystems: list[dict], evidence: list[dict], releases: list[dict]) -> str:
+    lines = [
+        "# Generated status matrix (tools/evidence)",
+        "",
+        "> Deterministic output from evidence.json files, release manifests and",
+        "> kernel/subsystems/*/manifest.toml; do not edit by hand.",
+        "",
+        "## Subsystems",
+        "",
+        "| Subsystem | Status | Evidence | Device smoke |",
+        "| --- | --- | --- | --- |",
+    ]
+    for item in subsystems:
+        evidence_text = ", ".join(item["evidence"]) if item["evidence"] else "—"
+        smoke_text = ", ".join(item["device_smoke"]) if item["device_smoke"] else "—"
+        lines.append(
+            f"| `{item['name']}` | {item['status']} | {evidence_text} | {smoke_text} |"
+        )
+    lines += [
+        "",
+        "## Evidence",
+        "",
+        "| Date | Topic | Task | Status | Evidence SHA256 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    if evidence:
+        for item in evidence:
+            task = item["task"] if item["task"] is not None else "—"
+            lines.append(
+                f"| {item['date']} | {item['topic']} | {task} | {item['status']} "
+                f"| `{item['evidence_sha256']}` |"
+            )
+    else:
+        lines.append("| — | — | — | — | — |")
+    lines += [
+        "",
+        "## Releases",
+        "",
+        "| Version | Profile | Boot SHA256 | Runtime manifest SHA256 | Tests |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    if releases:
+        for rel in releases:
+            tests = rel["tests"]
+            tests_text = (
+                f"host={tests['host']}, kernel_ci={tests['kernel_ci']}, "
+                f"ram_smoke={tests['ram_smoke']}"
+            )
+            lines.append(
+                f"| {rel['version']} | {rel['profile']} "
+                f"| `{rel['boot_sha256']}` | `{rel['runtime_manifest_sha256']}` "
+                f"| {tests_text} |"
+            )
+    else:
+        lines.append("| — | — | — | — | — |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def collect(
+    root: Path,
+    evidence_dir: Path,
+    release_paths: list[str],
+    *,
+    check_subsystems: bool = False,
+) -> tuple[dict | None, list[str], str]:
+    errors: list[str] = []
+    evidence, ev_errors = scan_evidence_dir(evidence_dir)
+    errors.extend(ev_errors)
+    release_mod = _load_release_module()
+    releases, rel_errors = scan_release_manifests(release_paths, release_mod)
+    errors.extend(rel_errors)
+    subsystems, sub_errors = scan_subsystems(root)
+    errors.extend(sub_errors)
+    if check_subsystems and not sub_errors:
+        errors.extend(check_subsystems_docs(root, subsystems))
+    if errors:
+        return None, errors, ""
+    counts: dict[str, int] = {}
+    for item in evidence:
+        counts[item["status"]] = counts.get(item["status"], 0) + 1
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "evidence": evidence,
+        "releases": releases,
+        "subsystems": subsystems,
+        "summary": {
+            "evidence_total": len(evidence),
+            "evidence_by_status": {key: counts[key] for key in sorted(counts)},
+            "release_total": len(releases),
+            "subsystem_total": len(subsystems),
+        },
+        "checked_subsystems_docs": bool(check_subsystems),
+    }
+    markdown = render_subsystems_markdown(subsystems, evidence, releases)
+    return doc, [], markdown
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--root", default=str(default_root), help="repository root")
+    parser.add_argument(
+        "--evidence-dir",
+        default=None,
+        help="evidence directory (default: sibling 调试记录/ next to <root>)",
+    )
+    parser.add_argument(
+        "--release-manifest",
+        action="append",
+        default=[],
+        help="release manifest JSON to validate and include (repeatable)",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="status output directory (default: <root>/status)",
+    )
+    parser.add_argument(
+        "--check-subsystems",
+        action="store_true",
+        help="verify docs/SUBSYSTEMS.md rows/statuses match subsystem manifests",
+    )
+    parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    evidence_dir = (
+        Path(args.evidence_dir).resolve()
+        if args.evidence_dir
+        else (root.parent / "调试记录")
+    )
+    out_dir = Path(args.out).resolve() if args.out else (root / "status")
+    try:
+        doc, errors, markdown = collect(
+            root,
+            evidence_dir,
+            list(args.release_manifest),
+            check_subsystems=args.check_subsystems,
+        )
+    except EvidenceError as exc:
+        errors, doc, markdown = [str(exc)], None, ""
+    if errors:
+        if args.json:
+            print(json.dumps({"ok": False, "errors": errors}, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            for err in errors:
+                print(f"FAIL: {err}", file=sys.stderr)
+            print(f"evidence: FAIL ({len(errors)} error(s))", file=sys.stderr)
+        return 1
+    assert doc is not None
+    if out_dir.exists() and not out_dir.is_dir():
+        print(f"evidence: --out is not a directory: {out_dir}", file=sys.stderr)
+        return 2
+    try:
+        json_bytes = (
+            json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        ).encode("utf-8")
+        _atomic_write(out_dir / "evidence.json", json_bytes)
+        _atomic_write(out_dir / "SUBSYSTEMS.generated.md", markdown.encode("utf-8"))
+    except OSError as exc:
+        print(f"evidence: cannot write status output: {exc}", file=sys.stderr)
+        return 1
+    result = {
+        "ok": True,
+        "out_dir": str(out_dir),
+        "evidence_json": str(out_dir / "evidence.json"),
+        "subsystems_markdown": str(out_dir / "SUBSYSTEMS.generated.md"),
+        **doc,
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        summary = doc["summary"]
+        print(
+            f"evidence: OK ({summary['evidence_total']} evidence, "
+            f"{summary['release_total']} release(s), "
+            f"{summary['subsystem_total']} subsystem(s)) -> {out_dir}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -67,9 +67,9 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 已完成（2026-12-28，T-M1-PRE-01，验收 commit `bf254e9`）：设备经 USB CDC-ECM SSH + fastboot 只读采集；`tools/device state`（`usb-ssh`/`fastboot`）、`ssh`、`preflight --json` 真机通过（`ok=true`：unlocked yes、battery-voltage=4413、rollback 3 条、backup 引用存在，原始 getvar 重定向到 gitignored 0600 `inputs/device/getvar-all-20261228-194850.txt`）；`boards/raphael/device.lock.toml` 补齐 `wifi_mac` 与 `[baseline]`（chmod 600）、`artifacts/boots/index.json` 记录当前 boot `boot-opt4-0314-wifi18rates-release.img`（sha256 `25b785d2…`）与 3 个回退镜像；rootfs 来源镜像 `root-flash.simg` sha256 `48aab2f9…`；备份 `MANIFEST.sha256` 52/52；现场摘要写 `inputs/device/baseline-2026-12-28.json`，脱敏证据 `调试记录/2026-12-28-device-baseline/`。未写闪存。
 - 该步骤不阻塞 M0 主机/CI 开发，进入 M1 真机验证前完成。
 
-## 6. 设备观测与受控 RAM 启动入口（`tools/device`，T-M1-04 / T-M1-21）
+## 6. 设备观测、RAM 启动与受控主机侧扩展（`tools/device`，T-M1-04 / T-M1-21 / T-M2-15）
 
-- 入口：`tools/device`（Python，SPDX BSD-2-Clause-Patent）。已实现 `state`/`preflight`/`logs`/`ssh`（只读）与受控 RAM-only `ram-boot --image <img>`；`flash-boot`/`erase`/`overlay`/`reboot`/`shot` 未实现，调用会明确非零报错，不伪装成功。
+- 入口：`tools/device`（Python，SPDX BSD-2-Clause-Patent）。已实现 `state`/`preflight`/`logs`/`ssh`（只读）、受控 RAM-only `ram-boot --image <img>`，以及 T-M2-15 主机侧扩展 `overlay`/`shot`/`reboot`/`smoke`；`flash-boot`/`erase` 仍未实现，调用会明确非零报错，不伪装成功。
 - 配置优先级：CLI > `RAPHAEL_DEVICE_*` 环境变量 > `--config` 指定的显式 TOML 文件；SSH 目标/身份无内置默认值。
   - 环境变量：`RAPHAEL_DEVICE_CONFIG`、`RAPHAEL_DEVICE_USB_TARGET`、`RAPHAEL_DEVICE_WIFI_TARGET`、`RAPHAEL_DEVICE_SSH_IDENTITY`、`RAPHAEL_DEVICE_BACKUP_REFERENCE`、`RAPHAEL_DEVICE_ROLLBACK_INDEX`。
   - 配置键：`usb_ssh_target`、`wifi_ssh_target`、`ssh_identity`、`backup_reference`、`rollback_index`（其它键忽略，不打印配置内容）。
@@ -81,6 +81,13 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
     [--rollback-index artifacts/boots/index.json] [--log-out logs/ram-boot.log] [--json]
   tools/device logs --out logs/kernel.log --duration 10
   tools/device ssh -- <remote-command>
+  tools/device overlay install|verify|rollback --via local --local-root <dir> \
+    [--package <runtime-output-or-tar>] [--version <ver>] [--confirm] [--dry-run] [--json]
+  tools/device overlay install|verify|rollback --via ssh --usb-target <u@h> \
+    [--package <runtime-output-or-tar>] [--version <ver>] [--confirm] [--dry-run] [--json]
+  tools/device shot --out <file> --usb-target <u@h> [--dry-run] [--json]
+  tools/device reboot normal|poweroff --confirm --usb-target <u@h> [--dry-run] [--json]
+  tools/device smoke --profile daily [--via-ssh --usb-target <u@h>] [--out <dir>] [--dry-run] [--json]
   ```
 - 行为约定：
   - `state`：无设备/未配置 SSH 目标时输出 `state: offline` 返回 0；fastboot 探测超时返回非零并提示杀挂起 fastboot 进程、长按电源+音量下 10–15 s 重进。
@@ -89,7 +96,11 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
   - `logs`：监听 USB CDC-ECM UDP 5140，写入日志的路径按调用 cwd 解析为绝对路径并打印；受 `--duration` 限制，无报文超时返回非零并提示检查 ECM/日志源。
   - `ssh`：USB ECM SSH 优先、Wi-Fi SSH 回退；仅 OpenSSH 连接失败（rc=255）或超时回退，连通后远端命令非零退出不重复执行；默认命令超时 10 s、ConnectTimeout 5 s（可由 `--command-timeout`/`--connect-timeout` 覆盖）。
   - RAM 启动前置条件与证据约定：镜像须先经 `boot/integrate.py`/`boot/pack` 生成并通过本地校验；运行前应存在有效回退索引与关键分区备份引用（`preflight` 检查）；`ram-boot` 日志与 `--json` 结果保存在调用指定的绝对路径（默认 `<root>/artifacts/logs/`，gitignored），供 T-M1-16 归档 `调试记录/<日期>-ram-boot/`；任何持久写入（`flash-boot` 等）不在本工具实现范围。
-  - 红线：不 flash/erase/format/reboot，不执行 `oem lock`/`fetch`；测试用本地 mock fastboot/ssh/loopback UDP/synthetic boot 镜像 fixture（`tests/test_device_tool.py`，35 项），不访问真机/网络/私有输入。
+  - `overlay install|verify|rollback`（T-M2-15，对接 `runtime/transaction.py`）：必须显式指定 `--via local --local-root <dir>`（离线/夹具 root）或 `--via ssh`（显式 USB/Wi-Fi SSH 目标）；无 transport 直接报错且不连接。`install`/`rollback` 为写操作，缺 `--confirm` 直接非零退出、不发起 SSH/不改文件；`--dry-run` 只做本地包校验/计划，不连接不写入。SSH 路径把固定 bootstrap、`runtime/{remote_agent,build,transaction}.py` 与覆盖包经 stdin 流式 USTAR 送入远端（远端仅用 Python 标准库 `LocalTransport("/")` 调事务引擎，输出固定前缀 JSON），不拼 shell、不落密钥/不传私有路径；连接失败/超时/非零不自动重试，超时杀进程组并给恢复提示（未写闪存），远端输出中的 serial/MAC 噪声不回显。真机 SSH overlay 尚未执行（留 T-M2-16）。
+  - `shot`：`--dry-run` 只输出计划不连接；实际运行要求显式 SSH 目标，写固定远端命令 `/usr/local/bin/sweetshot` 输出到绝对 0600 文件并回显 size/sha256，空输出/非零/超时均非零失败；软件截图在 GPU 直拷模式可能读旧扫描缓冲，视觉仍以摄像头抓帧为准（`sweetshot` 用户态工具本仓尚未构建，归 T-M2-11）。
+  - `reboot`：`normal`/`poweroff` 映射固定远端命令 `/sbin/reboot`、`/sbin/halt`，必须 `--confirm`，不支持自动重试；`bootloader`/`recovery` 目前无已验证设备侧机制，明确非零报错且不改状态；`--dry-run` 不连接；SSH rc=255（传输关闭）视为已接受重启并注明，超时非零并提示检查重连（未重试/未写闪存）；始终不调用 fastboot。
+  - `smoke`：从 profile/board/subsystem manifest 构建确定性检查矩阵；默认/`--dry-run` 不连接不写文件；`--via-ssh` 才执行只读健康标记探针（`cat /private/var/tmp/raphael-boot-healthy`），仅输出安全投影字段并把 `evidence.json`（mode 0600）写入 `--out`（默认 `<root>/artifacts/smoke/<profile>/`）；标记非 ok/探针失败/超时为非零失败。
+  - 红线：不 flash/erase/format/reboot（fastboot 守卫不变），不执行 `oem lock`/`fetch`；`fastboot getvar all` 仍仅重定向绝对 0600 文件不接管道。测试用本地 mock fastboot/ssh/loopback UDP/synthetic boot 镜像/夹具 root/payload fixture（`tests/test_device_tool.py` 35 项 + `tests/test_device_ops.py` 12 项，含缺确认/无写守卫/超时/脱敏/无重试/mutation），不访问真机/网络/私有输入。
 
 ## 7. Userland 构建工具链与本地配置（T-M2-10）
 

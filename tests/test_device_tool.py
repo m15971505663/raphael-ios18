@@ -688,7 +688,7 @@ class DeviceToolTest(unittest.TestCase):
         self.assertIn("verify the USB CDC-ECM link", cp.stderr)
 
     def test_unimplemented_commands_fail_explicitly(self) -> None:
-        for command in ("flash-boot", "erase", "overlay", "reboot", "shot"):
+        for command in ("flash-boot", "erase"):
             cp = self._run([command])
             self.assertEqual(cp.returncode, 2, msg=command)
             self.assertIn("not implemented", cp.stderr)
@@ -697,7 +697,17 @@ class DeviceToolTest(unittest.TestCase):
     def test_help_lists_read_only_commands_without_private_defaults(self) -> None:
         cp = self._run(["--help"])
         self.assertEqual(cp.returncode, 0)
-        for command in ("state", "preflight", "ram-boot", "logs", "ssh"):
+        for command in (
+            "state",
+            "preflight",
+            "ram-boot",
+            "logs",
+            "ssh",
+            "overlay",
+            "shot",
+            "reboot",
+            "smoke",
+        ):
             self.assertIn(command, cp.stdout)
         self.assertIn("RAM-only", cp.stdout)
         source = DEVICE.read_text(encoding="utf-8")
