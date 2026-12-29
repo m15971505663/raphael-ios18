@@ -132,3 +132,6 @@ iPhoneOS SDK/框架 stub）、Darling（GPL-3.0 且面向 macOS）、未知来�
   `mobilesafari-wrapper`（`sign_identifier = "com.apple.mobilesafari"`）、
   `sweet-nojit`、`sweetinject`；`userland.yml` 构建双跑/verify/diff 并上传
   `userland-safari` artifact；Apple 原版二进制与原始 entitlements 不入库。
+  2026-12-30 macOS CI run `52616987733` 成功，artifact `userland-safari` 的
+  wrapper/dylib/sweetinject 均 arm64e/PAC00、`-Cadhoc` flags 0x2、双构建一致；
+  哈希见 `userland/README.md` 与 `调试记录/2026-12-30-tm2-12-userland-safari/`。

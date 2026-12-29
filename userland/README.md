@@ -247,7 +247,15 @@ python3 -m unittest tests/test_userland_safari.py -v
 
 `.github/workflows/userland.yml` 同一双构建/verify/diff 流程上传
 `userland-safari` artifact（三产物 + manifest）；构建产物不入库，不在真机替换
-系统文件（归 T-M2-16）。
+系统文件（归 T-M2-16）。已验证（2026-12-30，macOS CI run `52616987733`）：
+artifact `userland-safari` 三产物均为 Mach-O 64-bit arm64e (caps: PAC00)、
+`CodeDirectory flags=0x2`(adhoc)、wrapper identifier
+`com.apple.mobilesafari`/entitlements 校验通过、run1/run2 `diff -r` 字节一致：
+`bin/MobileSafari.wrapper` 52,272 B `f11bd1a1f4caba1f466831bca1f7cf73c0b9d76c955369d2890bdea1f2c8075e`、
+`lib/libSweetNoJIT.dylib` 50,160 B `e209b1c5233273bc7d504d63201ee663b157d76fb970f921860edd5ec26dd3f1`、
+`bin/sweetinject` 52,720 B `7dd8840630138e49133a3f33f5165c2ee282c8e1dd5b8d936e2bd9fc29c9a3bd`、
+`manifest.json` 13,834 B `bc32774f18eacdc2fb2bbae162d9621dc05a59791c1245dbab1ab4e06174b02a`；
+证据 `调试记录/2026-12-30-tm2-12-userland-safari/`。
 
 ## 后续任务边界（方案 B 已解阻）
 
