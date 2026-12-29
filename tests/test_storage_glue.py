@@ -446,9 +446,13 @@ class HfsSetupHookTest(unittest.TestCase):
                 (stage / "APPLE_LICENSE").read_bytes(), self.REQUIRED["APPLE_LICENSE"]
             )
             kext_config = (stage / "core" / "kext-config.h").read_text(encoding="utf-8")
-            self.assertNotIn("#include <TargetConditionals.h>", kext_config)
-            self.assertIn("#define TARGET_OS_OSX 1", kext_config)
-            self.assertIn("#define TARGET_OS_IPHONE 0", kext_config)
+            self.assertIn("#include <TargetConditionals.h>", kext_config)
+            target_cond = (stage / "core" / "TargetConditionals.h").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("#define TARGET_OS_OSX 1", target_cond)
+            self.assertIn("#define TARGET_OS_IPHONE 0", target_cond)
+            self.assertIn("#ifndef __TARGETCONDITIONALS__", target_cond)
             iokit = (stage / "core" / "hfs_iokit.h").read_text(encoding="utf-8")
             self.assertNotIn("<AppleKeyStore/", iokit)
             self.assertNotIn("aks_cred_t", iokit)
@@ -521,14 +525,6 @@ class HfsSetupHookTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("AppleKeyStore include", result.stderr)
 
-            bad_config = dict(self.REQUIRED)
-            bad_config["core/kext-config.h"] = b"#define HFS_COMPRESSION 1\n"
-            bad_cfg_tar = tmp / "bad_config.tar.gz"
-            self._make_tar(bad_cfg_tar, bad_config)
-            root_c, tree_c = self._fixture(tmp / "c", bad_cfg_tar)
-            result = self._run(root_c, tree_c, bad_cfg_tar)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("TargetConditionals include", result.stderr)
 
 
 class StorageGlueHostMutationTest(unittest.TestCase):
