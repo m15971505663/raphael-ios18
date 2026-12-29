@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-29
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-25 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；真机胶水线 T-M1-26 实现完成待主控验收；T-M1-16 阻塞待胶水验收）**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-26 + T-M1-PRE-01 已验收；T-M1-15 延后 M2；真机胶水线 T-M1-23～T-M1-26 全部验收；T-M1-16 解除阻塞待用户确认后执行 RAM 启动冒烟）**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1 任务已拆分。
 
 ## 已完成
@@ -77,7 +77,7 @@
 - [x] `usb` DWC3 device + CDC-ECM + 内核日志 UDP 5140 可移植核心（T-M1-14，验收 commit `a01be3f`，kernel CI run `52317516075`；内核胶水/真机枚举与 UDP 5140 证据归 T-M1-16）。
 - [x] `T-M1-17` 引导链 host 端到端集成与 stage0 payload 生成（验收 commit `2e4f63f`，`./tools/check` 292 项 + `./boot/e2e/run_tests.sh`）。
 - [x] `T-M1-18` DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配（验收 commit `925070e`，XNU commit `d4514f0b…` 来源核验，`./tools/check` 295 项 + `./boot/darwin/run_tests.sh` + `./boot/e2e/run_tests.sh`）。
-- [ ] `T-M1-16` M1 RAM 启动冒烟与 Gate 证据：`blocked`，等待真机胶水任务 `T-M1-23`～`T-M1-26` 完成；`T-M1-15` SSH/recovery 载荷延后至 M2。
+- [ ] `T-M1-16` M1 RAM 启动冒烟与 Gate 证据：`todo`（前置真机胶水 `T-M1-23`～`T-M1-26` 已全部验收，待用户明确确认后执行 `fastboot boot` RAM 冒烟）；`T-M1-15` SSH/recovery 载荷延后至 M2。
 - [x] `T-M1-19` 真机 boot/ABL 布局只读取证（验收 commit `9f0d2d7`；设备 fastboot 只读 + 备份 `boot.img`/`vbmeta.img`/`gpt-sde.bin` 解析；`board.toml [boot]` 来源化 + `tools/check` schema/测试；证据 `调试记录/2026-12-29-boot-layout/`；未写闪存）。
 - [x] `T-M1-20` `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费（验收 commit `ebe83c4`，`./tools/check` 311 项全绿；ABL 对 v2 的接受度仍待 T-M1-16）。
 - [x] `T-M1-21` `tools/device` 受控 `ram-boot`（验收 commit `c5c06b4`；在完整提交 `docs: accept T-M1-21 and start T-M1-22` 后推送；`./tools/check` 325 项全绿；仅 mock 测试，真机 `fastboot boot` 留 T-M1-16）。
@@ -85,7 +85,7 @@
 - [x] `T-M1-23` 真机引导镜像布局与 ABL→引导链入口集成（验收 commit `dae4ac0`；`./tools/check` 348 项全绿、`./boot/device/run_tests.sh` 与 `./boot/e2e/run_tests.sh` 通过；证据 `调试记录/2026-12-29-tm1-23-boot-layout/`；未执行真机 `fastboot boot`/未写设备）。
 - [x] `T-M1-24` XNU 内核启动适配与 `platform`/`clock`/`cpu` 真机后端胶水（验收 commit `f68e6b5`；`./tools/check` 361 项全绿、`./tools/build drivers` 12/12、`tools/xnu-tree verify` 通过；仓库改公开后 kernel CI run `52438770108` 成功，`kernel.macho` sha256 `9083dda5…`，9 个模块 marker 全部命中）。
 - [x] `T-M1-25` XNU UFS/HFS+ 只读根卷内核胶水（验收 commit `e6273b4`；`./tools/check` 375 项全绿、`./tools/build drivers` 14/14、`tools/xnu-tree verify` 4 patches/tree `ca6fe0b5…`；kernel CI run `52456949721` 成功，`kernel.macho` sha256 `d9cd73b829a4e3b368b835dd16b77bb9ca5168cd1346b62cf4613dfb16604352`，9 模块 marker 全部命中，`kernel-manifest.json` validate OK）。
-- [ ] `T-M1-26` XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志：实现完成待主控验收（commit `cb8d22f`；`./tools/check` 388 项全绿、`./tools/build drivers` 17/17、`tools/xnu-tree verify` 5 patches；kernel CI run `52469188788` 成功，`kernel.macho` sha256 `8fc928b0b295a7f24fb0f298fdd0882924b859c90092bfdb56cac89183563e1a`，`kernel-manifest.json` validate OK）。
+- [x] `T-M1-26` XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志（验收 commit `cb8d22f`；`./tools/check` 388 项全绿、`./tools/build drivers` 17/17、`tools/xnu-tree verify` 5 patches；kernel CI run `52469188788` 成功，`kernel.macho` sha256 `8fc928b0b295a7f24fb0f298fdd0882924b859c90092bfdb56cac89183563e1a`，`kernel-manifest.json` validate OK）。
 
 ## 待取证项（board.toml）
 
@@ -303,8 +303,9 @@
 - 调试期间 CI 失败与修复（均非配置降级）：run `52450110548` 全量编译成功但链接缺 `_raphael_xnu_mount_hfs_root`（`MASTER.arm64` 非实际配置，改到 `MASTER.arm64.MacOSX` 的 FILESYS_BASE，commit `bf5432c`）；run `52452288899` HFS 编译缺 SDK `TargetConditionals.h`（setup hook 生成 build-local `core/TargetConditionals.h`，commit `88981f3`）；run `52454567770` `kern/locks.h` 暴露 hybrid header 视图（compat 保持内核 private 视图并重定向 `sysctlbyname`/`ubc_create_upl`，commit `e6273b4`）。
 - 未测/遗留：regulator/PHY GDSC 上电、精确 GCC 频率、PHY AUX/CLKREF、SYS1CLK_1US、SMMU/ICE、中断/事件驱动与完整 UFS 设备枚举/档位协商未实现（仅保留注入 hook/明确边界）；真机 UFS/QMP/HFS+ 只读挂载证据归 T-M1-16；macOS kernel CI 全量编译链接与 manifest marker 验证见下方推送后记录。
 
-## XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志（T-M1-26，实现完成待主控验收，kernel CI run `52469188788`）
+## XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志（T-M1-26，验收 commit `cb8d22f`，kernel CI run `52469188788`）
 
+- 主控验收：实现 commit `cb8d22f`（HEAD 回填 `f2e99c3`）；主控重跑 `./tools/check` 388 项全绿；下载 kernel CI run `52469188788` artifact 并复核：`kernel.macho` 14,004,728 B sha256 `8fc928b0b295a7f24fb0f298fdd0882924b859c90092bfdb56cac89183563e1a`、`kernel-manifest.json` sha256 `acb05b0abc3f76e82eccf498a0c4faaf34a5975f737731559645d669160f4a04`，`kernel/manifest.py validate` OK，`modules_built/modules_linked=true`，9 模块 marker 全部命中（`sm8150_usb` 5 源对象/`marker_found=true`），5 patches `patch_tree_sha256=08d7dda15aa16b6e595cecbb0ae2a1dd1cf9271794c9ed98f6c2e3e60312b9f1`；证据 `调试记录/2026-12-29-tm1-26-usb-ecm-glue/{README.md,commands.txt,evidence.json}` 存在；未接触设备/未写闪存。
 - 范围与产物：在已验收 T-M1-14 可移植核心 `drivers/soc/sm8150/usb`（`sm8150_usb.h`/`sm8150_usb.c` API/行为未改）上新增真机胶水层：`include/sm8150_usb_phy.h`/`src/sm8150_usb_phy.c`（femto-v2 HS PHY 复位/延时/初始化序列、write-mask 读回与 raphael `param-override-seq` `<value offset>` 全 32 位写，`phy_power` 可选注入 hook）；`include/sm8150_usb_xfer.h`/`src/sm8150_usb_xfer.c`（4096 B event buffer 排空/GEVNTCOUNT mask/EHB、device/endpoint 事件解码、单槽 TRB、EP0 控制传输：GET_STATUS/SET_ADDRESS DCFG/GET_DESCRIPTOR device+config+lang+运行时 MAC string/GET+SET_CONFIGURATION/DEPSTARTCFG 资源索引 2/GET+SET_INTERFACE/CDC `SET_ETHERNET_PACKET_FILTER`/stall+restart、bulk IN/OUT CDC-ECM TX/RX、ZLP、disconnect/reset 清理）；`include/sm8150_usb_glue.h`/`src/sm8150_usb_glue.c`（窗口映射与 MMIO 回调、`USB30_PRIM_GDSC` 上电、GCC reset 去断言、DMA arena 分配、`SM8150_CLOCK_RPMH_CXO` 投票、`sm8150_usb_init`/xfer 启动、`common/kernel-log` sink 将每条日志编码为换行结尾的 UDP 5140 帧经 bulk IN 发送、sink busy 保留队列不内部重试、失败清理）；`include/sm8150_usb_xnu.h`/`src/sm8150_usb_xnu_glue.c`（XNU 绑定 `ml_io_map`/`delay`/`IOMallocContiguous`/`IOFreeContiguous`/`flush_dcache64`/`IOCreateThread`/`assert_wait_timeout`+`thread_block` 1 ms 事件泵、`SecureDTLookupEntry`/`SecureDTGetProperty` 读 `/chosen` 的 `raphael-usb-mac`/`raphael-usb-peer-mac`，导出 `raphael_kernel_usb_start()`；不打印 MAC，失败返回非零不 panic）。
 - 运行时 MAC 注入：`boot/adt/adtlib.py`/`adt.py` 新增 `generate --usb-mac-from-lock [--device-lock <path>]`，运行时从 gitignored 私有 lock `[private_note].usb_mac`（回退 `wifi_mac`）与 `[private_note].usb_peer_mac` 读取并校验非零单播且互异，写 6 字节二进制 `/chosen` 属性 `raphael-usb-mac`/`raphael-usb-peer-mac`；工具 stdout/stderr/manifest 不输出 MAC 值（manifest 仅布尔 `usb_mac_injected`/`usb_peer_mac_injected`）。当前 `boards/raphael/device.lock.toml` 只有 `wifi_mac`、缺 `usb_peer_mac`（未改私有文件）；T-M1-16 需补 `usb_peer_mac` 或配置主机 `ue0` MAC。
 - 配置/来源：`boards/raphael/board.toml` 新增 `[usb_phy]`/`[usb_glue]` 及逐字段 `sources`（pinned mainline commit `adc218676eef25575469234709c2d87185ca223a` 的 `drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c`、`drivers/usb/dwc3/ep0.c`、`drivers/clk/qcom/{gdsc.c,gdsc.h}`、`drivers/usb/gadget/legacy/ether.c` 等与 pinned raphael-dts `59220a048d04516e7fe1dfc094507930166a1e60` 的 `drivers/usb/phy/phy-msm-snps-hs.c`；`pins/linux-reference.toml` 增补并 raw HTTP 200 核验新增路径）；`tools/check` 新增 `[usb_phy]`/`[usb_glue]` schema/来源校验；`pins/xnu.toml [usb]` 登记 XNU 行号锚点；`drivers/soc/sm8150/usb/README.md` 记录完整 source map 与限制。
@@ -314,6 +315,7 @@
 - 未测/遗留（真机证据归 T-M1-16）：HS PHY 供电轨（`vdda-pll`/`vdda33`/`vdda18`）未映射（`phy_power` 仅可选 hook）、DWC3 GIC SPI 133 中断控制器未适配（1 ms 轮询事件泵）、Type-C/extcon 角色检测未实现、`usb_peer_mac` 未写入私有 lock、真机 USB 枚举/UDP 5140 日志/ADT `/chosen` 属性运行时路径未验证；不做 SSH server（T-M1-15）、USB host/mass storage/USB3/QMP PHY、Wi-Fi/蓝牙、完整 cpufreq/DVFS/充电/显示/GPU；证据 `调试记录/2026-12-29-tm1-26-usb-ecm-glue/`。
 
 ## 变更记录
+- 2026-12-29 T-M1-26（验收）：主控复核 `./tools/check` 388 项全绿、kernel CI run `52469188788` artifact/manifest 校验通过（`kernel.macho` sha256 `8fc928b0…`，9 模块 marker 全部命中，5 patches），验收实现 commit `cb8d22f`、置 T-M1-26 `done`；四张真机胶水任务 T-M1-23～26 全部验收，T-M1-16 解除阻塞置 `todo` 待用户确认；证据 `调试记录/2026-12-29-tm1-26-usb-ecm-glue/`。
 - 2026-12-29 T-M1-26（实现完成待主控验收）：新增 HS PHY/DWC3 xfer/glue/XNU glue 与 `boot/adt --usb-mac-from-lock` 运行时 MAC 注入、`board.toml [usb_phy]/[usb_glue]` 与 pins/validator、XNU patch core/0004、`tests/test_usb_glue.py` 与 3 个 C host test；`./tools/check` 388 项全绿、`./tools/build drivers` 17/17、`tools/xnu-tree verify` 5 patches（tree `b98cfe73…`）；kernel CI `52469188788` 成功（`kernel.macho` sha256 `8fc928b0…`，9 模块 marker 命中，5 patches `patch_tree_sha256=08d7dda1…`，manifest validate OK）、host CI `52469188759` 成功；实现 commit `cb8d22f`；未写设备/未改 `docs/TASKS.md`。
 - 2026-12-29 T-M1-25（验收）：主控复核 `./tools/check` 375 项全绿、kernel CI run `52456949721` artifact/manifest 校验通过（`kernel.macho` sha256 `d9cd73b8…`，9 模块 marker 全部命中），验收实现 commit `e6273b4`、置 T-M1-25 `done`、T-M1-26 `doing`；证据 `调试记录/2026-12-29-tm1-25-ufs-hfs-glue/`。
 - 2026-12-29 T-M1-25（实现完成待主控验收）：新增 UFSHCI/QMP PHY 只读后端、root/XNU 胶水、`board.toml [ufs]`/`[ufs.sources]` 与 `[ufs]` validator、`pins/xnu.toml [hfs]` + `kernel/setup/10-stage-hfs-source.py` + `tools/xnu-tree` setup hook、XNU 补丁 core/0002-0003 与 `tests/test_storage_glue.py`/`test_xnu_tree.py` 测试；`./tools/check` 375 项全绿、`./tools/build drivers` 14/14、`./tools/xnu-tree verify` 通过（4 patches，tree `ca6fe0b5…`）；host CI `52456949886`/kernel CI `52456949721` 成功（`kernel.macho` sha256 `d9cd73b8…`，9 模块 marker 全命中，`patch_tree_sha256=9cc57d8a…`，manifest validate OK）；未写设备/未改 `docs/TASKS.md`。
