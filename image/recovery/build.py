@@ -1098,7 +1098,15 @@ def _parse_makefile_objects(
     return sorted(set(objects))
 
 
-def collect_dropbear_sources(source_root: Path) -> tuple[list[str], int]:
+def collect_dropbear_sources(
+    source_root: Path,
+) -> tuple[list[tuple[str, str, tuple[str, ...]]], int]:
+    """Return (name, source, extra_flags) entries and object count.
+
+    Mirrors the pinned Makefile.in object lists; libtomcrypt's generated
+    aes_enc object is compiled from aes.c with -DENCRYPT_ONLY per its
+    explicit Makefile rule.
+    """
     main_makefile = source_root / "Makefile.in"
     ltc_makefile = source_root / "libtomcrypt" / "Makefile.in"
     ltm_makefile = source_root / "libtommath" / "Makefile.in"
@@ -1117,11 +1125,25 @@ def collect_dropbear_sources(source_root: Path) -> tuple[list[str], int]:
     ltm_objs = _parse_makefile_objects(
         ltm_makefile.read_text(encoding="utf-8"), "OBJECTS", "libtommath/", "libtommath/Makefile.in"
     )
-    all_sources = sorted(main_objs) + ltc_objs + ltm_objs
-    for rel in all_sources:
+    entries: list[tuple[str, str, tuple[str, ...]]] = []
+    for rel in sorted(main_objs):
         if not (source_root / rel).is_file():
             raise RecoveryBuildError(f"Dropbear source file missing: {rel}")
-    return all_sources, len(all_sources)
+        entries.append((rel, rel, ()))
+    for rel in ltc_objs:
+        source_rel = rel
+        extra: tuple[str, ...] = ()
+        if rel == "libtomcrypt/src/ciphers/aes/aes_enc.c":
+            source_rel = "libtomcrypt/src/ciphers/aes/aes.c"
+            extra = ("-DENCRYPT_ONLY",)
+        if not (source_root / source_rel).is_file():
+            raise RecoveryBuildError(f"Dropbear source file missing: {source_rel}")
+        entries.append((rel, source_rel, extra))
+    for rel in ltm_objs:
+        if not (source_root / rel).is_file():
+            raise RecoveryBuildError(f"Dropbear source file missing: {rel}")
+        entries.append((rel, rel, ()))
+    return entries, len(entries)
 
 
 def _tool_env() -> dict[str, str]:
@@ -1226,15 +1248,16 @@ def _compile_dropbear(
         f"-I{source_root / 'libtommath'}",
     ]
     objects: list[Path] = []
-    for index, rel in enumerate(sources):
+    for index, (rel, source_rel, extra_flags) in enumerate(sources):
         obj_path = obj_dir / f"{index:04d}_{rel.replace('/', '__')}.o"
         cmd = [str(clang), *base_flags, *include_flags]
         if rel.startswith("libtomcrypt/"):
             cmd.append("-DLTC_SOURCE")
-        cmd.extend(["-c", rel, "-o", str(obj_path)])
+        cmd.extend(extra_flags)
+        cmd.extend(["-c", source_rel, "-o", str(obj_path)])
         _run_tool_capture(cmd, tool="clang", cwd=source_root)
         if not obj_path.is_file():
-            raise RecoveryBuildError(f"clang did not produce object for Dropbear source {rel}")
+            raise RecoveryBuildError(f"clang did not produce object for Dropbear source {source_rel}")
         objects.append(obj_path)
     out_path = work_dir / "dropbear"
     link_cmd = [
