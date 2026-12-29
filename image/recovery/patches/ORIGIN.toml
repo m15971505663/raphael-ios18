@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Local recovery payload patches applied to the pinned Dropbear 2024.86
+# source archive (pins/tooling.toml [dropbear]) before compilation.
+# Hashes are verified by image/recovery/build.py before applying; failures
+# abort the build without publishing partial output.
+schema_version = 1
+
+[[patch]]
+path = "image/recovery/patches/0001-accept-noop-recovery-flags.patch"
+sha256 = "46a5baca27672b8f9a1574a8d42ed5f543639dfc78efb951dfdd7f6fa4343e47"
+origin = "local raphael-ios18 T-M2-02 adaptation (no upstream commit; patch generated against DROPBEAR_2024.86 commit 155639d40113a8ffc61aff3078e49f6e20090481)"
+license = "MIT-style (same license as Dropbear upstream; see archive LICENSE)"
+applies_to = ["src/svr-runopts.c"]
+purpose = "Accept the contract-fixed recovery flags -E, -s, -j and -k as no-ops when syslog/password-auth/port-forwarding are compiled out, while keeping the stricter compile-time feature removal."

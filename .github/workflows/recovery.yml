@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+name: recovery
+
+on:
+  push:
+    paths:
+      - "image/recovery/**"
+      - "boot/common/include/raphael_recovery_payload.h"
+      - "boot/recovery/README.md"
+      - "pins/tooling.toml"
+      - "userland/build_framework.py"
+      - "tools/build"
+      - "tools/fetch-inputs"
+      - "tests/test_recovery_*.py"
+      - ".github/workflows/recovery.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovery-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-recovery:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record Xcode and iPhoneOS SDK
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          test -d "$SDK_PATH"
+          python3 - "$SDK_PATH" <<'PY'
+          import json, sys
+          from pathlib import Path
+          sdk = Path(sys.argv[1])
+          settings = json.loads((sdk / "SDKSettings.json").read_text(encoding="utf-8"))
+          canonical = settings["CanonicalName"]
+          version = settings["Version"]
+          assert "iphoneos" in canonical.lower() and "simulator" not in canonical.lower()
+          print(f"sdk_canonical={canonical} sdk_version={version}")
+          PY
+          sw_vers
+          python3 --version
+          echo "sdk_version=$SDK_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Run recovery host tests
+        run: python3 -m unittest tests/test_recovery_payload.py tests/test_recovery_ci.py tests/test_recovery_contract.py tests/test_fetch_inputs.py tests/test_pins.py -v
+
+      - name: Fetch and verify pinned Dropbear archive
+        run: |
+          set -euo pipefail
+          DROPBEAR_PATH="research/inputs/releases/DROPBEAR_2024.86"
+          mkdir -p "$(dirname "$DROPBEAR_PATH")"
+          META="$(python3 - <<'PY'
+          import tomllib
+          pin = tomllib.load(open("pins/tooling.toml", "rb"))["dropbear"]
+          print(pin["archive_url"], pin["size"], pin["archive_sha256"])
+          PY
+          )"
+          set -- $META
+          URL="$1"
+          EXPECTED_SIZE="$2"
+          EXPECTED_SHA="$3"
+          curl -fsSL --retry 3 -o "$DROPBEAR_PATH" "$URL"
+          python3 - "$DROPBEAR_PATH" "$EXPECTED_SIZE" "$EXPECTED_SHA" <<'PY'
+          import hashlib, sys
+          path, size, sha = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          data = open(path, "rb").read()
+          assert len(data) == size, f"dropbear size mismatch: {len(data)} != {size}"
+          assert hashlib.sha256(data).hexdigest() == sha, "dropbear sha256 mismatch"
+          print(f"dropbear archive verified: {len(data)} bytes sha256={sha}")
+          PY
+
+      - name: Fetch and verify pinned ldid macOS binary
+        run: |
+          set -euo pipefail
+          LDID_PATH="inputs/userland/toolchain/ldid_macosx_x86_64"
+          mkdir -p "$(dirname "$LDID_PATH")"
+          META="$(python3 - <<'PY'
+          import tomllib
+          asset = tomllib.load(open("pins/tooling.toml", "rb"))["ldid"]["macosx_x86_64"]
+          print(asset["release_url"], asset["size"], asset["sha256"])
+          PY
+          )"
+          set -- $META
+          URL="$1"
+          EXPECTED_SIZE="$2"
+          EXPECTED_SHA="$3"
+          curl -fsSL --retry 3 -o "$LDID_PATH" "$URL"
+          python3 - "$LDID_PATH" "$EXPECTED_SIZE" "$EXPECTED_SHA" <<'PY'
+          import hashlib, sys
+          path, size, sha = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          data = open(path, "rb").read()
+          assert len(data) == size, f"ldid size mismatch: {len(data)} != {size}"
+          assert hashlib.sha256(data).hexdigest() == sha, "ldid sha256 mismatch"
+          print(f"ldid macOS asset verified: {len(data)} bytes sha256={sha}")
+          PY
+          chmod 0755 "$LDID_PATH"
+          ("$LDID_PATH" 2>&1 || true) | sed -n '1p'
+
+      - name: Create synthetic authorized_keys fixture (gitignored)
+        run: |
+          set -euo pipefail
+          mkdir -p inputs/recovery
+          python3 - <<'PY'
+          import base64, struct
+          from pathlib import Path
+          blob = struct.pack(">I", 11) + b"ssh-ed25519" + struct.pack(">I", 32) + bytes([0x5A]) * 32
+          line = "ssh-ed25519 " + base64.b64encode(blob).decode("ascii") + " ci-fixture\n"
+          Path("inputs/recovery/authorized_keys").write_text(line, encoding="utf-8")
+          print("synthetic authorized_keys fixture: count=1")
+          PY
+
+      - name: Build recovery payload (run 1)
+        run: |
+          set -euo pipefail
+          ./tools/build recovery --xcode-sdk \
+            --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+            --authorized-keys inputs/recovery/authorized_keys \
+            --output artifacts/recovery-ci/run1
+
+      - name: Rebuild recovery payload (run 2), verify and compare determinism
+        run: |
+          set -euo pipefail
+          ./tools/build recovery --xcode-sdk \
+            --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+            --authorized-keys inputs/recovery/authorized_keys \
+            --output artifacts/recovery-ci/run2
+          ./tools/build recovery --verify artifacts/recovery-ci/run1
+          ./tools/build recovery --verify artifacts/recovery-ci/run2
+          diff -r artifacts/recovery-ci/run1 artifacts/recovery-ci/run2
+
+      - name: Record recovery payload hashes and manifest
+        run: |
+          set -euo pipefail
+          python3 image/recovery/build.py verify --root . --output artifacts/recovery-ci/run1
+          cat artifacts/recovery-ci/run1/manifest.json
+          shasum -a 256 \
+            artifacts/recovery-ci/run1/manifest.json \
+            artifacts/recovery-ci/run1/raphael-recovery-*.tar \
+            artifacts/recovery-ci/run1/payload/usr/local/libexec/raphael-recovery/init \
+            artifacts/recovery-ci/run1/payload/usr/local/libexec/raphael-recovery/dropbear \
+            artifacts/recovery-ci/run1/payload/usr/local/libexec/raphael-recovery/ORIGIN.toml \
+            artifacts/recovery-ci/run1/payload/etc/raphael/recovery/network.conf \
+            artifacts/recovery-ci/run1/payload/private/var/root/.ssh/authorized_keys \
+            artifacts/recovery-ci/run1/payload/System/Library/LaunchDaemons/org.raphael.recovery.plist
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: recovery-payload
+          path: |
+            artifacts/recovery-ci/run1/manifest.json
+            artifacts/recovery-ci/run1/raphael-recovery-*.tar
+            artifacts/recovery-ci/run1/payload/
+          retention-days: 7

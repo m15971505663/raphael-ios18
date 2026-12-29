@@ -14,6 +14,9 @@ Commands:
   userland    validate the arm64e/iOS toolchain pins/config (--check), build
               deterministic Mach-O targets (explicit toolchain or macOS Xcode
               SDK via --xcode-sdk), or verify a published output (--verify)
+  recovery    validate (--check), build deterministic recovery payload bundle
+              (init/dropbear/network.conf/keys/plist/ORIGIN + manifest) using
+              the same explicit/Xcode SDK toolchain, or verify (--verify)
   release     release manifest validation (--validate-manifest) and dry-run
               plan (--dry-run) over existing kernel/runtime/boot/rootfs
               manifests; release assembly is not implemented in the skeleton
@@ -426,6 +429,52 @@ def run_userland(root: Path, args: argparse.Namespace) -> int:
         ):
             if value is not None:
                 cmd += [flag, value]
+    cp = subprocess.run(cmd)
+    return cp.returncode
+
+
+def run_recovery(root: Path, args: argparse.Namespace) -> int:
+    builder = root / "image" / "recovery" / "build.py"
+    if not builder.is_file():
+        print(f"build recovery: missing {builder}", file=sys.stderr)
+        return 2
+    if args.verify is not None:
+        cmd = [
+            sys.executable,
+            str(builder),
+            "verify",
+            "--root",
+            str(root),
+            "--output",
+            args.verify,
+        ]
+        cp = subprocess.run(cmd)
+        return cp.returncode
+    if args.check:
+        cmd = [sys.executable, str(builder), "check", "--root", str(root)]
+        if args.authorized_keys is not None:
+            cmd += ["--authorized-keys", args.authorized_keys]
+        if args.cache_dir is not None:
+            cmd += ["--cache-dir", args.cache_dir]
+        cp = subprocess.run(cmd)
+        return cp.returncode
+    cmd = [sys.executable, str(builder), "build", "--root", str(root)]
+    if args.xcode_sdk:
+        cmd.append("--xcode-sdk")
+    for flag, value in (
+        ("--toolchain-config", args.toolchain_config),
+        ("--xcrun", args.xcrun),
+        ("--clang", args.clang),
+        ("--ld64-lld", args.ld64_lld),
+        ("--ldid", args.ldid),
+        ("--sdk-root", args.sdk_root),
+        ("--authorized-keys", args.authorized_keys),
+        ("--cache-dir", args.cache_dir),
+        ("--output", args.output),
+        ("--version", args.version),
+    ):
+        if value is not None:
+            cmd += [flag, value]
     cp = subprocess.run(cmd)
     return cp.returncode
 
@@ -899,6 +948,33 @@ def main(argv: list[str] | None = None) -> int:
     userland.add_argument("--ldid", default=None, help="explicit ldid executable path")
     userland.add_argument("--sdk-root", default=None, help="explicit local iPhoneOS SDK root")
 
+    recovery_cmd = sub.add_parser(
+        "recovery",
+        help="validate/build/verify deterministic minimal recovery diagnostic payload",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Build the T-M2-02 recovery diagnostic payload bundle (USTAR tar +\n"
+            "manifest.json + payload/) from the pinned Dropbear 2024.86 source\n"
+            "archive, local gitignored authorized_keys input and the pinned\n"
+            "userland toolchain (--xcode-sdk on macOS or explicit local config).\n"
+            "Outputs default to gitignored artifacts/recovery/<version>/."
+        ),
+    )
+    recovery_cmd.add_argument("--root", default=str(default_root))
+    recovery_cmd.add_argument("--check", action="store_true", help="validate contract/pins/patch/keys lookup only")
+    recovery_cmd.add_argument("--verify", default=None, metavar="DIR", help="verify a published recovery output directory")
+    recovery_cmd.add_argument("--xcode-sdk", action="store_true", help="macOS only: resolve iPhoneOS SDK/clang/ld via xcrun")
+    recovery_cmd.add_argument("--xcrun", default=None)
+    recovery_cmd.add_argument("--toolchain-config", default=None)
+    recovery_cmd.add_argument("--clang", default=None)
+    recovery_cmd.add_argument("--ld64-lld", default=None)
+    recovery_cmd.add_argument("--ldid", default=None)
+    recovery_cmd.add_argument("--sdk-root", default=None)
+    recovery_cmd.add_argument("--authorized-keys", default=None)
+    recovery_cmd.add_argument("--cache-dir", default=None)
+    recovery_cmd.add_argument("--output", default=None)
+    recovery_cmd.add_argument("--version", default=None)
+
     release = sub.add_parser(
         "release",
         help="validate release manifest or dry-run plan over existing artifact manifests",
@@ -928,6 +1004,8 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root).resolve()
     if args.command == "userland":
         return run_userland(root, args)
+    if args.command == "recovery":
+        return run_recovery(root, args)
     if args.command == "preflight":
         output = (
             Path(args.output)

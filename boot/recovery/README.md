@@ -483,3 +483,15 @@ ABL → boot/device (Android boot v0; gzip arm64 Image 内嵌链 + stage0 payloa
   `src/sysoptions.h:7`（版本）、`src/svr-authpubkey.c:463-472,528-564`
   （`~/.ssh/authorized_keys` 与权限检查）、`manpages/dropbear.8:29-58,127,171-186`
   （`-R/-F/-E/-s/-j/-k/-p` 与 host key/authorized_keys 说明）。
+
+
+---
+
+## 11. T-M2-02 实现落地记录（契约实现；真机验证仍归 T-M2-16）
+
+- **实现目录**：`image/recovery/`（`README.md`、`build.py`、`src/{init_core.c,init_darwin.c}`、`include/raphael_recovery_init.h`、`tests/test_init_core.c`、`entitlements/{init,dropbear}.plist`、`patches/`）；`tools/build recovery` 统一入口；macOS CI `.github/workflows/recovery.yml`；主机测试 `tests/test_recovery_payload.py`、`tests/test_recovery_ci.py`。
+- **门控 boot-arg 已登记**：`kernel/subsystems/core-kernel/manifest.toml` 新增 `[[boot_args]] name="raphael_recovery" kind="debug-only" default="1" owner="core-kernel" source=...`，`boards/profiles/recovery.toml` 引用 `bootargs = ["raphael_recovery"]` 生成 token `raphael_recovery=1`；`daily`/`debug` 不引用；前文第 3/9 节的“尚未登记”为 T-M2-01 状态记录，T-M2-02 已完成登记并以 `tests/test_recovery_payload.py`/config-truth 测试锁定。
+- **构建事实**：`board.toml [usb]` 与契约头交叉校验后生成 `network.conf`/manifest `network`/`channels`；authorized_keys 仅来自 gitignored 默认 `inputs/recovery/authorized_keys` 或 `--authorized-keys`（存在/非空/仅 `ssh-ed25519`/拒绝私钥标记/选项前缀/错误 blob/tracked 路径/符号链接/路径穿越；原文不进 manifest/log）；Dropbear 2024.86 从 pin 源归档解包 + 本地补丁 `patches/0001-accept-noop-recovery-flags.patch`（Origin/license/hash 记录于 `patches/ORIGIN.toml` 与 payload/manifest）；`ldid -Cadhoc` 签名 + 最小 entitlements；确定性 USTAR tar + `manifest.json` 原子输出；所有失败无半成品、不打印密钥。
+- **init 实现**：`init_core.c` 可移植（marker 精确 token 门控/network.conf 严格 7 键校验/固定 dropbear argv 无 shell/有界日志预算/幂等与失败不重试，C host tests + mutation）；`init_darwin.c` 使用公共 BSD/POSIX API（`sysctlbyname("kern.bootargs")`、`ue0` socket ioctl、PF_ROUTE `RTM_ADD` EEXIST 幂等、`/etc/resolv.conf` 写入+fsync、runtime/.ssh/authorized_keys 权限检查/修复、fork/exec Dropbear + pipe stderr 捕获截断 64 KiB、信号转发）。未确认的私有 API/真机行为未臆造；AMFI/entitlements、实际网络/SSH 登录/root 家目录核对待 T-M2-16。
+- **构建命令/验证**：`./tools/fetch-inputs --fetch` → `python3 image/recovery/build.py build --root . --authorized-keys <gitignored> --output artifacts/recovery/<ver>` 或 macOS `./tools/build recovery --xcode-sdk --ldid inputs/userland/toolchain/ldid_macosx_x86_64 --authorized-keys inputs/recovery/authorized_keys --output artifacts/recovery-ci/run1` + `--verify` + `diff -r run1 run2`；`./tools/check` 覆盖 host tests。
+- **未测/遗留**：运行时 overlay 条目注入、rootfs/launchd 实际启动、ue0 IPv4/路由/DNS/Dropbear SSH 登录/AMFI/PAC/arm64e 真机行为归 T-M2-16（及后续 overlay 条目）；本亦不声称设备可用。本记录不修改 `docs/TASKS.md`、`boot/` 已验收实现或 ADR-0009 已冻结语义。

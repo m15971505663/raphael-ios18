@@ -218,3 +218,37 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 主机测试：`./userland/safari/tests/run_tests.sh`（即 `python3 -m unittest tests/test_userland_safari.py -v`），覆盖 wrapper 容器解析、NoJIT constructor 环境与 mutation、合成 Mach-O 注入/签名/check/失败原子性与 mutation、manifest/workflow 与 fake toolchain `sign_identifier` 校验；接入 `./tools/check`。
 - macOS 方案 B 构建（`userland.yml` 同一 `userland/targets.toml` 双构建流程）：新增目标 `mobilesafari-wrapper`（`bin/MobileSafari.wrapper`，`sign_identifier=com.apple.mobilesafari`）、`sweet-nojit`（`lib/libSweetNoJIT.dylib`，install name `/usr/lib/libSweetNoJIT.dylib`）、`sweetinject`（`bin/sweetinject`）；workflow 打印三产物 sha256 并上传 `userland-safari` artifact（含 `manifest.json`）。`userland/build_framework.py` 的可选 `sign_identifier` 通过 `ldid -I<id>` 设置并在 `--verify` 中比对 CodeDirectory identifier。真实签名产物不入库；真机替换/AMFI 验证留 T-M2-16。
 - 已验证（2026-12-30）：macOS `userland.yml` CI run `52616987733` 成功（Xcode 16.4/16F6、SDK `iphoneos18.5`、ldid `v2.1.5-procursus8 -Cadhoc`）；artifact `userland-safari`：`bin/MobileSafari.wrapper` 52,272 B `f11bd1a1…`、`lib/libSweetNoJIT.dylib` 50,160 B `e209b1c5…`、`bin/sweetinject` 52,720 B `7dd88406…`、`manifest.json` 13,834 B `bc32774f…`；三产物 `file` 为 Mach-O 64-bit arm64e (caps: PAC00)，flags `0x2`(adhoc)/wrapper identifier `com.apple.mobilesafari`/嵌入 entitlements 校验通过、libSweetNoJIT 无 entitlements，run1/run2 `diff -r` 字节一致、`--verify` 8 targets OK；证据 `调试记录/2026-12-30-tm2-12-userland-safari/`。
+
+
+## 8. Recovery 诊断载荷构建（T-M2-02，方案 B macOS CI）
+
+- 入口：`python3 image/recovery/build.py check|build|verify --root . ...` 或
+  `./tools/build recovery [--check | --verify DIR | build flags]`；输出默认
+  gitignored `artifacts/recovery/<version>/`（`payload/` +
+  `raphael-recovery-<version>.tar` + `manifest.json`），失败原子清理不留
+  半成品，不打印/不记录 authorized_keys 原文。
+- 输入：Dropbear 2024.86 pin 归档缓存 `research/inputs/releases/DROPBEAR_2024.86`
+  （`./tools/fetch-inputs --fetch` 会按 `pins/tooling.toml [dropbear]` 校验
+  size/sha256；本机如需代理设置 `https_proxy`）、`pins/tooling.toml [ldid]`
+  与 `[userland_toolchain]`、本机 gitignored 授权公钥（默认
+  `inputs/recovery/authorized_keys` 或 `--authorized-keys`，仅 `ssh-ed25519`
+  标准行）、`image/recovery/patches/` 元数据。
+- 本机 Linux：用显式模式 + 测试/fake 工具链运行 `./tools/check` 主机测试；
+  真实 arm64e/iOS Mach-O 构建需 macOS 方案 B（Xcode iPhoneOS SDK）：
+  ```sh
+  # macOS runner 同款（先按 pin 下载校验 ldid_macosx_x86_64 到 inputs/）
+  ./tools/fetch-inputs --fetch    # 拉取 Dropbear pin 归档
+  ./tools/build recovery --xcode-sdk \
+    --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+    --authorized-keys inputs/recovery/authorized_keys \
+    --output artifacts/recovery-ci/run1
+  ./tools/build recovery --verify artifacts/recovery-ci/run1
+  ```
+  `.github/workflows/recovery.yml`（`macos-15-intel`，push 覆盖
+  `image/recovery/**`/header/pins/tools/tests/workflow + `workflow_dispatch`）
+  自动下载校验 Dropbear archive 与 pinned ldid、生成合成/gitignored
+  authorized_keys fixture、双构建/verify/`diff -r`、打印 manifest 与产物
+  sha256 并上传 `recovery-payload` artifact；artifacts/inputs 不入库。
+- 已验证记录：见 `调试记录/2026-12-30-tm2-02-recovery/` 与 `docs/STATUS.md`
+  的 T-M2-02 段（CI run/artifact/sha256 主控回填）。真机系留/AMFI/SSH/网络
+  验证不在主机步骤内（T-M2-16）。

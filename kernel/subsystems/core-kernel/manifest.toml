@@ -6,6 +6,8 @@ depends = []
 modules = ["common/hello", "common/kernel-log", "board/raphael/bringup"]
 host_tests = [
   "tests/test_hello_module.py",
+  "tests/test_recovery_payload.py",
+  "tests/test_recovery_ci.py",
   "tests/test_module_contract.py",
   "tests/test_drivers_build.py",
   "tests/test_kernel_manifest.py",
@@ -16,7 +18,9 @@ host_tests = [
   "tests/test_userland_boot.py",
 ]
 device_smoke = []
-boot_args = []
+boot_args = [
+  { name = "raphael_recovery", kind = "debug-only", default = "1", owner = "core-kernel", description = "Recovery diagnostic profile marker read from sysctl kern.bootargs; referenced only by the recovery profile", source = "docs/adr/0009-recovery-payload-abi.md#3; boot/recovery/README.md#3.2; boot/common/include/raphael_recovery_payload.h" },
+]
 evidence = []
 next_action = "T-M2-14/T-M2-16: consume kern.raphael_boot_version/kern.raphael_kernel_sha256 in the earlyfix health marker and verify /sbin/launchd userland startup on device (T-M2-16); collect on-device XNU boot evidence in T-M1-16"
 limits = [

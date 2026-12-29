@@ -312,6 +312,17 @@ def collect_items(root: Path, pins_dir: Path) -> tuple[list[Item], list[str]]:
                 sha256=table.get("sha256"),
                 size=table.get("size"),
             )
+        dropbear_table = data.get("dropbear")
+        if isinstance(dropbear_table, dict):
+            _add_archive_item(
+                items,
+                errors,
+                where,
+                "dropbear",
+                url=dropbear_table.get("archive_url"),
+                sha256=dropbear_table.get("archive_sha256"),
+                size=dropbear_table.get("size"),
+            )
         python_table = data.get("python")
         packages = python_table.get("package") if isinstance(python_table, dict) else None
         if isinstance(packages, list):

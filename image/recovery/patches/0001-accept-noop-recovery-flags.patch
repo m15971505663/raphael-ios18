@@ -1,0 +1,48 @@
+--- a/src/svr-runopts.c
++++ b/src/svr-runopts.c
+@@ -231,11 +231,9 @@
+ 				case 'F':
+ 					svr_opts.forkbg = 0;
+ 					break;
+-#ifndef DISABLE_SYSLOG
+ 				case 'E':
+ 					opts.usingsyslog = 0;
+ 					break;
+-#endif
+ 				case 'e':
+ 					svr_opts.pass_on_env = 1;
+ 					break;
+@@ -244,6 +242,10 @@
+ 				case 'j':
+ 					svr_opts.nolocaltcp = 1;
+ 					break;
++#else
++				case 'j':
++					/* recovery build: forwarding compiled out */
++					break;
+ #endif
+ #if DROPBEAR_SVR_REMOTETCPFWD
+ 				case 'k':
+@@ -252,6 +254,10 @@
+ 				case 'a':
+ 					opts.listen_fwd_all = 1;
+ 					break;
++#else
++				case 'k':
++					/* recovery build: forwarding compiled out */
++					break;
+ #endif
+ #if INETD_MODE
+ 				case 'i':
+@@ -301,10 +307,10 @@
+ 				case 'T':
+ 					next = &maxauthtries_arg;
+ 					break;
+-#if DROPBEAR_SVR_PASSWORD_AUTH || DROPBEAR_SVR_PAM_AUTH
+ 				case 's':
+ 					svr_opts.noauthpass = 1;
+ 					break;
++#if DROPBEAR_SVR_PASSWORD_AUTH || DROPBEAR_SVR_PAM_AUTH
+ 				case 'g':
+ 					svr_opts.norootpass = 1;
+ 					break;

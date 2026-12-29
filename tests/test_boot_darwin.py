@@ -813,8 +813,10 @@ class BootDarwinGeneratorTest(unittest.TestCase):
         self.assertIn(".profile_count = 3u,", header)
         self.assertIn('{ .name = "daily", .bootargs_count = 0u },', header)
         self.assertIn('{ .name = "debug", .bootargs_count = 0u },', header)
-        self.assertIn('{ .name = "recovery", .bootargs_count = 0u },', header)
-        self.assertIn(".data = NULL,", header)
+        self.assertIn('{ .name = "recovery", .bootargs_count = 1u },', header)
+        self.assertIn('"raphael_recovery=1\\000"', header)
+        self.assertIn(".data = raphael_darwin_generated_bootargs,", header)
+        self.assertNotIn(".data = NULL,", header)
         self.assertNotIn(str(ROOT), header)
 
         compiler = _compiler()

@@ -20,6 +20,7 @@ QEMU/KVM Linux VM（initramfs 工具链）内完成。
 | `image/vm/vm_init.sh` | VM PID 1：挂 proc/sys/devtmpfs、加载 hfsplus/9p 模块、挂载 9p workspace/IPSW、运行 guest 组装并输出 `RAPHAEL_VM_OK/FAIL` |
 | `image/vm/guest_assemble.py` | VM 内实际组装：校验 IPSW、解析 BuildManifest、格式化 HFS+/ext4 scratch、AEA 解密/APFS 挂载、树复制（uid/gid/mode/symlink/hardlink/device node）、PAC 重写+ldid 重签、firstboot、`vm-result.json` |
 | `image/requirements-host-tests.txt` | 主机测试 pinned Python 依赖（cryptography/cffi/pycparser/lzfse，含 sha256） |
+| `image/recovery/` | T-M2-02 最小 recovery 诊断载荷确定性构建（init/dropbear 源码、entitlements、Dropbear 本地补丁与 `ORIGIN.toml`、确定性 USTAR tar + `manifest.json`、`build.py`/`verify`、host tests；见 `recovery/README.md`） |
 
 旧 T-M2-04 容器 helper（`image/container/assemble_rootfs.sh`，仅 exit 4 拒绝）已由
 T-M2-18 的 QEMU/KVM 工具链取代并移除；不再保留未实现的占位路径。
