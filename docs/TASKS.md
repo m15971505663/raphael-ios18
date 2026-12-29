@@ -775,7 +775,7 @@
 | T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | done | T-M1-12 | `soc/sm8150/cpu` 新增 OSM DVFS/OPP 核心与 `board.toml [cpu.dvfs]` 来源化 55 OPP/3 域事实 + host tests（已验收 `892eb09`） |
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | done | T-M0-02 | 工具链 pin/宿主构建框架/`tools/build userland`/fake 工具链测试（已验收 `9301123`）；真实 iPhoneOS SDK 工具链阻塞，待用户选方案（`userland/TOOLCHAIN.md`） |
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | done | T-M2-10, T-M2-19 | `userland/tools/` 五工具源码 + `targets.toml`/entitlements + C/Python host tests + macOS CI `userland-tools` artifact（已验收 `edf9dc3`/`05d128b`，CI run `52610792708`/`52612190689` 成功） |
-| T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10, T-M2-19 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
+| T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | done | T-M2-10, T-M2-19 | `userland/safari/` wrapper/NoJIT dylib/sweetinject/entitlements + host tests + macOS CI `userland-safari` artifact（已验收 `6ac3546`/`c6d7ec1`，CI run `52616987733`/`52617674155` 成功） |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | done | T-M2-03 | 7 条 overlay（五 kind 全覆盖）+ earlyfix 脚本/plist + `service-policy disabled-map` 引擎扩展 + 构建/verify/幂等测试（已验收 `e9a76eb`） |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | done | T-M2-04, T-M2-05, T-M2-18 | `/sbin/launchd` 入口契约 + `/chosen` boot 元数据 + XNU 补丁 0006 + earlyfix 健康标记 boot/kernel 字段 + host tests + kernel CI 通过（已验收 `1c88077`/`74d126a`）；真机证据留 T-M2-16 |
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | done | T-M1-04, T-M1-21 | `device overlay/shot/reboot/smoke`、`remote_agent.py`、`tools/evidence` 状态生成、`tools/release`/`build release --dry-run` + host tests（已验收 `0a721f7` + `4ea420b`） |
@@ -964,7 +964,7 @@
 
 ### T-M2-12 — Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名）
 
-- **状态**：todo
+- **状态**：done（验收 commit `6ac3546` + 回填 `c6d7ec1`；`./tools/check` 683 项全绿、`./tools/build drivers` 12 模块 22/22；macOS CI `userland` run `52616987733`/`52617674155` 成功；artifact `userland-safari`：MobileSafari.wrapper / libSweetNoJIT.dylib / sweetinject 均 arm64e PAC00、`ldid -Cadhoc` flags `0x2`/entitlements 校验通过、双构建一致；真机替换/AMFI 行为留 T-M2-16）
 - **依赖**：T-M2-10, T-M2-19（方案 B macOS CI SDK 构建环境）
 - **目标**：以新仓源码重建并确定性构建 Safari 容器 URL wrapper、WebContent NoJIT dylib 与注入/签名工具链，纳入后续 overlay；不复制旧仓二进制/脚本。
 - **范围**：
@@ -974,7 +974,7 @@
 - **非目标**：不在真机替换系统文件（归 T-M2-13/16 且需用户确认）；不引入来源不明预编译 dylib。
 - **验收**：
   - `./tools/check` 全绿；host tests 通过；构建确定性/签名校验按工具链可用性验证并记录；无私有内容入库。
-- **证据**：验收后由主控回填 commit、测试输出、产物哈希。
+- **证据**：commit `6ac3546`（回填 `c6d7ec1`）；`./tools/check` 683 项全绿；`./tools/build drivers` 12 模块 22/22；macOS CI `userland` run `52616987733`/`52617674155` 成功、host 同步成功；artifact `userland-safari`：`bin/MobileSafari.wrapper` 52,272 B sha256 `f11bd1a1…`（identifier `com.apple.mobilesafari`/entitlements 通过）、`lib/libSweetNoJIT.dylib` 50,160 B sha256 `e209b1c5…`（无多余 entitlements）、`bin/sweetinject` 52,720 B sha256 `7dd88406…`、`manifest.json` sha256 `bc32774f…`，`--verify` 8 targets OK、双构建字节一致；新增 `userland/safari/{README.md,wrapper,nojit,inject,entitlements,tests}/`、`tests/test_userland_safari.py`、`userland/targets.toml`/`build_framework.py`/`userland.yml` 扩展；证据 `调试记录/2026-12-30-tm2-12-userland-safari/`；未测/遗留：真机替换/AMFI/运行行为与原始 MobileSafari/WebContent entitlements 重签验证留 T-M2-16、`JSC_useJIT`/`JavaScriptCoreUseJIT` 的 JSC 源码 pin 未记录、未修改 `runtime/overlay.toml`。
 
 ### T-M2-13 — `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging）
 
