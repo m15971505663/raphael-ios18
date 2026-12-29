@@ -781,7 +781,7 @@
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | done | T-M1-04, T-M1-21 | `device overlay/shot/reboot/smoke`、`remote_agent.py`、`tools/evidence` 状态生成、`tools/release`/`build release --dry-run` + host tests（已验收 `0a721f7` + `4ea420b`） |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | done | T-M1-26 | `sm8150_usb_ifnet` 可移植核心 + XNU `ue0` ifnet/dlil 胶水，UDP 5140 sink 共存；host tests + kernel CI 通过（已验收 `728b73f`）；真机验证留 T-M2-16 |
-| T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | todo | T-M2-04, ADR-0006, T-M2-10（按需） | 准备带 unzip/hfsprogs 的受控容器镜像/VM；实现 Apple root filesystem 的 DMG/APFS 提取、arm64e PAC 适配与 HFS+ 载荷注入，输出校验通过的可启动稀疏根镜像 + manifest；host tests + 本地 smoke |
+| T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | done | T-M2-04, ADR-0006, T-M2-10（按需） | pinned QEMU VM 工具链 + AEA/APFS 提取、PAC 改写/ldid 重签、firstboot、HFS+ 载荷注入 + 真实 IPSW 构建产出 469G 稀疏镜像/manifest + host tests（已验收 `824d6f9`）；真机启动/AMFI 证据留 T-M2-16 |
 
 ### M2 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -790,7 +790,7 @@
 - [ ] PMIC 电量计/充电输入（T-M2-08，真机证据归 T-M2-16）
 - [ ] display DSI/MDP + 上电/背光/亮度（T-M2-06，真机证据归 T-M2-16）
 - [ ] touch GT9886 + 按键（T-M2-07，真机证据归 T-M2-16）
-- [ ] `image/build_rootfs.py` 产出可启动 rootfs（T-M2-04 布局/校验/编排/dry-run 已验收，真实 Apple 载荷组装未完成 → T-M2-18）
+- [ ] `image/build_rootfs.py` 产出可启动 rootfs（T-M2-04 骨架 + T-M2-18 真实 IPSW 组装/`fsck.hfsplus -n` 已通过；真机挂载启动证据留 T-M2-14/T-M2-16）
 - [ ] 最小 recovery 诊断载荷 init/网络/SSH（T-M1-15 → T-M2-01/02）
 - [ ] CPU 合成下 SpringBoard/Settings（T-M2-14 + T-M2-16）
 - [ ] runtime overlay 最小集（容器权限/early job/工具，T-M2-03/10/11/12/13）
@@ -1047,7 +1047,7 @@
 
 ### T-M2-18 — `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs）
 
-- **状态**：todo
+- **状态**：done（验收 commit `824d6f9`；`./tools/check` 654 项全绿、`./tools/build drivers` 12 模块 22/22、`runtime` 双构建一致、`rootfs --check-layout` OK；真实私有 IPSW 经 pinned QEMU/KVM 构建成功并产出 `artifacts/rootfs/0.1.0/rootfs-base-0.1.0.img`（469G 稀疏、`fsck.hfsplus -n` OK）与 manifest v2；真机挂载/启动/AMFI/entitlements 证据留 T-M2-14/T-M2-16）
 - **依赖**：T-M2-04, ADR-0006, T-M2-10（按需；仅当需要 Mach-O/PAC 用户态处理时）
 - **目标**：在 T-M2-04 的布局/容器编排骨架上完成真实 Apple iOS 18.7.8 IPSW → 可启动稀疏 HFS+ 根镜像的组装与校验，满足 M2 Gate “`image/build_rootfs.py` 产出可启动 rootfs”。
 - **范围**：
@@ -1058,7 +1058,7 @@
 - **非目标**：不实现 runtime overlay 内容/安装（T-M2-03/13 已完成引擎）；不做用户态 launchd 启动（T-M2-14）；不接触设备/不写闪存；不提交 IPSW/rootfs 镜像/私有文件。
 - **验收**：
   - `./tools/check` 全绿；host tests 通过且失败路径明确；如完成真实构建，产出镜像通过布局/manifest/`fsck.hfsplus` 校验并记录哈希与证据路径；工具链/许可来源完整；无私有内容入库。
-- **证据**：验收后由主控回填。
+- **证据**：commit `824d6f9`；`./tools/check` 654 项全绿；`./tools/build drivers` 12 模块 22/22；`runtime` 双构建哈希一致；真实 IPSW（8,683,785,175 B sha256 `aa6426a4…`）经 pinned QEMU/KVM VM 构建（guest 456.3 s，总约 17 min；213,670 文件/207,832 目录/3,134 Mach-O，2,988 文件 PAC 改写并重签/11 kext 保留；firstboot created=4/checked=11）；`artifacts/rootfs/0.1.0/rootfs-base-0.1.0.img` 虚拟 469G/实际约 17.3 GiB sha256 `eaac2125…`、manifest v2 sha256 `5ad7f33e…`、cache_key `7f5b7ce6…`；`artifacts/toolchain/rootfs-vm/{vmlinuz,initramfs.cpio.zst,toolchain.json}`；pins `[rootfs_toolchain]`（Ubuntu curl 固定 digest、apt 包版本、kernel、apfs-fuse/lzfse/ldid 来源）；删除旧 `image/container/assemble_rootfs.sh`；新增 `image/{aea,pacstrip,macho_sign,firstboot}.py`、`image/vm/{Dockerfile,build_toolchain.py,guest_assemble.py,vm_init.sh}`、4 个新增 host test 文件；证据 `调试记录/2026-12-29-tm2-18-rootfs/`；未测/遗留：真机挂载/启动/AMFI/entitlements 行为（T-M2-14/T-M2-16）、APFS xattr（`com.apple.decmpfs` 等）、ARMv8.3 非 PAC 指令（`FJCVTZS` 等）、11 个 `MH_KEXT_BUNDLE` 未重签（当前自研内核不加载 Apple kext）、`.metallib` 原样、`rootfs.yml` 私有 CI 未接入、两份完整真实镜像未逐字节比较。
 
 ---
 
