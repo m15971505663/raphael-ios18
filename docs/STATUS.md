@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2026-12-30
-> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-26 + T-M1-PRE-01 已验收；T-M1-15 延后 M2 由 T-M2-01/02 接续，ADR-0009/契约已定；真机胶水线 T-M1-23～T-M1-26 全部验收；T-M1-16 等待设备上线且用户确认后执行 RAM 启动冒烟）**；**M2 主机侧串行任务已验收（T-M2-01、03～10、13～15、17、18，T-M2-14）；用户 2026-12-30 选择 Userland 方案 B（macOS CI runner Xcode SDK），T-M2-19 已实现并 macOS CI 成功（run 52605702062，待主控验收），解除 T-M2-02/11/12 真实二进制构建前置；T-M2-11 五个基础工具源码/可移植 core/entitlements/host tests/targets 清单已实现并按 macOS CI 方案 B 构建（实现完成待主控验收）；T-M2-12 Safari 容器 URL wrapper / WebContent NoJIT dylib / Mach-O 注入签名工具源码、host tests、entitlements、targets 清单与 sign_identifier 支持已实现并按 macOS CI 方案 B 构建成功（run 52616987733，实现完成待主控验收）；T-M2-02 Recovery 最小诊断载荷确定性构建（init/dropbear/authorized_keys/network.conf/launchd plist/ORIGIN + 确定性 tar/manifest、patches/ORIGIN、boot-arg `raphael_recovery` 登记与 recovery profile 引用、host tests/mutation 与 macOS CI 方案 B 构建）已实现（实现完成待主控验收，macOS CI run 52627729806 成功）；T-M2-16 待设备恢复 + T-M1-16；未宣称 M1/M2 Gate 通过**
+> 阶段：**M1 引导与内核地基（T-M1-01～T-M1-14 + T-M1-17～T-M1-26 + T-M1-PRE-01 已验收；T-M1-15 由 M2 T-M2-01/02 接续并完成主机/CI 载荷；真机胶水线 T-M1-23～T-M1-26 全部验收；T-M1-16 等待设备上线且用户确认后执行 RAM 启动冒烟）**；**M2 主机侧串行任务已全部验收（T-M2-01～15、T-M2-17～19）；用户选择 Userland 方案 B 已由 T-M2-19 打通；仅剩设备侧 T-M2-16 待设备恢复 + T-M1-16；未宣称 M1/M2 Gate 通过**
 > 任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)；M0 全部任务已验收（`T-M0-01`~`T-M0-10`），M1/M2 任务卡见 `docs/TASKS.md` 第 5/7 节。
 
 ## 已完成

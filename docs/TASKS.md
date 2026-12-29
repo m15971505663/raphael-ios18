@@ -1,7 +1,7 @@
 # 任务看板（TASKS）
 
 > 更新时间：2026-12-30
-> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 待设备上线且用户确认后执行 RAM 启动冒烟。M2 主机侧串行任务已完成验收（T-M2-01、03～10、13～15、17、18，T-M2-14 已验收）；用户已选 Userland 方案 B（macOS CI runner Xcode SDK），`T-M2-19` 待执行/验收后解除 T-M2-02/11/12；T-M2-16 待设备恢复 + T-M1-16；M1/M2 Gate 尚未宣称通过。**
+> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 待设备上线且用户确认后执行 RAM 启动冒烟。M2 主机侧串行任务已全部验收（T-M2-01～15、T-M2-17～19）；仅剩设备侧 T-M2-16 待手机恢复 + T-M1-16；Userland 方案 B（macOS CI runner Xcode SDK）已打通（T-M2-19），T-M2-02/11/12 均已完成；M1/M2 Gate 尚未宣称通过。**
 > 架构依据：[`ARCHITECTURE.md`](ARCHITECTURE.md) 第 10 节；高层状态：[`STATUS.md`](STATUS.md)
 
 本文件是主控会话与执行会话之间的任务队列。高层进展仍写入 `docs/STATUS.md` / `docs/SUBSYSTEMS.md`，本文件只维护任务拆分、依赖、验收和派发状态。
@@ -546,7 +546,7 @@
 
 ### T-M1-15 — M1 最小 recovery 诊断载荷（init/网络/SSH）
 
-- **状态**：blocked（延期至 M2；用户 2026-12-28 决策：SSH/recovery 用户态载荷移至 M2，不阻塞 M1 Gate；M2 由 `T-M2-01` → `T-M2-02` 接续）
+- **状态**：blocked（延期至 M2；用户 2026-12-28 决策：SSH/recovery 用户态载荷移至 M2，不阻塞 M1 Gate；M2 由 `T-M2-01` → `T-M2-02` 接续，主机/CI 载荷已在 `T-M2-02`（`a8d7159`/`e586fd6`）验收，真机 SSH 验证留 `T-M2-16`）
 - **阻塞事实**：
   - recovery 载荷目标运行 ABI 与启动注入路径未定义：当前 `boot/integrate.py` 的 ramdisk 是引导组件 tar，`T-M1-13` 只提供可移植只读根卷与 `mount_hfsplus_root` 回调契约，XNU 侧 rootfs/ramdisk 挂载、`init` 执行与签名/AMFI 路径尚未落地（原规划归 M2）。
   - 若目标为 iOS/Darwin 用户态 sshd：需 macOS/iOS SDK、libSystem/dyld/arm64e 签名链路与对应 CI，现有 `pins/tooling.toml`/`pins/xnu.toml` 无此工具链；若改走 Linux initramfs 需新增 Linux 内核/启动路径与 ADR，偏离当前 XNU/iOS 主架构。
@@ -765,7 +765,7 @@
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | done | T-M1-13, T-M1-14, T-M1-23（主机侧） | 目标 ABI/payload 格式/init 注入/网络与 SSH 构建链决策 ADR + 契约文档，解阻原 T-M1-15（已验收 `877f6a4`） |
-| T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01, T-M2-10, T-M2-19（方案 B 用户已选） | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
+| T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | done | T-M2-01, T-M2-10, T-M2-19（方案 B 用户已选） | `image/recovery` 最小 init/Dropbear 2024.86 源码构建/network.conf/LaunchDaemon/公钥输入校验 + 确定性 USTAR tar/manifest + host tests + macOS CI `recovery.yml` artifact（已验收 `a8d7159`/`e586fd6`，CI run `52627729806` 成功）；真机验证留 T-M2-16 |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | done | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试（已验收 `5b15e97`） |
 | T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | done | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试（已验收 `c283778`；真实 Apple 载荷组装拆至 T-M2-18） |
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | done | T-M1-25 | `sm8150_ufs` 写/flush/durability 核心 + HFS+ 读写挂载绑定 + host tests + kernel CI 已验证（已验收 `d95701d`）；真机证据留 T-M2-16 |
@@ -792,7 +792,7 @@
 - [ ] display DSI/MDP + 上电/背光/亮度（T-M2-06，真机证据归 T-M2-16）
 - [ ] touch GT9886 + 按键（T-M2-07，真机证据归 T-M2-16）
 - [ ] `image/build_rootfs.py` 产出可启动 rootfs（T-M2-04 骨架 + T-M2-18 真实 IPSW 组装/`fsck.hfsplus -n` 已通过；真机挂载启动证据留 T-M2-14/T-M2-16）
-- [ ] 最小 recovery 诊断载荷 init/网络/SSH（T-M1-15 → T-M2-01/02）
+- [ ] 最小 recovery 诊断载荷 init/网络/SSH（T-M1-15 → T-M2-01/02：主机/CI 载荷已验收，真机 overlay/SSH 验证留 T-M2-16）
 - [ ] CPU 合成下 SpringBoard/Settings（T-M2-14 主机/CI 路径已验收；真机启动证据归 T-M2-16）
 - [ ] runtime overlay 最小集（容器权限/early job/工具，T-M2-03/10/11/12/13）
 - [ ] 普通重启进入主屏/锁屏、触控/按键可用、Settings 可打开、SSH/截图/摄像头证据归档、rootfs 校验通过、回退演练（T-M2-16，需用户确认）
@@ -821,8 +821,8 @@
 
 ### T-M2-02 — Recovery 最小诊断载荷构建（原 T-M1-15）
 
-- **状态**：todo
-- **依赖**：T-M2-01, T-M2-10, T-M2-19（方案 B macOS CI SDK 构建环境；执行前若 T-M2-19 未完成应先报告主控）
+- **状态**：done（验收 commit `a8d7159` + 回填 `e586fd6`；`./tools/check` 697 项全绿；macOS CI `recovery.yml` run `52627729806` 成功；artifact `recovery-payload` 含真实 arm64e Mach-O `init`/`dropbear`（Dropbear 2024.86 pin 源码构建）经 `ldid -Cadhoc` 签名/Mach-O/entitlements 校验、双构建字节一致；`raphael_recovery` boot-arg 已登记仅在 `recovery.toml` 引用；真机 overlay 安装/SSH 验证留 T-M2-16）
+- **依赖**：T-M2-01, T-M2-10, T-M2-19（方案 B macOS CI SDK 构建环境）
 - **目标**：按 `T-M2-01` ADR/契约实现最小 recovery 诊断载荷的确定性构建与 manifest（init、USB ECM 网络 192.168.7.2/24、SSH server、日志通道），主机可测试，真机验证留 `T-M2-16`。
 - **范围**：
   - 在 `image/`（或 ADR 指定目录）新增最小载荷构建：配置/脚本/源码与上游 sshd pin（如需新 pin 更新 `pins/*.toml` 并核验 commit/hash/许可/`Origin`；禁止来源不明预编译二进制/旧仓脚本）。
@@ -831,7 +831,7 @@
 - **非目标**：不构建完整 iOS base rootfs/launchd/SpringBoard（T-M2-04/T-M2-14）；不做 overlay 安装/回滚（T-M2-03）；不写手机闪存。
 - **验收**：
   - `./tools/check` 全绿；host tests 通过；产物可重复且无私有文件/密钥入库；本机可构建时记录产物 sha256（产物不入库）；未测真机行为登记 STATUS；不改 `docs/TASKS.md`。
-- **证据**：验收后由主控回填 commit、测试输出、产物哈希/证据路径。
+- **证据**：commit `a8d7159`（回填 `e586fd6`、中间修复 `3c5b049`/`cd7449e`/`d95678b`/`1633dff`）；`./tools/check` 697 项全绿（新增 `tests/test_recovery_payload.py` 13 项、`tests/test_recovery_ci.py` 1 项）；macOS CI `.github/workflows/recovery.yml` run `52627729806` 成功（`macos-15-intel`、Xcode 16.4/16F6、SDK `iphoneos18.5`、ldid `v2.1.5-procursus8 -Cadhoc`、arm64e）；Dropbear 2024.86 pin archive 源码构建（621 objects）+ 本地补丁 `0001-accept-noop-recovery-flags.patch`（`patches/ORIGIN.toml` 记录来源/许可/哈希）；artifact `recovery-payload`：`manifest.json` sha256 `75d20bd4…`、`raphael-recovery-0.1.0.tar` 358,400 B sha256 `e731bef7…`、`init` 53,168 B `9817616e…`、`dropbear` 293,024 B `6d125cf9…`、`network.conf` `11ecc8b2…`、plist `45ac1659…`；`raphael_recovery` 登记于 `kernel/subsystems/core-kernel/manifest.toml`（`debug-only`，default 1）仅由 `boards/profiles/recovery.toml` 引用（daily/debug 不引用）；`tools/fetch-inputs` 纳入 Dropbear archive pin；新增 `image/recovery/{README.md,build.py,include,src,tests,entitlements,patches}`、`tools/build recovery`、`recovery.yml`；证据 `调试记录/2026-12-30-tm2-02-recovery/`；未测/遗留：真机 overlay 安装/launchd/AMFI/`ue0` IPv4/路由/DNS/Dropbear 公钥 SSH 登录/root 家目录核对（T-M2-16）、`runtime/overlay.toml` recovery 条目尚未声明（作为 T-M2-16 前置小任务后续接入）、未提交私有输入/密钥/产物。
 
 ### T-M2-03 — `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务）
 
