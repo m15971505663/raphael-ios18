@@ -774,7 +774,7 @@
 | T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | done | T-M1-10 | `drivers/soc/sm8150/charger-fg` SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml [power]` 来源化事实 + host tests（已验收 `39b1083`） |
 | T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | done | T-M1-12 | `soc/sm8150/cpu` 新增 OSM DVFS/OPP 核心与 `board.toml [cpu.dvfs]` 来源化 55 OPP/3 域事实 + host tests（已验收 `892eb09`） |
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | done | T-M0-02 | 工具链 pin/宿主构建框架/`tools/build userland`/fake 工具链测试（已验收 `9301123`）；真实 iPhoneOS SDK 工具链阻塞，待用户选方案（`userland/TOOLCHAIN.md`） |
-| T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10, T-M2-19 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
+| T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | done | T-M2-10, T-M2-19 | `userland/tools/` 五工具源码 + `targets.toml`/entitlements + C/Python host tests + macOS CI `userland-tools` artifact（已验收 `edf9dc3`/`05d128b`，CI run `52610792708`/`52612190689` 成功） |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10, T-M2-19 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | done | T-M2-03 | 7 条 overlay（五 kind 全覆盖）+ earlyfix 脚本/plist + `service-policy disabled-map` 引擎扩展 + 构建/verify/幂等测试（已验收 `e9a76eb`） |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | done | T-M2-04, T-M2-05, T-M2-18 | `/sbin/launchd` 入口契约 + `/chosen` boot 元数据 + XNU 补丁 0006 + earlyfix 健康标记 boot/kernel 字段 + host tests + kernel CI 通过（已验收 `1c88077`/`74d126a`）；真机证据留 T-M2-16 |
@@ -950,7 +950,7 @@
 
 ### T-M2-11 — Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp）
 
-- **状态**：todo
+- **状态**：done（验收 commit `edf9dc3` + 回填 `05d128b`；`./tools/check` 675 项全绿、`./tools/build drivers` 12 模块 22/22、C `tools_host` 180 checks；macOS CI `userland` run `52610792708`/`52612190689` 成功，五个 arm64e Mach-O + entitlements + `ldid -Cadhoc` 校验通过、双构建一致；真机运行留 T-M2-16）
 - **依赖**：T-M2-10, T-M2-19（方案 B macOS CI SDK 构建环境）
 - **目标**：以新仓干净重写方式实现 M2/M3 所需基础用户态工具源码与可复现构建/签名；行为契约来源写清，不复制旧仓代码/二进制。
 - **范围**：
@@ -960,7 +960,7 @@
 - **非目标**：不在真机安装/运行（留 T-M2-13/16）；不实现 Safari 修复（T-M2-12）；不复制旧仓脚本/二进制。
 - **验收**：
   - `./tools/check` 全绿、构建成功且双次产物字节一致/签名校验通过（在工具链可得时）；无私有内容入库。
-- **证据**：验收后由主控回填 commit、测试输出、产物哈希。
+- **证据**：commit `edf9dc3`（回填 `05d128b`）；`./tools/check` 675 项全绿；`./tools/build drivers` 12 模块 22/22；`userland/tools/{common,fbsopen,sbswake,sweettouch,sweetreboot,sweetdhcp}`、`userland/tools/entitlements/*.plist`、`userland/targets.toml`、`userland/tools/README.md`、`userland/tools/tests/{test_tools.c,run_tests.sh}`、`tests/test_userland_tools.py` 6 项；macOS CI `userland` run `52610792708`（`edf9dc3`）/`52612190689`（`05d128b`）成功、host 同步成功；artifact `userland-tools` 五工具 arm64e Mach-O + manifest，`LC_CODE_SIGNATURE` flags `0x2`/entitlements 校验通过、run1/run2 字节一致；sha256：fbsopen `c6ec5e05…`、sbswake `32e8657d…`、sweettouch `da65dc77…`、sweetreboot `bcfb6f77…`、sweetdhcp `1239796b…`、manifest `bf7a57bf…`；证据 `调试记录/2026-12-30-tm2-11-userland-tools/`；未测/遗留：五工具未在真机运行、FBS/SBS/IOHID/IPConfiguration 私有接口/entitlements/AMFI 在新 rootfs/kernel 行为待 T-M2-16、`sweettouch` 合成 HID 依赖 event responder、`sweetreboot` 依赖的 `kern.sweet_reboot_mode` sysctl 新内核尚未暴露（当前明确失败不重启）、未加入 `runtime/overlay.toml`/overlay 安装留后续/T-M2-16。
 
 ### T-M2-12 — Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名）
 
