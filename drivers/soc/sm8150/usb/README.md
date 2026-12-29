@@ -1,4 +1,4 @@
-# SM8150/raphael USB DWC3 device + CDC-ECM + UDP 5140 log glue (T-M1-14 / T-M1-26)
+# SM8150/raphael USB DWC3 device + CDC-ECM + UDP 5140 log glue + ue0 ifnet bridge (T-M1-14 / T-M1-26 / T-M2-17)
 
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
 
@@ -64,7 +64,57 @@ glue for the M1 diagnostic channel:
   `flush_dcache64`, `delay` and `IOFreeContiguous`, and spawns the event-pump
   kernel thread via `IOCreateThread` sleeping with
   `assert_wait_timeout`/`thread_block` at the pinned 1 ms DWC3 run/stop poll
-  interval.
+  interval. T-M2-17 starts the `ue0` ifnet bridge after the glue start
+  succeeds (failure cleans both up and returns a nonzero status without
+  panic), polls its bounded TX queue in the same kernel thread, and stops the
+  bridge before the glue on thread-creation failure.
+- **`ue0` BSD ifnet portable core** (`include/sm8150_usb_ifnet.h`,
+  `src/sm8150_usb_ifnet.c`, T-M2-17): implements ADR-0009's `ue0` Ethernet
+  bridge policy without XNU dependencies: runtime MAC validation (non-zero
+  unicast 6-byte value supplied by the caller; no MAC is stored), interface
+  config (`ue`/unit 0, MTU 1500 = `ETH_DATA_LEN`, header 14, addr 6),
+  initialized/running state machine, 14..1514-byte frame validation, RX
+  delivery to the backend callback with error propagation/stats, bounded
+  8-frame (8 x 1514 B) TX queue with explicit `QUEUE_FULL` backpressure,
+  poll-driven transmit that retains the head frame on `ERR_BUSY` and drops
+  only the failed frame on hard errors (no wedged queue), and xfer TX status
+  mapping (`OK->OK`, `BUSY`/`INVALID_STATE->BUSY` link backpressure,
+  frame-bounds mapping, other hard errors -> `ERR_TX`). The module carries
+  the `raphael-ios18-sm8150-usb-ifnet-module` marker.
+- **`ue0` XNU ifnet/dlil glue** (`include/sm8150_usb_ifnet_xnu.h`,
+  `src/sm8150_usb_ifnet_xnu.c`, T-M2-17): registers `ue0` through the pinned
+  XNU KPI (`ifnet_allocate` legacy `ifnet_init_params` with
+  `IFNET_FAMILY_ETHERNET`/`IFT_ETHER`, `ether_demux`/`ether_add_proto`/
+  `ether_del_proto`/`ether_check_multi`/`ether_frameout` callbacks,
+  Ethernet broadcast, `ifnet_attach`, `ifnet_set_addrlen/hdrlen/mtu/baudrate`,
+  runtime-injected `ifnet_set_lladdr`, `IFF_BROADCAST|IFF_MULTICAST|IFF_SIMPLEX|
+  IFF_UP|IFF_RUNNING`), limits `SIOCSIFMTU` to 1500, converts output mbufs to
+  the portable queue (freeing every mbuf, `ENOBUFS` on queue full), builds RX
+  mbufs with `mbuf_gethdr`/`mbuf_copyback`/`mbuf_pkthdr_setrcvif`/
+  `mbuf_pkthdr_setheader` + `mbuf_adj(14)` and `ifnet_input`, binds the xfer
+  RX callback via the additive T-M2-17 glue wrapper
+  `sm8150_usb_glue_set_rx_callback`, and transmits queued frames through
+  `sm8150_usb_glue_tx_ecm` (the same single-slot ECM bulk IN path as the UDP
+  5140 log sink; busy frames remain queued so neither path drops data). A
+  mutex serializes the bridge across stack output and pump contexts.
+  T-M1-26 portable APIs/behavior are unchanged; the two glue wrappers are
+  additive.
+- **T-M2-17 XNU KPI sources** (`pins/xnu.toml [usb_ifnet]`, pinned
+  `xnu-11215.81.4` commit `d4514f0bc1d3f944c22d92e68b646ac3fb40d452`):
+  `bsd/net/kpi_interface.c:181` (`ifnet_allocate`),
+  `bsd/net/kpi_interface.c:650-696,1369-1377,1392-1400,1409-1417,1443-1455,2450-2453`
+  (flags/MTU/addrlen/hdrlen/baudrate/lladdr),
+  `bsd/net/dlil.c:8600-9100,9244-9430` (`ifnet_attach`/`ifnet_detach`),
+  `bsd/net/dlil.c:3542-3547,6551-7059` (`ifnet_input`/`dlil_output`),
+  `bsd/net/kpi_interface.c:1342-1353` (`ifnet_output`),
+  `bsd/net/ether_if_module.c:448-589,625-687,730-747` (Ethernet family
+  helpers/plumber),
+  `bsd/net/ether_inet_pr_module.c:173-235,560-589` (IPv4 input/attach),
+  `bsd/net/if_fake.c:3406-3417,3557-3667,3701-3708,3863-3891` (legacy ifnet
+  reference shape), `bsd/sys/kpi_mbuf.h:397,638,783,832,858,1013,1070,1088`
+  and `bsd/net/if_stf.c:807-827` (RX mbuf construction). The existing
+  `bsd_init()` hook patch `core/0004-start-usb-glue-after-root-mount.patch`
+  remains the single tree-internal change (no new patch added).
 
 ## Hardware sources
 
@@ -166,6 +216,14 @@ All board facts are mirrored in `boards/raphael/board.toml` `[usb]`,
 - **No SSH server (T-M1-15), Wi-Fi, USB host/mass storage, retries or
   diagnostic boot-args** are in scope. No on-device enumeration/UDP 5140
   evidence yet (T-M1-16).
+- **T-M2-17 limits**: the ue0 bridge is host-tested with synthetic
+  ifnet/mbuf/glue backends and compiled locally against XNU KPI references;
+  no full XNU link or on-device IPv4/DHCP/default-route/SSH evidence yet
+  (T-M2-16, after T-M1-16/T-M2-02/T-M2-10/T-M2-03/T-M2-13/T-M2-14). The
+  interface is created up/running at glue start; `IFF_RUNNING` is not toggled
+  on USB connect/disconnect events, only `SIOCSIFMTU`=1500 is handled by the
+  ioctl (no SIOCSIFLLADDR/multicast filter programming), and userland payload
+  setup (ifconfig/route/DNS, init/SSH) is out of scope.
 
 ## Files and verification
 
@@ -178,13 +236,24 @@ All board facts are mirrored in `boards/raphael/board.toml` `[usb]`,
   DMA, kernel-log UDP 5140 sink.
 - `include/sm8150_usb_xnu.h`, `src/sm8150_usb_xnu_glue.c` — XNU glue entry
   `raphael_kernel_usb_start()` and event-pump thread.
+- `include/sm8150_usb_ifnet.h`, `src/sm8150_usb_ifnet.c` — T-M2-17 portable
+  `ue0` ifnet bridge core (MAC/frame validation, bounded TX queue/backpressure,
+  RX delivery, xfer status mapping).
+- `include/sm8150_usb_ifnet_xnu.h`, `src/sm8150_usb_ifnet_xnu.c` — T-M2-17
+  XNU ifnet/dlil/mbuf glue for `ue0` (registration/attrs/flags/lladdr/RX/TX/
+  stop) using the additive `sm8150_usb_glue_set_rx_callback` /
+  `sm8150_usb_glue_tx_ecm` wrappers.
 - `tests/test_usb.c` (`sm8150_usb_host`), `tests/test_usb_phy.c`
   (`sm8150_usb_phy_host`), `tests/test_usb_xfer.c`
   (`sm8150_usb_xfer_host`), `tests/test_usb_glue.c`
-  (`sm8150_usb_glue_host`) — host tests with synthetic MMIO/DMA/events.
-- `tests/test_usb_driver.py`, `tests/test_usb_glue.py` — board/header/pin
-  sync, validator negatives, module/manifest/patch wiring, runtime MAC
-  injection tests and C host test mutations.
+  (`sm8150_usb_glue_host`, including log-sink/ifnet TX coexistence),
+  `tests/test_usb_ifnet.c` (`sm8150_usb_ifnet_host`) — host tests with
+  synthetic MMIO/DMA/events/ifnet backends; `tests/test_usb_ifnet_xnu.c` is
+  compiled by `tests/test_usb_ifnet.py` against synthetic XNU KPI headers.
+- `tests/test_usb_driver.py`, `tests/test_usb_glue.py`,
+  `tests/test_usb_ifnet.py` — board/header/pin sync, validator negatives,
+  module/manifest/patch wiring, runtime MAC injection tests, XNU glue mock
+  harness and C host test mutations (portable core + XNU glue).
 - `module.json` — `subsystem = "usb"`, depends on `common/kernel-log` and
   `soc/sm8150/clock-rpmh`, exports all public headers.
 

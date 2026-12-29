@@ -31,6 +31,7 @@ enum raphael_usb_xnu_status {
     RAPHAEL_USB_XNU_ERR_MAC = 1,
     RAPHAEL_USB_XNU_ERR_GLUE_BASE = 10,
     RAPHAEL_USB_XNU_ERR_THREAD = 40,
+    RAPHAEL_USB_XNU_ERR_IFNET = 80,
 };
 
 int raphael_kernel_usb_start(void);

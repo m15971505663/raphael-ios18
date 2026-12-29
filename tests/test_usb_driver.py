@@ -389,7 +389,9 @@ class UsbBoardAndHeaderSyncTest(unittest.TestCase):
                 "include/sm8150_usb_phy.h",
                 "include/sm8150_usb_xfer.h",
                 "include/sm8150_usb_glue.h",
+                "include/sm8150_usb_ifnet.h",
                 "include/sm8150_usb_xnu.h",
+                "include/sm8150_usb_ifnet_xnu.h",
             ],
         )
         self.assertEqual(

@@ -97,6 +97,18 @@ chosen_lookup_source = "osfmk/arm/arm_init.c:545-549"
 thread_source = "iokit/IOKit/IOLib.h:102-103,563-570; iokit/Kernel/IOLib.cpp:254-268; config/IOKit.exports:12"
 wait_timeout_source = "osfmk/kern/sched_prim.h:765-766,778-782; osfmk/kern/sched_prim.c:1345-1390; osfmk/kern/kern_types.h:179; osfmk/mach/clock_types.h:87"
 
+[usb_ifnet]
+# T-M2-17 XNU BSD ifnet/dlil/ether KPI anchors for the USB ECM ue0 bridge,
+# verified against [xnu].commit (d4514f0bc1d3f944c22d92e68b646ac3fb40d452);
+# line numbers refer to that commit.
+allocate = "bsd/net/kpi_interface.c:181"
+attribute_setters = "bsd/net/kpi_interface.c:650-696,1369-1377,1392-1400,1409-1417,1443-1455,2450-2453"
+attach_detach = "bsd/net/dlil.c:8600-9100,9244-9430"
+input_output = "bsd/net/dlil.c:3542-3547,6551-7059; bsd/net/kpi_interface.c:1342-1353"
+ethernet_helpers = "bsd/net/ether_if_module.c:448-589,625-687,730-747; bsd/net/ether_inet_pr_module.c:173-235,560-589"
+legacy_ifnet_example = "bsd/net/if_fake.c:3406-3417,3557-3667,3701-3708,3863-3891"
+mbuf_rx = "bsd/sys/kpi_mbuf.h:397,638,783,832,858,1013,1070,1088; bsd/net/if_stf.c:807-827"
+
 [bringup]
 # T-M1-24 XNU-side bring-up anchors verified against [xnu].commit
 # (d4514f0bc1d3f944c22d92e68b646ac3fb40d452); line numbers refer to that commit.

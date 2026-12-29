@@ -683,3 +683,22 @@ uint32_t sm8150_usb_glue_log_emitted(void)
 {
     return glue_state.log_emitted;
 }
+
+enum sm8150_usb_xfer_status sm8150_usb_glue_set_rx_callback(
+    sm8150_usb_xfer_rx_fn callback, void *ctx)
+{
+    if (!glue_state.started) {
+        return SM8150_USB_XFER_ERR_NOT_INITIALIZED;
+    }
+    sm8150_usb_xfer_set_rx_callback(&glue_state.xfer, callback, ctx);
+    return SM8150_USB_XFER_OK;
+}
+
+enum sm8150_usb_xfer_status sm8150_usb_glue_tx_ecm(
+    const uint8_t *frame, size_t frame_len)
+{
+    if (!glue_state.started) {
+        return SM8150_USB_XFER_ERR_NOT_INITIALIZED;
+    }
+    return sm8150_usb_xfer_tx_ecm(&glue_state.xfer, frame, frame_len);
+}

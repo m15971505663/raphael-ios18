@@ -23,6 +23,7 @@
 #include "sm8150_clock_rpmh.h"
 #include "sm8150_usb.h"
 #include "sm8150_usb_glue.h"
+#include "sm8150_usb_ifnet.h"
 
 struct mock {
     uint32_t gcc[SM8150_CLOCK_GCC_SIZE / 4u];
@@ -761,9 +762,231 @@ static void test_failures(void)
     check(setup_clock(), "clock fixture must reinitialize");
 }
 
+struct ifnet_coexist_ctx {
+    int rx_calls;
+    uint8_t rx_frame[SM8150_USB_IFNET_FRAME_MAX];
+    size_t rx_len;
+};
+
+static struct sm8150_usb_ifnet_state ifnet_coexist_state;
+static struct ifnet_coexist_ctx ifnet_coexist_ctx;
+
+static enum sm8150_usb_ifnet_status coexist_open(
+    void *ctx, const struct sm8150_usb_ifnet_config *config)
+{
+    (void)ctx;
+    return config != NULL && config->name != NULL
+               ? SM8150_USB_IFNET_OK
+               : SM8150_USB_IFNET_ERR_BACKEND;
+}
+
+static void coexist_close(void *ctx)
+{
+    (void)ctx;
+}
+
+static enum sm8150_usb_ifnet_status coexist_deliver_rx(
+    void *ctx, const uint8_t *frame, size_t frame_len)
+{
+    struct ifnet_coexist_ctx *capture = (struct ifnet_coexist_ctx *)ctx;
+
+    capture->rx_calls++;
+    if (frame_len <= sizeof(capture->rx_frame)) {
+        memcpy(capture->rx_frame, frame, frame_len);
+        capture->rx_len = frame_len;
+    }
+    return SM8150_USB_IFNET_OK;
+}
+
+static enum sm8150_usb_ifnet_status coexist_transmit(
+    void *ctx, const uint8_t *frame, size_t frame_len)
+{
+    (void)ctx;
+    return sm8150_usb_ifnet_status_from_xfer(
+        sm8150_usb_glue_tx_ecm(frame, frame_len));
+}
+
+static int coexist_glue_rx(void *ctx, const uint8_t *frame, size_t frame_len)
+{
+    (void)ctx;
+    return sm8150_usb_ifnet_rx(&ifnet_coexist_state, frame, frame_len) ==
+                   SM8150_USB_IFNET_OK
+               ? 0
+               : 1;
+}
+
+static void test_ifnet_bridge_coexist_with_log_sink(void)
+{
+    struct sm8150_usb_glue_ops ops;
+    struct sm8150_usb_ifnet_ops ifnet_ops;
+    const struct sm8150_usb_xfer_state *xs;
+    uint8_t ifnet_frame[60];
+    uint8_t rx_frame[60];
+    uint32_t frame_len;
+    struct sm8150_usb_trb *trb;
+
+    reset_fixture();
+    memset(&ifnet_coexist_ctx, 0, sizeof(ifnet_coexist_ctx));
+    sm8150_usb_ifnet_init(&ifnet_coexist_state);
+    check(setup_clock(), "coexist clock fixture must initialize");
+    make_ops(&ops, true);
+    check(sm8150_usb_glue_start(&ops, local_mac, peer_mac) ==
+              SM8150_USB_GLUE_OK,
+          "coexist glue start must succeed");
+    xs = sm8150_usb_glue_xfer();
+    check(xs != NULL, "coexist glue xfer accessor");
+
+    inject_glue_event(dev_event(SM8150_USB_XFER_DEV_EVT_RESET, 0u),
+                      "coexist reset");
+    inject_glue_event(dev_event(SM8150_USB_XFER_DEV_EVT_CONNECT_DONE, 0u),
+                      "coexist connect");
+    deliver_setup(0x00u, SM8150_USB_XFER_USB_REQ_SET_ADDRESS, 4u, 0u, 0u,
+                  "coexist SET_ADDRESS");
+    status_nrdy(1u, "coexist SET_ADDRESS status");
+    complete_status(1u, "coexist SET_ADDRESS complete");
+    deliver_setup(0x00u, SM8150_USB_XFER_USB_REQ_SET_CONFIGURATION, 1u, 0u,
+                  0u, "coexist SET_CONFIGURATION");
+    status_nrdy(1u, "coexist SET_CONFIGURATION status");
+    complete_status(1u, "coexist SET_CONFIGURATION complete");
+    deliver_setup(0x01u, SM8150_USB_XFER_USB_REQ_SET_INTERFACE, 1u, 1u, 0u,
+                  "coexist SET_INTERFACE");
+    check(sm8150_usb_glue_ecm_ready() && sm8150_usb_glue_log_emitted() == 1u &&
+              raphael_kernel_log_pending() == 0u &&
+              xs->trb_in_flight[SM8150_USB_XFER_PHYS_BULK_IN],
+          "coexist first log frame must be in flight");
+    check_tx_frame("usb: controller up\n");
+    status_nrdy(1u, "coexist SET_INTERFACE status");
+    complete_status(1u, "coexist SET_INTERFACE complete");
+    inject_glue_event(ep_event(3u, SM8150_USB_XFER_DEPEVT_XFERCOMPLETE, 0u),
+                      "coexist notify 1");
+    inject_glue_event(ep_event(3u, SM8150_USB_XFER_DEPEVT_XFERCOMPLETE, 0u),
+                      "coexist notify 2");
+    inject_glue_event(ep_event(5u, SM8150_USB_XFER_DEPEVT_XFERCOMPLETE, 0u),
+                      "coexist controller-up log complete");
+
+    ifnet_ops.ctx = &ifnet_coexist_ctx;
+    ifnet_ops.open = coexist_open;
+    ifnet_ops.close = coexist_close;
+    ifnet_ops.deliver_rx = coexist_deliver_rx;
+    ifnet_ops.transmit = coexist_transmit;
+    check(sm8150_usb_ifnet_start(&ifnet_coexist_state, &ifnet_ops,
+                                 local_mac) == SM8150_USB_IFNET_OK,
+          "coexist ifnet bridge start");
+    check(sm8150_usb_glue_set_rx_callback(coexist_glue_rx, NULL) ==
+              SM8150_USB_XFER_OK,
+          "coexist glue rx callback binding");
+    check(sm8150_usb_glue_set_rx_callback(NULL, NULL) ==
+              SM8150_USB_XFER_OK &&
+              sm8150_usb_glue_set_rx_callback(coexist_glue_rx, NULL) ==
+                  SM8150_USB_XFER_OK,
+          "coexist glue rx callback clear/rebind");
+
+    check(raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
+                                  "coexist: log one") ==
+              RAPHAEL_KERNEL_LOG_OK &&
+              raphael_kernel_log_pending() == 1u,
+          "coexist log one emit");
+    glue_poll_ok("coexist log one flush");
+    check(sm8150_usb_glue_log_emitted() == 2u &&
+              raphael_kernel_log_pending() == 0u &&
+              xs->trb_in_flight[SM8150_USB_XFER_PHYS_BULK_IN],
+          "coexist log one must occupy bulk IN");
+    check_tx_frame("coexist: log one\n");
+
+    memset(ifnet_frame, 0, sizeof(ifnet_frame));
+    memset(ifnet_frame, 0xff, 6u);
+    memcpy(ifnet_frame + 6u, local_mac, 6u);
+    ifnet_frame[12] = 0x08u;
+    ifnet_frame[13] = 0x06u;
+    check(sm8150_usb_ifnet_tx_submit(&ifnet_coexist_state, ifnet_frame,
+                                     sizeof(ifnet_frame)) ==
+              SM8150_USB_IFNET_OK,
+          "coexist ifnet TX enqueue");
+    check(sm8150_usb_ifnet_poll(&ifnet_coexist_state) ==
+              SM8150_USB_IFNET_ERR_BUSY &&
+              sm8150_usb_ifnet_tx_pending(&ifnet_coexist_state) == 1u &&
+              ifnet_coexist_state.stats.tx_busy == 1u,
+          "ifnet TX must wait for in-flight log frame without loss");
+
+    inject_glue_event(ep_event(5u, SM8150_USB_XFER_DEPEVT_XFERCOMPLETE, 0u),
+                      "coexist log one complete");
+    check(sm8150_usb_ifnet_poll(&ifnet_coexist_state) ==
+              SM8150_USB_IFNET_OK &&
+              sm8150_usb_ifnet_tx_pending(&ifnet_coexist_state) == 0u &&
+              ifnet_coexist_state.stats.tx_frames == 1u,
+          "ifnet TX must drain after log frame completion");
+    check(xs->trb_in_flight[SM8150_USB_XFER_PHYS_BULK_IN],
+          "ifnet TX must leave bulk IN in flight");
+    frame_len = dma_buffer[SM8150_USB_XFER_DMA_BULK_IN_TRB_OFFSET + 8u] |
+                ((uint32_t)dma_buffer[SM8150_USB_XFER_DMA_BULK_IN_TRB_OFFSET +
+                                      9u] << 8) |
+                ((uint32_t)dma_buffer[SM8150_USB_XFER_DMA_BULK_IN_TRB_OFFSET +
+                                      10u] << 16) |
+                ((uint32_t)dma_buffer[SM8150_USB_XFER_DMA_BULK_IN_TRB_OFFSET +
+                                      11u] << 24);
+    check(frame_len == sizeof(ifnet_frame) &&
+              memcmp(dma_buffer + SM8150_USB_XFER_DMA_BULK_IN_OFFSET,
+                     ifnet_frame, sizeof(ifnet_frame)) == 0,
+          "bulk IN DMA buffer must contain the ifnet Ethernet frame");
+
+    check(raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
+                                  "coexist: log two") ==
+              RAPHAEL_KERNEL_LOG_OK &&
+              raphael_kernel_log_pending() == 1u,
+          "coexist log two emit");
+    glue_poll_ok("coexist log two blocked by ifnet TX");
+    check(sm8150_usb_glue_log_emitted() == 2u &&
+              raphael_kernel_log_pending() == 1u &&
+              xs->trb_in_flight[SM8150_USB_XFER_PHYS_BULK_IN],
+          "log sink must keep log two queued while ifnet TX in flight");
+
+    inject_glue_event(ep_event(5u, SM8150_USB_XFER_DEPEVT_XFERCOMPLETE, 0u),
+                      "coexist ifnet TX complete");
+    check(sm8150_usb_glue_log_emitted() == 3u &&
+              raphael_kernel_log_pending() == 0u &&
+              xs->trb_in_flight[SM8150_USB_XFER_PHYS_BULK_IN],
+          "log two must flush after ifnet TX completion");
+    check_tx_frame("coexist: log two\n");
+    inject_glue_event(ep_event(5u, SM8150_USB_XFER_DEPEVT_XFERCOMPLETE, 0u),
+                      "coexist log two complete");
+
+    /* Bulk OUT ECM frame goes through the glue rx callback into the bridge. */
+    memset(rx_frame, 0, sizeof(rx_frame));
+    memcpy(rx_frame, local_mac, 6u);
+    memcpy(rx_frame + 6u, peer_mac, 6u);
+    rx_frame[12] = 0x08u;
+    rx_frame[13] = 0x00u;
+    rx_frame[14] = 0x45u;
+    memcpy(dma_buffer + SM8150_USB_XFER_DMA_BULK_OUT_OFFSET, rx_frame,
+           sizeof(rx_frame));
+    trb = (struct sm8150_usb_trb *)(void *)(dma_buffer +
+                                             SM8150_USB_XFER_DMA_BULK_OUT_TRB_OFFSET);
+    trb->size = SM8150_USB_XFER_DMA_BULK_BUF_SIZE - (uint32_t)sizeof(rx_frame);
+    inject_glue_event(ep_event(4u, SM8150_USB_XFER_DEPEVT_XFERCOMPLETE, 0u),
+                      "coexist bulk OUT RX");
+    check(ifnet_coexist_ctx.rx_calls == 1 &&
+              ifnet_coexist_ctx.rx_len == sizeof(rx_frame) &&
+              memcmp(ifnet_coexist_ctx.rx_frame, rx_frame,
+                     sizeof(rx_frame)) == 0 &&
+              ifnet_coexist_state.stats.rx_frames == 1u,
+          "bulk OUT RX frame must reach the ifnet bridge callback");
+
+    check(sm8150_usb_glue_set_rx_callback(NULL, NULL) ==
+              SM8150_USB_XFER_OK,
+          "coexist clear rx callback");
+    check(sm8150_usb_ifnet_stop(&ifnet_coexist_state) ==
+              SM8150_USB_IFNET_OK,
+          "coexist ifnet stop");
+    sm8150_usb_glue_stop();
+    check(!sm8150_usb_glue_started() &&
+              sm8150_usb_ifnet_tx_pending(&ifnet_coexist_state) == 0u,
+          "coexist cleanup must stop glue and ifnet");
+}
+
 int main(void)
 {
     test_start_and_log_path();
+    test_ifnet_bridge_coexist_with_log_sink();
     test_failures();
     if (failures != 0) {
         return 1;

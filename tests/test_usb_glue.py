@@ -308,7 +308,9 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
                 "src/sm8150_usb_phy.c",
                 "src/sm8150_usb_xfer.c",
                 "src/sm8150_usb_glue.c",
+                "src/sm8150_usb_ifnet.c",
                 "src/sm8150_usb_xnu_glue.c",
+                "src/sm8150_usb_ifnet_xnu.c",
             ],
         )
         self.assertEqual(
@@ -318,7 +320,9 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
                 "include/sm8150_usb_phy.h",
                 "include/sm8150_usb_xfer.h",
                 "include/sm8150_usb_glue.h",
+                "include/sm8150_usb_ifnet.h",
                 "include/sm8150_usb_xnu.h",
+                "include/sm8150_usb_ifnet_xnu.h",
             ],
         )
         self.assertEqual(
@@ -332,6 +336,7 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
                 "sm8150_usb_phy_host",
                 "sm8150_usb_xfer_host",
                 "sm8150_usb_glue_host",
+                "sm8150_usb_ifnet_host",
             },
         )
         manifest = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))
@@ -412,6 +417,9 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
             "raphael_kernel_usb_start",
             "sm8150_usb_glue_start",
             "sm8150_usb_glue_poll",
+            "raphael_kernel_usb_ifnet_start",
+            "raphael_kernel_usb_ifnet_poll",
+            "raphael_kernel_usb_ifnet_stop",
         ):
             self.assertIn(symbol, text, f"missing XNU glue symbol {symbol}")
         header_text = XNU_HEADER.read_text(encoding="utf-8")
@@ -701,6 +709,13 @@ class UsbGlueHostMutationTest(unittest.TestCase):
                     "-o",
                     str(output),
                 ]
+            elif target == "ifnet":
+                cmd = base + [
+                    str(module / "tests" / "test_usb_ifnet.c"),
+                    str(module / "src" / "sm8150_usb_ifnet.c"),
+                    "-o",
+                    str(output),
+                ]
             elif target == "xfer":
                 cmd = base + [
                     f"-I{CLOCK_DIR / 'include'}",
@@ -720,6 +735,7 @@ class UsbGlueHostMutationTest(unittest.TestCase):
                     str(module / "src" / "sm8150_usb_xfer.c"),
                     str(module / "src" / "sm8150_usb_phy.c"),
                     str(module / "src" / "sm8150_usb.c"),
+                    str(module / "src" / "sm8150_usb_ifnet.c"),
                     str(CLOCK_DIR / "src" / "sm8150_clock_rpmh.c"),
                     str(LOG_DIR / "src" / "raphael_kernel_log.c"),
                     "-o",
@@ -766,6 +782,7 @@ class UsbGlueHostMutationTest(unittest.TestCase):
         self._assert_baseline("phy")
         self._assert_baseline("xfer")
         self._assert_baseline("glue")
+        self._assert_baseline("ifnet")
 
     def test_phy_mutations_fail(self) -> None:
         self._assert_mutation_fails(

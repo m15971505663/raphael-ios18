@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import importlib.machinery
 import importlib.util
+import os
 import shlex
 import shutil
 import subprocess
@@ -22,12 +23,53 @@ KERNEL_CFLAGS = (
     "arm64e",
     "-mkernel",
     "-mmacosx-version-min=15.2",
+    "-DAPPLE",
+    "-DKERNEL",
     "-O2",
     "-fno-builtin",
     "-fno-stack-protector",
     "-fno-asynchronous-unwind-tables",
 )
 DEFAULT_CC = "xcrun --sdk macosx clang"
+
+
+def _sdk_root(cc_command: list[str]) -> Path | None:
+    """Return the macOS SDK root on Darwin runners (None elsewhere)."""
+    if sys.platform != "darwin":
+        return None
+    sdkroot = os.environ.get("SDKROOT")
+    if not sdkroot:
+        xcrun = shutil.which("xcrun")
+        if xcrun is not None:
+            cp = subprocess.run(
+                [xcrun, "--sdk", "macosx", "--show-sdk-path"],
+                capture_output=True,
+                text=True,
+            )
+            if cp.returncode == 0 and cp.stdout.strip():
+                sdkroot = cp.stdout.strip()
+    if not sdkroot:
+        return None
+    path = Path(sdkroot)
+    return path if path.is_dir() else None
+
+
+def _kernel_header_flags(cc_command: list[str]) -> list[str]:
+    """Add SDK Kernel.framework headers for external modules using XNU KPI."""
+    sdkroot = _sdk_root(cc_command)
+    if sdkroot is None:
+        return []
+    flags: list[str] = []
+    framework = sdkroot / "System" / "Library" / "Frameworks" / "Kernel.framework"
+    for rel in (
+        Path("Versions/A/Headers"),
+        Path("Versions/A/PrivateHeaders"),
+        Path("Headers"),
+    ):
+        candidate = framework / rel
+        if candidate.is_dir():
+            flags.append(f"-I{candidate}")
+    return flags
 
 
 class CiBuildError(RuntimeError):
@@ -97,6 +139,7 @@ def build_objects(
             raise CiBuildError(f"objects output is not a directory: {resolved_output}")
         shutil.rmtree(resolved_output)
     resolved_output.mkdir(parents=True)
+    kernel_header_flags = _kernel_header_flags(base_cc)
 
     objects: list[Path] = []
     for info in modules:
@@ -114,6 +157,7 @@ def build_objects(
             cmd = [
                 *compiler,
                 *KERNEL_CFLAGS,
+                *kernel_header_flags,
                 *include_flags,
                 "-o",
                 str(obj_path),

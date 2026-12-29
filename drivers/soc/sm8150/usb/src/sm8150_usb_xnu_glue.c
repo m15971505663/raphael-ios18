@@ -31,6 +31,7 @@
 #include "raphael_kernel_log.h"
 #include "sm8150_clock_rpmh.h"
 #include "sm8150_usb_glue.h"
+#include "sm8150_usb_ifnet_xnu.h"
 
 extern uint64_t ml_io_map(uint64_t phys_addr, uint64_t size);
 extern void delay(int usec);
@@ -249,6 +250,7 @@ static void xnu_usb_thread(void *argument)
     (void)argument;
     for (;;) {
         (void)sm8150_usb_glue_poll();
+        raphael_kernel_usb_ifnet_poll();
         (void)assert_wait_timeout(&xnu_usb_wait_event, XNU_USB_THREAD_UNINT,
                                   XNU_USB_WAIT_MS, XNU_USB_NSEC_PER_MSEC);
         (void)thread_block((xnu_thread_continue_t)0);
@@ -287,7 +289,14 @@ int raphael_kernel_usb_start(void)
     if (status != SM8150_USB_GLUE_OK) {
         return RAPHAEL_USB_XNU_ERR_GLUE_BASE + (int)status;
     }
+    if (raphael_kernel_usb_ifnet_start(local_mac) !=
+        RAPHAEL_USB_IFNET_XNU_OK) {
+        raphael_kernel_usb_ifnet_stop();
+        sm8150_usb_glue_stop();
+        return RAPHAEL_USB_XNU_ERR_IFNET;
+    }
     if (IOCreateThread(xnu_usb_thread, NULL) == NULL) {
+        raphael_kernel_usb_ifnet_stop();
         sm8150_usb_glue_stop();
         return RAPHAEL_USB_XNU_ERR_THREAD;
     }

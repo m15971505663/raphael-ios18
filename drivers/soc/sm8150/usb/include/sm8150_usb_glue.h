@@ -145,6 +145,21 @@ const struct sm8150_usb_xfer_stats *sm8150_usb_glue_stats(void);
 const struct sm8150_usb_xfer_state *sm8150_usb_glue_xfer(void);
 uint32_t sm8150_usb_glue_log_emitted(void);
 
+/*
+ * T-M2-17 additive wrappers for the ue0 ifnet bridge (existing T-M1-26
+ * entry points and behavior are unchanged):
+ *   - set_rx_callback binds the xfer engine's CDC-ECM RX delivery callback
+ *     (cleared by sm8150_usb_xfer_deinit/glue stop); passing NULL clears it;
+ *   - tx_ecm forwards one Ethernet frame to the shared single-slot bulk IN
+ *     path.  SM8150_USB_XFER_ERR_BUSY means a log sink frame or previous ECM
+ *     frame is in flight and the caller must keep the frame queued.
+ * Both return SM8150_USB_XFER_ERR_NOT_INITIALIZED before glue start.
+ */
+enum sm8150_usb_xfer_status sm8150_usb_glue_set_rx_callback(
+    sm8150_usb_xfer_rx_fn callback, void *ctx);
+enum sm8150_usb_xfer_status sm8150_usb_glue_tx_ecm(
+    const uint8_t *frame, size_t frame_len);
+
 #ifdef __cplusplus
 }
 #endif

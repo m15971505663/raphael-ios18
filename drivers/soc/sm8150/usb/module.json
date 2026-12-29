@@ -2,13 +2,15 @@
   "schema_version": 1,
   "name": "sm8150_usb",
   "subsystem": "usb",
-  "description": "SM8150/raphael DWC3 device-mode core, HS PHY/event/TRB/EP0/CDC-ECM engine and kernel log UDP 5140 glue.",
+  "description": "SM8150/raphael DWC3 device-mode core, HS PHY/event/TRB/EP0/CDC-ECM engine, kernel log UDP 5140 glue and ECM ue0 BSD ifnet bridge.",
   "sources": [
     "src/sm8150_usb.c",
     "src/sm8150_usb_phy.c",
     "src/sm8150_usb_xfer.c",
     "src/sm8150_usb_glue.c",
-    "src/sm8150_usb_xnu_glue.c"
+    "src/sm8150_usb_ifnet.c",
+    "src/sm8150_usb_xnu_glue.c",
+    "src/sm8150_usb_ifnet_xnu.c"
   ],
   "include_dirs": [
     "include"
@@ -22,7 +24,9 @@
     "include/sm8150_usb_phy.h",
     "include/sm8150_usb_xfer.h",
     "include/sm8150_usb_glue.h",
-    "include/sm8150_usb_xnu.h"
+    "include/sm8150_usb_ifnet.h",
+    "include/sm8150_usb_xnu.h",
+    "include/sm8150_usb_ifnet_xnu.h"
   ],
   "link_check": {
     "symbol": "sm8150_usb_init",
@@ -58,7 +62,15 @@
         "src/sm8150_usb_glue.c",
         "src/sm8150_usb_phy.c",
         "src/sm8150_usb_xfer.c",
-        "src/sm8150_usb.c"
+        "src/sm8150_usb.c",
+        "src/sm8150_usb_ifnet.c"
+      ]
+    },
+    {
+      "name": "sm8150_usb_ifnet_host",
+      "sources": [
+        "tests/test_usb_ifnet.c",
+        "src/sm8150_usb_ifnet.c"
       ]
     }
   ]
