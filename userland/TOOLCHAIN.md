@@ -117,8 +117,8 @@ iPhoneOS SDK/框架 stub）、Darling（GPL-3.0 且面向 macOS）、未知来�
 5. **具体组件**：T-M2-02/11/12 的工具/recovery/Safari 源码与产物不在本任务
    范围；它们按本框架与 `userland.yml` 模式构建，不能复制旧仓产物/预编译
    二进制。T-M2-11 与 T-M2-12 已按本框架接入 `userland/targets.toml` 与
-   `userland.yml`（`userland-tools` / `userland-safari` artifact）；T-M2-02
-   recovery 载荷仍待实现。
+   `userland.yml`（`userland-tools` / `userland-safari` artifact）；T-M2-02 recovery 载荷已按同一方案 B workflow 模式接入
+   `.github/workflows/recovery.yml`（macOS CI run `52627729806` 成功）。
 
 ## 5. T-M2-02 / T-M2-11 / T-M2-12 边界
 

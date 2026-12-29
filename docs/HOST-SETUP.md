@@ -249,6 +249,5 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
   自动下载校验 Dropbear archive 与 pinned ldid、生成合成/gitignored
   authorized_keys fixture、双构建/verify/`diff -r`、打印 manifest 与产物
   sha256 并上传 `recovery-payload` artifact；artifacts/inputs 不入库。
-- 已验证记录：见 `调试记录/2026-12-30-tm2-02-recovery/` 与 `docs/STATUS.md`
-  的 T-M2-02 段（CI run/artifact/sha256 主控回填）。真机系留/AMFI/SSH/网络
+- 已验证（2026-12-30）：macOS CI `.github/workflows/recovery.yml` run `52627729806` 成功（`macos-15-intel`/Xcode 16.4/16F6/SDK `iphoneos18.5`/ldid `v2.1.5-procursus8 -Cadhoc`/arm64e），run1/run2 `diff -r` 字节一致、`--verify` OK，artifact `recovery-payload`（init 53,168 B `9817616e…`、dropbear 293,024 B `6d125cf9…` 均 Mach-O arm64e PAC00、tar 358,400 B `e731bef7…`、manifest `75d20bd4…`）；证据 `调试记录/2026-12-30-tm2-02-recovery/` 与 `docs/STATUS.md` T-M2-02 段。真机系留/AMFI/SSH/网络
   验证不在主机步骤内（T-M2-16）。

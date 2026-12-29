@@ -11,8 +11,8 @@ macOS CI workflow 构建/校验/上传 `userland-tools` artifact（实现完成�
 验收）；T-M2-12 已实现 Safari 容器 URL wrapper、WebContent NoJIT dylib 与
 Mach-O 注入/签名工具源码/host tests/entitlements，并在 `userland/targets.toml`
 登记、由同一 CI 构建/校验/上传 `userland-safari` artifact（见
-`userland/safari/README.md`，实现完成待主控验收）；recovery 载荷仍由 T-M2-02
-实现。
+`userland/safari/README.md`，实现完成待主控验收）；recovery 载荷已由 T-M2-02 实现（`image/recovery/` + `.github/workflows/recovery.yml`，
+见 `image/recovery/README.md`）。
 
 ## 当前状态（方案 B 已选）
 

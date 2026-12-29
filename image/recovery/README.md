@@ -126,7 +126,14 @@ gitignored `inputs/` 下或仓库外）。`--check` 只校验契约/board/pin/pa
   mutation（必须失败）、xcode/xcrun 模式、C init core 主机测试与源码
   mutation（必须失败）。
 - `tests/test_recovery_ci.py`：`.github/workflows/recovery.yml` 静态策略与
-  mutation；macOS CI 实际构建 run 记录在 `docs/STATUS.md` 与工作区证据
+  mutation；macOS CI run `52627729806` 成功（Xcode 16.4/16F6、SDK
+  `iphoneos18.5`、ldid `v2.1.5-procursus8 -Cadhoc`，run1/run2 字节一致、
+  `--verify` OK，artifact `recovery-payload`：init 53,168 B sha256
+  `9817616e8357ca91be5da1ed3f50abb20916254add5838a252f54bb59ccd6385`、
+  dropbear 293,024 B sha256
+  `6d125cf9cc70dc79769f9474101e32f3b828c3302b1d7e7bedb6ee8b868b8e5b`
+  均 Mach-O 64-bit arm64e (caps: PAC00) executable，tar 358,400 B
+  `e731bef7…`、manifest `75d20bd4…`）；记录在 `docs/STATUS.md` 与工作区证据
   `调试记录/2026-12-30-tm2-02-recovery/`。
 - 未测/遗留：真机安装/AMFI/entitlements/arm64e 执行、实际 `ue0` 路由/DNS/
   sshd 登录、rootfs `/etc/passwd` root 家目录确认与 overlay 条目归
