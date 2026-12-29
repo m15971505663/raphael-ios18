@@ -374,21 +374,21 @@ static int add_default_route(const char *gateway, const char *ifname) {
         (void)close(fd);
         return saved == EEXIST ? 0 : -1;
     }
-    for (;;) {
-        struct raphael_rt_msghdr ack;
-        memset(&ack, 0, sizeof(ack));
-        rc = read(fd, &ack, sizeof(ack));
-        if (rc < 0 && errno == EINTR) {
-            continue;
-        }
-        break;
-    }
-    if (rc < 0) {
-        (void)close(fd);
-        return -1;
-    }
     {
+        struct raphael_rt_msghdr ack;
         int err = 0;
+        memset(&ack, 0, sizeof(ack));
+        for (;;) {
+            rc = read(fd, &ack, sizeof(ack));
+            if (rc < 0 && errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        if (rc < 0) {
+            (void)close(fd);
+            return -1;
+        }
         if ((size_t)rc >= sizeof(ack)) {
             err = ack.rtm_errno;
         }
