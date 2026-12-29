@@ -362,6 +362,7 @@ class KernelManifestTest(unittest.TestCase):
                     "soc/sm8150/cpu",
                     "board/raphael/bringup",
                     "common/hello",
+                    "protocol/display-panel",
                     "soc/sm8150/ufs",
                     "soc/sm8150/usb",
                 ],

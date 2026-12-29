@@ -122,6 +122,7 @@ class ModuleContractTest(unittest.TestCase):
                 "soc/sm8150/cpu",
                 "board/raphael/bringup",
                 "common/hello",
+                "protocol/display-panel",
                 "soc/sm8150/ufs",
                 "soc/sm8150/usb",
             ],
@@ -129,6 +130,8 @@ class ModuleContractTest(unittest.TestCase):
         by_path = {info.path: info for info in enabled}
         self.assertEqual(by_path["common/hello"].data["name"], "hello")
         self.assertEqual(by_path["common/kernel-log"].data["name"], "kernel_log")
+        self.assertEqual(by_path["protocol/display-panel"].data["name"], "display_panel")
+        self.assertEqual(by_path["protocol/display-panel"].data["subsystem"], "display")
         self.assertEqual(
             by_path["soc/sm8150/clock-rpmh"].data["name"], "sm8150_clock_rpmh"
         )

@@ -190,6 +190,7 @@ raphael-ios18/
 │   └── protocol/                    # 可移植协议/策略库（C/C++，主机可测）
 │       ├── wifi-core/               # IEEE80211 IE/RSN/WPA2/WPA3/EAPOL/Apple80211 codec
 │       ├── hci-core/                # HCI/H4BC 帧与事件
+│       ├── display-panel/           # DSI DCS 命令/序列、面板时序/亮度与 MDP scanout 校验
 │       ├── power-policy/            # 重启类型、PON 策略、halt/fallback 计划
 │       └── …
 ├── userland/                        # iOS 用户态原生组件（HAL/插件/服务/工具）
@@ -308,6 +309,7 @@ raphael-ios18/
 | --- | --- | --- |
 | `wifi-core` | 802.11 IE/扫描/关联、RSN/WPA2-PSK/WPA3-SAE、EAPOL-Key M1–M4 分类与密钥状态、Apple80211 命令编解码（含 592/900 字节 ASSOCIATE）、WMI/HTT key-install 完成事件状态机 | 真实/脱敏帧、ASSOCIATE 两种布局、M1–M4 向量、WMI 事件序列 |
 | `hci-core` | HCI 命令/事件、H4BC 分包/重组、NVM/固件下载事件、状态机 | H4 帧、命令完成/事件序列、错误注入 |
+| `display-panel` | DSI DCS 0x51/0x11/0x29/0x28/0x10 命令/序列模型、面板 timing/brightness/TE 事实校验、MDP scanout（分辨率/格式/32-pixel 行对齐/刷新）校验 | board facts/命令序列/scanout 向量 |
 | `power-policy` | 重启类型选择（normal/bootloader/recovery）、PON reset type、PON spare reason、halt 回退计划 | 表驱动策略向量 |
 | `touch-core` | GT9886 协议解析（版本块/事件帧/坐标/触摸点状态）、784B 配置校验 | 帧与配置 fixture |
 | `net-policy`（可选） | 路由/策略（如需）；默认不做地域屏蔽 | — |

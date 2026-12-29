@@ -159,7 +159,10 @@ vbmeta_boot_hash_descriptor = "evidence:2026-12-29-boot-layout"
 
 [display]
 # raphael/F11 command-mode AMOLED panel (Visionox R66456 F11) from the pinned
-# raphael DTS overlay; full on/off command sequence is intentionally not stored here.
+# raphael DTS overlay. The shared overlay also lists Samsung EA8076 variants:
+# the installed panel and the full init command payload remain pending device
+# identification (docs/STATUS.md). T-M2-06 adds source-backed reference timing
+# and brightness facts; no command payload bytes are copied here.
 panel = "visionox-r66456-f11-cmd"
 panel_model = "VISIONOX FHD R66456 CMD PANEL"
 panel_type = "AMOLED"
@@ -172,12 +175,33 @@ vddio_uv = 1800000
 vcie_uv = 3000000
 reset_gpio = 6
 te_gpio = 8
-# Minimum DCS opcode facts; full command payloads stay in evidence/driver work.
+# DCS opcode facts corroborated by mainline include/video/mipi_display.h.
 dcs_brightness = "0x51"
 dcs_sleep_out = "0x11"
 dcs_display_on = "0x29"
 dcs_display_off = "0x28"
 dcs_sleep_in = "0x10"
+# T-M2-06 reference panel constraints transcribed from the pinned raphael DTS:
+# DCS 0x51 brightness level range (bl-min-level/bl-max-level on the panel node;
+# the panel include also carries qcom,mdss-brightness-max-level=2047, recorded
+# as brightness_remap_max_level and pending device reconciliation), reset
+# sequence delays, sleep wait bytes and video timing/refresh/clock facts.
+brightness_min_level = 256
+brightness_max_level = 4095
+brightness_remap_max_level = 2047
+reset_assert_ms = 1
+reset_deassert_ms = 10
+sleep_out_delay_ms = 110
+sleep_in_delay_ms = 120
+refresh_hz = 60
+panel_clock_hz = 1100000000
+h_front_porch = 64
+h_back_porch = 64
+h_pulse_width = 20
+v_front_porch = 64
+v_back_porch = 64
+v_pulse_width = 20
+te_enabled = true
 
 [display.sources]
 panel = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:20-23"
@@ -196,6 +220,22 @@ dcs_sleep_out = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/commo
 dcs_display_on = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:106-107"
 dcs_display_off = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:108-109"
 dcs_sleep_in = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:108-110"
+brightness_min_level = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:351"
+brightness_max_level = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi:352"
+brightness_remap_max_level = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:41"
+reset_assert_ms = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:46"
+reset_deassert_ms = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:46"
+sleep_out_delay_ms = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:105"
+sleep_in_delay_ms = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:110"
+refresh_hz = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:85"
+panel_clock_hz = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:86"
+h_front_porch = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:74"
+h_back_porch = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:75"
+h_pulse_width = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:76"
+v_back_porch = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:78"
+v_front_porch = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:79"
+v_pulse_width = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:80"
+te_enabled = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:49-54"
 
 [touch]
 ic = "GT9886"

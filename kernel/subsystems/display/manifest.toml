@@ -1,0 +1,21 @@
+schema_version = 1
+name = "display"
+status = "porting"
+description = "AMOLED DSI/MDP display pipeline, data-driven panel power/brightness/sleep sequences, timing and scanout validation"
+depends = ["platform"]
+modules = ["protocol/display-panel"]
+host_tests = [
+  "drivers/protocol/display-panel/tests/test_display_panel.c",
+  "tests/test_display_panel.py",
+]
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "M2 display glue/T-M2-16: implement DSI/MDP MMIO and backlight kernel glue, identify the installed panel (Visionox R66456 F11 vs Samsung EA8076 variants) and validate timing/command payloads on device"
+limits = [
+  "Portable core only (drivers/protocol/display-panel): DSI DCS command/sequence model, board fact validation and scanout stride/format/timing/refresh checks; no DSI/MDP MMIO, clock, regulator, GPIO, backlight or kernel glue is implemented in this task",
+  "Reference panel facts come from the pinned raphael DTS overlay Visionox R66456 F11 node; the shared overlay also lists Samsung EA8076 variants and the installed panel ID/hardware readback is unverified until device evidence",
+  "Full on/off initialization command payloads (including 44-byte 0xBB and other vendor init commands), ESD handling, HDR/dimming/doze/FOD curves and brightness remap behavior are not encoded; only the minimal DCS 0x51/0x11/0x29/0x28/0x10 sequences and board delays are modeled",
+  "The panel include sets qcom,mdss-brightness-max-level=2047 while the panel node overlay sets bl-min-level=256/bl-max-level=4095; brightness_max_level records the DCS range and brightness_remap_max_level records the panel property, effective UI scaling awaits device verification",
+  "Reset-sequence delays and command wait bytes are transcribed from the pinned downstream DTS command format and await device timing verification; no unsourced retry/fallback or diagnostic boot-arg is added",
+]

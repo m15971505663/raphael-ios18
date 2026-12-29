@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "display_panel",
+  "subsystem": "display",
+  "description": "Portable DSI DCS command/sequence model, panel timing/brightness validation and MDP scanout configuration validation for the display subsystem (pure C11, no MMIO, locks, allocation or libc).",
+  "sources": [
+    "src/display_panel.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [],
+  "exports": [
+    "include/display_panel.h",
+    "include/display_panel_facts.h"
+  ],
+  "link_check": {
+    "symbol": "display_panel_validate_sequence",
+    "marker": "raphael-ios18-display-panel-module"
+  },
+  "tests": [
+    {
+      "name": "display_panel_host",
+      "sources": [
+        "tests/test_display_panel.c",
+        "src/display_panel.c"
+      ]
+    }
+  ]
+}

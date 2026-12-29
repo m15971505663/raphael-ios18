@@ -274,6 +274,44 @@ class BoardSchemaTest(unittest.TestCase):
         errors = self.validate(data)
         self.assertTrue(any("[power].pon_reset_enable_bit out of 0..7 range" in e for e in errors))
 
+    def test_display_timing_brightness_and_opcode_fails(self) -> None:
+        cases = (
+            ("brightness_min_level", 4096, "brightness_min_level must not exceed"),
+            ("brightness_max_level", 0, "brightness_max_level must be > 0"),
+            ("brightness_max_level", 0x10000, "out of u16 DCS range"),
+            ("reset_deassert_ms", 0, "reset_deassert_ms must be > 0"),
+            ("sleep_out_delay_ms", 0, "sleep_out_delay_ms must be > 0"),
+            ("refresh_hz", 0, "refresh_hz must be > 0"),
+            ("panel_clock_hz", 0, "panel_clock_hz must be > 0"),
+            ("dsi_lanes", 5, "dsi_lanes must be in 1..4"),
+            ("bpp", 32, "bpp must be 16, 18 or 24"),
+        )
+        for field, value, expected in cases:
+            data = copy.deepcopy(self.data)
+            data["display"][field] = value
+            errors = self.validate(data)
+            self.assertTrue(any(expected in e for e in errors), (field, value, errors))
+
+        data = copy.deepcopy(self.data)
+        data["display"]["resolution"] = [1080, 0x4000]
+        errors = self.validate(data)
+        self.assertTrue(any("resolution exceeds DPU max 0x3FFF" in e for e in errors), errors)
+
+        data = copy.deepcopy(self.data)
+        data["display"]["dcs_brightness"] = "0x151"
+        errors = self.validate(data)
+        self.assertTrue(any("must fit in one DCS command byte" in e for e in errors), errors)
+
+        data = copy.deepcopy(self.data)
+        data["display"]["te_enabled"] = 1
+        errors = self.validate(data)
+        self.assertTrue(any("[display].te_enabled must be a boolean" in e for e in errors), errors)
+
+        data = copy.deepcopy(self.data)
+        del data["display"]["sources"]["refresh_hz"]
+        errors = self.validate(data)
+        self.assertTrue(any("[display.sources] missing source for refresh_hz" in e for e in errors), errors)
+
     def test_boot_missing_field_fails(self) -> None:
         cases = (
             ("page_size", "[boot].page_size must be a non-negative integer"),

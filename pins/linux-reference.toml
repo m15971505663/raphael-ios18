@@ -52,6 +52,15 @@
 # were verified (HTTP 200) at the same pinned mainline commit; the already
 # pinned sm8150.dtsi and gcc-sm8150.c were re-checked for the UFS controller/PHY
 # and GCC_UFS_PHY_BCR/FDSC facts.
+# T-M2-06 additions (display DSI/DCS/MDP): include/video/mipi_display.h,
+# drivers/gpu/drm/drm_mipi_dsi.c, include/uapi/drm/drm_fourcc.h,
+# drivers/gpu/drm/drm_fourcc.c, include/drm/drm_mipi_dsi.h,
+# drivers/gpu/drm/msm/msm_drv.h, drivers/gpu/drm/msm/msm_fb.c,
+# drivers/gpu/drm/msm/disp/dpu1/{dpu_formats.c,dpu_hw_sspp.c,dpu_hw_catalog.c},
+# drivers/gpu/drm/msm/dsi/dsi_host.c and drivers/gpu/drm/drm_modes.c were
+# verified (HTTP 200) at the same pinned mainline commit; the already pinned
+# raphael-dts panel/sde-display/common overlay files were re-checked for the
+# Visionox R66456 F11 timing, command-wait, brightness and TE facts.
 schema_version = 1
 
 [mainline]
@@ -143,6 +152,18 @@ paths = [
   "drivers/phy/qualcomm/phy-qcom-qmp-qserdes-com-v4.h",
   "drivers/phy/qualcomm/phy-qcom-qmp-qserdes-txrx-v4.h",
   "drivers/clk/qcom/reset.c",
+  "include/video/mipi_display.h",
+  "drivers/gpu/drm/drm_mipi_dsi.c",
+  "include/uapi/drm/drm_fourcc.h",
+  "drivers/gpu/drm/drm_fourcc.c",
+  "include/drm/drm_mipi_dsi.h",
+  "drivers/gpu/drm/msm/msm_drv.h",
+  "drivers/gpu/drm/msm/msm_fb.c",
+  "drivers/gpu/drm/msm/disp/dpu1/dpu_formats.c",
+  "drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c",
+  "drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c",
+  "drivers/gpu/drm/msm/dsi/dsi_host.c",
+  "drivers/gpu/drm/drm_modes.c",
 ]
 
 [raphael-dts]

@@ -364,7 +364,29 @@ BOARD_STRING_FIELDS = {
 }
 BOARD_INT_FIELDS = {
     "storage": ("lanes_per_direction",),
-    "display": ("bpp", "dsi_lanes", "vddio_uv", "vcie_uv", "reset_gpio", "te_gpio"),
+    "display": (
+        "bpp",
+        "dsi_lanes",
+        "vddio_uv",
+        "vcie_uv",
+        "reset_gpio",
+        "te_gpio",
+        "brightness_min_level",
+        "brightness_max_level",
+        "brightness_remap_max_level",
+        "reset_assert_ms",
+        "reset_deassert_ms",
+        "sleep_out_delay_ms",
+        "sleep_in_delay_ms",
+        "refresh_hz",
+        "panel_clock_hz",
+        "h_front_porch",
+        "h_back_porch",
+        "h_pulse_width",
+        "v_front_porch",
+        "v_back_porch",
+        "v_pulse_width",
+    ),
     "touch": (
         "i2c_addr",
         "reset_gpio",
@@ -451,6 +473,7 @@ BOARD_HEX_STRING_FIELDS = {
     "bluetooth": ("uart_base",),
 }
 BOARD_BOOL_FIELDS = {
+    "display": ("te_enabled",),
     "keys": ("volume_up_active_low",),
     "usb": ("dis_u2_susphy_quirk", "dis_enblslpm_quirk"),
 }
@@ -506,6 +529,22 @@ BOARD_REQUIRED_SOURCES = {
         "dcs_display_on",
         "dcs_display_off",
         "dcs_sleep_in",
+        "brightness_min_level",
+        "brightness_max_level",
+        "brightness_remap_max_level",
+        "reset_assert_ms",
+        "reset_deassert_ms",
+        "sleep_out_delay_ms",
+        "sleep_in_delay_ms",
+        "refresh_hz",
+        "panel_clock_hz",
+        "h_front_porch",
+        "h_back_porch",
+        "h_pulse_width",
+        "v_front_porch",
+        "v_back_porch",
+        "v_pulse_width",
+        "te_enabled",
     ),
     "touch": (
         "ic",
@@ -912,6 +951,89 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
             errors.append(
                 f"{rel}: [display].resolution must be a list of two positive integers, got {resolution!r}"
             )
+        else:
+            # DPU max image dimensions 0x3FFF (dpu_formats.c:16-17,259-263).
+            if resolution[0] > 0x3FFF or resolution[1] > 0x3FFF:
+                errors.append(
+                    f"{rel}: [display].resolution exceeds DPU max 0x3FFF: {resolution!r}"
+                )
+        bpp = display.get("bpp")
+        if _is_int(bpp) and bpp not in (16, 18, 24):
+            errors.append(
+                f"{rel}: [display].bpp must be 16, 18 or 24 (DSI pixel format), got {bpp!r}"
+            )
+        lanes = display.get("dsi_lanes")
+        if _is_int(lanes) and not 1 <= lanes <= 4:
+            errors.append(
+                f"{rel}: [display].dsi_lanes must be in 1..4, got {lanes!r}"
+            )
+        min_level = display.get("brightness_min_level")
+        max_level = display.get("brightness_max_level")
+        remap_max = display.get("brightness_remap_max_level")
+        for field, value in (
+            ("brightness_min_level", min_level),
+            ("brightness_max_level", max_level),
+            ("brightness_remap_max_level", remap_max),
+        ):
+            if _is_int(value) and not 0 <= value <= 0xFFFF:
+                errors.append(f"{rel}: [display].{field} out of u16 DCS range: {value}")
+        if (
+            _is_int(min_level)
+            and _is_int(max_level)
+            and max_level > 0
+            and min_level > max_level
+        ):
+            errors.append(
+                f"{rel}: [display].brightness_min_level must not exceed "
+                f"brightness_max_level"
+            )
+        if _is_int(max_level) and max_level == 0:
+            errors.append(f"{rel}: [display].brightness_max_level must be > 0")
+        for field in (
+            "reset_assert_ms",
+            "reset_deassert_ms",
+            "sleep_out_delay_ms",
+            "sleep_in_delay_ms",
+            "refresh_hz",
+            "panel_clock_hz",
+            "h_pulse_width",
+            "v_pulse_width",
+        ):
+            value = display.get(field)
+            if _is_int(value) and value <= 0:
+                errors.append(f"{rel}: [display].{field} must be > 0, got {value!r}")
+        values = [
+            int(str(display[field]), 16)
+            for field in (
+                "dcs_brightness",
+                "dcs_sleep_out",
+                "dcs_display_on",
+                "dcs_display_off",
+                "dcs_sleep_in",
+            )
+            if field in display
+            and _is_nonempty_str(display.get(field))
+            and HEX_STRING_RE.fullmatch(str(display.get(field)))
+        ]
+        if len(values) == 5:
+            for field in (
+                "dcs_brightness",
+                "dcs_sleep_out",
+                "dcs_display_on",
+                "dcs_display_off",
+                "dcs_sleep_in",
+            ):
+                text = display.get(field)
+                if (
+                    _is_nonempty_str(text)
+                    and HEX_STRING_RE.fullmatch(str(text))
+                    and int(str(text), 16) > 0xFF
+                ):
+                    errors.append(
+                        f"{rel}: [display].{field} must fit in one DCS command byte"
+                    )
+            if len(set(values)) != len(values):
+                errors.append(f"{rel}: [display].dcs_* opcodes must be distinct")
 
     touch = sections.get("touch")
     if touch is not None:

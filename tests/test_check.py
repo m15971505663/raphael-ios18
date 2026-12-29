@@ -155,6 +155,22 @@ dcs_sleep_out = "0x11"
 dcs_display_on = "0x29"
 dcs_display_off = "0x28"
 dcs_sleep_in = "0x10"
+brightness_min_level = 256
+brightness_max_level = 4095
+brightness_remap_max_level = 2047
+reset_assert_ms = 1
+reset_deassert_ms = 10
+sleep_out_delay_ms = 110
+sleep_in_delay_ms = 120
+refresh_hz = 60
+panel_clock_hz = 1100000000
+h_front_porch = 64
+h_back_porch = 64
+h_pulse_width = 20
+v_front_porch = 64
+v_back_porch = 64
+v_pulse_width = 20
+te_enabled = true
 
 [display.sources]
 panel = "spec:docs/ARCHITECTURE.md#fixture"
@@ -173,6 +189,22 @@ dcs_sleep_out = "spec:docs/ARCHITECTURE.md#fixture"
 dcs_display_on = "spec:docs/ARCHITECTURE.md#fixture"
 dcs_display_off = "spec:docs/ARCHITECTURE.md#fixture"
 dcs_sleep_in = "spec:docs/ARCHITECTURE.md#fixture"
+brightness_min_level = "spec:docs/ARCHITECTURE.md#fixture"
+brightness_max_level = "spec:docs/ARCHITECTURE.md#fixture"
+brightness_remap_max_level = "spec:docs/ARCHITECTURE.md#fixture"
+reset_assert_ms = "spec:docs/ARCHITECTURE.md#fixture"
+reset_deassert_ms = "spec:docs/ARCHITECTURE.md#fixture"
+sleep_out_delay_ms = "spec:docs/ARCHITECTURE.md#fixture"
+sleep_in_delay_ms = "spec:docs/ARCHITECTURE.md#fixture"
+refresh_hz = "spec:docs/ARCHITECTURE.md#fixture"
+panel_clock_hz = "spec:docs/ARCHITECTURE.md#fixture"
+h_front_porch = "spec:docs/ARCHITECTURE.md#fixture"
+h_back_porch = "spec:docs/ARCHITECTURE.md#fixture"
+h_pulse_width = "spec:docs/ARCHITECTURE.md#fixture"
+v_front_porch = "spec:docs/ARCHITECTURE.md#fixture"
+v_back_porch = "spec:docs/ARCHITECTURE.md#fixture"
+v_pulse_width = "spec:docs/ARCHITECTURE.md#fixture"
+te_enabled = "spec:docs/ARCHITECTURE.md#fixture"
 
 [touch]
 ic = "GT9886"
