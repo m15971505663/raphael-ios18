@@ -298,16 +298,16 @@ index dc63f238d809f8f5fb7b4bdef0955229cb817146..d37827d3b75e81d798574c844f4dbcba
  options		FIFO		# fifo support			# <fifo>
  options		FDESC		# fdesc_fs support		# <fdesc>
  options		DEVFS		# devfs support			# <devfs>
-diff --git a/config/MASTER.arm64 b/config/MASTER.arm64
-index 87eb8071f2972c5a12f6ad1c9165a4acdf213e76..d370d49bf297edb8cfd67496e4bcc7cfd6a167d7 100644
---- a/config/MASTER.arm64
-+++ b/config/MASTER.arm64
+diff --git a/config/MASTER.arm64.MacOSX b/config/MASTER.arm64.MacOSX
+index fec4cb84f0b1faf7f68c29c85576673c01ba9141..e47fd58353293c37977d428f4d6db59bcefb5156 100644
+--- a/config/MASTER.arm64.MacOSX
++++ b/config/MASTER.arm64.MacOSX
 @@ -24,7 +24,7 @@
- #  BSD_RELEASE =    [ BSD_BASE no_printf_str no_kprintf_str secure_kernel ]
- #  BSD_DEV =        [ BSD_BASE config_netboot config_imgsrc_access config_coredump pgo config_vnguard ]
- #  BSD_DEBUG =      [ BSD_BASE config_netboot config_imgsrc_access config_coredump pgo config_vnguard ]
--#  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_triggers config_fse routefs namedstreams config_dataless_files bindfs]
-+#  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_triggers config_fse routefs namedstreams config_dataless_files bindfs raphael_hfs]
+ #  BSD_RELEASE =    [ BSD_BASE ]
+ #  BSD_DEV =        [ BSD_BASE config_vnguard ]
+ #  BSD_DEBUG =      [ BSD_BASE config_vnguard ]
+-#  FILESYS_BASE =   [ devfs fdesc fifo fs_compression config_protect config_mnt_rootsnap config_rosv_startup config_mount_vm config_mount_prebootrecovery config_basesystemroot config_fse quota namedstreams config_imgsrc_access config_triggers config_ext_resolver config_searchfs config_volfs config_appledouble nullfs config_mnt_suid config_firmlinks config_dataless_files config_union_mounts config_file_leases ]
++#  FILESYS_BASE =   [ devfs fdesc fifo fs_compression config_protect config_mnt_rootsnap config_rosv_startup config_mount_vm config_mount_prebootrecovery config_basesystemroot config_fse quota namedstreams config_imgsrc_access config_triggers config_ext_resolver config_searchfs config_volfs config_appledouble nullfs config_mnt_suid config_firmlinks config_dataless_files config_union_mounts config_file_leases raphael_hfs ]
  #  FILESYS_RELEASE= [ FILESYS_BASE ]
- #  FILESYS_DEV =    [ FILESYS_BASE config_union_mounts fdesc ]
- #  FILESYS_DEBUG =  [ FILESYS_BASE config_union_mounts fdesc ]
+ #  FILESYS_DEV =    [ FILESYS_BASE config_iocount_trace ]
+ #  FILESYS_DEBUG =  [ FILESYS_BASE config_iocount_trace ]
