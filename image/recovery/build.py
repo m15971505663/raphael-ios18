@@ -178,6 +178,8 @@ DARWIN_CONFIG_DEFINES = (
     ("HAVE_NETINET_IN_H", "1"),
     ("HAVE_NETINET_TCP_H", "1"),
     ("HAVE_SYS_UIO_H", "1"),
+    ("HAVE_STRLCPY", "1"),
+    ("HAVE_STRLCAT", "1"),
     ("HAVE_PATHS_H", "1"),
     ("HAVE_UTIL_H", "1"),
     ("HAVE_OPENPTY", "1"),
