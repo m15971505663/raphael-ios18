@@ -1,7 +1,7 @@
 # 任务看板（TASKS）
 
 > 更新时间：2026-12-30
-> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 待设备上线且用户确认后执行 RAM 启动冒烟。M2 主机侧串行任务已完成验收（T-M2-01、03～10、13～15、17、18）；T-M2-02/11/12 因真实 iPhoneOS SDK 工具链待用户选择方案（`userland/TOOLCHAIN.md`）暂留 `todo`；T-M2-16 待设备恢复 + T-M1-16；M1/M2 Gate 尚未宣称通过。**
+> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 待设备上线且用户确认后执行 RAM 启动冒烟。M2 主机侧串行任务已完成验收（T-M2-01、03～10、13～15、17、18，T-M2-14 已验收）；用户已选 Userland 方案 B（macOS CI runner Xcode SDK），`T-M2-19` 待执行/验收后解除 T-M2-02/11/12；T-M2-16 待设备恢复 + T-M1-16；M1/M2 Gate 尚未宣称通过。**
 > 架构依据：[`ARCHITECTURE.md`](ARCHITECTURE.md) 第 10 节；高层状态：[`STATUS.md`](STATUS.md)
 
 本文件是主控会话与执行会话之间的任务队列。高层进展仍写入 `docs/STATUS.md` / `docs/SUBSYSTEMS.md`，本文件只维护任务拆分、依赖、验收和派发状态。
@@ -760,12 +760,12 @@
 > 阶段目标（ARCHITECTURE 第 10 节）：**M2 存储/显示/触控/I/O 基础**——UFS/HFS+ 读写与根卷挂载；PMIC 电量计/充电输入；display DSI/MDP + 上电/背光/亮度；touch GT9886 + 按键；`image/build_rootfs.py` 产出可启动 rootfs；最小 recovery 诊断载荷（原 `T-M1-15`）；CPU 合成下 SpringBoard/Settings；runtime overlay 最小集（容器权限/early job/工具）。
 > **设备离线期间的执行边界（2026-12-29 主控约定）**：手机当前无法连接电脑，`T-M1-16` 保持 `todo`；先串行执行不依赖真机的 M2 主机侧任务（可移植核心、主机测试、CI 构建链接、工具/文档/构建链）。任何需要真机取证的硬件事实只可引用 pinned Linux/DTS/规格书/既有证据，未取证项登记 `docs/STATUS.md`，不得声称真机验证通过；真机验证统一留 `T-M2-16`（并等待 `T-M1-16` 与用户确认）。M1 Gate 未完成前不得宣称 M2 Gate 通过。
 > 默认串行：一次只派一个执行会话；每个任务完成后主控检查 `git log`/`git diff`、验收命令与证据，再更新本看板状态。
-> **Userland 工具链阻塞（T-M2-10，2026-12-29）**：`T-M2-10` 宿主框架/测试已验收，但真实 arm64e/iOS Mach-O/dylib 构建缺合规 iPhoneOS SDK/`libSystem.tbd`/框架 stub，详见 `userland/TOOLCHAIN.md`（方案 A 本机 gitignored SDK / B macOS CI runner SDK / C 保持阻塞）。`T-M2-02`/`T-M2-11`/`T-M2-12` 的真实二进制构建需先由用户选择方案解除；纯逻辑/契约/宿主测试可先行推进。
+> **Userland 工具链决策（T-M2-10，2026-12-30 用户选择方案 B）**：真实 arm64e/iOS Mach-O/dylib 构建采用 **macOS CI runner（`macos-15-intel`）Xcode iPhoneOS SDK** 构建，产物经 artifact 上传且校验/签名流程可复现；`T-M2-19` 落地 CI 构建环境与样例验证后解除 `T-M2-02`/`T-M2-11`/`T-M2-12` 的真实二进制构建前置。仍禁止来源不明预编译二进制；Apple SDK 仅用于 runner 构建、不提交仓库。
 
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | done | T-M1-13, T-M1-14, T-M1-23（主机侧） | 目标 ABI/payload 格式/init 注入/网络与 SSH 构建链决策 ADR + 契约文档，解阻原 T-M1-15（已验收 `877f6a4`） |
-| T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01, T-M2-10（ADR-0009 工具链前置） | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
+| T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01, T-M2-10, T-M2-19（方案 B 用户已选） | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | done | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试（已验收 `5b15e97`） |
 | T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | done | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试（已验收 `c283778`；真实 Apple 载荷组装拆至 T-M2-18） |
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | done | T-M1-25 | `sm8150_ufs` 写/flush/durability 核心 + HFS+ 读写挂载绑定 + host tests + kernel CI 已验证（已验收 `d95701d`）；真机证据留 T-M2-16 |
@@ -774,14 +774,15 @@
 | T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | done | T-M1-10 | `drivers/soc/sm8150/charger-fg` SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml [power]` 来源化事实 + host tests（已验收 `39b1083`） |
 | T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | done | T-M1-12 | `soc/sm8150/cpu` 新增 OSM DVFS/OPP 核心与 `board.toml [cpu.dvfs]` 来源化 55 OPP/3 域事实 + host tests（已验收 `892eb09`） |
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | done | T-M0-02 | 工具链 pin/宿主构建框架/`tools/build userland`/fake 工具链测试（已验收 `9301123`）；真实 iPhoneOS SDK 工具链阻塞，待用户选方案（`userland/TOOLCHAIN.md`） |
-| T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
-| T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
+| T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10, T-M2-19 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
+| T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10, T-M2-19 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | done | T-M2-03 | 7 条 overlay（五 kind 全覆盖）+ earlyfix 脚本/plist + `service-policy disabled-map` 引擎扩展 + 构建/verify/幂等测试（已验收 `e9a76eb`） |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | done | T-M2-04, T-M2-05, T-M2-18 | `/sbin/launchd` 入口契约 + `/chosen` boot 元数据 + XNU 补丁 0006 + earlyfix 健康标记 boot/kernel 字段 + host tests + kernel CI 通过（已验收 `1c88077`/`74d126a`）；真机证据留 T-M2-16 |
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | done | T-M1-04, T-M1-21 | `device overlay/shot/reboot/smoke`、`remote_agent.py`、`tools/evidence` 状态生成、`tools/release`/`build release --dry-run` + host tests（已验收 `0a721f7` + `4ea420b`） |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | done | T-M1-26 | `sm8150_usb_ifnet` 可移植核心 + XNU `ue0` ifnet/dlil 胶水，UDP 5140 sink 共存；host tests + kernel CI 通过（已验收 `728b73f`）；真机验证留 T-M2-16 |
 | T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | done | T-M2-04, ADR-0006, T-M2-10（按需） | pinned QEMU VM 工具链 + AEA/APFS 提取、PAC 改写/ldid 重签、firstboot、HFS+ 载荷注入 + 真实 IPSW 构建产出 469G 稀疏镜像/manifest + host tests（已验收 `824d6f9`）；真机启动/AMFI 证据留 T-M2-16 |
+| T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | todo | T-M2-10, 用户决策方案 B（2026-12-30） | 新 macOS CI workflow（或扩展）+ Xcode iphoneos SDK 构建框架支持 + arm64e Mach-O/dylib 样例 + `ldid -Cadhoc` 签名/Mach-O 校验 + artifact 上传；真实 CI 成功 |
 
 ### M2 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -821,7 +822,7 @@
 ### T-M2-02 — Recovery 最小诊断载荷构建（原 T-M1-15）
 
 - **状态**：todo
-- **依赖**：T-M2-01, T-M2-10（ADR-0009 指出 Mach-O 用户态构建依赖 T-M2-10 工具链 pin；执行前若工具链仍阻塞应先报告主控）
+- **依赖**：T-M2-01, T-M2-10, T-M2-19（方案 B macOS CI SDK 构建环境；执行前若 T-M2-19 未完成应先报告主控）
 - **目标**：按 `T-M2-01` ADR/契约实现最小 recovery 诊断载荷的确定性构建与 manifest（init、USB ECM 网络 192.168.7.2/24、SSH server、日志通道），主机可测试，真机验证留 `T-M2-16`。
 - **范围**：
   - 在 `image/`（或 ADR 指定目录）新增最小载荷构建：配置/脚本/源码与上游 sshd pin（如需新 pin 更新 `pins/*.toml` 并核验 commit/hash/许可/`Origin`；禁止来源不明预编译二进制/旧仓脚本）。
@@ -950,7 +951,7 @@
 ### T-M2-11 — Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp）
 
 - **状态**：todo
-- **依赖**：T-M2-10
+- **依赖**：T-M2-10, T-M2-19（方案 B macOS CI SDK 构建环境）
 - **目标**：以新仓干净重写方式实现 M2/M3 所需基础用户态工具源码与可复现构建/签名；行为契约来源写清，不复制旧仓代码/二进制。
 - **范围**：
   - `userland/tools/` 下实现最小工具集（按新证据/契约确定每个工具目标与 Apple/内核接口：`fbsopen`、`sbswake`、`sweettouch`、`sweetreboot`、`sweetdhcp` 或按架构命名；若某工具依赖未取证私有 API 则先写契约/证据并拆分，不臆造）。
@@ -964,7 +965,7 @@
 ### T-M2-12 — Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名）
 
 - **状态**：todo
-- **依赖**：T-M2-10
+- **依赖**：T-M2-10, T-M2-19（方案 B macOS CI SDK 构建环境）
 - **目标**：以新仓源码重建并确定性构建 Safari 容器 URL wrapper、WebContent NoJIT dylib 与注入/签名工具链，纳入后续 overlay；不复制旧仓二进制/脚本。
 - **范围**：
   - 按根因与证据（如容器 URL 缺失导致 nil；无 PAC JIT `retab` SIGILL；execve 改变 audit token 不可用等旧仓结论仅作待复核线索，需新证据/机制说明）编写清理后的最小源码、entitlements、注入工具与构建代码，输出确定性产物/签名校验 manifest。
@@ -1059,6 +1060,21 @@
 - **验收**：
   - `./tools/check` 全绿；host tests 通过且失败路径明确；如完成真实构建，产出镜像通过布局/manifest/`fsck.hfsplus` 校验并记录哈希与证据路径；工具链/许可来源完整；无私有内容入库。
 - **证据**：commit `824d6f9`；`./tools/check` 654 项全绿；`./tools/build drivers` 12 模块 22/22；`runtime` 双构建哈希一致；真实 IPSW（8,683,785,175 B sha256 `aa6426a4…`）经 pinned QEMU/KVM VM 构建（guest 456.3 s，总约 17 min；213,670 文件/207,832 目录/3,134 Mach-O，2,988 文件 PAC 改写并重签/11 kext 保留；firstboot created=4/checked=11）；`artifacts/rootfs/0.1.0/rootfs-base-0.1.0.img` 虚拟 469G/实际约 17.3 GiB sha256 `eaac2125…`、manifest v2 sha256 `5ad7f33e…`、cache_key `7f5b7ce6…`；`artifacts/toolchain/rootfs-vm/{vmlinuz,initramfs.cpio.zst,toolchain.json}`；pins `[rootfs_toolchain]`（Ubuntu curl 固定 digest、apt 包版本、kernel、apfs-fuse/lzfse/ldid 来源）；删除旧 `image/container/assemble_rootfs.sh`；新增 `image/{aea,pacstrip,macho_sign,firstboot}.py`、`image/vm/{Dockerfile,build_toolchain.py,guest_assemble.py,vm_init.sh}`、4 个新增 host test 文件；证据 `调试记录/2026-12-29-tm2-18-rootfs/`；未测/遗留：真机挂载/启动/AMFI/entitlements 行为（T-M2-14/T-M2-16）、APFS xattr（`com.apple.decmpfs` 等）、ARMv8.3 非 PAC 指令（`FJCVTZS` 等）、11 个 `MH_KEXT_BUNDLE` 未重签（当前自研内核不加载 Apple kext）、`.metallib` 原样、`rootfs.yml` 私有 CI 未接入、两份完整真实镜像未逐字节比较。
+
+### T-M2-19 — Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证
+
+- **状态**：todo
+- **依赖**：T-M2-10, 用户决策方案 B（2026-12-30）
+- **目标**：按用户选择的方案 B，在 macOS CI runner（`macos-15-intel`，Xcode iPhoneOS SDK）落地可复现的真实 arm64e/iOS 用户态构建环境并产出样例 Mach-O 可执行文件与 dylib，验证 `ldid -Cadhoc` + entitlements 签名、Mach-O 校验与 artifact 上传，解除 `T-M2-02`/`T-M2-11`/`T-M2-12` 的真实二进制构建前置。
+- **范围**：
+  - 扩展 `userland/build_framework.py` 与 `tools/build userland` 对 macOS runner SDK 的支持（显式 SDK/sysroot/target 从 Xcode `xcrun --sdk iphoneos --show-sdk-path` 或显式参数取得；不硬编码个人路径/私有值；非 macOS/缺 SDK 明确失败；保持既有 fake-toolchain host tests 通过）；选择/固定 arm64e 或 arm64 目标、`-miphoneos-version-min` 与链接参数，全部写入 `userland/README.md`/`userland/TOOLCHAIN.md` 并注明方案 B 已选。
+  - 新增最小合成样例源（如 hello 可执行文件 + 最小 dylib，源码放 `userland/examples/` 或 `userland/tools/` 骨架，SPDX 完整；不复制旧仓代码），在 macOS CI 上编译为真实 Mach-O、用 pinned `ldid`（必要时为该 runner 固定可复现的 ldid 源码/构建或 macOS 来源，并核验许可/哈希；不得来源不明预编译）做 `-Cadhoc` + entitlements，校验 Mach-O 类型/CPU/LC_CODE_SIGNATURE/entitlements/flags 与确定性（同输入构建 hash 一致或记录合理不确定性），上传 artifact 并记录 sha256。
+  - 新增/扩展 `.github/workflows/userland.yml`（或按现有 CI 风格扩展 `kernel.yml`/新 workflow；`macos-15-intel`，触发路径覆盖 userland 相关文件 + workflow_dispatch），workflow 实际运行成功并上传 artifact；不得在仓库提交 SDK/私有文件/构建产物；host 侧测试校验 workflow 配置/框架参数/负例与 mutation 必须失败，接入 `./tools/check`。
+  - 更新 `pins/tooling.toml`（如需 ldid macOS 来源或工具版本 pin，必须核验）、`userland/TOOLCHAIN.md`（记录决策 B 与操作步骤）、`userland/README.md`、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`、`docs/HOST-SETUP.md`（如适用）；不改 `docs/TASKS.md`。
+- **非目标**：不实现 T-M2-02/11/12 具体工具或 Safari 修复（仅样例/框架）；不提交 SDK/私有输入/二进制；不接触设备/不写闪存；不改已验收模块/检查。
+- **验收**：
+  - `./tools/check` 全绿；macOS CI workflow 实际成功并产出/校验样例 Mach-O artifact（记录 run ID、artifact 名、sha256、ldid 版本与 flags）；host tests 覆盖缺 SDK/坏输入/签名失败/mutation；无私有内容入库。
+- **证据**：验收后由主控回填 commit、CI run、artifact/manifest 哈希与证据路径。
 
 ---
 
