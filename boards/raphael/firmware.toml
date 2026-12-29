@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Declarative firmware staging rules for runtime/firmware-stage entries
+# (T-M2-03; docs/ARCHITECTURE.md 6.2).  This file is public policy: it only
+# declares group names, staging destinations, mode and owner.  Private source
+# paths and SHA-256 values live exclusively in the gitignored local
+# boards/raphael/firmware.lock.toml and never enter the repository.
+schema_version = 1
+
+[groups.wifi]
+destination = "/usr/local/share/firmware/wifi"
+mode = "0644"
+owner = "root:wheel"
+source_refs = ["spec:docs/ARCHITECTURE.md#6.2"]
+
+[groups.bt]
+destination = "/usr/local/share/firmware/bt"
+mode = "0644"
+owner = "root:wheel"
+source_refs = ["spec:docs/ARCHITECTURE.md#6.2"]
+
+[groups.adsp]
+destination = "/usr/local/share/firmware/adsp"
+mode = "0644"
+owner = "root:wheel"
+source_refs = ["spec:docs/ARCHITECTURE.md#6.2"]
+
+[groups.gpu]
+destination = "/usr/local/share/firmware/gpu"
+mode = "0644"
+owner = "root:wheel"
+source_refs = ["spec:docs/ARCHITECTURE.md#6.2"]
+
+[groups.private_nv]
+destination = "/usr/local/share/firmware/private_nv"
+mode = "0600"
+owner = "root:wheel"
+source_refs = ["spec:docs/ARCHITECTURE.md#6.2"]

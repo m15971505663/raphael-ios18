@@ -4,7 +4,9 @@
 
 Commands:
   preflight   aggregate host, private-input, pin-config, and output checks
-  runtime     build the minimal deterministic runtime overlay payload
+  runtime     build the deterministic runtime overlay package (manifest/payload/tar);
+              device install/verify/rollback live in runtime/build.py and require
+              an explicit injected transport (never connects by default)
   drivers     compile and run declared driver module host tests
   boot        integrate boot-chain artifacts + kernel + ADT + profile into boot v2
 """
@@ -268,7 +270,15 @@ def run_boot(
     return 0
 
 
-def run_runtime(root: Path, version: str | None, output: Path | None) -> int:
+def run_runtime(
+    root: Path,
+    version: str | None,
+    output: Path | None,
+    *,
+    overlay: Path | None = None,
+    firmware_lock: Path | None = None,
+    ldid: str | None = None,
+) -> int:
     builder = root / "runtime" / "build.py"
     if not builder.is_file():
         print(f"build runtime: missing {builder}", file=sys.stderr)
@@ -278,6 +288,12 @@ def run_runtime(root: Path, version: str | None, output: Path | None) -> int:
         cmd += ["--version", version]
     if output:
         cmd += ["--output", str(output)]
+    if overlay:
+        cmd += ["--overlay", str(overlay)]
+    if firmware_lock:
+        cmd += ["--firmware-lock", str(firmware_lock)]
+    if ldid:
+        cmd += ["--ldid", ldid]
     cp = subprocess.run(cmd)
     return cp.returncode
 
@@ -459,10 +475,39 @@ def main(argv: list[str] | None = None) -> int:
     pf.add_argument("--output", default=None, help="output directory to check (default: <root>/artifacts)")
     pf.add_argument("--json", action="store_true")
 
-    rt = sub.add_parser("runtime", help="build minimal runtime overlay output")
+    rt = sub.add_parser(
+        "runtime",
+        help="build deterministic runtime overlay package (manifest.json/payload/runtime.tar)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Build runtime overlay output deterministically.\n"
+            "Supported kinds: file-replace, symlink, service-policy, plist-edit, firmware-stage.\n"
+            "Device-side install/verify/rollback: runtime/build.py install|verify|rollback\n"
+            "requires explicit --transport local --root <dir>; this tool never connects to a device."
+        ),
+    )
     rt.add_argument("--root", default=str(default_root))
-    rt.add_argument("--version", default=None)
-    rt.add_argument("--output", default=None)
+    rt.add_argument("--version", default=None, help="default: contents of <root>/VERSION")
+    rt.add_argument(
+        "--overlay",
+        default=None,
+        help="overlay manifest path (default: <root>/runtime/overlay.toml)",
+    )
+    rt.add_argument(
+        "--output",
+        default=None,
+        help="output directory (default: <root>/artifacts/runtime/<version>)",
+    )
+    rt.add_argument(
+        "--firmware-lock",
+        default=None,
+        help="override local firmware lock path (gitignored; default under <root>/boards/raphael/)",
+    )
+    rt.add_argument(
+        "--ldid",
+        default=None,
+        help="ldid executable used for Mach-O -Cadhoc signing (default: ldid in PATH)",
+    )
 
     drv = sub.add_parser("drivers", help="compile and run driver module host tests")
     drv.add_argument("--root", default=str(default_root))
@@ -549,7 +594,20 @@ def main(argv: list[str] | None = None) -> int:
         output = Path(args.output) if args.output else None
         if output is not None and not output.is_absolute():
             output = root / output
-        return run_runtime(root, args.version, output)
+        overlay = Path(args.overlay) if args.overlay else None
+        if overlay is not None and not overlay.is_absolute():
+            overlay = root / overlay
+        firmware_lock = Path(args.firmware_lock) if args.firmware_lock else None
+        if firmware_lock is not None and not firmware_lock.is_absolute():
+            firmware_lock = root / firmware_lock
+        return run_runtime(
+            root,
+            args.version,
+            output,
+            overlay=overlay,
+            firmware_lock=firmware_lock,
+            ldid=args.ldid,
+        )
     if args.command == "drivers":
         output = (
             Path(args.output) if args.output else root / "artifacts" / "drivers"

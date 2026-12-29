@@ -443,12 +443,23 @@ ldo_supply_uv = "spec:docs/ARCHITECTURE.md#fixture"
 firmware_group = "spec:docs/ARCHITECTURE.md#fixture"
 """
 
+    FIRMWARE_FIXTURE = """\
+schema_version = 1
+
+[groups.wifi]
+destination = "/usr/local/share/firmware/wifi"
+mode = "0644"
+owner = "root:wheel"
+"""
+
     def _make_repo(self, root: Path) -> None:
         for rel in check.REQUIRED_FILES:
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             if rel == "boards/raphael/board.toml":
                 path.write_text(self.BOARD_FIXTURE, encoding="utf-8")
+            elif rel == "boards/raphael/firmware.toml":
+                path.write_text(self.FIRMWARE_FIXTURE, encoding="utf-8")
             else:
                 path.write_text("placeholder\n", encoding="utf-8")
         (root / "tools").mkdir(exist_ok=True)
