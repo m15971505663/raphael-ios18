@@ -776,7 +776,7 @@
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | done | T-M0-02 | 工具链 pin/宿主构建框架/`tools/build userland`/fake 工具链测试（已验收 `9301123`）；真实 iPhoneOS SDK 工具链阻塞，待用户选方案（`userland/TOOLCHAIN.md`） |
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
-| T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | todo | T-M2-03 | 声明式 overlay 条目与源码（service-policy/plist-edit/symlink/file-replace/firmware-stage）+ 构建/verify 测试；禁止手机手工改动 |
+| T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | done | T-M2-03 | 7 条 overlay（五 kind 全覆盖）+ earlyfix 脚本/plist + `service-policy disabled-map` 引擎扩展 + 构建/verify/幂等测试（已验收 `e9a76eb`） |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05, T-M2-18 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | todo | T-M1-04, T-M1-21 | mock/dry-run 子命令、证据汇总/状态矩阵生成、release manifest 骨架 + host tests；不执行真机写操作 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
@@ -977,7 +977,7 @@
 
 ### T-M2-13 — `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging）
 
-- **状态**：todo
+- **状态**：done（验收 commit `e9a76eb`；`./tools/check` 595 项全绿、`./tools/build drivers` 12 模块 22/22；runtime 双构建字节一致 manifest sha256 `d08fd8b1…`/tar `a73669d3…`；7 条真实 overlay、五 kind 覆盖、`service-policy layout="disabled-map"`；未执行真机 install/verify/rollback）
 - **依赖**：T-M2-03
 - **目标**：按 `docs/ARCHITECTURE.md` 6.2 初始清单落地声明式 overlay 最小集与其源码（不依赖旧仓内容），经 T-M2-03 引擎确定性构建/verify。
 - **范围**：
@@ -987,7 +987,7 @@
 - **非目标**：不执行真机安装/verify/rollback（T-M2-16，需确认）；不包含来源不明二进制；不改用户态工具源码（T-M2-11/12）。
 - **验收**：
   - `./tools/check` 全绿、`tools/build runtime` 双构建字节一致、新增 host tests 通过且负例能失败；无私有内容入库。
-- **证据**：验收后由主控回填 commit、测试输出、runtime manifest/tar 哈希。
+- **证据**：commit `e9a76eb`；`./tools/check` 595 项全绿；`./tools/build drivers` 12 模块 22/22；`runtime/overlay.toml` 7 条（earlyfix script/LaunchDaemon、launchd disabled-map 10 个有证据禁用服务、launchd 缓存 plist-edit、wifid plist-edit、Asia/Shanghai symlink、firmware groups wifi/bt/adsp/gpu）、`runtime/src/earlyfix.sh`（rowalign=2、容器 nobody:000→501:501 修复、有界日志、健康标记）、`runtime/build.py`/`transaction.py` 扩展 `disabled-map`、`tests/test_runtime_overlay_real.py` 7 项；双构建 manifest sha256 `d08fd8b1…`、tar `a73669d3…`；未测/遗留：真机 install/verify/rollback（T-M2-16）、真实 Apple rootfs 上 plist 键存在性/语义、earlyfix 在 iOS 18 用户态工具可用性与 launchd 缓存生效、BTServer 偏好 plist、`private_nv` 组 staging、健康标记 boot/kernel 元数据（T-M2-14）。
 
 ### T-M2-14 — XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记）
 
