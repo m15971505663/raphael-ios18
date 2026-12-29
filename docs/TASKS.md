@@ -763,8 +763,8 @@
 
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
-| T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | todo | T-M1-13, T-M1-14, T-M1-23（主机侧） | 目标 ABI/payload 格式/init 注入/网络与 SSH 构建链决策 ADR + 契约文档，解阻原 T-M1-15 |
-| T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01 | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
+| T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | done | T-M1-13, T-M1-14, T-M1-23（主机侧） | 目标 ABI/payload 格式/init 注入/网络与 SSH 构建链决策 ADR + 契约文档，解阻原 T-M1-15（已验收 `877f6a4`） |
+| T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01, T-M2-10（ADR-0009 工具链前置） | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | todo | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试 |
 | T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | todo | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试 + 本地 smoke |
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | todo | T-M1-25 | 可移植读写/flush/durability 核心 + XNU HFS+ 读写挂载绑定 + host tests + kernel CI；写路径白名单/错误传播 |
@@ -778,10 +778,12 @@
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | todo | T-M2-03 | 声明式 overlay 条目与源码（service-policy/plist-edit/symlink/file-replace/firmware-stage）+ 构建/verify 测试；禁止手机手工改动 |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | todo | T-M1-04, T-M1-21 | mock/dry-run 子命令、证据汇总/状态矩阵生成、release manifest 骨架 + host tests；不执行真机写操作 |
-| T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
+| T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
+| T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | todo | T-M1-26 | 把 DWC3/ECM 原始帧与 XNU BSD `ifnet`/dlil 连接为 `ue0`，支持 IPv4/默认路由/DNS 与 socket/SSH 路径；host 测试 + kernel CI；真机验证留 T-M2-16 |
 
 ### M2 Gate 追踪（ARCHITECTURE 第 10 节）
 
+- [ ] USB ECM `ue0` ifnet/用户态网络路径（T-M2-17，ADR-0009 独立前置）
 - [ ] UFS/HFS+ 读写与根卷挂载（T-M2-05，真机证据归 T-M2-16）
 - [ ] PMIC 电量计/充电输入（T-M2-08，真机证据归 T-M2-16）
 - [ ] display DSI/MDP + 上电/背光/亮度（T-M2-06，真机证据归 T-M2-16）
@@ -799,7 +801,7 @@
 
 ### T-M2-01 — Recovery 诊断载荷 ABI、payload 契约与 ADR
 
-- **状态**：todo
+- **状态**：done（验收 commit `877f6a4`；`./tools/check` 397 项全绿；ADR-0009、`boot/recovery/README.md`、`boot/common/include/raphael_recovery_payload.h`、`pins/tooling.toml [dropbear]`、`tests/test_recovery_contract.py` 9 项）
 - **派发/执行约定**：仅主机侧，**不得**修改 `docs/TASKS.md` 状态；不得把旧仓代码/补丁/脚本/rootfs 覆盖/镜像作为输入；不得依赖真机。
 - **依赖**：T-M1-13, T-M1-14, T-M1-23（主机侧证据与模块已验收）；设备离线不阻塞。
 - **目标**：为原 `T-M1-15` 给出可执行、可测试的 recovery 诊断载荷目标 ABI、镜像/载荷格式、注入与启动路径、网络与 SSH 构建链约定，形成 ADR 与契约文档，消除当前 blocked 根因。
@@ -812,12 +814,12 @@
 - **验收**：
   - `./tools/check` 全绿；新增/修改文档与契约经 `tools/check` 敏感内容/引用校验通过；无私有/旧仓内容入库。
   - ADR 列出选项比较、明确决策/推荐与所有来源（pinned 文件+行号或仓库路径）；契约足以让 T-M2-02 直接实现；`docs/STATUS.md` 已更新。
-- **证据**：验收后由主控回填 commit、`./tools/check` 输出、ADR/契约路径。
+- **证据**：commit `877f6a4`；`./tools/check` 397 项全绿；ADR `docs/adr/0009-recovery-payload-abi.md`、契约 `boot/recovery/README.md` 与头文件 `boot/common/include/raphael_recovery_payload.h`；pinned Dropbear 2024.86（`pins/tooling.toml [dropbear]`）；未测/阻塞：Mach-O 用户态工具链（T-M2-10）、USB ECM `ue0` ifnet 桥（T-M2-17）、`raphael_recovery=1` boot-arg 登记、真机签名/SSH 验证（T-M2-16）。
 
 ### T-M2-02 — Recovery 最小诊断载荷构建（原 T-M1-15）
 
 - **状态**：todo
-- **依赖**：T-M2-01
+- **依赖**：T-M2-01, T-M2-10（ADR-0009 指出 Mach-O 用户态构建依赖 T-M2-10 工具链 pin；执行前若工具链仍阻塞应先报告主控）
 - **目标**：按 `T-M2-01` ADR/契约实现最小 recovery 诊断载荷的确定性构建与 manifest（init、USB ECM 网络 192.168.7.2/24、SSH server、日志通道），主机可测试，真机验证留 `T-M2-16`。
 - **范围**：
   - 在 `image/`（或 ADR 指定目录）新增最小载荷构建：配置/脚本/源码与上游 sshd pin（如需新 pin 更新 `pins/*.toml` 并核验 commit/hash/许可/`Origin`；禁止来源不明预编译二进制/旧仓脚本）。
@@ -1026,6 +1028,20 @@
 - **验收**：
   - M2 Gate 各项有对应日志/截图/摄像头/`evidence.json` 证据；回退演练可执行；无 panic/崩溃循环；记录镜像/内核/ADT/bootargs/runtime/rootfs 哈希与 CI run ID。
 - **证据**：待设备恢复并完成后由主控回填。
+
+### T-M2-17 — USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置）
+
+- **状态**：todo
+- **依赖**：T-M1-26
+- **目标**：按 `docs/adr/0009-recovery-payload-abi.md` 补齐 XNU 侧 USB CDC-ECM `ue0` 的 BSD `ifnet`/dlil 接入，使 IPv4/默认路由/DNS 与用户态 socket（Dropbear SSH）可用；host 可测、kernel CI 可链接，真机验证留 T-M2-16。
+- **范围**：
+  - 基于 pinned XNU KPI（`bsd/net/kpi_interface.c`、`bsd/net/dlil.c`、`ether_inet_pr_module.c` 等）与既有 `sm8150_usb_xfer` RX/TX 回调，设计并实现最小 `ue0` ifnet 桥（接口注册/启动、MTU/MAC 运行时注入、RX 到 dlil、TX 到 ECM 帧、队列/背压与错误传播），树内改动经 `tools/xnu-tree` 管理并带 `.license`/`series`/verify；不硬编码真实 MAC/私有地址，不新增未登记 boot-arg/诊断开关。
+  - 与 T-M1-26 UDP 5140 日志 sink 共存且不破坏其已验收行为；host 合成后端测试 + mutation（RX/TX 错误传播、接口状态、帧边界、MAC 处理、未初始化拒绝等必须失败）；kernel CI 成功且 manifest 含新 marker/补丁。
+  - 更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/usb/manifest.toml`/模块 README；不改 `docs/TASKS.md`。
+- **非目标**：不实现 SSH server/用户态载荷（T-M2-02）；不做 Wi-Fi/USB host/mass storage/USB3；不接触真机/不写闪存；不改已验收 T-M1-26 可移植 API（如需变更先停下报告主控）。
+- **验收**：
+  - `./tools/check` 全绿、`./tools/build drivers` 通过、`tools/xnu-tree verify` 可复现、kernel CI 成功且 manifest 校验通过；host/mutation 测试能失败；无私有内容入库。
+- **证据**：验收后由主控回填 commit、CI run、补丁/树哈希、测试输出。
 
 ---
 
