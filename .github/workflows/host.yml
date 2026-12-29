@@ -18,3 +18,5 @@ jobs:
         run: ./tools/build drivers --output /tmp/raphael-drivers
       - name: Runtime overlay skeleton build
         run: ./tools/build runtime --output /tmp/raphael-runtime
+      - name: Rootfs layout validation
+        run: ./tools/build rootfs --check-layout

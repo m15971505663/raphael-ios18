@@ -35,15 +35,21 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 
 > `ldid` 版本/pin 应写入 `pins/tooling.toml`（M0 待办），发布记录记录 SHA256。
 
-## 3. Rootfs 构建环境策略
+## 3. Rootfs 构建环境策略（T-M2-04）
 
 - **不在宿主直接 loop mount/写 HFS+，不要求 sudo**。
 - 采用**一次性的 Ubuntu 24.04 VM/容器**（QEMU/KVM 或项目内 Docker 容器）完成：
   - IPSW 解包/去 PAC/组装 rootfs；
   - 在镜像内使用内核 HFS+ 驱动或 `hfsprogs`；
   - 产物通过 bind/9p/卷共享写出到 `artifacts/`。
-- 已验证：Docker 容器可运行；QEMU KVM 可启动（`/dev/kvm` 读写正常）；宿主 `mkfs.hfsplus`/`fsck.hfsplus` 可用于快速校验。
-- 后续 `image/build_rootfs.py` 按此实现，CI `rootfs.yml` 使用 Ubuntu runner 上同类容器/VM 流程。
+- 已验证：Docker 容器可运行；QEMU KVM 可启动（`/dev/kvm` 读写正常）；宿主 `mkfs.hfsplus`/`fsck.hfsplus` 可用于快速校验（`fsck.hfsplus -v` = `version 540.1.linux3`；`mkfs.hfsplus` 实测最小卷 512 KiB；均可直接操作常规文件，无需 loop）。
+- `image/layout.py` + `image/build_rootfs.py` + `image/container/assemble_rootfs.sh` 已落地（详见 `image/README.md`）：
+  - `./tools/build rootfs --check-layout`：纯布局校验（无私有输入/容器，CI `host.yml` 运行）；
+  - `./tools/build rootfs --dry-run --ipsw <private.ipsw> [--expected-sha256 ... --expected-size ...]`：校验板级布局、IPSW 指纹与 ZIP 容器、Docker 引擎版本与宿主 `fsck.hfsplus`，输出计划命令，不写文件；
+  - 实际构建经确定性一次性容器 argv（`--rm --pull=never --network none --read-only --cap-drop ALL --no-new-privileges --user uid:gid`，IPSW/helper 只读挂载、workspace 唯一可写）并在宿主做大小/哈希/`fsck.hfsplus -n` 校验后原子发布到 gitignored `artifacts/rootfs/<ver>/`；
+  - 当前默认 `ubuntu:24.04` 镜像无 `unzip`/`hfsprogs`，helper 会在缺工具时明确失败；完整组装所需的 Apple DMG/APFS 提取、arm64e PAC 适配与 HFS+ 载荷注入尚未实现，helper 在指纹校验与 ZIP 解包后以 exit 4 显式拒绝发布不完整镜像（不虚构 Apple 私有格式支持，不用宿主 sudo/loop 绕过）；
+  - 本机已做真实私有 IPSW `--dry-run` 与合成该容器失败传播 smoke（见 `调试记录/2026-12-29-tm2-04-rootfs/`）；完整 8.68 GB 构建未执行，留待后续组装实现/VM 工具链。
+- CI `rootfs.yml` 仍待 `image/` 私有输入/容器流程接入；`host.yml` 只运行 `--check-layout` 与主机测试（无特权/无私有输入）。
 
 ## 4. CI（GitHub Actions）
 

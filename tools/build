@@ -9,6 +9,8 @@ Commands:
               an explicit injected transport (never connects by default)
   drivers     compile and run declared driver module host tests
   boot        integrate boot-chain artifacts + kernel + ADT + profile into boot v2
+  rootfs      plan/build sparse HFS+ rootfs base via one-shot Linux container
+              (--dry-run/--check-layout/--validate-manifest)
 """
 from __future__ import annotations
 
@@ -268,6 +270,75 @@ def run_boot(
     print(f"manifest: {result.manifest_path.name} ({result.manifest_sha256})")
     print(f"bootargs: {len(result.manifest['bootargs'])}")
     return 0
+
+
+def run_rootfs(root: Path, args: argparse.Namespace) -> int:
+    image_dir = root / "image"
+    layout_tool = image_dir / "layout.py"
+    builder = image_dir / "build_rootfs.py"
+    if args.check_layout:
+        if not layout_tool.is_file():
+            print(f"build rootfs: missing {layout_tool}", file=sys.stderr)
+            return 2
+        cp = subprocess.run(
+            [sys.executable, str(layout_tool), "validate", "--root", str(root)]
+        )
+        return cp.returncode
+    if args.validate_manifest is not None:
+        if not builder.is_file():
+            print(f"build rootfs: missing {builder}", file=sys.stderr)
+            return 2
+        manifest = Path(args.validate_manifest)
+        if not manifest.is_absolute():
+            manifest = root / manifest
+        cmd = [
+            sys.executable,
+            str(builder),
+            "validate-manifest",
+            "--manifest",
+            str(manifest),
+        ]
+        if args.image is not None:
+            image = Path(args.image)
+            if not image.is_absolute():
+                image = root / image
+            cmd += ["--image", str(image)]
+        if args.json:
+            cmd.append("--json")
+        cp = subprocess.run(cmd)
+        return cp.returncode
+    if not args.ipsw:
+        print(
+            "build rootfs: --ipsw is required for build/dry-run "
+            "(or use --check-layout / --validate-manifest)",
+            file=sys.stderr,
+        )
+        return 2
+    if not builder.is_file():
+        print(f"build rootfs: missing {builder}", file=sys.stderr)
+        return 2
+    cmd = [sys.executable, str(builder), "build", "--root", str(root)]
+    cmd += ["--ipsw", args.ipsw]
+    if args.expected_sha256 is not None:
+        cmd += ["--expected-sha256", args.expected_sha256]
+    if args.expected_size is not None:
+        cmd += ["--expected-size", str(args.expected_size)]
+    if args.output is not None:
+        cmd += ["--output", args.output]
+    if args.git_commit is not None:
+        cmd += ["--git-commit", args.git_commit]
+    if args.container_engine is not None:
+        cmd += ["--container-engine", args.container_engine]
+    if args.container_image is not None:
+        cmd += ["--container-image", args.container_image]
+    if args.timeout is not None:
+        cmd += ["--timeout", str(args.timeout)]
+    if args.dry_run:
+        cmd.append("--dry-run")
+    if args.json:
+        cmd.append("--json")
+    cp = subprocess.run(cmd)
+    return cp.returncode
 
 
 def run_runtime(
@@ -579,6 +650,48 @@ def main(argv: list[str] | None = None) -> int:
     )
     boot.add_argument("--git-commit", default=None)
 
+    rootfs = sub.add_parser(
+        "rootfs",
+        help="plan/build sparse HFS+ rootfs base via one-shot Linux container (ADR-0006)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Plan or build the sparse HFS+ rootfs base from a private IPSW.\n"
+            "  --dry-run            validate layout/input/container plan; write nothing\n"
+            "  --check-layout       validate boards/raphael/board.toml [storage] only\n"
+            "  --validate-manifest  validate manifest.json (and optional --image)\n"
+            "Build requires a private IPSW under gitignored inputs/ (or outside the repo);\n"
+            "outputs only go to gitignored artifacts/ or an explicit gitignored output dir."
+        ),
+    )
+    rootfs.add_argument("--root", default=str(default_root))
+    rootfs.add_argument("--ipsw", default=None, help="private IPSW input path")
+    rootfs.add_argument("--expected-sha256", default=None)
+    rootfs.add_argument(
+        "--expected-size", type=lambda s: int(s, 0), default=None
+    )
+    rootfs.add_argument("--output", default=None)
+    rootfs.add_argument("--git-commit", default=None)
+    rootfs.add_argument("--container-engine", default=None)
+    rootfs.add_argument("--container-image", default=None)
+    rootfs.add_argument(
+        "--timeout", type=lambda s: int(s, 0), default=None
+    )
+    rootfs.add_argument("--dry-run", action="store_true")
+    rootfs.add_argument("--json", action="store_true")
+    rootfs.add_argument(
+        "--check-layout",
+        action="store_true",
+        help="validate board.toml rootfs layout only (no IPSW/container needed)",
+    )
+    rootfs.add_argument(
+        "--validate-manifest",
+        default=None,
+        help="validate an existing manifest.json",
+    )
+    rootfs.add_argument(
+        "--image", default=None, help="image path paired with --validate-manifest"
+    )
+
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     if args.command == "preflight":
@@ -590,6 +703,8 @@ def main(argv: list[str] | None = None) -> int:
         if not output.is_absolute():
             output = root / output
         return run_preflight(root, output, as_json=args.json)
+    if args.command == "rootfs":
+        return run_rootfs(root, args)
     if args.command == "runtime":
         output = Path(args.output) if args.output else None
         if output is not None and not output.is_absolute():
