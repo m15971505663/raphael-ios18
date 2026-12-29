@@ -495,12 +495,94 @@ class XnuTreeTest(unittest.TestCase):
         self.assertEqual(verify_cp.returncode, 0, verify_cp.stderr)
         self.assertIn("verify: OK:", verify_cp.stdout)
 
+    def _write_hook(self, text: str, *, executable: bool = True) -> Path:
+        setup_dir = self.fx.root / "kernel" / "setup"
+        setup_dir.mkdir(parents=True, exist_ok=True)
+        hook = setup_dir / "10-fixture-hook.py"
+        hook.write_text(text, encoding="utf-8")
+        hook.chmod(0o755 if executable else 0o644)
+        return hook
+
+    def test_sync_runs_setup_hook_before_patches_and_verify_is_deterministic(self) -> None:
+        stage_script = (
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "from pathlib import Path\n"
+            "root, tree = Path(sys.argv[1]), Path(sys.argv[2])\n"
+            "(tree / 'bsd').mkdir(exist_ok=True)\n"
+            "(tree / 'bsd' / 'staged.h').write_text('#define STAGED 1\\n', encoding='utf-8')\n"
+            "exclude = tree / '.git' / 'info' / 'exclude'\n"
+            "with exclude.open('a', encoding='utf-8') as fh:\n"
+            "    fh.write('/bsd/staged.h\\n')\n"
+        )
+        self._write_hook(stage_script)
+        # A patch that consumes the staged file proves hooks run before git am.
+        result = xnu_tree.sync_tree(self.fx.root, self.fx.work)
+        self.assertEqual(result.patches, [])
+        self.assertTrue((self.fx.work / "bsd" / "staged.h").is_file())
+        self.assertEqual(_git(self.fx.work, "status", "--porcelain").stdout, "")
+        self.fx.configure_dev(self.fx.work)
+        self.fx.commit(
+            self.fx.work,
+            "bsd/use_staged.c",
+            "#include \"staged.h\"\nint staged = STAGED;\n",
+            "core: use staged header",
+        )
+        xnu_tree.export_tree(self.fx.root, self.fx.work)
+        verify = xnu_tree.verify_tree(self.fx.root, self.fx.work)
+        self.assertEqual(verify.patches, ["core/0001-use-staged-header.patch"])
+        self.assertTrue((self.fx.work / "bsd" / "staged.h").is_file())
+
+    def test_setup_hook_failure_aborts_sync_without_patches(self) -> None:
+        self.fx.commit(
+            self.fx.work,
+            "osfmk/example.c",
+            "int example(void)\n{\n    return 2;\n}\n",
+            "core: fixture patch",
+        ) if self.fx.work.exists() else None
+        # Build a real series patch first, then add a failing hook.
+        xnu_tree.sync_tree(self.fx.root, self.fx.work)
+        self.fx.configure_dev(self.fx.work)
+        self.fx.commit(
+            self.fx.work,
+            "osfmk/example.c",
+            "int example(void)\n{\n    return 2;\n}\n",
+            "core: fixture patch",
+        )
+        xnu_tree.export_tree(self.fx.root, self.fx.work)
+        self._write_hook(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "print('staging exploded', file=sys.stderr)\n"
+            "raise SystemExit(7)\n"
+        )
+        fresh = self.fx.root / "xnu-hook-fail"
+        with self.assertRaises(xnu_tree.XnuTreeError) as ctx:
+            xnu_tree.sync_tree(self.fx.root, fresh)
+        message = str(ctx.exception)
+        self.assertIn("setup hook failed", message)
+        self.assertIn("10-fixture-hook.py", message)
+        self.assertIn("staging exploded", message)
+        self.assertEqual(
+            _git(fresh, "rev-parse", "HEAD").stdout.strip(), self.fx.base
+        )
+
+    def test_setup_hook_must_be_executable(self) -> None:
+        self._write_hook("#!/usr/bin/env python3\n", executable=False)
+        with self.assertRaises(xnu_tree.XnuTreeError) as ctx:
+            xnu_tree.sync_tree(self.fx.root, self.fx.work)
+        message = str(ctx.exception)
+        self.assertIn("setup hook is not executable", message)
+        self.assertIn("10-fixture-hook.py", message)
+
     def test_repository_patch_skeleton_matches_pin(self) -> None:
         pin = xnu_tree.load_pin(ROOT)
         patches = ROOT / "kernel" / "patches" / pin.xnu_version
         expected = [
             "link/0001-add-external-module-object-link-hook.patch",
             "core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch",
+            "core/0002-add-built-in-apple-oss-hfs-filesystem.patch",
+            "core/0003-bind-read-only-ufs-root-to-hfs-mount.patch",
         ]
         self.assertEqual(
             (patches / "series").read_text(encoding="utf-8"),

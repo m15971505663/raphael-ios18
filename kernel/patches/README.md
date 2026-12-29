@@ -25,6 +25,17 @@ Rules:
   or forced line numbers; any failure aborts and resets the tree to the pin.
 - `verify` checks the exported bytes against the working tree and rebuilds
   from the pin in a temporary checkout to compare tree hashes.
+- `kernel/setup/` executable hooks run in sorted order on every `sync`/`verify`
+  after the pinned checkout and before patch application; they must be
+  deterministic and list any generated untracked tree files in
+  `<tree>/.git/info/exclude`. `10-stage-hfs-source.py` stages Apple OSS HFS
+  `hfs-677.81.4` from the pinned `pins/xnu.toml [hfs]` archive into
+  `bsd/raphael_hfs/` (source is never committed to this repository).
 - `kernel/patches/xnu-11215.81.4/` contains the link hook patch
-  `link/0001-add-external-module-object-link-hook.patch` (`EXTERNAL_MODULE_OBJECTS`
-  appended to the kernel link file list) and empty `core/` area.
+  `link/0001-add-external-module-object-link-hook.patch`
+  (`EXTERNAL_MODULE_OBJECTS` appended to the kernel link file list),
+  `core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch`
+  (boot_args fallback and bring-up hook), `core/0002-add-built-in-apple-oss-hfs-filesystem.patch`
+  (built-in `RAPHAEL_HFS` registration after `vfsinit()`) and
+  `core/0003-bind-read-only-ufs-root-to-hfs-mount.patch` (read-only bdevsw /
+  `vfs_mountroot()` binding, unsealed root-auth warning).

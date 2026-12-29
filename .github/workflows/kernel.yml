@@ -5,6 +5,7 @@ on:
     paths:
       - "pins/xnu.toml"
       - "kernel/patches/**"
+      - "kernel/setup/**"
       - "kernel/manifest.py"
       - "kernel/module_contract.py"
       - "kernel/ci_modules.py"

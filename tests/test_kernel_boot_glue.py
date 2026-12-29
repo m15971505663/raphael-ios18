@@ -328,6 +328,8 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             [
                 "link/0001-add-external-module-object-link-hook.patch",
                 "core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch",
+                "core/0002-add-built-in-apple-oss-hfs-filesystem.patch",
+                "core/0003-bind-read-only-ufs-root-to-hfs-mount.patch",
             ],
         )
         self.assertTrue(CORE_PATCH.is_file())

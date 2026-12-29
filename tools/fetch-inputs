@@ -257,6 +257,17 @@ def collect_items(root: Path, pins_dir: Path) -> tuple[list[Item], list[str]]:
         where = "pins/xnu.toml"
         _add_git_item(items, errors, where, data, "xnu", ref_key="tag")
         _add_git_item(items, errors, where, data, "darwin-xnu-build", ref_key="ref")
+        hfs = data.get("hfs")
+        if isinstance(hfs, dict):
+            _add_archive_item(
+                items,
+                errors,
+                where,
+                "hfs",
+                url=hfs.get("archive_url"),
+                sha256=hfs.get("tarball_sha256"),
+                size=hfs.get("size"),
+            )
 
     data = loaded.get("linux-reference.toml")
     if data is not None:

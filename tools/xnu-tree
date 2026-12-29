@@ -407,6 +407,42 @@ def _recover_failed_am(tree: Path, base: str) -> None:
     _run_git(["update-ref", "refs/xnu-tree/applied", base], cwd=tree, check=False)
 
 
+def _run_setup_hooks(root: Path, tree: Path, cache: Path) -> list[str]:
+    """Run executable kernel/setup/* hooks in sorted order against tree."""
+    setup_dir = root / "kernel" / "setup"
+    if not setup_dir.is_dir():
+        return []
+    hooks = sorted(
+        path
+        for path in setup_dir.iterdir()
+        if path.is_file() and not path.name.startswith(".")
+    )
+    env = os.environ.copy()
+    env["RAPHAEL_ROOT"] = str(root)
+    env["XNU_TREE_DIR"] = str(tree)
+    env["XNU_TREE_CACHE"] = str(cache)
+    executed: list[str] = []
+    for hook in hooks:
+        rel = _display(root, hook)
+        if not os.access(hook, os.X_OK):
+            raise XnuTreeError(f"{rel}: setup hook is not executable")
+        cp = subprocess.run(
+            [str(hook), str(root), str(tree)],
+            cwd=tree,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if cp.returncode != 0:
+            detail = (cp.stderr.strip() or cp.stdout.strip()).splitlines()
+            summary = " / ".join(detail[-4:]) if detail else "hook failed"
+            raise XnuTreeError(
+                f"{rel}: setup hook failed (exit {cp.returncode}): {summary}"
+            )
+        executed.append(rel)
+    return executed
+
+
 def sync_tree(
     root: Path,
     tree: Path,
@@ -477,6 +513,7 @@ def sync_tree(
     _run_git(["checkout", "-q", "-B", "work", pin.xnu_commit], cwd=tree)
     _run_git(["update-ref", "refs/xnu-tree/baseline", pin.xnu_commit], cwd=tree)
     _write_state(tree, pin)
+    _run_setup_hooks(root, tree, cache)
 
     patches_dir = _patches_dir(root, pin)
     entries = _read_series(root, patches_dir)

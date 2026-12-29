@@ -133,6 +133,101 @@ BOOT_SCALAR_FIELDS = (
     BOOT_STRING_FIELDS + BOOT_HEX_FIELDS + BOOT_INT_FIELDS + BOOT_BOOL_FIELDS
 )
 BOOT_HASH_ALGORITHMS = ("sha1", "sha256", "sha512")
+UFS_STRING_FIELDS = ("controller", "phy")
+UFS_HEX_FIELDS = (
+    "reset_register",
+    "reset_mask",
+    "reg_capabilities",
+    "reg_version",
+    "reg_is",
+    "reg_ie",
+    "reg_hcs",
+    "reg_hce",
+    "reg_utrlba",
+    "reg_utrlba_h",
+    "reg_doorbell",
+    "reg_utrlclr",
+    "reg_utrlrsr",
+    "reg_utmrlba",
+    "reg_utmrlba_h",
+    "reg_utmrlrsr",
+    "reg_uic_command",
+    "reg_uic_arg1",
+    "reg_uic_arg2",
+    "reg_uic_arg3",
+    "reg_vendor_cfg0",
+    "reg_vendor_cfg1",
+    "reg_vendor_hw_version",
+    "bit_device_present",
+    "bit_utrl_ready",
+    "bit_utmrl_ready",
+    "bit_uic_command_ready",
+    "bit_controller_enable",
+    "bit_controller_disable",
+    "bit_is_utp_transfer_req_compl",
+    "bit_is_uic_command_compl",
+    "bit_qunipro_sel",
+    "bit_qunipro_g4_sel",
+    "hw_version_major_mask",
+    "bit_ufs_phy_soft_reset",
+    "uic_opcode_dme_link_startup",
+    "uic_result_mask",
+    "mask_transfer_req_slots",
+    "mask_task_mgmt_slots",
+    "ocs_success",
+    "ocs_invalid_command_status",
+    "mask_ocs",
+    "upiu_transaction_command",
+    "upiu_transaction_response",
+    "upiu_flags_read",
+    "prdt_max_bytes",
+    "qmp_serdes_offset",
+    "qmp_pcs_offset",
+    "qmp_tx_offset",
+    "qmp_rx_offset",
+    "qmp_tx2_offset",
+    "qmp_rx2_offset",
+    "qmp_pcs_start_offset",
+    "qmp_pcs_power_down_control_offset",
+    "qmp_pcs_sw_reset_offset",
+    "qmp_pcs_ready_status_offset",
+    "qmp_sw_reset_mask",
+    "qmp_sw_pwrdn_mask",
+    "qmp_serdes_start_mask",
+    "qmp_pcs_ready_mask",
+)
+UFS_INT_FIELDS = (
+    "hw_version_major_shift",
+    "max_transfer_req_slots",
+    "max_task_mgmt_slots",
+    "utp_device_to_host",
+    "hce_enable_delay_us",
+    "hce_disable_poll_interval_us",
+    "hce_disable_timeout_ms",
+    "hce_enable_poll_interval_us",
+    "hce_enable_poll_count",
+    "hce_enable_retries",
+    "uic_timeout_ms",
+    "uic_poll_interval_us",
+    "cmd_complete_poll_interval_us",
+    "cmd_complete_timeout_ms",
+    "qmp_reset_assert_delay_us",
+    "qmp_reset_deassert_delay_us",
+    "qmp_poll_interval_us",
+    "qmp_ready_timeout_us",
+)
+UFS_QMP_TABLES = (
+    "qmp_serdes",
+    "qmp_tx",
+    "qmp_hs_g4_tx",
+    "qmp_rx",
+    "qmp_hs_g4_rx",
+    "qmp_pcs",
+    "qmp_hs_g4_pcs",
+)
+UFS_SCALAR_FIELDS = (
+    UFS_STRING_FIELDS + UFS_HEX_FIELDS + UFS_INT_FIELDS + UFS_QMP_TABLES
+)
 BOARD_STRING_FIELDS = {
     "project": ("name", "device", "soc"),
     "adt": (
@@ -955,6 +1050,8 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         _validate_usb_section(root, data.get("usb"), data.get("clock"), errors)
     if "boot" in data:
         _validate_boot_section(root, data.get("boot"), data.get("storage"), errors)
+    if "ufs" in data:
+        _validate_ufs_section(root, data.get("ufs"), errors)
 
     for item_path, text in _walk_strings(data):
         for label, pattern in BOARD_PRIVATE_PATTERNS:
@@ -1360,6 +1457,128 @@ def _validate_boot_section(
                 )
                 continue
             errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
+
+
+def _validate_ufs_section(root: Path, ufs: object, errors: list[str]) -> None:
+    """Validate optional [ufs] facts (T-M1-25) and their pinned sources."""
+    rel = f"{BOARD_REL}: [ufs]"
+    if not isinstance(ufs, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field in UFS_STRING_FIELDS:
+        if not _is_nonempty_str(ufs.get(field)):
+            errors.append(f"{rel}.{field} must be a non-empty string")
+    hex_values: dict[str, int] = {}
+    for field in UFS_HEX_FIELDS:
+        value = ufs.get(field)
+        if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+            errors.append(
+                f"{rel}.{field} must be a hex string (0x...), got {value!r}"
+            )
+            continue
+        parsed = int(str(value), 16)
+        if parsed > 0xFFFFFFFF:
+            errors.append(f"{rel}.{field} exceeds 32-bit range")
+        else:
+            hex_values[field] = parsed
+    int_values: dict[str, int] = {}
+    for field in UFS_INT_FIELDS:
+        value = ufs.get(field)
+        if not _is_int(value) or value < 0:
+            errors.append(
+                f"{rel}.{field} must be a non-negative integer, got {value!r}"
+            )
+            continue
+        if value == 0:
+            errors.append(f"{rel}.{field} must be > 0")
+        elif value > 0xFFFFFFFF:
+            errors.append(f"{rel}.{field} exceeds 32-bit range")
+        else:
+            int_values[field] = value
+    shift = int_values.get("hw_version_major_shift")
+    if shift is not None and shift > 31:
+        errors.append(f"{rel}.hw_version_major_shift must be in 0..31")
+    if "hw_version_major_mask" in hex_values and hex_values["hw_version_major_mask"] == 0:
+        errors.append(f"{rel}.hw_version_major_mask must be nonzero")
+    for fields_name, slot_field in (
+        ("mask_transfer_req_slots", "max_transfer_req_slots"),
+        ("mask_task_mgmt_slots", "max_task_mgmt_slots"),
+    ):
+        mask = hex_values.get(fields_name)
+        slots = int_values.get(slot_field)
+        if mask is not None and slots is not None and slots > mask + 1:
+            errors.append(
+                f"{rel}.{slot_field} exceeds {fields_name} capacity ({mask + 1})"
+            )
+    for timeout_pair in (
+        ("hce_disable_timeout_ms", "hce_disable_poll_interval_us"),
+        ("uic_timeout_ms", "uic_poll_interval_us"),
+        ("cmd_complete_timeout_ms", "cmd_complete_poll_interval_us"),
+    ):
+        timeout = int_values.get(timeout_pair[0])
+        interval = int_values.get(timeout_pair[1])
+        if timeout is not None and interval is not None and timeout * 1000 < interval:
+            errors.append(
+                f"{rel}.{timeout_pair[0]} yields less than one "
+                f"{timeout_pair[1]} poll interval"
+            )
+    ready_timeout = int_values.get("qmp_ready_timeout_us")
+    qmp_interval = int_values.get("qmp_poll_interval_us")
+    if (
+        ready_timeout is not None
+        and qmp_interval is not None
+        and ready_timeout < qmp_interval
+    ):
+        errors.append(f"{rel}.qmp_ready_timeout_us must be >= qmp_poll_interval_us")
+
+    for table_name in UFS_QMP_TABLES:
+        table = ufs.get(table_name)
+        if not isinstance(table, list) or not table:
+            errors.append(
+                f"{rel}.{table_name} must be a non-empty list of offset/value tables"
+            )
+            continue
+        seen_offsets: set[int] = set()
+        for index, entry in enumerate(table):
+            where = f"{rel}.{table_name}[{index}]"
+            if not isinstance(entry, dict):
+                errors.append(f"{where} must be a table")
+                continue
+            extra = set(entry) - {"offset", "value"}
+            if extra:
+                errors.append(
+                    f"{where} has unknown key(s): {', '.join(sorted(extra))}"
+                )
+            for key in ("offset", "value"):
+                raw = entry.get(key)
+                if not _is_nonempty_str(raw) or not HEX_STRING_RE.fullmatch(str(raw)):
+                    errors.append(
+                        f"{where}.{key} must be a hex string (0x...), got {raw!r}"
+                    )
+                elif int(str(raw), 16) > 0xFFFFFFFF:
+                    errors.append(f"{where}.{key} exceeds 32-bit range")
+            offset = entry.get("offset")
+            if _is_nonempty_str(offset) and HEX_STRING_RE.fullmatch(str(offset)):
+                offset_value = int(str(offset), 16)
+                if offset_value in seen_offsets:
+                    errors.append(f"{where}.offset duplicate {offset!r}")
+                else:
+                    seen_offsets.add(offset_value)
+
+    sources = ufs.get("sources")
+    if not isinstance(sources, dict):
+        errors.append(f"{rel}.sources must be a table")
+        return
+    for field in UFS_SCALAR_FIELDS:
+        if field not in sources:
+            errors.append(f"{rel}.sources missing source for {field}")
+    for field, ref in sources.items():
+        if field not in UFS_SCALAR_FIELDS:
+            errors.append(
+                f"{rel}.sources.{field} does not name a field in [ufs]"
+            )
+            continue
+        errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
 
 
 def _is_ipv4_dotted(text: object) -> bool:

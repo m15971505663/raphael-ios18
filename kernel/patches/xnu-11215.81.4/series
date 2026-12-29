@@ -2,3 +2,5 @@
 # XNU patch series for xnu-11215.81.4 (pin d4514f0bc1d3f944c22d92e68b646ac3fb40d452).
 link/0001-add-external-module-object-link-hook.patch
 core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch
+core/0002-add-built-in-apple-oss-hfs-filesystem.patch
+core/0003-bind-read-only-ufs-root-to-hfs-mount.patch

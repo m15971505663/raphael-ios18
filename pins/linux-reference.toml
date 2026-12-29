@@ -34,6 +34,18 @@
 # drivers/spmi/spmi-pmic-arb.c, drivers/soc/qcom/rpmh-rsc.c and
 # drivers/soc/qcom/rpmh-internal.h were verified (HTTP 200) at the same
 # pinned mainline commit.
+# T-M1-25 additions (UFSHCI/QMP PHY): include/ufs/ufshci.h, include/ufs/ufs.h,
+# include/ufs/ufshcd.h, include/uapi/scsi/scsi_bsg_ufs.h, include/scsi/scsi_proto.h,
+# drivers/ufs/core/ufshcd.c, drivers/ufs/host/ufshcd-pltfrm.c,
+# drivers/ufs/host/ufs-qcom.c, drivers/ufs/host/ufs-qcom.h,
+# drivers/phy/qualcomm/phy-qcom-qmp-ufs.c, drivers/phy/qualcomm/phy-qcom-qmp.h,
+# drivers/phy/qualcomm/phy-qcom-qmp-common.h,
+# drivers/phy/qualcomm/phy-qcom-qmp-pcs-ufs-v4.h,
+# drivers/phy/qualcomm/phy-qcom-qmp-qserdes-com-v4.h,
+# drivers/phy/qualcomm/phy-qcom-qmp-qserdes-txrx-v4.h and drivers/clk/qcom/reset.c
+# were verified (HTTP 200) at the same pinned mainline commit; the already
+# pinned sm8150.dtsi and gcc-sm8150.c were re-checked for the UFS controller/PHY
+# and GCC_UFS_PHY_BCR/FDSC facts.
 schema_version = 1
 
 [mainline]
@@ -102,6 +114,24 @@ paths = [
   "include/uapi/linux/psci.h",
   "include/linux/arm-smccc.h",
   "Documentation/arch/arm64/booting.rst",
+  "include/ufs/ufshci.h",
+  "include/ufs/ufs.h",
+  "include/ufs/ufshcd.h",
+  "include/ufs/ufs_quirks.h",
+  "include/uapi/scsi/scsi_bsg_ufs.h",
+  "include/scsi/scsi_proto.h",
+  "drivers/ufs/core/ufshcd.c",
+  "drivers/ufs/core/ufshcd-priv.h",
+  "drivers/ufs/host/ufshcd-pltfrm.c",
+  "drivers/ufs/host/ufs-qcom.c",
+  "drivers/ufs/host/ufs-qcom.h",
+  "drivers/phy/qualcomm/phy-qcom-qmp-ufs.c",
+  "drivers/phy/qualcomm/phy-qcom-qmp.h",
+  "drivers/phy/qualcomm/phy-qcom-qmp-common.h",
+  "drivers/phy/qualcomm/phy-qcom-qmp-pcs-ufs-v4.h",
+  "drivers/phy/qualcomm/phy-qcom-qmp-qserdes-com-v4.h",
+  "drivers/phy/qualcomm/phy-qcom-qmp-qserdes-txrx-v4.h",
+  "drivers/clk/qcom/reset.c",
 ]
 
 [raphael-dts]

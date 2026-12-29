@@ -1,0 +1,350 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Tue, 29 Dec 2026 12:25:55 +0800
+Subject: [PATCH] core: bind read-only UFS root to HFS+ mount
+
+Add bsd/dev/raphael_ufs_root.c, a read-only bdevsw exposing the userdata partition (DKIOC block-size/geometry/feature ioctls; strategy rejects non-B_READ with EROFS) and calling the external raphael_ufs_kernel_read_bytes() byte path. raphael_xnu_mount_hfs_root() sets rootdev/rootdevice and calls vfs_mountroot() so the built-in HFS+ mounts the volume read-only through the normal VFS path. bsd_init calls raphael_kernel_mount_root() instead of setconf()/vfs_mountroot() and skips IOSecureBSDRoot/root-auth panic for this unsealed read-only root.
+
+diff --git a/bsd/conf/files b/bsd/conf/files
+index c6e1bdc047163a898ed53b2ca9449fe466ea56b3..1b027f058420f194da697d263334bb1227bd3ccc 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -112,6 +112,7 @@ bsd/dev/unix_startup.c			standard
+ # raphael-ios18 built-in Apple OSS HFS+ (source staged by kernel/setup from
+ # pins/xnu.toml [hfs]; see bsd/raphael_hfs/raphael_hfs_compat.h).
+ bsd/raphael_hfs/raphael_hfs_builtin.c	optional raphael_hfs
++bsd/dev/raphael_ufs_root.c		optional raphael_hfs
+ bsd/raphael_hfs/core/BTree.c		optional raphael_hfs
+ bsd/raphael_hfs/core/BTreeAllocate.c		optional raphael_hfs
+ bsd/raphael_hfs/core/BTreeMiscOps.c		optional raphael_hfs
+diff --git a/bsd/dev/raphael_ufs_root.c b/bsd/dev/raphael_ufs_root.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..47a7f0964424ab92510d0892a0e157a88a4e9995
+--- /dev/null
++++ b/bsd/dev/raphael_ufs_root.c
+@@ -0,0 +1,256 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * raphael-ios18: minimal XNU block-device binding for the SM8150/raphael
++ * read-only userdata root (T-M1-25).
++ *
++ * All UFSHCI/QMP PHY/DMA and portable geometry/read-only validation lives in
++ * drivers/soc/sm8150/ufs; this file only translates XNU bdevsw/vfs_mountroot()
++ * binding to those exported module calls and keeps every data write rejected
++ * (EROFS) with no write path to storage.
++ */
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <sys/buf.h>
++#include <sys/conf.h>
++#include <sys/disk.h>
++#include <sys/errno.h>
++#include <sys/kauth.h>
++#include <sys/kernel_types.h>
++#include <sys/mount.h>
++#include <sys/mount_internal.h>
++#include <sys/proc.h>
++#include <sys/types.h>
++#include <sys/uio.h>
++#include <sys/vnode.h>
++#include <sys/vnode_internal.h>
++#include <mach/kern_return.h>
++#include <libkern/libkern.h>
++
++extern int raphael_ufs_kernel_read_bytes(uint64_t byte_offset, void *buffer,
++    uint32_t byte_count);
++extern dev_t rootdev;
++extern char rootdevice[];
++extern int (*mountroot)(void);
++
++#define RAPHAEL_UFS_DEVICE_SECTOR_SIZE 4096u /* board.toml [storage].sector_size */
++#define RAPHAEL_UFS_MAX_READ_BYTES 0x40000u  /* PRDT max 256 KiB (ufshci.h) */
++#define RAPHAEL_UFS_ROOTDEVICE_NAME "ufsroot0"
++
++static int raphael_bmajor = -1;
++static uint64_t raphael_partition_bytes;
++static uint32_t raphael_logical_block_size = DEV_BSIZE;
++static uint32_t raphael_device_block_size = RAPHAEL_UFS_DEVICE_SECTOR_SIZE;
++static int raphael_root_unsealed;
++
++static int
++raphael_ufs_open(dev_t dev, int flags, int devtype, struct proc *p)
++{
++	(void)dev;
++	(void)devtype;
++	(void)p;
++	if ((flags & FWRITE) != 0) {
++		return EROFS;
++	}
++	return raphael_bmajor >= 0 ? 0 : ENXIO;
++}
++
++static int
++raphael_ufs_close(dev_t dev, int flags, int devtype, struct proc *p)
++{
++	(void)dev;
++	(void)flags;
++	(void)devtype;
++	(void)p;
++	return 0;
++}
++
++static void
++raphael_ufs_strategy(buf_t bp)
++{
++	caddr_t vaddr = NULL;
++	uint64_t offset;
++	uint32_t count;
++	int error = 0;
++
++	count = buf_count(bp);
++	buf_setresid(bp, count);
++	if ((buf_flags(bp) & B_READ) == 0) {
++		error = EROFS;
++		goto done;
++	}
++	offset = (uint64_t)buf_blkno(bp) * (uint64_t)raphael_logical_block_size;
++	if (offset > raphael_partition_bytes ||
++	    (uint64_t)count > raphael_partition_bytes - offset) {
++		error = EINVAL;
++		goto done;
++	}
++	if (count == 0u) {
++		goto done;
++	}
++	if (buf_map(bp, &vaddr) != 0) {
++		error = EIO;
++		goto done;
++	}
++	if (raphael_ufs_kernel_read_bytes(offset, vaddr, count) != 0) {
++		error = EIO;
++	} else {
++		buf_setresid(bp, 0u);
++	}
++	(void)buf_unmap(bp);
++done:
++	if (error != 0) {
++		buf_seterror(bp, error);
++	}
++	buf_biodone(bp);
++}
++
++static int
++raphael_ufs_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag,
++    struct proc *p)
++{
++	uint32_t *u32 = (uint32_t *)(void *)data;
++	uint64_t *u64 = (uint64_t *)(void *)data;
++
++	(void)dev;
++	(void)flag;
++	(void)p;
++	if (data == NULL) {
++		return EINVAL;
++	}
++	switch (cmd) {
++	case DKIOCGETBLOCKSIZE:
++		*u32 = raphael_logical_block_size;
++		return 0;
++	case DKIOCSETBLOCKSIZE:
++		if (*u32 < DEV_BSIZE || *u32 > raphael_device_block_size ||
++		    (*u32 & (*u32 - 1u)) != 0u ||
++		    (raphael_device_block_size % *u32) != 0u) {
++			return EINVAL;
++		}
++		raphael_logical_block_size = *u32;
++		return 0;
++	case DKIOCGETPHYSICALBLOCKSIZE:
++		*u32 = raphael_device_block_size;
++		return 0;
++	case DKIOCGETBLOCKCOUNT:
++		*u64 = raphael_partition_bytes / raphael_logical_block_size;
++		return 0;
++	case DKIOCISWRITABLE:
++		*u32 = 0u;
++		return 0;
++	case DKIOCGETFEATURES:
++		*u32 = 0u;
++		return 0;
++	case DKIOCGETMAXBLOCKCOUNTREAD:
++		*u64 = RAPHAEL_UFS_MAX_READ_BYTES / raphael_logical_block_size;
++		return 0;
++	case DKIOCGETMAXBLOCKCOUNTWRITE:
++		*u64 = 0u;
++		return 0;
++	case DKIOCGETMAXBYTECOUNTREAD:
++		*u64 = RAPHAEL_UFS_MAX_READ_BYTES;
++		return 0;
++	case DKIOCGETMAXBYTECOUNTWRITE:
++		*u64 = 0u;
++		return 0;
++	case DKIOCGETMAXSEGMENTCOUNTREAD:
++		*u64 = 1u;
++		return 0;
++	case DKIOCGETMAXSEGMENTCOUNTWRITE:
++		*u64 = 0u;
++		return 0;
++	case DKIOCGETMAXSEGMENTBYTECOUNTREAD:
++		*u64 = RAPHAEL_UFS_MAX_READ_BYTES;
++		return 0;
++	case DKIOCGETMAXSEGMENTBYTECOUNTWRITE:
++		*u64 = 0u;
++		return 0;
++	case DKIOCGETMINSEGMENTALIGNMENTBYTECOUNT:
++		*u64 = RAPHAEL_UFS_DEVICE_SECTOR_SIZE;
++		return 0;
++	case DKIOCGETCOMMANDPOOLSIZE:
++		*u32 = 1u;
++		return 0;
++	case DKIOCISSOLIDSTATE:
++		*u32 = 1u;
++		return 0;
++	case DKIOCISVIRTUAL:
++		*u32 = 0u;
++		return 0;
++	case DKIOCGETTHROTTLEMASK:
++		*u64 = 1u;
++		return 0;
++	case DKIOCGETLOCATION:
++		*u64 = DK_LOCATION_INTERNAL;
++		return 0;
++	case DKIOCSYNCHRONIZE:
++	case DKIOCUNMAP:
++		return EROFS;
++	default:
++		return ENOTTY;
++	}
++}
++
++static int
++raphael_ufs_psize(dev_t dev)
++{
++	(void)dev;
++	if (raphael_bmajor < 0) {
++		return -1;
++	}
++	return (int)raphael_logical_block_size;
++}
++
++static const struct bdevsw raphael_ufs_bdevsw = {
++	.d_open = raphael_ufs_open,
++	.d_close = raphael_ufs_close,
++	.d_strategy = raphael_ufs_strategy,
++	.d_ioctl = raphael_ufs_ioctl,
++	.d_dump = eno_dump,
++	.d_psize = raphael_ufs_psize,
++	.d_type = D_DISK,
++};
++
++int
++raphael_xnu_mount_hfs_root(uint64_t lba_start, uint64_t lba_end,
++    uint32_t sector_size, int read_only)
++{
++	uint64_t sectors;
++	int error;
++
++	if (read_only == 0 || sector_size != RAPHAEL_UFS_DEVICE_SECTOR_SIZE ||
++	    lba_end < lba_start) {
++		return EINVAL;
++	}
++	sectors = lba_end - lba_start + 1u;
++	if (sectors > UINT64_MAX / (uint64_t)sector_size) {
++		return EOVERFLOW;
++	}
++	if (raphael_bmajor < 0) {
++		raphael_bmajor = bdevsw_add(-1, &raphael_ufs_bdevsw);
++		if (raphael_bmajor < 0) {
++			return ENXIO;
++		}
++	}
++	raphael_partition_bytes = sectors * (uint64_t)sector_size;
++	raphael_device_block_size = sector_size;
++	raphael_logical_block_size = DEV_BSIZE;
++	rootdev = makedev((uint32_t)raphael_bmajor, 0u);
++	strlcpy(rootdevice, RAPHAEL_UFS_ROOTDEVICE_NAME,
++	    sizeof(RAPHAEL_UFS_ROOTDEVICE_NAME));
++	mountroot = NULL;
++	error = vfs_mountroot();
++	if (error == 0) {
++		raphael_root_unsealed = 1;
++		printf("raphael: userdata HFS+ root mounted read-only\n");
++	} else {
++		printf("raphael: userdata HFS+ root mount failed: %d\n", error);
++	}
++	return error;
++}
++
++int
++raphael_xnu_root_mounted_unsealed(void)
++{
++	return raphael_root_unsealed;
++}
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index c6e50c133b5fb6a793937d496ef21a08867ea5a5..b65a3d6cb9be5e8f11e2243f64645c77d5b53b17 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -393,6 +393,10 @@ extern int      (*mountroot)(void);
+ #if RAPHAEL_HFS
+ extern int raphael_hfs_register(void);
+ #endif
++#if RAPHAEL_HFS
++extern int raphael_kernel_mount_root(void);
++extern int raphael_xnu_root_mounted_unsealed(void);
++#endif
+ 
+ LCK_ATTR_DECLARE(proc_lck_attr, 0, 0);
+ LCK_GRP_DECLARE(proc_lck_grp, "proc");
+@@ -889,6 +893,27 @@ bsd_init(void)
+ 	bsd_init_kprintf("calling inittodr\n");
+ 	inittodr(0);
+ 
++#if RAPHAEL_HFS
++	/*
++	 * raphael-ios18: single read-only root path. The external UFS module
++	 * initializes the SM8150 UFSHCI/QMP PHY, mounts the userdata HFS+ volume
++	 * read-only through raphael_xnu_mount_hfs_root()/vfs_mountroot() and
++	 * rejects every write. Failure is fatal (no fallback root loop).
++	 */
++	bsd_init_kprintf("calling raphael_kernel_mount_root\n");
++	{
++		int raphael_err = raphael_kernel_mount_root();
++		if (raphael_err != 0) {
++			panic("raphael: failed to mount read-only HFS+ root (status %d): %s",
++			    raphael_err, PE_boot_args());
++		}
++	}
++	if (!raphael_xnu_root_mounted_unsealed()) {
++		IOSecureBSDRoot(rootdevice);
++	} else {
++		printf("raphael: unsealed read-only HFS+ root; skipping IOSecureBSDRoot\n");
++	}
++#else
+ 	/* Mount the root file system. */
+ 	while (TRUE) {
+ 		int err;
+@@ -921,6 +946,7 @@ bsd_init(void)
+ 	}
+ 
+ 	IOSecureBSDRoot(rootdevice);
++#endif
+ 
+ 	mountlist.tqh_first->mnt_flag |= MNT_ROOTFS;
+ 
+@@ -955,7 +981,17 @@ bsd_init(void)
+ 			/* enforce sealedness */
+ 			int autherr = VNOP_IOCTL(rootvnode, FSIOC_KERNEL_ROOTAUTH, NULL, 0, vfs_context_kernel());
+ 			if (autherr) {
++#if RAPHAEL_HFS
++				if (raphael_xnu_root_mounted_unsealed()) {
++					printf("raphael: unsealed read-only HFS+ root "
++					    "(FSIOC_KERNEL_ROOTAUTH error %d); continuing\n",
++					    autherr);
++				} else {
++					panic("rootvp not authenticated after mounting");
++				}
++#else
+ 				panic("rootvp not authenticated after mounting");
++#endif
+ 			}
+ 		}
+ 	}

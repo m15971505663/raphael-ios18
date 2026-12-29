@@ -30,6 +30,27 @@ patch_dir = "patches/15.0"
 license = "MIT"
 verified_with = "git ls-remote <url> refs/heads/main"
 
+[hfs]
+# T-M1-25: Apple OSS HFS (hfs-677.81.4, paired with xnu-11215.81.4) is staged
+# into bsd/raphael_hfs/ at tools/xnu-tree sync time by kernel/setup; it is
+# never copied into this repository. Source verification (2026-12-29):
+#   git ls-remote https://github.com/apple-oss-distributions/hfs \
+#     refs/tags/hfs-677.81.4 refs/tags/hfs-677.81.4^{}
+#   -> annotated tag object 44af7a40..., dereferenced commit 0379993f...
+#   curl -fsSL <archive_url> | sha256sum
+#   -> 570ed75dbf9cc4d3ab29906a3277a5650d77d82d836357056e6503460fb18926
+name = "apple-oss-distributions/hfs"
+url = "https://github.com/apple-oss-distributions/hfs"
+version = "hfs-677.81.4"
+tag = "hfs-677.81.4"
+tag_object = "44af7a40683bbb7de5f0b7863d396f954b847aa2"
+commit = "0379993f52127474b11c487ab3f3d4785212b60a"
+license = "APSL-2.0"
+archive_url = "https://codeload.github.com/apple-oss-distributions/hfs/tar.gz/0379993f52127474b11c487ab3f3d4785212b60a"
+tarball_sha256 = "570ed75dbf9cc4d3ab29906a3277a5650d77d82d836357056e6503460fb18926"
+size = 1800264
+verified_with = "git ls-remote <url> refs/tags/hfs-677.81.4 refs/tags/hfs-677.81.4^{}; sha256sum of archive_url tarball"
+
 [runner]
 provider = "github-actions"
 label = "macos-15-intel"

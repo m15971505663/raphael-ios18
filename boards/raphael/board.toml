@@ -882,3 +882,280 @@ cluster = 0
 capacity_dmips_mhz = 1024
 freq_domain = 2
 source = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:224-246"
+
+[ufs]
+# T-M1-25 UFSHCI/QMP-PHY bring-up facts transcribed from the pinned mainline
+# Linux commit (pins/linux-reference.toml); every value has a [ufs.sources] entry.
+controller = "qcom,sm8150-ufshc"
+phy = "qcom,sm8150-qmp-ufs-phy"
+reset_register = "0x77000"
+reset_mask = "0x1"
+reg_capabilities = "0x00"
+reg_version = "0x08"
+reg_is = "0x20"
+reg_ie = "0x24"
+reg_hcs = "0x30"
+reg_hce = "0x34"
+reg_utrlba = "0x50"
+reg_utrlba_h = "0x54"
+reg_doorbell = "0x58"
+reg_utrlclr = "0x5c"
+reg_utrlrsr = "0x60"
+reg_utmrlba = "0x70"
+reg_utmrlba_h = "0x74"
+reg_utmrlrsr = "0x80"
+reg_uic_command = "0x90"
+reg_uic_arg1 = "0x94"
+reg_uic_arg2 = "0x98"
+reg_uic_arg3 = "0x9c"
+reg_vendor_cfg0 = "0xd8"
+reg_vendor_cfg1 = "0xdc"
+reg_vendor_hw_version = "0xe4"
+bit_device_present = "0x1"
+bit_utrl_ready = "0x2"
+bit_utmrl_ready = "0x4"
+bit_uic_command_ready = "0x8"
+bit_controller_enable = "0x1"
+bit_controller_disable = "0x0"
+bit_is_utp_transfer_req_compl = "0x1"
+bit_is_uic_command_compl = "0x400"
+bit_qunipro_sel = "0x1"
+bit_qunipro_g4_sel = "0x20"
+hw_version_major_shift = 28
+hw_version_major_mask = "0xf"
+bit_ufs_phy_soft_reset = "0x2"
+uic_opcode_dme_link_startup = "0x16"
+uic_result_mask = "0xff"
+mask_transfer_req_slots = "0x1f"
+mask_task_mgmt_slots = "0x7"
+max_transfer_req_slots = 32
+max_task_mgmt_slots = 8
+ocs_success = "0x0"
+ocs_invalid_command_status = "0xf"
+mask_ocs = "0xf"
+upiu_transaction_command = "0x1"
+upiu_transaction_response = "0x21"
+upiu_flags_read = "0x40"
+utp_device_to_host = 2
+prdt_max_bytes = "0x40000"
+qmp_serdes_offset = "0x0"
+qmp_pcs_offset = "0xc00"
+qmp_tx_offset = "0x400"
+qmp_rx_offset = "0x600"
+qmp_tx2_offset = "0x800"
+qmp_rx2_offset = "0xa00"
+qmp_pcs_start_offset = "0x0"
+qmp_pcs_power_down_control_offset = "0x4"
+qmp_pcs_sw_reset_offset = "0x8"
+qmp_pcs_ready_status_offset = "0x180"
+qmp_sw_reset_mask = "0x1"
+qmp_sw_pwrdn_mask = "0x1"
+qmp_serdes_start_mask = "0x1"
+qmp_pcs_ready_mask = "0x1"
+hce_enable_delay_us = 1000
+hce_disable_poll_interval_us = 10
+hce_disable_timeout_ms = 1
+hce_enable_poll_interval_us = 1000
+hce_enable_poll_count = 50
+hce_enable_retries = 3
+uic_timeout_ms = 500
+uic_poll_interval_us = 500
+cmd_complete_poll_interval_us = 1000
+cmd_complete_timeout_ms = 1000
+qmp_reset_assert_delay_us = 200
+qmp_reset_deassert_delay_us = 1000
+qmp_poll_interval_us = 200
+qmp_ready_timeout_us = 10000
+qmp_serdes = [
+  { offset = "0x94", value = "0xd9" },
+  { offset = "0x158", value = "0x11" },
+  { offset = "0x15c", value = "0x0" },
+  { offset = "0xa4", value = "0x1" },
+  { offset = "0x10c", value = "0x2" },
+  { offset = "0x58", value = "0xf" },
+  { offset = "0x124", value = "0x0" },
+  { offset = "0x1bc", value = "0x11" },
+  { offset = "0xbc", value = "0x82" },
+  { offset = "0x74", value = "0x6" },
+  { offset = "0x7c", value = "0x16" },
+  { offset = "0x84", value = "0x36" },
+  { offset = "0xac", value = "0xff" },
+  { offset = "0xb0", value = "0xc" },
+  { offset = "0x1ac", value = "0xac" },
+  { offset = "0x1b0", value = "0x1e" },
+  { offset = "0xc4", value = "0x98" },
+  { offset = "0x78", value = "0x6" },
+  { offset = "0x80", value = "0x16" },
+  { offset = "0x88", value = "0x36" },
+  { offset = "0xb4", value = "0x32" },
+  { offset = "0xb8", value = "0xf" },
+  { offset = "0x1b4", value = "0xdd" },
+  { offset = "0x1b8", value = "0x23" },
+]
+qmp_tx = [
+  { offset = "0xd8", value = "0x6" },
+  { offset = "0xdc", value = "0x3" },
+  { offset = "0xe0", value = "0x1" },
+  { offset = "0xe4", value = "0x0" },
+  { offset = "0x84", value = "0x5" },
+  { offset = "0xb8", value = "0xc" },
+]
+qmp_hs_g4_tx = [
+  { offset = "0x84", value = "0x75" },
+]
+qmp_rx = [
+  { offset = "0x120", value = "0x24" },
+  { offset = "0x11c", value = "0xf" },
+  { offset = "0x124", value = "0x1e" },
+  { offset = "0x128", value = "0x18" },
+  { offset = "0x30", value = "0xa" },
+  { offset = "0x34", value = "0x4b" },
+  { offset = "0x44", value = "0xf1" },
+  { offset = "0x3c", value = "0x80" },
+  { offset = "0x48", value = "0x80" },
+  { offset = "0x8", value = "0xc" },
+  { offset = "0x14", value = "0x4" },
+  { offset = "0x80", value = "0x1b" },
+  { offset = "0xec", value = "0x6" },
+  { offset = "0xf0", value = "0x4" },
+  { offset = "0xf4", value = "0x1d" },
+  { offset = "0x114", value = "0x0" },
+  { offset = "0x100", value = "0x10" },
+  { offset = "0xf8", value = "0xc0" },
+  { offset = "0xfc", value = "0x0" },
+  { offset = "0x170", value = "0x36" },
+  { offset = "0x174", value = "0x36" },
+  { offset = "0x178", value = "0xf6" },
+  { offset = "0x17c", value = "0x3b" },
+  { offset = "0x180", value = "0x3d" },
+  { offset = "0x184", value = "0xe0" },
+  { offset = "0x188", value = "0xc8" },
+  { offset = "0x18c", value = "0xc8" },
+  { offset = "0x190", value = "0x3b" },
+  { offset = "0x194", value = "0xb1" },
+  { offset = "0x198", value = "0xe0" },
+  { offset = "0x19c", value = "0xc8" },
+  { offset = "0x1a0", value = "0xc8" },
+  { offset = "0x1a4", value = "0x3b" },
+  { offset = "0x1a8", value = "0xb1" },
+]
+qmp_hs_g4_rx = [
+  { offset = "0x34", value = "0x5a" },
+  { offset = "0x48", value = "0x81" },
+  { offset = "0x8", value = "0xe" },
+  { offset = "0x80", value = "0x6f" },
+  { offset = "0x100", value = "0x20" },
+  { offset = "0xf8", value = "0x80" },
+  { offset = "0xfc", value = "0x1" },
+  { offset = "0x170", value = "0x3f" },
+  { offset = "0x174", value = "0xff" },
+  { offset = "0x178", value = "0xff" },
+  { offset = "0x17c", value = "0x7f" },
+  { offset = "0x180", value = "0x6c" },
+  { offset = "0x184", value = "0x6d" },
+  { offset = "0x188", value = "0x6d" },
+  { offset = "0x18c", value = "0xed" },
+  { offset = "0x194", value = "0x3c" },
+]
+qmp_pcs = [
+  { offset = "0x158", value = "0x6d" },
+  { offset = "0x30", value = "0xa" },
+  { offset = "0x38", value = "0x2" },
+  { offset = "0x1d8", value = "0x43" },
+  { offset = "0x124", value = "0x1f" },
+  { offset = "0x150", value = "0xff" },
+  { offset = "0x1e0", value = "0x2" },
+]
+qmp_hs_g4_pcs = [
+  { offset = "0x30", value = "0x10" },
+  { offset = "0x60", value = "0xa" },
+]
+
+[ufs.sources]
+controller = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:2066-2068"
+phy = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:2116-2118"
+reset_register = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3690-3723"
+reset_mask = "linux:mainline:drivers/clk/qcom/reset.c:25-42"
+reg_capabilities = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_version = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_is = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_ie = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_hcs = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_hce = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_utrlba = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_utrlba_h = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_doorbell = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_utrlclr = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_utrlrsr = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_utmrlba = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_utmrlba_h = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_utmrlrsr = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_uic_command = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_uic_arg1 = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_uic_arg2 = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_uic_arg3 = "linux:mainline:include/ufs/ufshci.h:24-55"
+reg_vendor_cfg0 = "linux:mainline:drivers/ufs/host/ufs-qcom.h:28-45"
+reg_vendor_cfg1 = "linux:mainline:drivers/ufs/host/ufs-qcom.h:28-45"
+reg_vendor_hw_version = "linux:mainline:drivers/ufs/host/ufs-qcom.h:28-45"
+bit_device_present = "linux:mainline:include/ufs/ufshci.h:209-220"
+bit_utrl_ready = "linux:mainline:include/ufs/ufshci.h:209-220"
+bit_utmrl_ready = "linux:mainline:include/ufs/ufshci.h:209-220"
+bit_uic_command_ready = "linux:mainline:include/ufs/ufshci.h:209-220"
+bit_controller_enable = "linux:mainline:include/ufs/ufshci.h:231-234"
+bit_controller_disable = "linux:mainline:include/ufs/ufshci.h:231-234"
+bit_is_utp_transfer_req_compl = "linux:mainline:include/ufs/ufshci.h:175-187"
+bit_is_uic_command_compl = "linux:mainline:include/ufs/ufshci.h:175-187"
+bit_qunipro_sel = "linux:mainline:drivers/ufs/host/ufs-qcom.h:82-91"
+bit_qunipro_g4_sel = "linux:mainline:drivers/ufs/host/ufs-qcom.h:82-83"
+hw_version_major_shift = "linux:mainline:drivers/ufs/host/ufs-qcom.h:20-27"
+hw_version_major_mask = "linux:mainline:drivers/ufs/host/ufs-qcom.h:20-27"
+bit_ufs_phy_soft_reset = "linux:mainline:drivers/ufs/host/ufs-qcom.h:82-91"
+uic_opcode_dme_link_startup = "linux:mainline:include/ufs/ufshci.h:320-355"
+uic_result_mask = "linux:mainline:include/ufs/ufshci.h:320-355"
+mask_transfer_req_slots = "linux:mainline:include/ufs/ufshci.h:70-75"
+mask_task_mgmt_slots = "linux:mainline:include/ufs/ufshci.h:70-75"
+max_transfer_req_slots = "linux:mainline:include/ufs/ufshci.h:70-75"
+max_task_mgmt_slots = "linux:mainline:drivers/ufs/core/ufshcd.c:2409-2421"
+ocs_success = "linux:mainline:include/ufs/ufshci.h:446-464"
+ocs_invalid_command_status = "linux:mainline:include/ufs/ufshci.h:446-464"
+mask_ocs = "linux:mainline:include/ufs/ufshci.h:446-464"
+upiu_transaction_command = "linux:mainline:include/ufs/ufs.h:82-100"
+upiu_transaction_response = "linux:mainline:include/ufs/ufs.h:82-100"
+upiu_flags_read = "linux:mainline:include/ufs/ufs.h:102-114"
+utp_device_to_host = "linux:mainline:include/ufs/ufshci.h:439-444"
+prdt_max_bytes = "linux:mainline:include/ufs/ufshci.h:466-469"
+qmp_serdes_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"
+qmp_pcs_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"
+qmp_tx_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"
+qmp_rx_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"
+qmp_tx2_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"
+qmp_rx2_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"
+qmp_pcs_start_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-pcs-ufs-v4.h:9-30"
+qmp_pcs_power_down_control_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-pcs-ufs-v4.h:9-30"
+qmp_pcs_sw_reset_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-pcs-ufs-v4.h:9-30"
+qmp_pcs_ready_status_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-pcs-ufs-v4.h:9-30"
+qmp_sw_reset_mask = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp.h:55-63"
+qmp_sw_pwrdn_mask = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp.h:55-63"
+qmp_serdes_start_mask = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp.h:55-63"
+qmp_pcs_ready_mask = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:35-38"
+hce_enable_delay_us = "linux:mainline:drivers/ufs/core/ufshcd.c:8952-8954"
+hce_disable_poll_interval_us = "linux:mainline:drivers/ufs/core/ufshcd.c:4792-4810"
+hce_disable_timeout_ms = "linux:mainline:drivers/ufs/core/ufshcd.c:4792-4810"
+hce_enable_poll_interval_us = "linux:mainline:drivers/ufs/core/ufshcd.c:4823-4875"
+hce_enable_poll_count = "linux:mainline:drivers/ufs/core/ufshcd.c:4823-4875"
+hce_enable_retries = "linux:mainline:drivers/ufs/core/ufshcd.c:4823-4875"
+uic_timeout_ms = "linux:mainline:drivers/ufs/core/ufshcd.c:53-57"
+uic_poll_interval_us = "linux:mainline:drivers/ufs/core/ufshcd.c:2464-2470"
+cmd_complete_poll_interval_us = "linux:mainline:drivers/ufs/core/ufshcd.c:3083-3116"
+cmd_complete_timeout_ms = "linux:mainline:drivers/ufs/core/ufshcd.c:3083-3116"
+qmp_reset_assert_delay_us = "linux:mainline:drivers/ufs/host/ufs-qcom.c:292-331"
+qmp_reset_deassert_delay_us = "linux:mainline:drivers/ufs/host/ufs-qcom.c:292-331"
+qmp_poll_interval_us = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1680-1711"
+qmp_ready_timeout_us = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:35-38"
+qmp_serdes = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:460-485"
+qmp_tx = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:491-498"
+qmp_hs_g4_tx = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:500-502"
+qmp_rx = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:504-539"
+qmp_hs_g4_rx = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:541-558"
+qmp_pcs = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:560-568"
+qmp_hs_g4_pcs = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:570-573"

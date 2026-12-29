@@ -6,16 +6,19 @@ depends = ["platform"]
 modules = ["soc/sm8150/ufs"]
 host_tests = [
   "drivers/soc/sm8150/ufs/tests/test_ufs.c",
+  "drivers/soc/sm8150/ufs/tests/test_ufs_backend.c",
+  "drivers/soc/sm8150/ufs/tests/test_ufs_xnu_glue.c",
   "tests/test_ufs_driver.py",
+  "tests/test_storage_glue.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-16: bind the kernel glue controller/PHY/clock MMIO backend and XNU HFS+ read-only root mount hook, then collect read-only mount evidence on device"
+next_action = "T-M1-16: collect read-only UFS/QMP/HFS+ root mount evidence on device with the T-M1-25 kernel glue; host tests and kernel CI remain the verification boundary"
 limits = [
-  "Portable core only: kernel glue must supply UFS controller/PHY/reset/clock MMIO bring-up, sector reads and the XNU HFS+ root mount binding; no UFSHCI/QMP PHY/ICE register programming or exact clock rates are implemented in this task",
-  "Read-only path only: all writes return WRITE_PROTECTED with no write callback; no flush/durability/recovery journal (deferred)",
-  "Root filesystem is reused from XNU's existing HFS+ implementation via the kernel glue callback; no custom filesystem parser is added. XNU configuration/patches are unchanged, so the final XNU VFS mount glue hook is pending integration",
+  "Read-only path only: all writes return WRITE_PROTECTED/EROFS with no write callback or write/flush/durability/recovery journal entry (deferred); HFS+ mount is read-only and bsd_init rejects/panics on mount failure with no fallback loop",
+  "Root filesystem is reused from XNU's existing HFS+ implementation via the built-in RAPHAEL_HFS binding (Apple OSS hfs-677.81.4 staged by kernel/setup from pins/xnu.toml [hfs], never copied into this repository); no custom filesystem parser is added",
+  "T-M1-25 kernel glue implements the sourced UFSHCI/QMP UFS PHY/reset/clock/DMA read backend and XNU HFS+ VFS mount binding; regulator/PHY GDSC/AUX/CLKREF exact rates/SMMU/ICE/interrupts and full device enumeration/gear negotiation remain pending T-M1-16 evidence (injected/deliberately omitted, never invented)",
   "Only the userdata root LBA range from board.toml is addressable; boot has only a size constraint (no LBA range in board.toml) and is not readable here; no other partitions are touched",
-  "No full rootfs image build (M2) and no on-device evidence until T-M1-16",
+  "Unsealed research root skips IOSecureBSDRoot and treats FSIOC_KERNEL_ROOTAUTH failure as a warning (no sealing/AMFI added); no full rootfs image build (M2) and no on-device mount evidence until T-M1-16",
 ]

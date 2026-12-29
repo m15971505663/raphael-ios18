@@ -136,6 +136,36 @@ def _validate_xnu(data: dict, errors: list[str]) -> None:
     _require_str(config, "kernel_config", f"{where} [config]", errors)
     _require_str(config, "target_arch", f"{where} [config]", errors)
 
+    hfs = _require_table(data, "hfs", where, errors)
+    if hfs:
+        for key in (
+            "name",
+            "url",
+            "version",
+            "tag",
+            "license",
+            "archive_url",
+            "verified_with",
+        ):
+            _require_str(hfs, key, f"{where} [hfs]", errors)
+        tag_object = _require_commit(hfs, "tag_object", f"{where} [hfs]", errors)
+        commit = _require_commit(hfs, "commit", f"{where} [hfs]", errors)
+        if (
+            tag_object
+            and commit
+            and tag_object == commit
+        ):
+            errors.append(
+                f"{where} [hfs]: annotated tag_object and dereferenced commit must differ"
+            )
+        _require_sha256(hfs, "tarball_sha256", f"{where} [hfs]", errors)
+        size = hfs.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            errors.append(f"{where} [hfs]: size must be a positive integer")
+        archive_url = hfs.get("archive_url")
+        if isinstance(archive_url, str) and commit and commit not in archive_url:
+            errors.append(f"{where} [hfs]: archive_url must reference commit {commit}")
+
 
 def _validate_boot(data: dict, errors: list[str]) -> None:
     where = "pins/boot.toml"
@@ -428,6 +458,38 @@ class PinsValidationTest(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
             errors = validate_pins(root)
             self.assertTrue(any("missing or empty version" in e for e in errors))
+
+    def test_hfs_pin_malformed_and_private_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "xnu.toml"
+            text = _replace_key(
+                path.read_text(encoding="utf-8"),
+                "hfs",
+                "tarball_sha256",
+                'tarball_sha256 = "not-a-sha"',
+            )
+            path.write_text(text, encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(
+                any("pins/xnu.toml [hfs]: tarball_sha256 must be" in e for e in errors),
+                errors,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "xnu.toml"
+            text = _replace_key(
+                path.read_text(encoding="utf-8"), "hfs", "size", "size = 0"
+            )
+            path.write_text(text, encoding="utf-8")
+            errors = validate_pins(root)
+            self.assertTrue(
+                any("pins/xnu.toml [hfs]: size must be a positive integer" in e for e in errors),
+                errors,
+            )
 
     def test_empty_package_version_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

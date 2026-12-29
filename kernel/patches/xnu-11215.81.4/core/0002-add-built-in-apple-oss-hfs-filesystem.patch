@@ -1,0 +1,313 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Tue, 29 Dec 2026 12:25:22 +0800
+Subject: [PATCH] core: add built-in Apple OSS HFS+ filesystem
+
+Stage pinned hfs-677.81.4 (pins/xnu.toml [hfs]) under bsd/raphael_hfs via kernel/setup and compile its core + hfs_encodings sources as the built-in RAPHAEL_HFS local filesystem. Compat header clears kernel feature macros that HFS kext-config would otherwise mismatch (CONFIG_PROTECT/SEARCHFS/HFS_DIRLINK/QUOTA) and redirects kext load-tag retain/release shims. bsd_init registers HFS after vfsinit() and before root mount.
+
+diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
+index f0f531d6050429c9c6b52ca323095f5325613a11..8c9730f5c1264ac0fc0924872a295e1dd0f79312 100644
+--- a/bsd/conf/Makefile.template
++++ b/bsd/conf/Makefile.template
+@@ -571,6 +571,18 @@ endif
+ 
+ subr_prof.o_CFLAGS_RM = -pg
+ 
++#
++# raphael-ios18 built-in Apple OSS HFS+ (bsd/raphael_hfs, staged by
++# kernel/setup). HFS sources are built with the kext-style compat header,
++# which must come after the kernel's -D options, hence _CFLAGS_ADD.
++#
++RAPHAEL_HFS_ROOT = $(SRCROOT)/bsd/raphael_hfs
++RAPHAEL_HFS_OBJS = BTree.o BTreeAllocate.o BTreeMiscOps.o BTreeNodeOps.o BTreeNodeReserve.o BTreeScanner.o BTreeTreeOps.o BTreeWrapper.o CatalogUtilities.o FileExtentMapping.o FileIDsServices.o MacOSStubs.o UnicodeWrappers.o VolumeAllocation.o hfs_attrlist.o hfs_btreeio.o hfs_catalog.o hfs_chash.o hfs_cnode.o hfs_cprotect.o hfs_endian.o hfs_extents.o hfs_fsinfo.o hfs_hotfiles.o hfs_journal.o hfs_link.o hfs_lookup.o hfs_notification.o hfs_quota.o hfs_readwrite.o hfs_resize.o hfs_search.o hfs_vfsops.o hfs_vfsutils.o hfs_vnops.o hfs_xattr.o rangelist.o hfs_encodings.o hfs_encodinghint.o
++$(foreach o,$(RAPHAEL_HFS_OBJS),$(eval $(o)_CFLAGS_ADD += -include $(RAPHAEL_HFS_ROOT)/raphael_hfs_compat.h -I$(RAPHAEL_HFS_ROOT) -I$(RAPHAEL_HFS_ROOT)/core))
++# HFSEncodings is a separate kext on Apple with its own allocation counter.
++hfs_encodings.o_CFLAGS_ADD += -Dhfs_allocated=hfs_encodings_allocated
++hfs_encodinghint.o_CFLAGS_ADD += -Dhfs_allocated=hfs_encodings_allocated
++
+ # Rebuild if per-file overrides change
+ ${OBJS}: $(firstword $(MAKEFILE_LIST))
+ 
+diff --git a/bsd/conf/files b/bsd/conf/files
+index b5305bbc14ea23889f20e304bc6271a1d389caee..c6e1bdc047163a898ed53b2ca9449fe466ea56b3 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -109,6 +109,49 @@ bsd/dev/mem.c				standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+ bsd/dev/unix_startup.c			standard
+ 
++# raphael-ios18 built-in Apple OSS HFS+ (source staged by kernel/setup from
++# pins/xnu.toml [hfs]; see bsd/raphael_hfs/raphael_hfs_compat.h).
++bsd/raphael_hfs/raphael_hfs_builtin.c	optional raphael_hfs
++bsd/raphael_hfs/core/BTree.c		optional raphael_hfs
++bsd/raphael_hfs/core/BTreeAllocate.c		optional raphael_hfs
++bsd/raphael_hfs/core/BTreeMiscOps.c		optional raphael_hfs
++bsd/raphael_hfs/core/BTreeNodeOps.c		optional raphael_hfs
++bsd/raphael_hfs/core/BTreeNodeReserve.c		optional raphael_hfs
++bsd/raphael_hfs/core/BTreeScanner.c		optional raphael_hfs
++bsd/raphael_hfs/core/BTreeTreeOps.c		optional raphael_hfs
++bsd/raphael_hfs/core/BTreeWrapper.c		optional raphael_hfs
++bsd/raphael_hfs/core/CatalogUtilities.c		optional raphael_hfs
++bsd/raphael_hfs/core/FileExtentMapping.c		optional raphael_hfs
++bsd/raphael_hfs/core/FileIDsServices.c		optional raphael_hfs
++bsd/raphael_hfs/core/MacOSStubs.c		optional raphael_hfs
++bsd/raphael_hfs/core/UnicodeWrappers.c		optional raphael_hfs
++bsd/raphael_hfs/core/VolumeAllocation.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_attrlist.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_btreeio.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_catalog.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_chash.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_cnode.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_cprotect.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_endian.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_extents.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_fsinfo.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_hotfiles.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_journal.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_link.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_lookup.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_notification.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_quota.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_readwrite.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_resize.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_search.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_vfsops.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_vfsutils.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_vnops.c		optional raphael_hfs
++bsd/raphael_hfs/core/hfs_xattr.c		optional raphael_hfs
++bsd/raphael_hfs/core/rangelist.c		optional raphael_hfs
++bsd/raphael_hfs/hfs_encodings/hfs_encodinghint.c	optional raphael_hfs
++bsd/raphael_hfs/hfs_encodings/hfs_encodings.c	optional raphael_hfs
++
+ bsd/dev/monotonic.c         optional config_cpu_counters
+ 
+ bsd/libkern/crc32.c			standard
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 7e0623ac04a7c807c0a693381186ddd770ff7ea6..c6e50c133b5fb6a793937d496ef21a08867ea5a5 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -390,6 +390,10 @@ extern struct os_refgrp rlimit_refgrp;
+ 
+ extern int      (*mountroot)(void);
+ 
++#if RAPHAEL_HFS
++extern int raphael_hfs_register(void);
++#endif
++
+ LCK_ATTR_DECLARE(proc_lck_attr, 0, 0);
+ LCK_GRP_DECLARE(proc_lck_grp, "proc");
+ LCK_GRP_DECLARE(proc_slock_grp, "proc-slock");
+@@ -698,6 +702,14 @@ bsd_init(void)
+ 	bsd_init_kprintf("calling vfsinit\n");
+ 	vfsinit();
+ 
++#if RAPHAEL_HFS
++	/* Register Apple OSS HFS+ as a built-in filesystem before root mount. */
++	bsd_init_kprintf("calling raphael_hfs_register\n");
++	if (raphael_hfs_register() != 0) {
++		panic("raphael: failed to register built-in HFS+");
++	}
++#endif
++
+ #if CONFIG_PROC_UUID_POLICY
+ 	/* Initial proc_uuid_policy subsystem */
+ 	bsd_init_kprintf("calling proc_uuid_policy_init()\n");
+diff --git a/bsd/raphael_hfs/raphael_hfs_builtin.c b/bsd/raphael_hfs/raphael_hfs_builtin.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e9fab1d711785cdf9b2e6687cd83d3c4c8e75d0
+--- /dev/null
++++ b/bsd/raphael_hfs/raphael_hfs_builtin.c
+@@ -0,0 +1,119 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * raphael-ios18: built-in registration of Apple open-source HFS
++ * (hfs-677.81.4, staged under bsd/raphael_hfs by kernel/setup) and the small
++ * non-kext shims the HFS sources expect (IOKit media/serial queries and kext
++ * load-tag bookkeeping). Registered once from bsd_init after vfsinit() and
++ * before the root mount; HFS itself owns all filesystem parsing/mounting.
++ */
++#include <sys/param.h>
++#include <sys/kernel_types.h>
++#include <sys/mount.h>
++#include <sys/vnode.h>
++#include <mach/kern_return.h>
++#include <mach/boolean.h>
++#include <libkern/libkern.h>
++#include <libkern/OSKextLib.h>
++#include <stdbool.h>
++#include <stdint.h>
++
++bool panic_on_assert = false;
++
++#if DEBUG
++bool hfs_corruption_panics = true;
++#endif
++
++extern const struct vfsops hfs_vfsops;
++extern const struct vnodeopv_desc hfs_vnodeop_opv_desc;
++extern const struct vnodeopv_desc hfs_specop_opv_desc;
++extern const struct vnodeopv_desc hfs_fifoop_opv_desc;
++extern void hfs_converterinit(void);
++extern void hfs_init_zones(void);
++extern void hfs_sysctl_register(void);
++
++OSKextLoadTag
++raphael_hfs_load_tag(void)
++{
++	return kOSKextInvalidLoadTag;
++}
++
++OSReturn
++raphael_hfs_kext_retain(OSKextLoadTag load_tag)
++{
++	(void)load_tag;
++	return KERN_SUCCESS;
++}
++
++OSReturn
++raphael_hfs_kext_release(OSKextLoadTag load_tag)
++{
++	(void)load_tag;
++	return KERN_SUCCESS;
++}
++
++int
++raphael_hfs_register(void)
++{
++	static vfstable_t hfs_handle;
++	struct vnodeopv_desc *op_descs[] = {
++		(struct vnodeopv_desc *)(uintptr_t)&hfs_vnodeop_opv_desc,
++		(struct vnodeopv_desc *)(uintptr_t)&hfs_specop_opv_desc,
++#if FIFO
++		(struct vnodeopv_desc *)(uintptr_t)&hfs_fifoop_opv_desc,
++#endif
++	};
++	struct vfs_fsentry vfe;
++	int error;
++
++	if (hfs_handle != NULL) {
++		return 0;
++	}
++	/* HFSEncodings kext's start(): converters must exist before mount. */
++	hfs_converterinit();
++	memset(&vfe, 0, sizeof(vfe));
++	vfe.vfe_vfsops = (struct vfsops *)(uintptr_t)&hfs_vfsops;
++	vfe.vfe_vopcnt = (int)(sizeof(op_descs) / sizeof(op_descs[0]));
++	vfe.vfe_opvdescs = op_descs;
++	vfe.vfe_fstypenum = 0;
++	strlcpy(vfe.vfe_fsname, "hfs", sizeof(vfe.vfe_fsname));
++	vfe.vfe_flags = VFS_TBLNOTYPENUM | VFS_TBLLOCALVOL |
++	    VFS_TBLREADDIR_EXTENDED | VFS_TBL64BITREADY |
++	    VFS_TBLVNOP_PAGEOUTV2 | VFS_TBLVNOP_PAGEINV2 |
++	    VFS_TBLTHREADSAFE | VFS_TBLCANMOUNTROOT |
++	    VFS_TBLVNOP_SECLUDE_RENAME | VFS_TBLNATIVEXATTR;
++	error = vfs_fsadd(&vfe, &hfs_handle);
++	if (error != 0) {
++		hfs_handle = NULL;
++		return error;
++	}
++	hfs_init_zones();
++	hfs_sysctl_register();
++	printf("raphael: built-in HFS+ (hfs-677.81.4) registered\n");
++	return 0;
++}
++
++int
++hfs_is_ejectable(const char *cdev_name)
++{
++	(void)cdev_name;
++	return 0;
++}
++
++void
++hfs_iterate_media_with_content(const char *content_uuid_cstring,
++    int (*func)(const char *bsd_name, const char *uuid_str, void *arg),
++    void *arg)
++{
++	(void)content_uuid_cstring;
++	(void)func;
++	(void)arg;
++}
++
++kern_return_t
++hfs_get_platform_serial_number(char *serial_number_str, uint32_t len)
++{
++	if (serial_number_str != NULL && len > 0u) {
++		serial_number_str[0] = '\0';
++	}
++	return KERN_NOT_SUPPORTED;
++}
+diff --git a/bsd/raphael_hfs/raphael_hfs_compat.h b/bsd/raphael_hfs/raphael_hfs_compat.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cfb4a743446a49650f35f1369ee348842b50f53
+--- /dev/null
++++ b/bsd/raphael_hfs/raphael_hfs_compat.h
+@@ -0,0 +1,43 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * raphael-ios18: compile Apple open-source HFS (staged under bsd/raphael_hfs
++ * by kernel/setup from the pinned hfs-677.81.4 commit) as a built-in BSD
++ * filesystem.
++ *
++ * Apple's HFS sources are built as a kext on Apple platforms; the source's
++ * kext-config.h selects the macOS feature view. Features that would require
++ * the closed AppleKeyStore kext (CONFIG_PROTECT) or XNU config options not
++ * enabled in this kernel (QUOTA/CONFIG_SEARCHFS/CONFIG_HFS_DIRLINK) are
++ * cleared after including kext-config.h. CONFIG_MACF stays as configured by
++ * the kernel build so struct vnode/mount layouts match the kernel ABI.
++ *
++ * HFS is linked into the kernel rather than loaded as a kext, so the Kext
++ * retain/release/load-tag queries are redirected to this built-in stub.
++ */
++#ifndef RAPHAEL_HFS_COMPAT_H
++#define RAPHAEL_HFS_COMPAT_H
++
++#undef BSD_KERNEL_PRIVATE
++#undef XNU_KERNEL_PRIVATE
++#undef CONFIG_PROTECT
++#undef CONFIG_SEARCHFS
++#undef CONFIG_HFS_DIRLINK
++#undef CONFIG_SECLUDED_RENAME
++#undef CONFIG_HFS_RBTREE
++#undef QUOTA
++#undef NAMEDSTREAMS
++#undef FIFO
++#undef HFS_COMPRESSION
++
++#include "core/kext-config.h"
++
++#undef CONFIG_PROTECT
++#undef CONFIG_HFS_DIRLINK
++#undef CONFIG_SEARCHFS
++#undef QUOTA
++
++#define OSKextGetCurrentLoadTag raphael_hfs_load_tag
++#define OSKextRetainKextWithLoadTag raphael_hfs_kext_retain
++#define OSKextReleaseKextWithLoadTag raphael_hfs_kext_release
++
++#endif /* RAPHAEL_HFS_COMPAT_H */
+diff --git a/config/MASTER b/config/MASTER
+index dc63f238d809f8f5fb7b4bdef0955229cb817146..d37827d3b75e81d798574c844f4dbcbab77c0fc6 100644
+--- a/config/MASTER
++++ b/config/MASTER
+@@ -115,6 +115,7 @@ options		CONFIG_WORKLOOP_DEBUG	# <config_workloop_debug>
+ #	4.4 filesystems
+ #
+ options		MOCKFS		# Boot from an executable	# <mockfs>
++options		RAPHAEL_HFS	# Built-in Apple OSS HFS+ (raphael)	# <raphael_hfs>
+ options		FIFO		# fifo support			# <fifo>
+ options		FDESC		# fdesc_fs support		# <fdesc>
+ options		DEVFS		# devfs support			# <devfs>
+diff --git a/config/MASTER.arm64 b/config/MASTER.arm64
+index 87eb8071f2972c5a12f6ad1c9165a4acdf213e76..d370d49bf297edb8cfd67496e4bcc7cfd6a167d7 100644
+--- a/config/MASTER.arm64
++++ b/config/MASTER.arm64
+@@ -24,7 +24,7 @@
+ #  BSD_RELEASE =    [ BSD_BASE no_printf_str no_kprintf_str secure_kernel ]
+ #  BSD_DEV =        [ BSD_BASE config_netboot config_imgsrc_access config_coredump pgo config_vnguard ]
+ #  BSD_DEBUG =      [ BSD_BASE config_netboot config_imgsrc_access config_coredump pgo config_vnguard ]
+-#  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_triggers config_fse routefs namedstreams config_dataless_files bindfs]
++#  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_triggers config_fse routefs namedstreams config_dataless_files bindfs raphael_hfs]
+ #  FILESYS_RELEASE= [ FILESYS_BASE ]
+ #  FILESYS_DEV =    [ FILESYS_BASE config_union_mounts fdesc ]
+ #  FILESYS_DEBUG =  [ FILESYS_BASE config_union_mounts fdesc ]

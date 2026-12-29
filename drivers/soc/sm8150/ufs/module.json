@@ -4,7 +4,10 @@
   "subsystem": "storage",
   "description": "Minimal SM8150/raphael UFS block-device geometry, read-only root block path and read-only HFS+ root mount contract core.",
   "sources": [
-    "src/sm8150_ufs.c"
+    "src/sm8150_ufs.c",
+    "src/sm8150_ufs_backend.c",
+    "src/sm8150_ufs_root.c",
+    "src/sm8150_ufs_xnu_glue.c"
   ],
   "include_dirs": [
     "include"
@@ -24,6 +27,22 @@
       "name": "sm8150_ufs_host",
       "sources": [
         "tests/test_ufs.c",
+        "src/sm8150_ufs.c"
+      ]
+    },
+    {
+      "name": "sm8150_ufs_backend_host",
+      "sources": [
+        "tests/test_ufs_backend.c",
+        "src/sm8150_ufs_backend.c"
+      ]
+    },
+    {
+      "name": "sm8150_ufs_xnu_glue_host",
+      "sources": [
+        "tests/test_ufs_xnu_glue.c",
+        "src/sm8150_ufs_root.c",
+        "src/sm8150_ufs_backend.c",
         "src/sm8150_ufs.c"
       ]
     }
