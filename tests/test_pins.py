@@ -268,7 +268,19 @@ def _validate_gpu_userland(data: dict, errors: list[str]) -> None:
     _require_str(llvm, "tag", f"{where} [llvm]", errors)
     _require_commit(llvm, "tag_object", f"{where} [llvm]", errors)
     _require_commit(llvm, "commit", f"{where} [llvm]", errors)
-    _require_str(llvm, "release_url", f"{where} [llvm]", errors)
+    _require_str(llvm, "license", f"{where} [llvm]", errors)
+    _require_str(llvm, "verified_with", f"{where} [llvm]", errors)
+    for prefix in ("", "clang_", "lld_"):
+        url_key = f"{prefix}release_url"
+        sha_key = f"{prefix}release_sha256"
+        size_key = f"{prefix}release_size"
+        url = _require_str(llvm, url_key, f"{where} [llvm]", errors)
+        if url is not None and not url.startswith("https://"):
+            errors.append(f"{where} [llvm]: {url_key} must be an https URL")
+        _require_sha256(llvm, sha_key, f"{where} [llvm]", errors)
+        size = llvm.get(size_key)
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            errors.append(f"{where} [llvm]: {size_key} must be a positive integer")
 
 
 def _validate_tooling(data: dict, errors: list[str]) -> None:
@@ -300,6 +312,58 @@ def _validate_tooling(data: dict, errors: list[str]) -> None:
         _require_str(package, "source", label, errors)
         _require_str(package, "url", label, errors)
         _require_sha256(package, "sha256", label, errors)
+
+    userland = _require_table(data, "userland_toolchain", where, errors)
+    for key in (
+        "target_triple",
+        "target_arch",
+        "min_os_version",
+        "compiler",
+        "linker",
+        "signer",
+        "compiler_pin",
+        "linker_pin",
+        "signer_pin",
+        "sdk_input_id",
+        "blocker",
+        "blocker_doc",
+        "verified_with",
+    ):
+        _require_str(userland, key, f"{where} [userland_toolchain]", errors)
+    if userland.get("schema_version") != 1:
+        errors.append(f"{where} [userland_toolchain]: schema_version must be 1")
+    if userland.get("status") not in {"blocked", "ready"}:
+        errors.append(f"{where} [userland_toolchain]: status must be blocked or ready")
+    if userland.get("status") == "blocked" and not userland.get("blocker"):
+        errors.append(f"{where} [userland_toolchain]: blocker is required when blocked")
+    arch = userland.get("target_arch")
+    triple = userland.get("target_triple")
+    if arch not in {"arm64", "arm64e"}:
+        errors.append(f"{where} [userland_toolchain]: target_arch must be arm64 or arm64e")
+    if isinstance(triple, str) and not re.fullmatch(r"arm64e?-apple-ios\d+\.\d+", triple):
+        errors.append(f"{where} [userland_toolchain]: invalid target_triple")
+    elif isinstance(triple, str) and isinstance(arch, str) and not triple.startswith(f"{arch}-"):
+        errors.append(f"{where} [userland_toolchain]: target_arch does not match target_triple")
+    min_os = userland.get("min_os_version")
+    if isinstance(min_os, str) and not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", min_os):
+        errors.append(f"{where} [userland_toolchain]: invalid min_os_version")
+    for key, expected in (("compiler", "clang"), ("linker", "ld64.lld"), ("signer", "ldid")):
+        if userland.get(key) != expected:
+            errors.append(f"{where} [userland_toolchain]: {key} must be {expected}")
+    if userland.get("signing_flags") != ["-Cadhoc"]:
+        errors.append(f"{where} [userland_toolchain]: signing_flags must be ['-Cadhoc']")
+    if userland.get("prebuilt_target_binaries_allowed") is not False:
+        errors.append(f"{where} [userland_toolchain]: prebuilt_target_binaries_allowed must be false")
+    if userland.get("sdk_private_input") is not True:
+        errors.append(f"{where} [userland_toolchain]: sdk_private_input must be true")
+    _require_str_list(userland, "requirements", f"{where} [userland_toolchain]", errors)
+    blocker_doc = userland.get("blocker_doc")
+    if isinstance(blocker_doc, str) and (".." in Path(blocker_doc).parts or not blocker_doc.endswith(".md")):
+        errors.append(f"{where} [userland_toolchain]: invalid blocker_doc")
+    for ref_key in ("compiler_pin", "linker_pin", "signer_pin"):
+        ref = userland.get(ref_key)
+        if isinstance(ref, str) and not re.fullmatch(r"pins/[A-Za-z0-9_.-]+\.toml \[[A-Za-z0-9_.-]+\]", ref):
+            errors.append(f"{where} [userland_toolchain]: invalid {ref_key} reference")
 
     dropbear = _require_table(data, "dropbear", where, errors)
     for key in (
@@ -380,9 +444,49 @@ VALIDATORS = {
 }
 
 
+def _validate_userland_pin_refs(root: Path, loaded: dict[str, dict], errors: list[str]) -> None:
+    tooling = loaded.get("tooling.toml")
+    if not isinstance(tooling, dict):
+        return
+    userland = tooling.get("userland_toolchain")
+    if not isinstance(userland, dict):
+        return
+    for ref_key in ("compiler_pin", "linker_pin", "signer_pin"):
+        ref = userland.get(ref_key)
+        if not isinstance(ref, str):
+            continue
+        match = re.fullmatch(r"pins/([A-Za-z0-9_.-]+\.toml) \[([A-Za-z0-9_.-]+)\]", ref)
+        if not match:
+            continue
+        file_name, table_name = match.groups()
+        target_pin = loaded.get(file_name)
+        if not isinstance(target_pin, dict):
+            errors.append(f"pins/tooling.toml [userland_toolchain]: {ref_key} points to missing pin file pins/{file_name}")
+            continue
+        table = target_pin.get(table_name)
+        if not isinstance(table, dict):
+            errors.append(f"pins/tooling.toml [userland_toolchain]: {ref_key} points to missing pin table pins/{file_name} [{table_name}]")
+            continue
+        if not isinstance(table.get("commit"), str) or not COMMIT_RE.fullmatch(table["commit"]):
+            errors.append(f"pins/tooling.toml [userland_toolchain]: {ref_key} pin table has invalid commit")
+        if not isinstance(table.get("license"), str) or not table["license"].strip():
+            errors.append(f"pins/tooling.toml [userland_toolchain]: {ref_key} pin table has no license")
+    llvm_ref = userland.get("compiler_pin")
+    if llvm_ref == "pins/gpu-userland.toml [llvm]":
+        llvm = loaded.get("gpu-userland.toml", {}).get("llvm", {})
+        if not isinstance(llvm, dict) or not str(llvm.get("license", "")).startswith("Apache-2.0"):
+            errors.append("pins/tooling.toml [userland_toolchain]: compiler_pin must reference the LLVM pin with LLVM license")
+    # Ensure the blocker document exists when present in the repository tree.
+    blocker_doc = userland.get("blocker_doc")
+    if isinstance(blocker_doc, str) and blocker_doc.endswith(".md") and (root / "userland").is_dir():
+        if not (root / blocker_doc).is_file():
+            errors.append(f"pins/tooling.toml [userland_toolchain]: blocker_doc does not exist: {blocker_doc}")
+
+
 def validate_pins(root: Path) -> list[str]:
     errors: list[str] = []
     pins_dir = root / "pins"
+    loaded: dict[str, dict] = {}
     for name in PIN_FILES:
         path = pins_dir / name
         if not path.is_file():
@@ -394,6 +498,7 @@ def validate_pins(root: Path) -> list[str]:
         except Exception as exc:  # noqa: BLE001 - report any parse failure
             errors.append(f"invalid TOML {rel}: {exc}")
             continue
+        loaded[name] = data
         if data.get("schema_version") != 1:
             errors.append(f"{rel}: schema_version must be 1")
         VALIDATORS[name](data, errors)
@@ -403,9 +508,15 @@ def validate_pins(root: Path) -> list[str]:
                 if pattern.search(value):
                     errors.append(f"{rel}: {label} leaked at {item_path}: {value!r}")
         for item_path, key, value in _walk_items(data):
-            if isinstance(value, str) and key in {"url", "release_url"}:
+            if isinstance(value, str) and key in {
+                "url",
+                "release_url",
+                "clang_release_url",
+                "lld_release_url",
+            }:
                 if not value.startswith("https://"):
                     errors.append(f"{rel}: {item_path} must be an https URL, got {value!r}")
+    _validate_userland_pin_refs(root, loaded, errors)
     return errors
 
 
@@ -575,6 +686,62 @@ class PinsValidationTest(unittest.TestCase):
             (pins_dir / "wifi.toml").write_text("not = [valid", encoding="utf-8")
             errors = validate_pins(root)
             self.assertTrue(any("invalid TOML pins/wifi.toml" in e for e in errors))
+
+    def test_userland_toolchain_pin_mutations_fail(self) -> None:
+        cases = (
+            ("signing_flags", 'signing_flags = ["-S"]', "signing_flags must be ['-Cadhoc']"),
+            ("status", 'status = "unknown"', "status must be blocked or ready"),
+            (
+                "compiler_pin",
+                'compiler_pin = "pins/gpu-userland.toml [missing]"',
+                "compiler_pin points to missing pin table",
+            ),
+            (
+                "blocker_doc",
+                'blocker_doc = "inputs/private.md"',
+                "private input path leaked",
+            ),
+        )
+        for key, replacement, needle in cases:
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pins_dir = _copy_pins(root)
+                path = pins_dir / "tooling.toml"
+                text = path.read_text(encoding="utf-8")
+                pattern = re.compile(rf"^({re.escape(key)} = ).*$", re.MULTILINE)
+                self.assertRegex(text, pattern, msg=f"anchor missing for {key}")
+                path.write_text(pattern.sub(lambda m: replacement, text, count=1), encoding="utf-8")
+                errors = validate_pins(root)
+                self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_llvm_archive_hash_and_size_mutations_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "gpu-userland.toml"
+            original = path.read_text(encoding="utf-8")
+            for old, new, needle in (
+                (
+                    'release_sha256 = "a8b141cbfa13f50d84ce545899bd311aaa60d59dfbf7f3a0cf84f25badc1544d"',
+                    'release_sha256 = "not-a-sha"',
+                    "release_sha256 must be a 64-char lowercase hex sha256",
+                ),
+                (
+                    "clang_release_size = 23507412",
+                    "clang_release_size = 0",
+                    "clang_release_size must be a positive integer",
+                ),
+                (
+                    'lld_release_url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.0/lld-19.1.0.src.tar.xz"',
+                    'lld_release_url = "http://insecure.invalid/lld.tar.xz"',
+                    "lld_release_url must be an https URL",
+                ),
+            ):
+                with self.subTest(needle=needle):
+                    path.write_text(original.replace(old, new, 1), encoding="utf-8")
+                    errors = validate_pins(root)
+                    self.assertTrue(any(needle in e for e in errors), errors)
+            path.write_text(original, encoding="utf-8")
 
 
 if __name__ == "__main__":

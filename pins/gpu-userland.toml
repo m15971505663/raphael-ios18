@@ -27,6 +27,10 @@ reference_paths = [
 ]
 
 [llvm]
+# Shared by GPU userland (ADR-0004) and the arm64e/iOS userland compiler/linker
+# toolchain (T-M2-10); clang and ld64.lld are in the same llvm-project tag.
+# Archive hashes/sizes verified 2026-12-29 by downloading each release asset
+# and running sha256sum/size (see userland/TOOLCHAIN.md).
 name = "LLVM"
 url = "https://github.com/llvm/llvm-project"
 version = "19.1.0"
@@ -35,4 +39,12 @@ tag_object = "4adc0e424295c1744456663d0809a71647321aed"
 commit = "a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4"
 license = "Apache-2.0 WITH LLVM-exception"
 release_url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.0/llvm-19.1.0.src.tar.xz"
-verified_with = "git ls-remote <url> refs/tags/llvmorg-19.1.0 refs/tags/llvmorg-19.1.0^{}"
+release_sha256 = "a8b141cbfa13f50d84ce545899bd311aaa60d59dfbf7f3a0cf84f25badc1544d"
+release_size = 67815252
+clang_release_url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.0/clang-19.1.0.src.tar.xz"
+clang_release_sha256 = "03c3be44ff8e602213222fb99645c239965623d2bf2a6e4d210249520112377e"
+clang_release_size = 23507412
+lld_release_url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.0/lld-19.1.0.src.tar.xz"
+lld_release_sha256 = "8d125e7513735c57adbdd1bbce59ff2d5844c2bf64a00ff94fe1c04b941ca2b2"
+lld_release_size = 1645272
+verified_with = "git ls-remote <url> refs/tags/llvmorg-19.1.0 refs/tags/llvmorg-19.1.0^{}; release tarballs sha256sum/size checked 2026-12-29"

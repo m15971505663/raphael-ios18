@@ -21,6 +21,44 @@ sha256 = "d7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9"
 license = "AGPL-3.0"
 verified_with = "git ls-remote <url> refs/tags/v2.1.5-procursus8"
 
+[userland_toolchain]
+# T-M2-10 arm64e/iOS userland toolchain decision record.
+#
+# Open-source compiler/linker/signer are pinned:
+#   - clang + ld64.lld: pins/gpu-userland.toml [llvm] (LLVM 19.1.0; source
+#     archives verified by sha256/size, tag/commit verified with git ls-remote)
+#   - ldid: pins/tooling.toml [ldid] (v2.1.5-procursus8; binary sha256 pinned)
+# The build framework (userland/build_framework.py) consumes these pins and
+# requires an explicit local toolchain/SDK configuration. No Apple iPhoneOS
+# SDK, libSystem/framework stubs or private headers are committed or
+# redistributable from this repository; the build remains blocked until the
+# user provides a local gitignored SDK input or approves the macOS-CI option.
+# See userland/TOOLCHAIN.md for the verified candidates, missing pieces and
+# T-M2-02/T-M2-11/T-M2-12 boundaries.
+schema_version = 1
+status = "blocked"
+target_triple = "arm64e-apple-ios18.0"
+target_arch = "arm64e"
+min_os_version = "18.0"
+compiler = "clang"
+linker = "ld64.lld"
+signer = "ldid"
+compiler_pin = "pins/gpu-userland.toml [llvm]"
+linker_pin = "pins/gpu-userland.toml [llvm]"
+signer_pin = "pins/tooling.toml [ldid]"
+signing_flags = ["-Cadhoc"]
+prebuilt_target_binaries_allowed = false
+sdk_private_input = true
+sdk_input_id = "iphoneos-sdk"
+requirements = [
+  "iphoneos-sdk-usr-include",
+  "iphoneos-sdk-usr-lib-libsystem-tbd",
+  "iphoneos-framework-stubs-and-runtime-libraries",
+]
+blocker = "no-compliant-public-iphoneos-sdk"
+blocker_doc = "userland/TOOLCHAIN.md"
+verified_with = "LLVM release tarballs sha256/size + git ls-remote; ldid sha256/tag + local minimal arm64e Mach-O ldid -Cadhoc -S smoke 2026-12-29"
+
 [dropbear]
 # T-M2-01 recovery diagnostic SSH server source pin (ADR-0009, T-M2-02).
 # Verified 2026-12-29:

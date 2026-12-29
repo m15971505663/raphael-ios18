@@ -90,3 +90,15 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
   - `ssh`：USB ECM SSH 优先、Wi-Fi SSH 回退；仅 OpenSSH 连接失败（rc=255）或超时回退，连通后远端命令非零退出不重复执行；默认命令超时 10 s、ConnectTimeout 5 s（可由 `--command-timeout`/`--connect-timeout` 覆盖）。
   - RAM 启动前置条件与证据约定：镜像须先经 `boot/integrate.py`/`boot/pack` 生成并通过本地校验；运行前应存在有效回退索引与关键分区备份引用（`preflight` 检查）；`ram-boot` 日志与 `--json` 结果保存在调用指定的绝对路径（默认 `<root>/artifacts/logs/`，gitignored），供 T-M1-16 归档 `调试记录/<日期>-ram-boot/`；任何持久写入（`flash-boot` 等）不在本工具实现范围。
   - 红线：不 flash/erase/format/reboot，不执行 `oem lock`/`fetch`；测试用本地 mock fastboot/ssh/loopback UDP/synthetic boot 镜像 fixture（`tests/test_device_tool.py`，35 项），不访问真机/网络/私有输入。
+
+## 7. Userland 构建工具链与本地配置（T-M2-10）
+
+- 工具链 pin：`pins/tooling.toml [userland_toolchain]` 固定 `arm64e-apple-ios18.0`、`clang`/`ld64.lld`（LLVM 19.1.0，`pins/gpu-userland.toml [llvm]`）、`ldid v2.1.5-procursus8`（`pins/tooling.toml [ldid]`）、`ldid -Cadhoc` 签名与禁预编译目标二进制策略。
+- **当前阻塞**：合规公开来源没有 Apple iPhoneOS SDK / `libSystem.tbd` / 框架 stub 与运行库（已评估 Apple OSS Libc/dyld/cctools、Darling 等，见 `userland/TOOLCHAIN.md`），真实 Mach-O 构建未通过；`tools/build userland --check` 会明确列出缺失项并返回非零。
+- 本地私有输入约定（全部 gitignored，不入库、不打印内容/私有值）：
+  - 配置默认 `inputs/userland/toolchain.toml`（也可 `--toolchain-config` 指向仓库外文件或 `RAPHAEL_USERLAND_TOOLCHAIN_CONFIG`）；仓库内只允许在 `inputs/` 下；
+  - 字段：`schema_version = 1`、`clang`、`ld64_lld`、`ldid`、`sdk_root`（路径可为绝对或相对仓库根；仓库内工具/SDK 必须位于 `inputs/`，否则拒绝）；
+  - 环境变量：`RAPHAEL_USERLAND_CLANG`、`RAPHAEL_USERLAND_LD64_LLD`、`RAPHAEL_USERLAND_LDID`、`RAPHAEL_USERLAND_SDK_ROOT`；CLI 参数优先于环境变量与配置文件；
+  - SDK 最低校验：`SDKSettings.json`（`CanonicalName=iphoneos*`、拒绝 simulator/macOS、`Version`）、`usr/include/`、`usr/lib/libSystem.tbd`；完整 SDK 由用户合法提供（例如 Xcode 的 `iPhoneOS*.sdk` 放到 `inputs/userland/iPhoneOS.sdk`），不得提交/分发；
+  - 框架不搜索 PATH，工具路径必须显式配置；子进程固定环境（`LC_ALL=C`/`TZ=UTC`/`SOURCE_DATE_EPOCH=0`/`ZERO_AR_DATE=1`），不执行仓库源码。
+- 入口与文档：`tools/build userland --check`、`tools/build userland --manifest userland/targets.toml [--output artifacts/userland/<ver>]`；目标 schema、签名/确定性输出与失败语义见 `userland/README.md`；工具链调查/阻塞与 T-M2-02/T-M2-11/T-M2-12 边界见 `userland/TOOLCHAIN.md`；`tests/test_userland_toolchain.py` 用 fake 工具链/合成 Mach-O 覆盖 pin、缺失/坏输入、签名失败、双构建确定性与 PATH 投毒防护。

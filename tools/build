@@ -11,6 +11,8 @@ Commands:
   boot        integrate boot-chain artifacts + kernel + ADT + profile into boot v2
   rootfs      plan/build sparse HFS+ rootfs base via one-shot Linux container
               (--dry-run/--check-layout/--validate-manifest)
+  userland    validate the arm64e/iOS toolchain pins/config (--check) or build
+              deterministic Mach-O targets from userland target manifests
 """
 from __future__ import annotations
 
@@ -369,6 +371,33 @@ def run_runtime(
     return cp.returncode
 
 
+def run_userland(root: Path, args: argparse.Namespace) -> int:
+    framework = root / "userland" / "build_framework.py"
+    if not framework.is_file():
+        print(f"build userland: missing {framework}", file=sys.stderr)
+        return 2
+    cmd = [sys.executable, str(framework), "check" if args.check else "build", "--root", str(root)]
+    for flag, value in (
+        ("--toolchain-config", args.toolchain_config),
+        ("--clang", args.clang),
+        ("--ld64-lld", args.ld64_lld),
+        ("--ldid", args.ldid),
+        ("--sdk-root", args.sdk_root),
+    ):
+        if value is not None:
+            cmd += [flag, value]
+    if not args.check:
+        for flag, value in (
+            ("--manifest", args.manifest),
+            ("--output", args.output),
+            ("--version", args.version),
+        ):
+            if value is not None:
+                cmd += [flag, value]
+    cp = subprocess.run(cmd)
+    return cp.returncode
+
+
 def _compiler_command(cxx: bool) -> list[str]:
     env_value = os.environ.get("CXX" if cxx else "CC")
     if env_value and env_value.strip():
@@ -692,8 +721,45 @@ def main(argv: list[str] | None = None) -> int:
         "--image", default=None, help="image path paired with --validate-manifest"
     )
 
+    userland = sub.add_parser(
+        "userland",
+        help="validate or build deterministic arm64e/iOS Mach-O userland targets",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Validate the pinned arm64e/iOS userland toolchain configuration (--check)\n"
+            "or compile/link/sign target manifests with an explicit local toolchain/SDK.\n"
+            "No PATH tool discovery; no Apple SDK is committed; missing local SDK/tool\n"
+            "configuration fails before any output is produced. Outputs default to\n"
+            "gitignored artifacts/userland/<version>/."
+        ),
+    )
+    userland.add_argument("--root", default=str(default_root))
+    userland.add_argument("--check", action="store_true", help="validate pins and explicit toolchain/SDK config only")
+    userland.add_argument(
+        "--manifest",
+        default=None,
+        help="target manifest TOML (default: <root>/userland/targets.toml)",
+    )
+    userland.add_argument(
+        "--output",
+        default=None,
+        help="output directory (default: <root>/artifacts/userland/<version>)",
+    )
+    userland.add_argument("--version", default=None, help="project version (default: <root>/VERSION)")
+    userland.add_argument(
+        "--toolchain-config",
+        default=None,
+        help="local toolchain TOML config (default: <root>/inputs/userland/toolchain.toml, gitignored)",
+    )
+    userland.add_argument("--clang", default=None, help="explicit clang executable path")
+    userland.add_argument("--ld64-lld", default=None, help="explicit ld64.lld executable path")
+    userland.add_argument("--ldid", default=None, help="explicit ldid executable path")
+    userland.add_argument("--sdk-root", default=None, help="explicit local iPhoneOS SDK root")
+
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
+    if args.command == "userland":
+        return run_userland(root, args)
     if args.command == "preflight":
         output = (
             Path(args.output)
