@@ -782,7 +782,7 @@
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | done | T-M1-26 | `sm8150_usb_ifnet` 可移植核心 + XNU `ue0` ifnet/dlil 胶水，UDP 5140 sink 共存；host tests + kernel CI 通过（已验收 `728b73f`）；真机验证留 T-M2-16 |
 | T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | done | T-M2-04, ADR-0006, T-M2-10（按需） | pinned QEMU VM 工具链 + AEA/APFS 提取、PAC 改写/ldid 重签、firstboot、HFS+ 载荷注入 + 真实 IPSW 构建产出 469G 稀疏镜像/manifest + host tests（已验收 `824d6f9`）；真机启动/AMFI 证据留 T-M2-16 |
-| T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | todo | T-M2-10, 用户决策方案 B（2026-12-30） | 新 macOS CI workflow（或扩展）+ Xcode iphoneos SDK 构建框架支持 + arm64e Mach-O/dylib 样例 + `ldid -Cadhoc` 签名/Mach-O 校验 + artifact 上传；真实 CI 成功 |
+| T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | done | T-M2-10, 用户决策方案 B（2026-12-30） | `userland.yml` CI + Xcode SDK 构建框架 + arm64e 样例可执行/dylib + `ldid -Cadhoc` 签名/Mach-O 校验 + artifact（已验收 `a4a05e5`/`cfadcc2`，CI run `52605702062` 成功） |
 
 ### M2 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -1063,7 +1063,7 @@
 
 ### T-M2-19 — Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证
 
-- **状态**：todo
+- **状态**：done（验收 commit `a4a05e5` + 回填 `cfadcc2`；`./tools/check` 669 项全绿；`userland.yml` `macos-15-intel` CI run `52605702062` 成功，Xcode 16.4/SDK iphoneos18.5/target arm64e-apple-ios18.0；artifact `userland-examples`：`hello-example` 50,656 B sha256 `201258ac…`、`libexample.dylib` 33,536 B sha256 `9513474b…`、manifest sha256 `46bbbf60…`，`ldid_macosx_x86_64` v2.1.5-procursus8 `-Cadhoc` flags `0x2`、Mach-O arm64e/PAC00/LC_CODE_SIGNATURE 校验通过；双构建字节一致）
 - **依赖**：T-M2-10, 用户决策方案 B（2026-12-30）
 - **目标**：按用户选择的方案 B，在 macOS CI runner（`macos-15-intel`，Xcode iPhoneOS SDK）落地可复现的真实 arm64e/iOS 用户态构建环境并产出样例 Mach-O 可执行文件与 dylib，验证 `ldid -Cadhoc` + entitlements 签名、Mach-O 校验与 artifact 上传，解除 `T-M2-02`/`T-M2-11`/`T-M2-12` 的真实二进制构建前置。
 - **范围**：
@@ -1074,7 +1074,7 @@
 - **非目标**：不实现 T-M2-02/11/12 具体工具或 Safari 修复（仅样例/框架）；不提交 SDK/私有输入/二进制；不接触设备/不写闪存；不改已验收模块/检查。
 - **验收**：
   - `./tools/check` 全绿；macOS CI workflow 实际成功并产出/校验样例 Mach-O artifact（记录 run ID、artifact 名、sha256、ldid 版本与 flags）；host tests 覆盖缺 SDK/坏输入/签名失败/mutation；无私有内容入库。
-- **证据**：验收后由主控回填 commit、CI run、artifact/manifest 哈希与证据路径。
+- **证据**：commit `a4a05e5`（回填 `cfadcc2`）；`./tools/check` 669 项全绿；`./tools/build drivers` 12 模块 22/22；`./tools/build runtime` 双构建哈希未回归；`userland.yml` CI run `52605702062` 成功（Xcode 16.4 / SDK iphoneos18.5 / `arm64e-apple-ios18.0` / `-miphoneos-version-min=18.0`）；`ldid_macosx_x86_64` v2.1.5-procursus8（3,234,544 B sha256 `d15baf44…`，AGPL-3.0，flags `-Cadhoc` 0x2）；artifact `userland-examples`：`bin/hello-example` 50,656 B sha256 `201258ac…`、`lib/libexample.dylib` 33,536 B sha256 `9513474b…`、`manifest.json` sha256 `46bbbf60…`；Mach-O arm64e/PAC00/LC_CODE_SIGNATURE/entitlements 校验通过、双构建字节一致；新增 `userland/examples/`、`.github/workflows/userland.yml`、`pins/tooling.toml [ldid.macosx_x86_64]`/`macos_runner*`、`tests/test_userland_ci.py`/扩展 `test_userland_toolchain.py`/`test_pins.py`；证据 `调试记录/2026-12-30-tm2-19-userland-ci/`；未测/遗留：真机 AMFI/entitlements/PAC/dyld 执行验证留 T-M2-16；T-M2-02/11/12 具体实现待做；Xcode/SDK 版本随 runner image 变化已记录 canonical/version/哈希。
 
 ---
 
