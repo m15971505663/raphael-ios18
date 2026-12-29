@@ -17,11 +17,14 @@ listed in <tree>/.git/info/exclude so the XNU tree stays clean; patches in
 kernel/patches/xnu-11215.81.4/ own the compat header, builtin registration and
 safe build-file wiring.
 
-Apple's hfs_iokit.h includes <AppleKeyStore/AppleKeyStoreFSServices.h> and
-declares four content-protection key wrappers.  CONFIG_PROTECT is disabled in
-this kernel (no AppleKeyStore), so the staged copy omits that include and the
-four declarations deterministically; the transformation fails closed if the
-pinned source layout does not match.
+Two deterministic source transforms adapt the pinned HFS kext sources to
+this kernel build (both fail closed if the pinned layout changes):
+  - core/hfs_iokit.h includes <AppleKeyStore/AppleKeyStoreFSServices.h> and
+    declares four content-protection key wrappers. CONFIG_PROTECT is disabled
+    (no AppleKeyStore), so the include and declarations are omitted.
+  - core/kext-config.h includes <TargetConditionals.h>, which is not on the
+    XNU -nostdlibinc kernel include path. The include is replaced with the
+    XNU_TARGET_OS_OSX target macros used by this kernel build.
 """
 from __future__ import annotations
 
@@ -49,6 +52,7 @@ REQUIRED_MEMBERS = (
     "core/hfs_vfsutils.c",
     "core/hfs_catalog.c",
     "core/hfs_iokit.h",
+    "core/kext-config.h",
     "core/MacOSStubs.c",
     "core/BTree.c",
     "hfs_encodings/hfs_encodings.c",
@@ -184,6 +188,29 @@ def _transform_iokit(text: str) -> str:
     return text[:start] + replacement + text[end:]
 
 
+def _transform_kext_config(text: str) -> str:
+    include_line = "#include <TargetConditionals.h>\n"
+    if text.count(include_line) != 1:
+        raise SetupError(
+            "kext-config.h no longer has the expected TargetConditionals include"
+        )
+    replacement = (
+        "/* raphael-ios18: kernel build has no SDK TargetConditionals.h; XNU target is OSX. */\n"
+        "#define TARGET_OS_MAC 1\n"
+        "#define TARGET_OS_OSX 1\n"
+        "#define TARGET_OS_IPHONE 0\n"
+        "#define TARGET_OS_IOS 0\n"
+        "#define TARGET_OS_SIMULATOR 0\n"
+        "#define TARGET_OS_EMBEDDED 0\n"
+        "#define TARGET_OS_WATCH 0\n"
+        "#define TARGET_OS_TV 0\n"
+        "#define TARGET_OS_BRIDGE 0\n"
+        "#define TARGET_OS_DRIVERKIT 0\n"
+        "#define TARGET_OS_MACCATALYST 0\n"
+    )
+    return text.replace(include_line, replacement, 1)
+
+
 def _write_exclude(tree: Path) -> None:
     exclude = tree / ".git" / "info" / "exclude"
     if not exclude.parent.is_dir():
@@ -252,6 +279,8 @@ def stage(root: Path, tree: Path) -> int:
             data = extracted.read()
             if rel == "core/hfs_iokit.h":
                 data = _transform_iokit(data.decode("utf-8")).encode("utf-8")
+            elif rel == "core/kext-config.h":
+                data = _transform_kext_config(data.decode("utf-8")).encode("utf-8")
             selected[rel] = data
     missing = [rel for rel in REQUIRED_MEMBERS if rel not in selected]
     if missing:

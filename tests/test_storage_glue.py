@@ -356,6 +356,15 @@ class HfsSetupHookTest(unittest.TestCase):
         "hfs_encodings/hfs_encodings.c": b"int hfs_encodings_stub(void) { return 0; }\n",
         "hfs_encodings/hfs_encodinghint.c": b"int hfs_encodinghint_stub(void) { return 0; }\n",
         "hfs_encodings/hfs_encodings.h": b"#ifndef HFS_ENC_TEST_H\n#endif\n",
+        "core/kext-config.h": (
+            b"#ifndef _hfs_config_\n#define _hfs_config_\n"
+            b"#include <TargetConditionals.h>\n"
+            b"#define HFS_COMPRESSION 1\n#define FIFO 1\n"
+            b"#if (TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)\n"
+            b"#define QUOTA 0\n#define CONFIG_PROTECT 1\n#define CONFIG_SECLUDED_RENAME 1\n"
+            b"#else\n#define QUOTA 1\n#define NAMEDSTREAMS 1\n"
+            b"#define CONFIG_HFS_DIRLINK 1\n#define CONFIG_SEARCHFS 1\n#endif\n#endif\n"
+        ),
         "core/hfs_iokit.h": (
             b"#ifndef hfs_iokit_h\n#define hfs_iokit_h\n"
             b"#include <sys/cdefs.h>\n"
@@ -436,6 +445,10 @@ class HfsSetupHookTest(unittest.TestCase):
             self.assertEqual(
                 (stage / "APPLE_LICENSE").read_bytes(), self.REQUIRED["APPLE_LICENSE"]
             )
+            kext_config = (stage / "core" / "kext-config.h").read_text(encoding="utf-8")
+            self.assertNotIn("#include <TargetConditionals.h>", kext_config)
+            self.assertIn("#define TARGET_OS_OSX 1", kext_config)
+            self.assertIn("#define TARGET_OS_IPHONE 0", kext_config)
             iokit = (stage / "core" / "hfs_iokit.h").read_text(encoding="utf-8")
             self.assertNotIn("<AppleKeyStore/", iokit)
             self.assertNotIn("aks_cred_t", iokit)
@@ -507,6 +520,15 @@ class HfsSetupHookTest(unittest.TestCase):
             result = self._run(root_b, tree_b, bad_tar)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("AppleKeyStore include", result.stderr)
+
+            bad_config = dict(self.REQUIRED)
+            bad_config["core/kext-config.h"] = b"#define HFS_COMPRESSION 1\n"
+            bad_cfg_tar = tmp / "bad_config.tar.gz"
+            self._make_tar(bad_cfg_tar, bad_config)
+            root_c, tree_c = self._fixture(tmp / "c", bad_cfg_tar)
+            result = self._run(root_c, tree_c, bad_cfg_tar)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("TargetConditionals include", result.stderr)
 
 
 class StorageGlueHostMutationTest(unittest.TestCase):
