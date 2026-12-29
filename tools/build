@@ -11,8 +11,9 @@ Commands:
   boot        integrate boot-chain artifacts + kernel + ADT + profile into boot v2
   rootfs      plan/build sparse HFS+ rootfs base via one-shot QEMU/KVM VM
               (--prepare-toolchain/--dry-run/--check-layout/--validate-manifest)
-  userland    validate the arm64e/iOS toolchain pins/config (--check) or build
-              deterministic Mach-O targets from userland target manifests
+  userland    validate the arm64e/iOS toolchain pins/config (--check), build
+              deterministic Mach-O targets (explicit toolchain or macOS Xcode
+              SDK via --xcode-sdk), or verify a published output (--verify)
   release     release manifest validation (--validate-manifest) and dry-run
               plan (--dry-run) over existing kernel/runtime/boot/rootfs
               manifests; release assembly is not implemented in the skeleton
@@ -392,9 +393,24 @@ def run_userland(root: Path, args: argparse.Namespace) -> int:
     if not framework.is_file():
         print(f"build userland: missing {framework}", file=sys.stderr)
         return 2
+    if args.verify is not None:
+        cmd = [
+            sys.executable,
+            str(framework),
+            "verify",
+            "--root",
+            str(root),
+            "--output",
+            args.verify,
+        ]
+        cp = subprocess.run(cmd)
+        return cp.returncode
     cmd = [sys.executable, str(framework), "check" if args.check else "build", "--root", str(root)]
+    if args.xcode_sdk:
+        cmd.append("--xcode-sdk")
     for flag, value in (
         ("--toolchain-config", args.toolchain_config),
+        ("--xcrun", args.xcrun),
         ("--clang", args.clang),
         ("--ld64-lld", args.ld64_lld),
         ("--ldid", args.ldid),
@@ -834,15 +850,34 @@ def main(argv: list[str] | None = None) -> int:
         help="validate or build deterministic arm64e/iOS Mach-O userland targets",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Validate the pinned arm64e/iOS userland toolchain configuration (--check)\n"
-            "or compile/link/sign target manifests with an explicit local toolchain/SDK.\n"
-            "No PATH tool discovery; no Apple SDK is committed; missing local SDK/tool\n"
+            "Validate the pinned arm64e/iOS userland toolchain configuration (--check),\n"
+            "compile/link/sign target manifests with an explicit local toolchain/SDK, or\n"
+            "use --xcode-sdk on macOS to resolve the Xcode iPhoneOS SDK, clang and linker\n"
+            "via xcrun (plan B; pinned ldid macOS binary still passed via --ldid). No PATH\n"
+            "tool discovery; no Apple SDK is committed; missing local SDK/tool\n"
             "configuration fails before any output is produced. Outputs default to\n"
-            "gitignored artifacts/userland/<version>/."
+            "gitignored artifacts/userland/<version>/. --verify independently validates\n"
+            "a published output directory/manifest."
         ),
     )
     userland.add_argument("--root", default=str(default_root))
-    userland.add_argument("--check", action="store_true", help="validate pins and explicit toolchain/SDK config only")
+    userland.add_argument("--check", action="store_true", help="validate pins and toolchain/SDK config only")
+    userland.add_argument(
+        "--verify",
+        default=None,
+        metavar="DIR",
+        help="verify a published userland output directory (manifest + Mach-O + signatures)",
+    )
+    userland.add_argument(
+        "--xcode-sdk",
+        action="store_true",
+        help="macOS only: resolve iPhoneOS SDK/clang/ld via xcrun",
+    )
+    userland.add_argument(
+        "--xcrun",
+        default=None,
+        help="explicit xcrun executable for --xcode-sdk (default /usr/bin/xcrun on macOS)",
+    )
     userland.add_argument(
         "--manifest",
         default=None,

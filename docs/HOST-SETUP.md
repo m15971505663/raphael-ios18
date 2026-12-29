@@ -124,14 +124,63 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
   - `smoke`：从 profile/board/subsystem manifest 构建确定性检查矩阵；默认/`--dry-run` 不连接不写文件；`--via-ssh` 才执行只读健康标记探针（`cat /private/var/tmp/raphael-boot-healthy`），仅输出安全投影字段并把 `evidence.json`（mode 0600）写入 `--out`（默认 `<root>/artifacts/smoke/<profile>/`）；标记非 ok/探针失败/超时为非零失败。
   - 红线：不 flash/erase/format/reboot（fastboot 守卫不变），不执行 `oem lock`/`fetch`；`fastboot getvar all` 仍仅重定向绝对 0600 文件不接管道。测试用本地 mock fastboot/ssh/loopback UDP/synthetic boot 镜像/夹具 root/payload fixture（`tests/test_device_tool.py` 35 项 + `tests/test_device_ops.py` 12 项，含缺确认/无写守卫/超时/脱敏/无重试/mutation），不访问真机/网络/私有输入。
 
-## 7. Userland 构建工具链与本地配置（T-M2-10）
+## 7. Userland 构建工具链与方案 B macOS CI（T-M2-10 / T-M2-19）
 
-- 工具链 pin：`pins/tooling.toml [userland_toolchain]` 固定 `arm64e-apple-ios18.0`、`clang`/`ld64.lld`（LLVM 19.1.0，`pins/gpu-userland.toml [llvm]`）、`ldid v2.1.5-procursus8`（`pins/tooling.toml [ldid]`）、`ldid -Cadhoc` 签名与禁预编译目标二进制策略。
-- **当前阻塞**：合规公开来源没有 Apple iPhoneOS SDK / `libSystem.tbd` / 框架 stub 与运行库（已评估 Apple OSS Libc/dyld/cctools、Darling 等，见 `userland/TOOLCHAIN.md`），真实 Mach-O 构建未通过；`tools/build userland --check` 会明确列出缺失项并返回非零。
-- 本地私有输入约定（全部 gitignored，不入库、不打印内容/私有值）：
-  - 配置默认 `inputs/userland/toolchain.toml`（也可 `--toolchain-config` 指向仓库外文件或 `RAPHAEL_USERLAND_TOOLCHAIN_CONFIG`）；仓库内只允许在 `inputs/` 下；
-  - 字段：`schema_version = 1`、`clang`、`ld64_lld`、`ldid`、`sdk_root`（路径可为绝对或相对仓库根；仓库内工具/SDK 必须位于 `inputs/`，否则拒绝）；
-  - 环境变量：`RAPHAEL_USERLAND_CLANG`、`RAPHAEL_USERLAND_LD64_LLD`、`RAPHAEL_USERLAND_LDID`、`RAPHAEL_USERLAND_SDK_ROOT`；CLI 参数优先于环境变量与配置文件；
-  - SDK 最低校验：`SDKSettings.json`（`CanonicalName=iphoneos*`、拒绝 simulator/macOS、`Version`）、`usr/include/`、`usr/lib/libSystem.tbd`；完整 SDK 由用户合法提供（例如 Xcode 的 `iPhoneOS*.sdk` 放到 `inputs/userland/iPhoneOS.sdk`），不得提交/分发；
-  - 框架不搜索 PATH，工具路径必须显式配置；子进程固定环境（`LC_ALL=C`/`TZ=UTC`/`SOURCE_DATE_EPOCH=0`/`ZERO_AR_DATE=1`），不执行仓库源码。
-- 入口与文档：`tools/build userland --check`、`tools/build userland --manifest userland/targets.toml [--output artifacts/userland/<ver>]`；目标 schema、签名/确定性输出与失败语义见 `userland/README.md`；工具链调查/阻塞与 T-M2-02/T-M2-11/T-M2-12 边界见 `userland/TOOLCHAIN.md`；`tests/test_userland_toolchain.py` 用 fake 工具链/合成 Mach-O 覆盖 pin、缺失/坏输入、签名失败、双构建确定性与 PATH 投毒防护。
+- **用户决策（2026-12-30）**：采用**方案 B**——macOS CI runner（`macos-15-intel`）
+  使用 Xcode iPhoneOS SDK 构建真实 arm64e/iOS 用户态 Mach-O/ dylib；T-M2-19 已在
+  `.github/workflows/userland.yml` 落地并验证。Apple SDK 只在 runner 使用，
+  不提交、不分发；本机 Linux 不能使用 `--xcode-sdk`。
+- 工具链 pin（`pins/tooling.toml [userland_toolchain]`）：`status="ready"`、
+  `target_triple="arm64e-apple-ios18.0"`、`target_arch="arm64e"`、
+  `min_os_version="18.0"`、`ldid -Cadhoc`、禁预编译目标二进制；
+  `macos_runner="macos-15-intel"`、`macos_runner_mode="xcode-iphoneos-sdk"`、
+  `macos_runner_linker="xcode-ld"`、`macos_runner_ldid_asset="macosx_x86_64"`。
+- 签名器 asset pin：
+  - Linux x86_64：`pins/tooling.toml [ldid]`（`v2.1.5-procursus8`，3,785,216 B
+    `d7d8c8b0…`，AGPL-3.0，本机 `~/.local/bin/ldid`）；
+  - macOS x86_64：`pins/tooling.toml [ldid.macosx_x86_64]`（同 tag/commit，
+    `ldid_macosx_x86_64`，3,234,544 B
+    `d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6`，
+    AGPL-3.0，2026-12-30 下载核验；workflow 每次按 pin 校验后放入 gitignored
+    `inputs/userland/toolchain/ldid_macosx_x86_64`）。
+- 方案 B 入口（CI 与本地 macOS 同款）：
+  ```sh
+  ./tools/build userland --xcode-sdk \
+    --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+    --manifest userland/examples/targets.toml \
+    --output artifacts/userland-ci/run1
+  ./tools/build userland --verify artifacts/userland-ci/run1
+  ```
+  - `--xcode-sdk` 仅 macOS（`darwin`）：通过固定 `/usr/bin/xcrun`（或显式
+    `--xcrun`/`RAPHAEL_USERLAND_XCRUN`/配置 `xcrun`）执行
+    `xcrun --sdk iphoneos --show-sdk-path`、`--find clang`、`--find ld`；
+    SDK 校验 `SDKSettings.json`（`CanonicalName=iphoneos*`，拒绝
+    simulator/macOS、`Version`）、`usr/include/`、`usr/lib/libSystem.tbd`；
+    缺 SDK/非 macOS/缺工具明确失败且不产半成品；不搜索 PATH。
+  - 编译/链接参数：`--target=arm64e-apple-ios18.0 -isysroot <sdk>
+    -miphoneos-version-min=18.0`；链接 Xcode `ld -arch arm64e
+    -platform_version ios 18.0 <sdk Version> -syslibroot <sdk> ... -lSystem`；
+    签名 `ldid -Cadhoc -S<entitlements>|-S`；校验 Mach-O 类型/CPU subtype
+    （arm64e=2）/`LC_CODE_SIGNATURE`/CodeDirectory `CS_ADHOC (0x2)`/嵌入
+    entitlements 与源 plist 一致；manifest 记录工具（含 xcrun）哈希与 SDK
+    canonical/version（无绝对路径/私有值）。
+- 方案 A（显式本地 SDK，仍支持）：配置默认 gitignored
+  `inputs/userland/toolchain.toml`（`schema_version=1`；可选 `mode="explicit"`
+  或 `mode="xcode"`；字段 `clang`、`ld64_lld`、`ldid`、`sdk_root`、`xcrun`），
+  也可用 `--toolchain-config`、`--clang/--ld64-lld/--ldid/--sdk-root`、
+  `RAPHAEL_USERLAND_TOOLCHAIN_CONFIG`/`RAPHAEL_USERLAND_{CLANG,LD64_LLD,LDID,SDK_ROOT}`
+  （CLI > 环境变量 > 配置）；仓库内配置/工具/SDK 只允许位于 gitignored
+  `inputs/`；显式模式固定 LLVM 19.1.0 `clang`/`ld64.lld` + Linux `ldid`；缺
+  本地 SDK 时 `tools/build userland --check` 明确失败。
+- `.github/workflows/userland.yml`：`macos-15-intel`（push 覆盖
+  `userland/**`、`tools/build`、`pins/tooling.toml`、`pins/gpu-userland.toml`、
+  workflow 及 `workflow_dispatch`；concurrency）；记录 Xcode/SDK、运行
+  `tests/test_userland_toolchain.py`/`test_userland_ci.py`/`test_pins.py`、按 pin
+  校验下载 ldid macOS、构建 examples 两次并 `diff -r` 验证确定性、`--verify`
+  校验 Mach-O/签名/manifest、上传 `userland-examples` artifact（不含 SDK/私有）。
+- 合成样例 `userland/examples/`（SPDX 完整）：`hello-example`（`MH_EXECUTE` +
+  entitlements）/ `libexample.dylib`（`MH_DYLIB`）；不实现 T-M2-02/11/12 具体
+  工具或 Safari 修复。未测：真机 AMFI/entitlements/PAC/dyld 执行（T-M2-16）。
+- 文档：`userland/README.md`（schema/模式/构建/校验/测试）、
+  `userland/TOOLCHAIN.md`（pin 核验、方案 B 决策/步骤/局限）、
+  `tests/test_userland_toolchain.py`、`tests/test_userland_ci.py`。

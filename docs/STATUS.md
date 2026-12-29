@@ -395,6 +395,11 @@
 - 文档/测试：`userland/README.md` 记录目标 schema/流程/签名验证与 T-M2-02/T-M2-11/T-M2-12 边界；`userland/TOOLCHAIN.md` 记录阻塞报告/来源核验/所需用户输入/候选评估；`docs/HOST-SETUP.md` 第 7 节记录本地配置与 SDK 约定；`pins/tooling.toml [userland_toolchain]` status=`blocked` + `pins/gpu-userland.toml [llvm]` 归档哈希；`tests/test_pins.py` 扩展 userland pin/LLVM 哈希/引用/私有泄漏 mutation；新增 `tests/test_userland_toolchain.py` 14 项（pin/文档一致性、fake 工具链 check/build 确定性、PATH 投毒不调用、缺配置聚合、路径约束、坏 SDK 变体、CLI>env 优先级、坏 pin、签名失败/no-op/截断/越界、clang/ld64 失败、旧输出保留/无半成品、签名 guard mutation、缺源/预编译/坏 entitlements/非法 manifest、tools/build userland CLI/默认输出与路径限制、无 shutil.which/shell/硬编码私有路径）。
 - 验证与边界：`./tools/check` 全绿（580 项）、`./tools/build drivers` 12 模块 21/21、`./tools/build runtime` 双构建一致、`tools/xnu-tree verify kernel/worktree/tm126-xnu` 5 patches 通过；`./tools/build userland --check` 在本机明确非零失败（缺本地 SDK/toolchain 配置，不产半成品）；真实工具链构建未通过（阻塞）；不改 `docs/TASKS.md`、不实现具体工具/Safari 修复/recovery 载荷；未接触设备/未写闪存/未提交 Apple 私有 SDK/头文件/二进制。解阻后 T-M2-02/T-M2-11/T-M2-12 可直接使用本框架与 manifest；当前可先做纯逻辑/契约/host 测试但不能伪造 Mach-O。
 
+## Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证（T-M2-19，实施中）
+
+- 用户 2026-12-30 选择方案 B；扩展 `userland/build_framework.py`/`tools/build userland` 支持 macOS `--xcode-sdk`（`xcrun --sdk iphoneos --show-sdk-path`/`--find clang`/`--find ld`）、`--xcrun`、严格 Mach-O/CodeDirectory `CS_ADHOC`/嵌入 entitlements 校验与 `--verify`；非 macOS/缺 SDK 明确失败且不搜索 PATH；保留显式模式与原有 fake-toolchain 测试。
+- 新增 `userland/examples/` 合成样例（`hello-example` 可执行 + entitlements、`libexample.dylib` dylib，SPDX 完整）；新增 `.github/workflows/userland.yml`（`macos-15-intel`）按 `pins/tooling.toml [ldid.macosx_x86_64]` 校验下载 `ldid_macosx_x86_64`（3,234,544 B sha256 `d15baf44…`，AGPL-3.0），两次构建 `diff -r` 验确定性、`--verify` 校验并上传 `userland-examples` artifact；新增 `tests/test_userland_ci.py` 与扩展 `tests/test_userland_toolchain.py`/`tests/test_pins.py`；更新 `userland/README.md`/`TOOLCHAIN.md`/`docs/HOST-SETUP.md`；未改 `docs/TASKS.md`、不接触设备/不写闪存/不提交 SDK 或产物。
+
 ## USB ECM `ue0` BSD ifnet 桥与用户态网络路径（T-M2-17，实现完成待主控验收，kernel CI run `52516472585`）
 
 - 目标与边界：按 ADR-0009（`docs/adr/0009-recovery-payload-abi.md`）在已验收 T-M1-26 DWC3/CDC-ECM 原始帧与 UDP 5140 sink 上补齐最小 `ue0` Ethernet ifnet 桥（接口注册/起停、MTU 1500、运行时 MAC 注入、RX 投递 dlil、TX 队列到 ECM 帧、队列/背压/错误传播、与 UDP 5140 日志 sink 共存），不实现 SSH server/用户态载荷（T-M2-02）、DHCP/SSH 协议、Wi-Fi/USB host/mass storage/USB3，不接触设备/不写闪存。

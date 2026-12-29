@@ -119,7 +119,7 @@ header = struct.pack(
 open(out, "wb").write(header + cmds + payload)
 """
 
-FAKE_LDID_TEMPLATE = """#!/usr/bin/python3
+FAKE_LDID_TEMPLATE = r"""#!/usr/bin/python3
 import json
 import struct
 import sys
@@ -127,7 +127,7 @@ import sys
 MODE = __MODE__
 args = sys.argv[1:]
 with open(__LOG__, "a", encoding="utf-8") as log:
-    log.write(json.dumps(["ldid", *args]) + "\\n")
+    log.write(json.dumps(["ldid", *args]) + "\n")
 if MODE == "fail":
     print("fake ldid: intentional failure", file=sys.stderr)
     raise SystemExit(7)
@@ -163,7 +163,6 @@ if magic != 0xFEEDFACF:
     raise SystemExit(5)
 old_cmds = data[32 : 32 + sizeofcmds]
 trailing = data[32 + sizeofcmds :]
-sig = b"FAKE-SIG:" + (open(entitlements, "rb").read() if entitlements else b"")
 if MODE == "bad-range":
     new_cmd = struct.pack("<IIII", 0x1D, 16, len(data) + 16, 999999)
     new_sizeofcmds = sizeofcmds + 16
@@ -172,15 +171,83 @@ if MODE == "bad-range":
     )
     open(path, "wb").write(new_header + old_cmds + new_cmd + trailing)
     raise SystemExit(0)
+cd_flags = 0 if MODE == "bad-flags" else 2
+code_directory = struct.pack(
+    ">9I4BI", 0xFADE0C02, 44, 0x20400, cd_flags, 0, 0, 0, 0, 0, 32, 2, 0, 0, 0
+)
+slots = [(0, code_directory)]
+ent_payload = None
+if MODE == "extra-entitlements":
+    ent_payload = (
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        b'"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        b'<plist version="1.0"><dict><key>com.apple.extra</key><true/></dict></plist>\n'
+    )
+elif entitlements and MODE != "no-entitlements":
+    if MODE == "wrong-entitlements":
+        ent_payload = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<plist version="1.0"><dict><key>com.apple.wrong</key><true/></dict></plist>\n'
+        )
+    else:
+        ent_payload = open(entitlements, "rb").read()
+if ent_payload is not None:
+    ent_blob = struct.pack(">II", 0xFADE7171, 8 + len(ent_payload)) + ent_payload
+    slots.append((5, ent_blob))
+header_len = 12 + 8 * len(slots)
+offset = header_len
+slot_table = b""
+blobs = b""
+for slot_type, blob in slots:
+    slot_table += struct.pack(">II", slot_type, offset)
+    blobs += blob
+    offset += len(blob)
+super_magic = 0xDEADBEEF if MODE == "bad-superblob" else 0xFADE0CC0
+superblob = (
+    struct.pack(">III", super_magic, header_len + len(blobs), len(slots))
+    + slot_table
+    + blobs
+)
 dataoff = 32 + sizeofcmds + 16 + len(trailing)
-new_cmd = struct.pack("<IIII", 0x1D, 16, dataoff, len(sig))
+new_cmd = struct.pack("<IIII", 0x1D, 16, dataoff, len(superblob))
 new_sizeofcmds = sizeofcmds + 16
 new_header = struct.pack(
     "<IIIIIIII", magic, cpu, sub, filetype, ncmds + 1, new_sizeofcmds, flags, reserved
 )
-open(path, "wb").write(new_header + old_cmds + new_cmd + trailing + sig)
+open(path, "wb").write(new_header + old_cmds + new_cmd + trailing + superblob)
 """
 
+FAKE_XCRUN_TEMPLATE = r"""#!/usr/bin/python3
+import json
+import sys
+
+MODE = __MODE__
+args = sys.argv[1:]
+with open(__LOG__, "a", encoding="utf-8") as log:
+    log.write(json.dumps(["xcrun", *args]) + "\n")
+if MODE == "fail-sdk" and "--show-sdk-path" in args:
+    print("xcrun: error: SDK iphoneos not found", file=sys.stderr)
+    raise SystemExit(3)
+if MODE == "fail-clang" and "clang" in args:
+    print("xcrun: error: clang not found", file=sys.stderr)
+    raise SystemExit(4)
+if MODE == "fail-ld" and "ld" in args:
+    print("xcrun: error: ld not found", file=sys.stderr)
+    raise SystemExit(5)
+if args == ["--sdk", "iphoneos", "--show-sdk-path"]:
+    if MODE == "relative-sdk":
+        print(__REL_SDK__)
+    else:
+        print(__SDK__)
+elif args == ["--sdk", "iphoneos", "--find", "clang"]:
+    print(__CLANG__)
+elif args == ["--sdk", "iphoneos", "--find", "ld"]:
+    print(__LD__)
+else:
+    print("fake xcrun: unexpected args: " + " ".join(args), file=sys.stderr)
+    raise SystemExit(2)
+"""
 
 class FakeFixture:
     def __init__(self) -> None:
@@ -235,6 +302,8 @@ class FakeFixture:
             json.dumps({"Version": "18.0", "CanonicalName": "iphoneos18.0"}) + "\n",
             encoding="utf-8",
         )
+        self.xcrun = self.tool_dir / "xcrun"
+        self.write_xcrun("ok")
         self.config = self.root / "inputs" / "userland" / "toolchain.toml"
         self.write_config()
         self.manifest = self.root / "userland" / "targets.toml"
@@ -264,6 +333,33 @@ class FakeFixture:
         source = FAKE_LDID_TEMPLATE.replace("__LOG__", repr(str(self.calls_log))).replace("__MODE__", repr(mode))
         self.ldid.write_text(source, encoding="utf-8")
         os.chmod(self.ldid, 0o755)
+
+    def write_xcrun(self, mode: str = "ok", sdk_path: Path | None = None) -> None:
+        source = (
+            FAKE_XCRUN_TEMPLATE.replace("__LOG__", repr(str(self.calls_log)))
+            .replace("__MODE__", repr(mode))
+            .replace("__SDK__", repr(str(sdk_path or self.sdk)))
+            .replace("__REL_SDK__", repr("inputs/userland/sdk"))
+            .replace("__CLANG__", repr(str(self.clang)))
+            .replace("__LD__", repr(str(self.ld64_lld)))
+        )
+        self.xcrun.write_text(source, encoding="utf-8")
+        os.chmod(self.xcrun, 0o755)
+
+    def write_xcode_config(
+        self,
+        *,
+        xcrun: str = "inputs/userland/toolchain/xcrun",
+        ldid: str = "inputs/userland/toolchain/ldid",
+    ) -> None:
+        lines = [
+            "schema_version = 1",
+            'mode = "xcode"',
+            f'xcrun = "{xcrun}"',
+        ]
+        if ldid:
+            lines.append(f'ldid = "{ldid}"')
+        self.config.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def write_config(self, text: str | None = None) -> None:
         if text is None:
@@ -316,6 +412,50 @@ class FakeFixture:
         )
         return rc, stdout, stderr, out
 
+    def run_framework_inprocess(
+        self, *args: str, platform: str = "darwin", env: dict[str, str] | None = None
+    ) -> tuple[int, str, str]:
+        import contextlib
+        import importlib.util
+        import io
+
+        spec = importlib.util.spec_from_file_location(
+            "raphael_userland_framework_test", self.root / FRAMEWORK_REL
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        out = io.StringIO()
+        err = io.StringIO()
+        old_platform = sys.platform
+        old_env = os.environ.copy()
+        sys.platform = platform
+        if env is not None:
+            os.environ.clear()
+            os.environ.update(env)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = module.main([*args, "--root", str(self.root)])
+        finally:
+            sys.platform = old_platform
+            os.environ.clear()
+            os.environ.update(old_env)
+        return rc, out.getvalue(), err.getvalue()
+
+    def run_build_inprocess_darwin(self, output: str) -> tuple[int, str, str, Path]:
+        rc, stdout, stderr = self.run_framework_inprocess(
+            "build",
+            "--manifest",
+            str(self.manifest),
+            "--output",
+            output,
+            platform="darwin",
+        )
+        out = Path(output)
+        if not out.is_absolute():
+            out = self.root / out
+        return rc, stdout, stderr, out
+
     def cleanup(self) -> None:
         self.tmp.cleanup()
 
@@ -340,13 +480,25 @@ class UserlandToolchainTest(unittest.TestCase):
         tooling = tomllib.loads((ROOT / "pins" / "tooling.toml").read_text(encoding="utf-8"))
         userland = tooling["userland_toolchain"]
         self.assertEqual(userland["schema_version"], 1)
-        self.assertEqual(userland["status"], "blocked")
+        self.assertEqual(userland["status"], "ready")
         self.assertEqual(userland["target_arch"], "arm64e")
         self.assertEqual(userland["target_triple"], "arm64e-apple-ios18.0")
         self.assertEqual(userland["signing_flags"], ["-Cadhoc"])
         self.assertFalse(userland["prebuilt_target_binaries_allowed"])
         self.assertTrue(userland["sdk_private_input"])
         self.assertIn("iphoneos-sdk", userland["sdk_input_id"])
+        self.assertEqual(userland["macos_runner"], "macos-15-intel")
+        self.assertEqual(userland["macos_runner_mode"], "xcode-iphoneos-sdk")
+        self.assertEqual(userland["macos_runner_linker"], "xcode-ld")
+        self.assertEqual(userland["macos_runner_ldid_asset"], "macosx_x86_64")
+        macos_ldid = tooling["ldid"]["macosx_x86_64"]
+        self.assertEqual(
+            macos_ldid["sha256"],
+            "d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6",
+        )
+        self.assertEqual(macos_ldid["size"], 3234544)
+        self.assertEqual(macos_ldid["platform"], "macosx-x86_64")
+        self.assertEqual(macos_ldid["license"], "AGPL-3.0")
         llvm = tomllib.loads((ROOT / "pins" / "gpu-userland.toml").read_text(encoding="utf-8"))["llvm"]
         self.assertEqual(
             llvm["release_sha256"],
@@ -370,24 +522,28 @@ class UserlandToolchainTest(unittest.TestCase):
             self.assertTrue((ROOT / rel).is_file(), msg=f"missing {rel}")
         blocker = (ROOT / "userland" / "TOOLCHAIN.md").read_text(encoding="utf-8")
         for marker in (
-            "BLOCKED",
+            "方案 B",
             "iPhoneOS SDK",
             "inputs/userland/toolchain.toml",
             "ldid -Cadhoc",
             "T-M2-02",
             "T-M2-11",
             "T-M2-12",
+            "T-M2-19",
             "libSystem.tbd",
             "方案 A",
-            "方案 B",
+            "macos-15-intel",
+            "ldid_macosx_x86_64",
+            "xcrun --sdk iphoneos --show-sdk-path",
         ):
             self.assertIn(marker, blocker)
         status = (ROOT / "docs" / "STATUS.md").read_text(encoding="utf-8")
         self.assertIn("T-M2-10", status)
-        self.assertIn("no-compliant-public-iphoneos-sdk", status)
+        self.assertIn("T-M2-19", status)
         host = (ROOT / "docs" / "HOST-SETUP.md").read_text(encoding="utf-8")
         self.assertIn("userland", host)
         self.assertIn("iPhoneOS SDK", host)
+        self.assertIn("--xcode-sdk", host)
 
     def test_check_passes_with_fake_toolchain_without_running_tools(self) -> None:
         poison = self.fx.root / "poison"
@@ -597,6 +753,9 @@ class UserlandToolchainTest(unittest.TestCase):
         self.assertEqual(manifest["target"]["triple"], "arm64e-apple-ios18.0")
         self.assertEqual(manifest["target"]["arch"], "arm64e")
         self.assertEqual(manifest["target"]["sdk"], {"canonical_name": "iphoneos18.0", "version": "18.0"})
+        self.assertEqual(manifest["toolchain"]["mode"], "explicit")
+        self.assertEqual(manifest["toolchain"]["linker"], "ld64.lld")
+        self.assertIsNone(manifest["toolchain"]["xcrun_sha256"])
         self.assertEqual(manifest["pins"]["tooling_sha256"], _sha256_file(self.fx.root / "pins" / "tooling.toml"))
         self.assertEqual(manifest["pins"]["gpu_userland_sha256"], _sha256_file(self.fx.root / "pins" / "gpu-userland.toml"))
         self.assertEqual(manifest["toolchain"]["compiler_sha256"], _sha256_file(self.fx.clang))
@@ -616,15 +775,22 @@ class UserlandToolchainTest(unittest.TestCase):
         self.assertEqual(exe["signature"]["flags"], ["-Cadhoc"])
         self.assertEqual(exe["signature"]["type"], "ldid-adhoc")
         self.assertNotEqual(exe["signature"]["unsigned_sha256"], exe["signature"]["signed_sha256"])
-        self.assertEqual(
-            exe["signature"]["code_signature"]["dataoff"] + exe["signature"]["code_signature"]["datasize"],
-            exe["size"],
-        )
+        exe_sig = exe["signature"]["code_signature"]
+        self.assertEqual(exe_sig["dataoff"] + exe_sig["datasize"], exe["size"])
+        self.assertEqual(exe_sig["code_directory_flags"], 2)
+        self.assertTrue(exe_sig["adhoc"])
+        self.assertEqual(exe_sig["embedded_entitlements_sha256"], _sha256_file(self.fx.entitlements))
+        self.assertEqual(exe["macho"]["cputype"], 0x0100000C)
+        self.assertEqual(exe["macho"]["cpusubtype"], 2)
+        self.assertEqual(exe["macho"]["filetype"], 2)
         dylib = by_name["hello-dylib"]
         self.assertEqual(dylib["kind"], "dylib")
         self.assertEqual(dylib["install_name"], "@rpath/libhello.dylib")
         self.assertIsNone(dylib["entitlements"])
         self.assertNotEqual(dylib["signature"]["unsigned_sha256"], dylib["signature"]["signed_sha256"])
+        self.assertEqual(dylib["signature"]["code_signature"]["code_directory_flags"], 2)
+        self.assertIsNone(dylib["signature"]["code_signature"]["embedded_entitlements_sha256"])
+        self.assertEqual(dylib["macho"]["filetype"], 6)
 
         # Tool invocation shape: explicit paths, C sources relative to repo,
         # -Cadhoc, attached -Sentitlements for entitlements target, bare -S otherwise.
@@ -646,6 +812,7 @@ class UserlandToolchainTest(unittest.TestCase):
         clang_calls = [c for c in first_calls if c[0] == "clang"]
         self.assertTrue(all("--target=arm64e-apple-ios18.0" in c for c in clang_calls))
         self.assertTrue(all("-isysroot" in c for c in clang_calls))
+        self.assertTrue(all("-miphoneos-version-min=18.0" in c for c in clang_calls))
         exe_clang_calls = [c for c in clang_calls if "userland/tools/hello.c" in c]
         self.assertEqual(len(exe_clang_calls), 1)
         self.assertIn("-Iuserland/include", exe_clang_calls[0])
@@ -675,6 +842,11 @@ class UserlandToolchainTest(unittest.TestCase):
             ("noop", "no valid LC_CODE_SIGNATURE"),
             ("truncate", "Mach-O"),
             ("bad-range", "LC_CODE_SIGNATURE range is outside the file"),
+            ("bad-flags", "CS_ADHOC"),
+            ("no-entitlements", "no embedded entitlements slot"),
+            ("wrong-entitlements", "do not match"),
+            ("extra-entitlements", "unexpected embedded entitlements"),
+            ("bad-superblob", "superblob magic"),
         ):
             with self.subTest(mode=mode):
                 self.fx.set_ldid(mode)
@@ -887,6 +1059,245 @@ class UserlandToolchainTest(unittest.TestCase):
         self.assertTrue((default_out / "manifest.json").is_file())
         manifest = json.loads((default_out / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["project_version"], "0.2.0")
+
+    # -- plan B macOS CI xcode SDK mode --------------------------------------
+
+    def test_xcode_mode_requires_macos_and_rejects_conflicting_explicit_args(self) -> None:
+        self.fx.write_xcrun("ok")
+        self.fx.write_xcode_config()
+        self.fx.clear_calls()
+        rc, stdout, stderr = _run(
+            [sys.executable, str(TOOLS_BUILD), "userland", "--root", str(self.fx.root), "--check"]
+        )
+        self.assertEqual(rc, 1, msg=f"stdout={stdout}\nstderr={stderr}")
+        self.assertIn("requires a macOS (darwin) host", stderr)
+        self.assertEqual(self.fx.calls(), [], "non-macOS xcode mode must not invoke xcrun")
+
+        self.fx.write_config()  # explicit clang/ld64_lld/sdk_root
+        rc, stdout, stderr = self.fx.run_check(
+            "--xcode-sdk", "--ldid", "inputs/userland/toolchain/ldid"
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("do not also set clang", stderr)
+        self.assertIn("do not also set ld64_lld", stderr)
+        self.assertIn("do not also set sdk_root", stderr)
+
+        self.fx.write_xcode_config()
+        rc, stdout, stderr = self.fx.run_check("--clang", "inputs/userland/toolchain/clang")
+        self.assertEqual(rc, 1)
+        self.assertIn("do not also set clang", stderr)
+
+        self.fx.write_config()
+        rc, stdout, stderr = self.fx.run_check("--xcrun", "inputs/userland/toolchain/xcrun")
+        # In explicit mode xcrun is rejected (no xcode mode selected).
+        self.assertEqual(rc, 1)
+        self.assertIn("xcrun is only valid in xcode SDK mode", stderr)
+
+        # CLI --xcode-sdk works without any toolchain config file.
+        self.fx.config.unlink()
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "check",
+            "--xcode-sdk",
+            "--xcrun",
+            "inputs/userland/toolchain/xcrun",
+            "--ldid",
+            "inputs/userland/toolchain/ldid",
+            platform="darwin",
+        )
+        self.assertEqual(rc, 0, msg=f"stdout={stdout}\nstderr={stderr}")
+        self.assertIn("userland check: OK", stdout)
+
+    def test_xcode_mode_resolves_via_xcrun_and_builds_deterministically(self) -> None:
+        self.fx.write_xcrun("ok")
+        self.fx.write_xcode_config()
+        self.fx.clear_calls()
+        rc, stdout, stderr = self.fx.run_framework_inprocess("check", platform="darwin")
+        self.assertEqual(rc, 0, msg=f"stdout={stdout}\nstderr={stderr}")
+        calls = self.fx.calls()
+        self.assertEqual(calls[0], ["xcrun", "--sdk", "iphoneos", "--show-sdk-path"])
+        self.assertEqual(calls[1], ["xcrun", "--sdk", "iphoneos", "--find", "clang"])
+        self.assertEqual(calls[2], ["xcrun", "--sdk", "iphoneos", "--find", "ld"])
+        self.assertEqual(len(calls), 3, "check must not compile/link/sign")
+
+        self.fx.clear_calls()
+        rc1, stdout1, stderr1 = self.fx.run_framework_inprocess(
+            "build",
+            "--manifest",
+            str(self.fx.manifest),
+            "--output",
+            "artifacts/xcode-out1",
+            platform="darwin",
+        )
+        self.assertEqual(rc1, 0, msg=f"stdout={stdout1}\nstderr={stderr1}")
+        first_calls = self.fx.calls()
+        self.fx.clear_calls()
+        rc2, stdout2, stderr2 = self.fx.run_framework_inprocess(
+            "build",
+            "--manifest",
+            str(self.fx.manifest),
+            "--output",
+            "artifacts/xcode-out2",
+            platform="darwin",
+        )
+        self.assertEqual(rc2, 0, msg=f"stdout={stdout2}\nstderr={stderr2}")
+        for rel in ("manifest.json", "bin/hello-tool", "lib/libhello.dylib"):
+            self.assertEqual(
+                _sha256_file(self.fx.root / "artifacts" / "xcode-out1" / rel),
+                _sha256_file(self.fx.root / "artifacts" / "xcode-out2" / rel),
+                msg=rel,
+            )
+        xcrun_calls = [c for c in first_calls if c[0] == "xcrun"]
+        self.assertEqual(
+            xcrun_calls,
+            [
+                ["xcrun", "--sdk", "iphoneos", "--show-sdk-path"],
+                ["xcrun", "--sdk", "iphoneos", "--find", "clang"],
+                ["xcrun", "--sdk", "iphoneos", "--find", "ld"],
+            ],
+        )
+        clang_calls = [c for c in first_calls if c[0] == "clang"]
+        self.assertTrue(clang_calls)
+        for call in clang_calls:
+            self.assertIn("--target=arm64e-apple-ios18.0", call)
+            self.assertIn("-miphoneos-version-min=18.0", call)
+            self.assertIn(str(self.fx.sdk.resolve()), call)
+        ld_calls = [c for c in first_calls if c[0] == "ld64.lld"]
+        self.assertTrue(ld_calls)
+        for call in ld_calls:
+            self.assertIn("-arch", call)
+            self.assertEqual(call[call.index("-arch") + 1], "arm64e")
+            self.assertIn("-platform_version", call)
+            self.assertEqual(call[call.index("-platform_version") + 1 : call.index("-platform_version") + 4], ["ios", "18.0", "18.0"])
+            self.assertIn("-syslibroot", call)
+            self.assertIn("-lSystem", call)
+        ldid_calls = [c for c in first_calls if c[0] == "ldid"]
+        self.assertEqual(len(ldid_calls), 2)
+        self.assertTrue(all("-Cadhoc" in c for c in ldid_calls))
+
+        out1 = self.fx.root / "artifacts" / "xcode-out1"
+        manifest = json.loads((out1 / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["toolchain"]["mode"], "xcode")
+        self.assertEqual(manifest["toolchain"]["linker"], "xcode-ld")
+        self.assertEqual(manifest["toolchain"]["xcrun_sha256"], _sha256_file(self.fx.xcrun))
+        self.assertEqual(manifest["toolchain"]["compiler_sha256"], _sha256_file(self.fx.clang))
+        self.assertEqual(manifest["toolchain"]["linker_sha256"], _sha256_file(self.fx.ld64_lld))
+        self.assertEqual(manifest["toolchain"]["signer_sha256"], _sha256_file(self.fx.ldid))
+        exe = {t["name"]: t for t in manifest["targets"]}["hello-tool"]
+        self.assertEqual(exe["signature"]["code_signature"]["code_directory_flags"], 2)
+        self.assertTrue(exe["signature"]["code_signature"]["adhoc"])
+
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "verify", "--output", "artifacts/xcode-out1", platform="darwin"
+        )
+        self.assertEqual(rc, 0, msg=f"stdout={stdout}\nstderr={stderr}")
+        self.assertIn("userland verify: OK (2 target(s))", stdout)
+
+    def test_xcode_mode_missing_or_broken_sdk_and_tools_fail_without_output(self) -> None:
+        self.fx.write_xcode_config()
+        cases = (
+            ("fail-sdk", "xcrun --show-sdk-path failed"),
+            ("fail-clang", "xcrun --find clang failed"),
+            ("fail-ld", "xcrun --find ld failed"),
+            ("relative-sdk", "non-absolute SDK path"),
+        )
+        for mode, needle in cases:
+            with self.subTest(mode=mode):
+                self.fx.write_xcrun(mode)
+                self.fx.clear_calls()
+                rc, stdout, stderr, out = self.fx.run_build_inprocess_darwin(
+                    "artifacts/fail-"+mode
+                )
+                self._assert_fail_no_output(rc, stdout, stderr, out, needle)
+                calls = self.fx.calls()
+                self.assertTrue(calls)
+                self.assertTrue(all(c[0] == "xcrun" for c in calls))
+
+        # xcrun returning a simulator SDK must be rejected by SDK validation.
+        bad_sdk = self.fx.root / "inputs" / "userland" / "simulator.sdk"
+        shutil.copytree(self.fx.sdk, bad_sdk)
+        (bad_sdk / "SDKSettings.json").write_text(
+            json.dumps({"Version": "18.0", "CanonicalName": "iphonesimulator18.0"}),
+            encoding="utf-8",
+        )
+        self.fx.write_xcrun("ok", sdk_path=bad_sdk)
+        rc, stdout, stderr, out = self.fx.run_build_inprocess_darwin("artifacts/fail-sim")
+        self._assert_fail_no_output(rc, stdout, stderr, out, "not an iPhoneOS device SDK")
+
+        # Missing xcrun executable and missing ldid fail clearly before output.
+        self.fx.write_xcode_config(xcrun="inputs/userland/toolchain/missing-xcrun")
+        rc, stdout, stderr, out = self.fx.run_build_inprocess_darwin("artifacts/fail-xcrun")
+        self._assert_fail_no_output(rc, stdout, stderr, out, "xcrun executable not found")
+        self.fx.write_xcode_config(ldid="")
+        rc, stdout, stderr, out = self.fx.run_build_inprocess_darwin("artifacts/fail-ldid")
+        self._assert_fail_no_output(rc, stdout, stderr, out, "missing ldid")
+
+    def test_cpusubtype_mismatch_rejected(self) -> None:
+        bad_ld = self.fx.ld64_lld.read_text(encoding="utf-8").replace(
+            '0x0100000C, 2, 6 if dylib else 2', '0x0100000C, 0, 6 if dylib else 2'
+        )
+        self.assertIn("0x0100000C, 0,", bad_ld)
+        self.fx.ld64_lld.write_text(bad_ld, encoding="utf-8")
+        os.chmod(self.fx.ld64_lld, 0o755)
+        rc, stdout, stderr, out = self.fx.run_build("artifacts/fail-subtype")
+        self._assert_fail_no_output(rc, stdout, stderr, out, "cpusubtype")
+
+    def test_verify_output_and_tampering_mutations(self) -> None:
+        rc, stdout, stderr, out = self.fx.run_build("artifacts/verify-base")
+        self.assertEqual(rc, 0, msg=f"stdout={stdout}\nstderr={stderr}")
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "verify", "--output", "artifacts/verify-base", platform="linux"
+        )
+        self.assertEqual(rc, 0, msg=f"stdout={stdout}\nstderr={stderr}")
+        self.assertIn("userland verify: OK (2 target(s))", stdout)
+
+        artifact = out / "bin" / "hello-tool"
+        original_artifact = artifact.read_bytes()
+        manifest_path = out / "manifest.json"
+        original_manifest = manifest_path.read_text(encoding="utf-8")
+
+        artifact.write_bytes(original_artifact[:-1] + bytes([original_artifact[-1] ^ 0xFF]))
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "verify", "--output", "artifacts/verify-base"
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("sha256 mismatch", stderr)
+        artifact.write_bytes(original_artifact)
+
+        manifest = json.loads(original_manifest)
+        manifest["targets"][0]["signature"]["code_signature"]["code_directory_flags"] = 0
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "verify", "--output", "artifacts/verify-base"
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("code signature metadata does not match", stderr)
+
+        manifest = json.loads(original_manifest)
+        manifest["target"]["arch"] = "arm64"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "verify", "--output", "artifacts/verify-base"
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("target.arch does not match", stderr)
+
+        manifest = json.loads(original_manifest)
+        manifest["toolchain"]["signing_flags"] = ["-S"]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "verify", "--output", "artifacts/verify-base"
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("signing_flags must be exactly", stderr)
+
+        manifest_path.write_text(original_manifest, encoding="utf-8")
+        artifact.unlink()
+        rc, stdout, stderr = self.fx.run_framework_inprocess(
+            "verify", "--output", "artifacts/verify-base"
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("artifact file missing", stderr)
+        artifact.write_bytes(original_artifact)
 
     def test_framework_does_not_search_path_or_hardcode_private_paths(self) -> None:
         source = (ROOT / FRAMEWORK_REL).read_text(encoding="utf-8")

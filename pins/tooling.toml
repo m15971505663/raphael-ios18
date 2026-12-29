@@ -21,22 +21,41 @@ sha256 = "d7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9"
 license = "AGPL-3.0"
 verified_with = "git ls-remote <url> refs/tags/v2.1.5-procursus8"
 
+[ldid.macosx_x86_64]
+# T-M2-19 plan B macOS CI signer asset (same release tag/commit as [ldid]).
+# Verified 2026-12-30: release asset downloaded, sha256sum/size checked,
+# `file` reports Mach-O 64-bit x86_64 executable, `strings` contains
+# v2.1.5-procursus8; license AGPL-3.0 (same upstream COPYING).
+name = "ldid_macosx_x86_64"
+platform = "macosx-x86_64"
+release_url = "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64"
+asset = "ldid_macosx_x86_64"
+size = 3234544
+sha256 = "d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6"
+license = "AGPL-3.0"
+verified_with = "release asset download 2026-12-30 + sha256sum/size + file/strings version check"
+
 [userland_toolchain]
-# T-M2-10 arm64e/iOS userland toolchain decision record.
+# T-M2-10 arm64e/iOS userland toolchain decision record (updated by T-M2-19).
+# User chose plan B on 2026-12-30: real arm64e/iOS userland binaries are built
+# on the macOS CI runner (macos-15-intel, Xcode iPhoneOS SDK) via
+# .github/workflows/userland.yml; no Apple SDK is committed or redistributed.
 #
-# Open-source compiler/linker/signer are pinned:
+# Explicit local mode pins:
 #   - clang + ld64.lld: pins/gpu-userland.toml [llvm] (LLVM 19.1.0; source
 #     archives verified by sha256/size, tag/commit verified with git ls-remote)
-#   - ldid: pins/tooling.toml [ldid] (v2.1.5-procursus8; binary sha256 pinned)
-# The build framework (userland/build_framework.py) consumes these pins and
-# requires an explicit local toolchain/SDK configuration. No Apple iPhoneOS
-# SDK, libSystem/framework stubs or private headers are committed or
-# redistributable from this repository; the build remains blocked until the
-# user provides a local gitignored SDK input or approves the macOS-CI option.
-# See userland/TOOLCHAIN.md for the verified candidates, missing pieces and
-# T-M2-02/T-M2-11/T-M2-12 boundaries.
+#   - ldid: pins/tooling.toml [ldid] (v2.1.5-procursus8; Linux binary sha256)
+# Plan B macOS CI mode:
+#   - SDK/clang/ld discovered only on macOS via `xcrun --sdk iphoneos`
+#     (--sdk iphoneos --show-sdk-path / --find clang / --find ld); SDK
+#     canonical name and version plus tool hashes are recorded in manifest.json
+#   - ldid: pins/tooling.toml [ldid.macosx_x86_64] (sha256/size pinned above),
+#     downloaded + verified by the workflow, never committed
+# Local Linux xcode mode fails explicitly because macOS/Xcode is required;
+# explicit mode still requires a local gitignored iPhoneOS SDK.
+# See userland/TOOLCHAIN.md and userland/README.md.
 schema_version = 1
-status = "blocked"
+status = "ready"
 target_triple = "arm64e-apple-ios18.0"
 target_arch = "arm64e"
 min_os_version = "18.0"
@@ -50,14 +69,17 @@ signing_flags = ["-Cadhoc"]
 prebuilt_target_binaries_allowed = false
 sdk_private_input = true
 sdk_input_id = "iphoneos-sdk"
+macos_runner = "macos-15-intel"
+macos_runner_mode = "xcode-iphoneos-sdk"
+macos_runner_linker = "xcode-ld"
+macos_runner_ldid_asset = "macosx_x86_64"
 requirements = [
   "iphoneos-sdk-usr-include",
   "iphoneos-sdk-usr-lib-libsystem-tbd",
   "iphoneos-framework-stubs-and-runtime-libraries",
 ]
-blocker = "no-compliant-public-iphoneos-sdk"
 blocker_doc = "userland/TOOLCHAIN.md"
-verified_with = "LLVM release tarballs sha256/size + git ls-remote; ldid sha256/tag + local minimal arm64e Mach-O ldid -Cadhoc -S smoke 2026-12-29"
+verified_with = "LLVM release tarballs sha256/size + git ls-remote; ldid linux sha256 2026-12-29; ldid macOS x86_64 release asset sha256/size 2026-12-30; macOS CI userland workflow build (see userland/TOOLCHAIN.md)"
 
 [dropbear]
 # T-M2-01 recovery diagnostic SSH server source pin (ADR-0009, T-M2-02).
@@ -200,6 +222,13 @@ image = "ubuntu-24.04"
 [[ci_runner]]
 name = "macos-15-intel"
 workflow = ".github/workflows/kernel.yml"
+image = "macos-15"
+image_version = "20261215.0925.1"
+xcode = "16.4 (16F6)"
+
+[[ci_runner]]
+name = "macos-15-intel"
+workflow = ".github/workflows/userland.yml"
 image = "macos-15"
 image_version = "20261215.0925.1"
 xcode = "16.4 (16F6)"

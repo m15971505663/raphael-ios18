@@ -336,8 +336,23 @@ def _validate_tooling(data: dict, errors: list[str]) -> None:
     _require_commit(ldid, "commit", f"{where} [ldid]", errors)
     _require_sha256(ldid, "sha256", f"{where} [ldid]", errors)
     size = ldid.get("size")
-    if not isinstance(size, int) or size <= 0:
+    if not isinstance(size, int) or not isinstance(size, bool) and size <= 0:
         errors.append(f"{where} [ldid]: size must be a positive integer")
+    macos_asset = ldid.get("macosx_x86_64")
+    if not isinstance(macos_asset, dict):
+        errors.append(f"{where} [ldid.macosx_x86_64]: missing macOS x86_64 asset table")
+    else:
+        for key in ("name", "platform", "release_url", "asset", "license", "verified_with"):
+            _require_str(macos_asset, key, f"{where} [ldid.macosx_x86_64]", errors)
+        asset_url = macos_asset.get("release_url")
+        if isinstance(asset_url, str) and not asset_url.startswith("https://"):
+            errors.append(f"{where} [ldid.macosx_x86_64]: release_url must be an https URL")
+        _require_sha256(macos_asset, "sha256", f"{where} [ldid.macosx_x86_64]", errors)
+        macos_size = macos_asset.get("size")
+        if not isinstance(macos_size, int) or isinstance(macos_size, bool) or macos_size <= 0:
+            errors.append(f"{where} [ldid.macosx_x86_64]: size must be a positive integer")
+        if macos_asset.get("platform") != "macosx-x86_64":
+            errors.append(f"{where} [ldid.macosx_x86_64]: platform must be macosx-x86_64")
 
     python = _require_table(data, "python", where, errors)
     _require_str(python, "minimum_version", f"{where} [python]", errors)
@@ -370,7 +385,6 @@ def _validate_tooling(data: dict, errors: list[str]) -> None:
         "linker_pin",
         "signer_pin",
         "sdk_input_id",
-        "blocker",
         "blocker_doc",
         "verified_with",
     ):
@@ -381,6 +395,20 @@ def _validate_tooling(data: dict, errors: list[str]) -> None:
         errors.append(f"{where} [userland_toolchain]: status must be blocked or ready")
     if userland.get("status") == "blocked" and not userland.get("blocker"):
         errors.append(f"{where} [userland_toolchain]: blocker is required when blocked")
+    if userland.get("status") == "ready":
+        for key in (
+            "macos_runner",
+            "macos_runner_mode",
+            "macos_runner_linker",
+            "macos_runner_ldid_asset",
+        ):
+            _require_str(userland, key, f"{where} [userland_toolchain]", errors)
+        if userland.get("macos_runner_mode") != "xcode-iphoneos-sdk":
+            errors.append(f"{where} [userland_toolchain]: macos_runner_mode must be xcode-iphoneos-sdk")
+        if userland.get("macos_runner_linker") != "xcode-ld":
+            errors.append(f"{where} [userland_toolchain]: macos_runner_linker must be xcode-ld")
+        if userland.get("macos_runner_ldid_asset") != "macosx_x86_64":
+            errors.append(f"{where} [userland_toolchain]: macos_runner_ldid_asset must be macosx_x86_64")
     arch = userland.get("target_arch")
     triple = userland.get("target_triple")
     if arch not in {"arm64", "arm64e"}:
@@ -758,6 +786,37 @@ class PinsValidationTest(unittest.TestCase):
                 path.write_text(pattern.sub(lambda m: replacement, text, count=1), encoding="utf-8")
                 errors = validate_pins(root)
                 self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_ldid_macos_asset_mutations_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "tooling.toml"
+            original = path.read_text(encoding="utf-8")
+            cases = (
+                (
+                    'sha256 = "d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6"',
+                    'sha256 = "bad"',
+                    "sha256 must be a 64-char lowercase hex sha256",
+                ),
+                (
+                    "size = 3234544",
+                    "size = 0",
+                    "size must be a positive integer",
+                ),
+                (
+                    'platform = "macosx-x86_64"',
+                    'platform = "linux-x86_64"',
+                    "platform must be macosx-x86_64",
+                ),
+            )
+            for old, new, needle in cases:
+                with self.subTest(needle=needle):
+                    self.assertIn(old, original)
+                    path.write_text(original.replace(old, new, 1), encoding="utf-8")
+                    errors = validate_pins(root)
+                    self.assertTrue(any(needle in e for e in errors), errors)
+            path.write_text(original, encoding="utf-8")
 
     def test_llvm_archive_hash_and_size_mutations_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

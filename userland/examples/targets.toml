@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# T-M2-19 synthetic userland examples (not production tools / Safari fixes).
+schema_version = 1
+
+[[target]]
+name = "hello-example"
+kind = "executable"
+sources = ["userland/examples/hello.c"]
+entitlements = "userland/examples/hello.entitlements.plist"
+output = "bin/hello-example"
+
+[[target]]
+name = "example-dylib"
+kind = "dylib"
+sources = ["userland/examples/libexample.c"]
+include_dirs = ["userland/examples/include"]
+output = "lib/libexample.dylib"
+install_name = "@rpath/libexample.dylib"

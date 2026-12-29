@@ -48,6 +48,7 @@ ENV_CLANG = "RAPHAEL_USERLAND_CLANG"
 ENV_LD64_LLD = "RAPHAEL_USERLAND_LD64_LLD"
 ENV_LDID = "RAPHAEL_USERLAND_LDID"
 ENV_SDK_ROOT = "RAPHAEL_USERLAND_SDK_ROOT"
+ENV_XCRUN = "RAPHAEL_USERLAND_XCRUN"
 
 SIGNING_FLAGS = ["-Cadhoc"]
 SOURCE_SUFFIXES = (".c", ".m", ".S", ".s")
@@ -55,6 +56,18 @@ TARGET_KINDS = {"executable": 2, "dylib": 6}  # Mach-O MH_EXECUTE/MH_DYLIB
 MACHO_MAGIC_64_LE = b"\xcf\xfa\xed\xfe"
 LC_CODE_SIGNATURE = 0x1D
 CPU_TYPE_ARM64 = 0x0100000C
+CPU_SUBTYPE_MASK = 0x00FFFFFF
+CPU_SUBTYPE_ARM64E = 2
+CPU_SUBTYPE_ARM64_ALL = 0
+CSMAGIC_EMBEDDED_SIGNATURE = 0xFADE0CC0
+CSMAGIC_CODEDIRECTORY = 0xFADE0C02
+CSMAGIC_EMBEDDED_ENTITLEMENTS = 0xFADE7171
+CSSLOT_CODEDIRECTORY = 0
+CSSLOT_ENTITLEMENTS = 5
+CS_ADHOC = 0x2
+TOOLCHAIN_MODES = {"explicit", "xcode"}
+DEFAULT_XCRUN = "/usr/bin/xcrun"
+XCODE_SDK_NAME = "iphoneos"
 
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -94,11 +107,15 @@ USERLAND_TOOLCHAIN_KEYS = {
     "sdk_private_input",
     "sdk_input_id",
     "requirements",
+    "macos_runner",
+    "macos_runner_mode",
+    "macos_runner_linker",
+    "macos_runner_ldid_asset",
     "blocker",
     "blocker_doc",
     "verified_with",
 }
-CONFIG_KEYS = {"schema_version", "clang", "ld64_lld", "ldid", "sdk_root"}
+CONFIG_KEYS = {"schema_version", "mode", "clang", "ld64_lld", "ldid", "sdk_root", "xcrun"}
 TARGET_KEYS = {
     "name",
     "kind",
@@ -260,6 +277,16 @@ def load_pins(root: Path) -> tuple[dict[str, Any] | None, list[str]]:
         blocker = table.get("blocker")
         if not isinstance(blocker, str) or not blocker.strip():
             errors.append(f"{TOOLING_PIN} [userland_toolchain]: blocker is required when status is blocked")
+    if status == "ready":
+        for key in ("macos_runner", "macos_runner_mode", "macos_runner_linker", "macos_runner_ldid_asset"):
+            if not isinstance(table.get(key), str) or not table[key].strip():
+                errors.append(f"{TOOLING_PIN} [userland_toolchain]: {key} is required when status is ready")
+        if table.get("macos_runner_mode") != "xcode-iphoneos-sdk":
+            errors.append(f"{TOOLING_PIN} [userland_toolchain]: macos_runner_mode must be 'xcode-iphoneos-sdk'")
+        if table.get("macos_runner_linker") != "xcode-ld":
+            errors.append(f"{TOOLING_PIN} [userland_toolchain]: macos_runner_linker must be 'xcode-ld'")
+        if table.get("macos_runner_ldid_asset") != "macosx_x86_64":
+            errors.append(f"{TOOLING_PIN} [userland_toolchain]: macos_runner_ldid_asset must be 'macosx_x86_64'")
     blocker_doc = table.get("blocker_doc")
     if not isinstance(blocker_doc, str) or not blocker_doc.strip() or ".." in Path(blocker_doc).parts:
         errors.append(f"{TOOLING_PIN} [userland_toolchain]: invalid blocker_doc")
@@ -297,6 +324,22 @@ def load_pins(root: Path) -> tuple[dict[str, Any] | None, list[str]]:
         size = signer_pin.get("size")
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             errors.append(f"{TOOLING_PIN} [userland_toolchain].signer_pin: size must be a positive integer")
+        macos_asset = signer_pin.get("macosx_x86_64")
+        if not isinstance(macos_asset, dict):
+            errors.append(f"{TOOLING_PIN} [userland_toolchain].signer_pin: missing [ldid.macosx_x86_64] macOS x86_64 asset pin")
+        else:
+            for key in ("name", "platform", "release_url", "asset", "license"):
+                if not isinstance(macos_asset.get(key), str) or not macos_asset[key].strip():
+                    errors.append(f"{TOOLING_PIN} [userland_toolchain].signer_pin: [ldid.macosx_x86_64] missing {key}")
+            macos_url = macos_asset.get("release_url")
+            if isinstance(macos_url, str) and not macos_url.startswith("https://"):
+                errors.append(f"{TOOLING_PIN} [userland_toolchain].signer_pin: [ldid.macosx_x86_64] release_url must be an https URL")
+            macos_sha = macos_asset.get("sha256")
+            if not isinstance(macos_sha, str) or not SHA256_RE.fullmatch(macos_sha):
+                errors.append(f"{TOOLING_PIN} [userland_toolchain].signer_pin: [ldid.macosx_x86_64] sha256 must be a 64-char lowercase hex sha256")
+            macos_size = macos_asset.get("size")
+            if not isinstance(macos_size, int) or isinstance(macos_size, bool) or macos_size <= 0:
+                errors.append(f"{TOOLING_PIN} [userland_toolchain].signer_pin: [ldid.macosx_x86_64] size must be a positive integer")
 
     if errors:
         return None, errors
@@ -342,7 +385,9 @@ def _validate_tool(
     return {"path": path, "sha256": _sha256_file(path)}
 
 
-def _validate_sdk(root: Path, raw: str | None, errors: list[str]) -> dict[str, Any] | None:
+def _validate_sdk(
+    root: Path, raw: str | None, errors: list[str], *, source: str = "explicit"
+) -> dict[str, Any] | None:
     if not raw:
         errors.append("missing sdk_root (CLI --sdk-root, environment, or toolchain config); an iPhoneOS SDK is a required local private input")
         return None
@@ -392,7 +437,30 @@ def _validate_sdk(root: Path, raw: str | None, errors: list[str]) -> dict[str, A
         "path": sdk_root,
         "canonical_name": canonical,
         "version": version,
+        "source": source,
     }
+
+
+def _run_capture(
+    argv: list[str],
+    *,
+    tool: str,
+    cwd: Path,
+    env_extra: dict[str, str] | None = None,
+) -> str:
+    env = dict(TOOL_ENV)
+    if env_extra:
+        env.update(env_extra)
+    try:
+        cp = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
+    except OSError as exc:
+        raise UserlandBuildError(f"failed to execute {tool}: {exc}") from exc
+    if cp.returncode != 0:
+        detail = (cp.stderr or cp.stdout).strip()
+        if len(detail) > 400:
+            detail = detail[:400] + "..."
+        raise UserlandBuildError(f"{tool} failed (rc={cp.returncode}): {detail}")
+    return cp.stdout.strip()
 
 
 def resolve_toolchain(
@@ -401,8 +469,16 @@ def resolve_toolchain(
     config_path: str | None = None,
     cli: dict[str, str | None] | None = None,
     env: dict[str, str] | None = None,
+    platform_system: str | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
-    """Resolve explicit toolchain/SDK configuration without PATH discovery."""
+    """Resolve explicit or macOS xcrun/Xcode toolchain configuration.
+
+    Explicit mode requires clang, ld64_lld, ldid and sdk_root from CLI/env/
+    gitignored config. Xcode mode (--xcode-sdk or mode="xcode") is only valid
+    on macOS and discovers the iPhoneOS SDK, clang and linker via an explicit
+    or default /usr/bin/xcrun; ldid is still supplied explicitly (pinned
+    macOS binary). Neither mode searches PATH.
+    """
     errors: list[str] = []
     env_map = os.environ if env is None else env
     cli_map = cli or {}
@@ -426,7 +502,13 @@ def resolve_toolchain(
         unknown = set(data) - CONFIG_KEYS
         if unknown:
             errors.append(f"toolchain config: unknown key(s): {', '.join(sorted(unknown))}")
-        for key in ("clang", "ld64_lld", "ldid", "sdk_root"):
+        if "mode" in data:
+            mode_value = data["mode"]
+            if not isinstance(mode_value, str) or mode_value not in TOOLCHAIN_MODES:
+                errors.append("toolchain config: mode must be 'explicit' or 'xcode'")
+            else:
+                config["mode"] = mode_value
+        for key in ("clang", "ld64_lld", "ldid", "sdk_root", "xcrun"):
             if key in data:
                 value = data[key]
                 if not isinstance(value, str) or not value.strip():
@@ -435,9 +517,6 @@ def resolve_toolchain(
                     config[key] = value
     elif explicit_config:
         errors.append(f"toolchain config not found: {cfg_file}")
-    else:
-        # The default config is optional only if every value is supplied explicitly.
-        pass
 
     def pick(field: str, cli_key: str, env_key: str) -> str | None:
         if cli_map.get(cli_key):
@@ -445,6 +524,96 @@ def resolve_toolchain(
         if env_map.get(env_key):
             return env_map[env_key]
         return config.get(field)
+
+    mode = "xcode" if cli_map.get("xcode_sdk") else config.get("mode", "explicit")
+    raw_xcrun = (
+        cli_map.get("xcrun")
+        or env_map.get(ENV_XCRUN)
+        or config.get("xcrun")
+    )
+
+    if mode == "xcode":
+        explicit_other = {
+            "clang": (cli_map.get("clang"), env_map.get(ENV_CLANG), config.get("clang")),
+            "ld64_lld": (cli_map.get("ld64_lld"), env_map.get(ENV_LD64_LLD), config.get("ld64_lld")),
+            "sdk_root": (cli_map.get("sdk_root"), env_map.get(ENV_SDK_ROOT), config.get("sdk_root")),
+        }
+        for field, values in explicit_other.items():
+            if any(values):
+                errors.append(
+                    f"xcode SDK mode resolves clang/linker/sdk via xcrun; "
+                    f"do not also set {field} via CLI, environment or toolchain config"
+                )
+        host_platform = sys.platform if platform_system is None else platform_system
+        if host_platform != "darwin":
+            errors.append(
+                f"xcode SDK mode requires a macOS (darwin) host; current platform is {host_platform!r}"
+            )
+        if errors:
+            return None, errors
+
+        xcrun_info = _validate_tool(root, "xcrun", raw_xcrun or DEFAULT_XCRUN, errors)
+        if xcrun_info is None:
+            return None, errors
+        env_extra: dict[str, str] = {}
+        developer_dir = env_map.get("DEVELOPER_DIR")
+        if developer_dir:
+            env_extra["DEVELOPER_DIR"] = developer_dir
+        xcrun_path = str(xcrun_info["path"])
+
+        def xcrun_query(args: list[str], label: str) -> str | None:
+            try:
+                return _run_capture(
+                    [xcrun_path, *args],
+                    tool=f"xcrun {label}",
+                    cwd=root,
+                    env_extra=env_extra or None,
+                )
+            except UserlandBuildError as exc:
+                errors.append(str(exc))
+                return None
+
+        sdk_raw = xcrun_query(["--sdk", XCODE_SDK_NAME, "--show-sdk-path"], "--show-sdk-path")
+        clang_raw = xcrun_query(["--sdk", XCODE_SDK_NAME, "--find", "clang"], "--find clang")
+        ld_raw = xcrun_query(["--sdk", XCODE_SDK_NAME, "--find", "ld"], "--find ld")
+
+        sdk: dict[str, Any] | None = None
+        tools: dict[str, Any] = {}
+        if sdk_raw is not None:
+            if not Path(sdk_raw).is_absolute():
+                errors.append("xcrun --show-sdk-path returned a non-absolute SDK path")
+            else:
+                sdk = _validate_sdk(root, sdk_raw, errors, source="xcrun")
+        for field, raw_path, label in (
+            ("clang", clang_raw, "clang"),
+            ("ld64_lld", ld_raw, "ld"),
+        ):
+            if raw_path is None:
+                continue
+            if not Path(raw_path).is_absolute():
+                errors.append(f"xcrun --find {label} returned a non-absolute path")
+                continue
+            resolved_tool = _validate_tool(root, field, raw_path, errors)
+            if resolved_tool is not None:
+                resolved_tool["name"] = "xcode-ld" if field == "ld64_lld" else field
+                tools[field] = resolved_tool
+        raw_ldid = pick("ldid", "ldid", ENV_LDID)
+        ldid_resolved = _validate_tool(root, "ldid", raw_ldid, errors)
+        if ldid_resolved is not None:
+            ldid_resolved["name"] = "ldid"
+            tools["ldid"] = ldid_resolved
+        if errors or sdk is None or any(field not in tools for field in ("clang", "ld64_lld", "ldid")):
+            return None, errors
+        return {
+            "tools": tools,
+            "sdk": sdk,
+            "mode": "xcode",
+            "linker": "xcode-ld",
+            "xcrun": xcrun_info,
+        }, []
+
+    if raw_xcrun:
+        errors.append("xcrun is only valid in xcode SDK mode (--xcode-sdk or mode = \"xcode\")")
 
     raw_tools = {
         "clang": pick("clang", "clang", ENV_CLANG),
@@ -456,20 +625,27 @@ def resolve_toolchain(
     if not cfg_file.is_file() and not explicit_config and not all(raw_tools.values()) and not raw_sdk:
         errors.append(
             f"toolchain config not found: {DEFAULT_CONFIG_REL} "
-            "(provide --toolchain-config or explicit --clang/--ld64-lld/--ldid/--sdk-root); "
-            "an iPhoneOS SDK is a required local private input"
+            "(provide --toolchain-config or explicit --clang/--ld64-lld/--ldid/--sdk-root, "
+            "or use --xcode-sdk on macOS); an iPhoneOS SDK is a required local private input"
         )
 
-    tools: dict[str, Any] = {}
+    tools = {}
     for field, raw in raw_tools.items():
         resolved = _validate_tool(root, field, raw, errors)
         if resolved is not None:
+            resolved["name"] = field
             tools[field] = resolved
-    sdk = _validate_sdk(root, raw_sdk, errors)
+    sdk = _validate_sdk(root, raw_sdk, errors, source="explicit")
 
     if errors or sdk is None or any(field not in tools for field in ("clang", "ld64_lld", "ldid")):
         return None, errors
-    return {"tools": tools, "sdk": sdk}, []
+    return {
+        "tools": tools,
+        "sdk": sdk,
+        "mode": "explicit",
+        "linker": "ld64.lld",
+        "xcrun": None,
+    }, []
 
 
 def _validate_repo_entry(
@@ -634,6 +810,7 @@ def load_manifest(root: Path, manifest_path: Path) -> tuple[list[dict[str, Any]]
         entitlements_rel: str | None = None
         entitlements_sha: str | None = None
         entitlements_abs: Path | None = None
+        entitlements_obj: dict[str, Any] | None = None
         if "entitlements" in raw:
             validated = _validate_repo_entry(root, raw.get("entitlements"))
             if validated is None:
@@ -652,6 +829,7 @@ def load_manifest(root: Path, manifest_path: Path) -> tuple[list[dict[str, Any]]
                         errors.append(f"{where}.entitlements contains unsupported plist value types")
                     else:
                         entitlements_sha = _sha256_bytes(plist_bytes)
+                        entitlements_obj = plist_obj
         output = _validate_relative_output(raw.get("output"), f"{where}.output")
         if output is None:
             errors.append(f"{where}.output must be a safe relative path")
@@ -681,6 +859,7 @@ def load_manifest(root: Path, manifest_path: Path) -> tuple[list[dict[str, Any]]
                     "entitlements_rel": entitlements_rel,
                     "entitlements_sha256": entitlements_sha,
                     "entitlements_abs": entitlements_abs,
+                    "entitlements_obj": entitlements_obj,
                     "output": output,
                     "install_name": install_name if kind == "dylib" else None,
                 }
@@ -724,6 +903,17 @@ def parse_macho(data: bytes, where: str) -> dict[str, Any]:
     }
 
 
+def validate_macho_target(info: dict[str, Any], where: str, target_arch: str) -> None:
+    """Validate CPU subtype matches the pinned arm64/arm64e target."""
+    expected = CPU_SUBTYPE_ARM64E if target_arch == "arm64e" else CPU_SUBTYPE_ARM64_ALL
+    actual = info["cpusubtype"] & CPU_SUBTYPE_MASK
+    if actual != expected:
+        raise UserlandBuildError(
+            f"{where}: unexpected Mach-O cpusubtype 0x{info['cpusubtype']:x} "
+            f"for target_arch {target_arch}"
+        )
+
+
 def code_signature_info(data: bytes, where: str) -> dict[str, int] | None:
     info = parse_macho(data, where)
     found: list[dict[str, int]] = []
@@ -739,6 +929,84 @@ def code_signature_info(data: bytes, where: str) -> dict[str, int] | None:
     if len(found) > 1:
         raise UserlandBuildError(f"{where}: duplicate LC_CODE_SIGNATURE commands")
     return found[0] if found else None
+
+
+def parse_code_signature(
+    data: bytes,
+    where: str,
+    *,
+    entitlements_obj: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Validate LC_CODE_SIGNATURE, adhoc CodeDirectory and embedded entitlements.
+
+    Returns None when no LC_CODE_SIGNATURE is present so the build loop keeps
+    its single explicit no-signature guard. Raises on malformed signatures,
+    missing CS_ADHOC flags or entitlements mismatch.
+    """
+    sig = code_signature_info(data, where)
+    if sig is None:
+        return None
+    dataoff = sig["dataoff"]
+    datasize = sig["datasize"]
+    blob = data[dataoff : dataoff + datasize]
+    if len(blob) < 12:
+        raise UserlandBuildError(f"{where}: code signature superblob is truncated")
+    magic, length, count = struct.unpack_from(">III", blob, 0)
+    if magic != CSMAGIC_EMBEDDED_SIGNATURE:
+        raise UserlandBuildError(f"{where}: invalid code signature superblob magic 0x{magic:08x}")
+    if length < 12 or length > len(blob):
+        raise UserlandBuildError(f"{where}: code signature superblob length is outside LC_CODE_SIGNATURE")
+    if count == 0 or count > (length - 12) // 8:
+        raise UserlandBuildError(f"{where}: invalid code signature superblob slot count {count}")
+    slots: dict[int, tuple[int, int, int]] = {}
+    for index in range(count):
+        slot_type, offset = struct.unpack_from(">II", blob, 12 + 8 * index)
+        if offset < 12 + 8 * count or offset + 8 > length:
+            raise UserlandBuildError(f"{where}: code signature slot {slot_type} offset is outside the superblob")
+        blob_magic, blob_length = struct.unpack_from(">II", blob, offset)
+        if blob_length < 8 or offset + blob_length > length:
+            raise UserlandBuildError(f"{where}: code signature slot {slot_type} blob is truncated")
+        if slot_type in slots:
+            raise UserlandBuildError(f"{where}: duplicate code signature slot {slot_type}")
+        slots[slot_type] = (offset, blob_magic, blob_length)
+    cd_slot = slots.get(CSSLOT_CODEDIRECTORY)
+    if cd_slot is None:
+        raise UserlandBuildError(f"{where}: code signature missing CodeDirectory slot")
+    cd_offset, cd_magic, cd_length = cd_slot
+    if cd_magic != CSMAGIC_CODEDIRECTORY:
+        raise UserlandBuildError(f"{where}: invalid CodeDirectory magic 0x{cd_magic:08x}")
+    if cd_length < 44:
+        raise UserlandBuildError(f"{where}: CodeDirectory blob is too small")
+    flags = struct.unpack_from(">I", blob, cd_offset + 12)[0]
+    if not flags & CS_ADHOC:
+        raise UserlandBuildError(
+            f"{where}: CodeDirectory flags 0x{flags:x} do not include adhoc (CS_ADHOC 0x2)"
+        )
+    ent_payload: bytes | None = None
+    ent_slot = slots.get(CSSLOT_ENTITLEMENTS)
+    if entitlements_obj is not None:
+        if ent_slot is None:
+            raise UserlandBuildError(f"{where}: entitlements requested but no embedded entitlements slot")
+        ent_offset, ent_magic, ent_length = ent_slot
+        if ent_magic != CSMAGIC_EMBEDDED_ENTITLEMENTS:
+            raise UserlandBuildError(f"{where}: invalid embedded entitlements magic 0x{ent_magic:08x}")
+        ent_payload = blob[ent_offset + 8 : ent_offset + ent_length]
+        try:
+            embedded_obj = plistlib.loads(ent_payload)
+        except Exception as exc:  # noqa: BLE001 - report malformed embedded entitlements
+            raise UserlandBuildError(f"{where}: embedded entitlements is not a valid plist: {exc}") from exc
+        if not isinstance(embedded_obj, dict) or embedded_obj != entitlements_obj:
+            raise UserlandBuildError(f"{where}: embedded entitlements do not match the source plist")
+    elif ent_slot is not None:
+        raise UserlandBuildError(f"{where}: unexpected embedded entitlements for target without entitlements")
+    return {
+        "dataoff": dataoff,
+        "datasize": datasize,
+        "superblob_length": length,
+        "code_directory_flags": flags,
+        "adhoc": True,
+        "embedded_entitlements_sha256": _sha256_bytes(ent_payload) if ent_payload is not None else None,
+    }
 
 
 def _run_tool(argv: list[str], *, tool: str, cwd: Path) -> None:
@@ -797,11 +1065,14 @@ def build_userland(
     config_path: str | None = None,
     cli: dict[str, str | None] | None = None,
     env: dict[str, str] | None = None,
+    platform_system: str | None = None,
 ) -> dict[str, Any]:
     errors: list[str] = []
     pins, pin_errors = load_pins(root)
     errors.extend(pin_errors)
-    toolchain, tc_errors = resolve_toolchain(root, config_path=config_path, cli=cli, env=env)
+    toolchain, tc_errors = resolve_toolchain(
+        root, config_path=config_path, cli=cli, env=env, platform_system=platform_system
+    )
     errors.extend(tc_errors)
     version_text = _read_version(root, version, errors)
     output_ok = _validate_output_path(root, output, errors)
@@ -829,6 +1100,7 @@ def build_userland(
                     f"--target={pins['target_triple']}",
                     "-isysroot",
                     str(toolchain["sdk"]["path"]),
+                    f"-miphoneos-version-min={pins['min_os_version']}",
                 ]
                 if abs_src.suffix == ".c":
                     cmd += ["-std=c11"]
@@ -865,11 +1137,13 @@ def build_userland(
             else:
                 link_cmd += ["-e", "_main"]
             link_cmd += [*target["ldflags"], *[str(obj) for obj in objects], "-lSystem"]
-            _run_tool(link_cmd, tool="ld64.lld", cwd=root)
+            linker_name = toolchain["linker"]
+            _run_tool(link_cmd, tool=linker_name, cwd=root)
             if not out_path.is_file():
-                raise UserlandBuildError(f"ld64.lld did not produce output for {name}")
+                raise UserlandBuildError(f"{linker_name} did not produce output for {name}")
             unsigned_bytes = out_path.read_bytes()
             unsigned_info = parse_macho(unsigned_bytes, f"{target['output']} (unsigned)")
+            validate_macho_target(unsigned_info, f"{target['output']} (unsigned)", pins["target_arch"])
             expected_type = TARGET_KINDS.get(target["kind"])
             if expected_type is None or unsigned_info["filetype"] != expected_type:
                 raise UserlandBuildError(
@@ -888,11 +1162,16 @@ def build_userland(
             _run_tool(ldid_cmd, tool="ldid", cwd=root)
             signed_bytes = out_path.read_bytes()
             signed_info = parse_macho(signed_bytes, f"{target['output']} (signed)")
+            validate_macho_target(signed_info, f"{target['output']} (signed)", pins["target_arch"])
             if signed_info["filetype"] != expected_type:
                 raise UserlandBuildError(
                     f"{name}: ldid changed Mach-O filetype to {signed_info['filetype']}"
                 )
-            signature = code_signature_info(signed_bytes, f"{target['output']} (signed)")
+            signature = parse_code_signature(
+                signed_bytes,
+                f"{target['output']} (signed)",
+                entitlements_obj=target["entitlements_obj"],
+            )
             if signature is None:
                 raise UserlandBuildError(
                     f"{name}: ldid returned success but no valid LC_CODE_SIGNATURE is present"
@@ -905,6 +1184,11 @@ def build_userland(
                     "size": len(signed_bytes),
                     "sha256": _sha256_bytes(signed_bytes),
                     "install_name": target["install_name"],
+                    "macho": {
+                        "cputype": signed_info["cputype"],
+                        "cpusubtype": signed_info["cpusubtype"],
+                        "filetype": signed_info["filetype"],
+                    },
                     "sources": [
                         {"path": rel_src, "sha256": _sha256_file(abs_src)}
                         for rel_src, abs_src in target["sources"]
@@ -944,12 +1228,18 @@ def build_userland(
                 "gpu_userland_sha256": pins["gpu_userland_sha256"],
             },
             "toolchain": {
+                "mode": toolchain["mode"],
                 "compiler": "clang",
                 "compiler_sha256": toolchain["tools"]["clang"]["sha256"],
-                "linker": "ld64.lld",
+                "linker": toolchain["linker"],
                 "linker_sha256": toolchain["tools"]["ld64_lld"]["sha256"],
                 "signer": "ldid",
                 "signer_sha256": toolchain["tools"]["ldid"]["sha256"],
+                "xcrun_sha256": (
+                    toolchain["xcrun"]["sha256"]
+                    if toolchain.get("xcrun") is not None
+                    else None
+                ),
                 "signing_flags": list(pins["signing_flags"]),
                 "prebuilt_target_binaries_allowed": False,
             },
@@ -970,17 +1260,192 @@ def build_userland(
             shutil.rmtree(stage, ignore_errors=True)
 
 
+def verify_userland_output(root: Path, output: Path) -> dict[str, Any]:
+    """Independently verify a published userland output directory and manifest."""
+    manifest_path = output / "manifest.json"
+    if not manifest_path.is_file():
+        raise UserlandBuildError(f"manifest not found: {manifest_path}")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - report malformed manifest
+        raise UserlandBuildError(f"invalid manifest.json: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise UserlandBuildError("manifest.json root must be an object")
+    if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
+        raise UserlandBuildError("manifest.json schema_version must be 1")
+    version = manifest.get("project_version")
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        raise UserlandBuildError("manifest.json has invalid project_version")
+    target_cfg = manifest.get("target")
+    if not isinstance(target_cfg, dict):
+        raise UserlandBuildError("manifest.json missing target object")
+    triple = target_cfg.get("triple")
+    arch = target_cfg.get("arch")
+    min_os = target_cfg.get("min_os_version")
+    sdk_cfg = target_cfg.get("sdk")
+    if not isinstance(triple, str) or not TARGET_TRIPLE_RE.fullmatch(triple):
+        raise UserlandBuildError("manifest.json has invalid target.triple")
+    if arch not in {"arm64", "arm64e"} or not triple.startswith(f"{arch}-"):
+        raise UserlandBuildError("manifest.json target.arch does not match target.triple")
+    if not isinstance(min_os, str) or not OS_VERSION_RE.fullmatch(min_os):
+        raise UserlandBuildError("manifest.json has invalid target.min_os_version")
+    if not isinstance(sdk_cfg, dict):
+        raise UserlandBuildError("manifest.json missing target.sdk")
+    canonical = sdk_cfg.get("canonical_name")
+    sdk_version = sdk_cfg.get("version")
+    if (
+        not isinstance(canonical, str)
+        or "iphoneos" not in canonical.lower()
+        or "simulator" in canonical.lower()
+        or not isinstance(sdk_version, str)
+        or not OS_VERSION_RE.fullmatch(sdk_version)
+    ):
+        raise UserlandBuildError("manifest.json target.sdk is not an iPhoneOS SDK identity")
+    pins, pin_errors = load_pins(root)
+    if pin_errors or pins is None:
+        raise UserlandBuildError("\n".join(pin_errors) if pin_errors else "pin validation failed")
+    pins_cfg = manifest.get("pins")
+    if not isinstance(pins_cfg, dict):
+        raise UserlandBuildError("manifest.json missing pins object")
+    if pins_cfg.get("tooling_sha256") != pins["tooling_sha256"]:
+        raise UserlandBuildError("manifest.json tooling pin hash does not match pins/tooling.toml")
+    if pins_cfg.get("gpu_userland_sha256") != pins["gpu_userland_sha256"]:
+        raise UserlandBuildError("manifest.json gpu-userland pin hash does not match pins/gpu-userland.toml")
+    toolchain_cfg = manifest.get("toolchain")
+    if not isinstance(toolchain_cfg, dict):
+        raise UserlandBuildError("manifest.json missing toolchain object")
+    if toolchain_cfg.get("mode") not in TOOLCHAIN_MODES:
+        raise UserlandBuildError("manifest.json toolchain.mode is invalid")
+    expected_linker = "ld64.lld" if toolchain_cfg["mode"] == "explicit" else "xcode-ld"
+    if toolchain_cfg.get("linker") != expected_linker:
+        raise UserlandBuildError("manifest.json toolchain.linker does not match mode")
+    if toolchain_cfg.get("compiler") != "clang" or toolchain_cfg.get("signer") != "ldid":
+        raise UserlandBuildError("manifest.json toolchain compiler/signer mismatch")
+    for key in ("compiler_sha256", "linker_sha256", "signer_sha256"):
+        value = toolchain_cfg.get(key)
+        if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+            raise UserlandBuildError(f"manifest.json toolchain.{key} is invalid")
+    if toolchain_cfg["mode"] == "xcode":
+        xcrun_sha = toolchain_cfg.get("xcrun_sha256")
+        if not isinstance(xcrun_sha, str) or not SHA256_RE.fullmatch(xcrun_sha):
+            raise UserlandBuildError("manifest.json toolchain.xcrun_sha256 is required in xcode mode")
+    if toolchain_cfg.get("signing_flags") != SIGNING_FLAGS:
+        raise UserlandBuildError("manifest.json signing_flags must be exactly ['-Cadhoc']")
+    if toolchain_cfg.get("prebuilt_target_binaries_allowed") is not False:
+        raise UserlandBuildError("manifest.json prebuilt_target_binaries_allowed must be false")
+    raw_targets = manifest.get("targets")
+    if not isinstance(raw_targets, list) or not raw_targets:
+        raise UserlandBuildError("manifest.json targets must be a non-empty list")
+    seen_names: set[str] = set()
+    seen_outputs: set[str] = set()
+    verified: list[dict[str, Any]] = []
+    for index, item in enumerate(raw_targets):
+        where = f"manifest target[{index}]"
+        if not isinstance(item, dict):
+            raise UserlandBuildError(f"{where}: must be an object")
+        name = item.get("name")
+        if not isinstance(name, str) or not ID_RE.fullmatch(name) or name in seen_names:
+            raise UserlandBuildError(f"{where}: invalid or duplicate name")
+        seen_names.add(name)
+        where = f"manifest target[{name}]"
+        kind = item.get("kind")
+        if kind not in TARGET_KINDS:
+            raise UserlandBuildError(f"{where}: invalid kind")
+        rel_output = _validate_relative_output(item.get("output"), f"{where}.output")
+        if rel_output is None or rel_output in seen_outputs:
+            raise UserlandBuildError(f"{where}: invalid or duplicate output path")
+        seen_outputs.add(rel_output)
+        art_path = (output / rel_output).resolve()
+        try:
+            art_path.relative_to(output.resolve())
+        except ValueError as exc:
+            raise UserlandBuildError(f"{where}: output escapes output directory") from exc
+        if not art_path.is_file():
+            raise UserlandBuildError(f"{where}: artifact file missing: {rel_output}")
+        data = art_path.read_bytes()
+        size = item.get("size")
+        digest = item.get("sha256")
+        if type(size) is not int or size != len(data):
+            raise UserlandBuildError(f"{where}: size mismatch")
+        if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest) or digest != _sha256_bytes(data):
+            raise UserlandBuildError(f"{where}: sha256 mismatch")
+        info = parse_macho(data, f"{rel_output} (verify)")
+        if info["filetype"] != TARGET_KINDS[kind]:
+            raise UserlandBuildError(f"{where}: Mach-O filetype mismatch")
+        validate_macho_target(info, f"{rel_output} (verify)", arch)
+        macho_cfg = item.get("macho")
+        if not isinstance(macho_cfg, dict) or (
+            macho_cfg.get("cputype") != info["cputype"]
+            or macho_cfg.get("cpusubtype") != info["cpusubtype"]
+            or macho_cfg.get("filetype") != info["filetype"]
+        ):
+            raise UserlandBuildError(f"{where}: manifest macho identity mismatch")
+        ent_rel = None
+        ent_obj = None
+        ent_cfg = item.get("entitlements")
+        if ent_cfg is not None:
+            if not isinstance(ent_cfg, dict):
+                raise UserlandBuildError(f"{where}: invalid entitlements metadata")
+            validated_ent = _validate_repo_entry(root, ent_cfg.get("path"))
+            if validated_ent is None:
+                raise UserlandBuildError(f"{where}: entitlements source path is invalid")
+            ent_rel, ent_abs = validated_ent
+            ent_bytes = ent_abs.read_bytes()
+            if ent_cfg.get("sha256") != _sha256_bytes(ent_bytes):
+                raise UserlandBuildError(f"{where}: entitlements source sha256 mismatch")
+            try:
+                ent_obj = plistlib.loads(ent_bytes)
+            except Exception as exc:  # noqa: BLE001
+                raise UserlandBuildError(f"{where}: entitlements source is not a valid plist: {exc}") from exc
+            if not isinstance(ent_obj, dict) or not ent_obj:
+                raise UserlandBuildError(f"{where}: entitlements source must be a non-empty dictionary")
+        signature = parse_code_signature(data, f"{rel_output} (verify)", entitlements_obj=ent_obj)
+        if signature is None:
+            raise UserlandBuildError(f"{where}: missing LC_CODE_SIGNATURE")
+        sig_cfg = item.get("signature")
+        if not isinstance(sig_cfg, dict):
+            raise UserlandBuildError(f"{where}: missing signature metadata")
+        if sig_cfg.get("type") != "ldid-adhoc" or sig_cfg.get("flags") != SIGNING_FLAGS:
+            raise UserlandBuildError(f"{where}: signature metadata does not record ldid -Cadhoc")
+        if sig_cfg.get("signed_sha256") != digest:
+            raise UserlandBuildError(f"{where}: signed_sha256 mismatch")
+        unsigned = sig_cfg.get("unsigned_sha256")
+        if not isinstance(unsigned, str) or not SHA256_RE.fullmatch(unsigned) or unsigned == digest:
+            raise UserlandBuildError(f"{where}: unsigned_sha256 invalid or identical to signed artifact")
+        if sig_cfg.get("code_signature") != signature:
+            raise UserlandBuildError(f"{where}: code signature metadata does not match artifact")
+        if ent_rel is not None and ent_cfg.get("path") != ent_rel:
+            raise UserlandBuildError(f"{where}: entitlements path normalization mismatch")
+        sources_cfg = item.get("sources")
+        if not isinstance(sources_cfg, list) or not sources_cfg:
+            raise UserlandBuildError(f"{where}: sources must be a non-empty list")
+        for src_index, src in enumerate(sources_cfg):
+            if not isinstance(src, dict):
+                raise UserlandBuildError(f"{where}: sources[{src_index}] must be an object")
+            validated_src = _validate_repo_entry(root, src.get("path"), suffixes=SOURCE_SUFFIXES)
+            if validated_src is None:
+                raise UserlandBuildError(f"{where}: source path is invalid")
+            _rel_src, src_abs = validated_src
+            if src.get("sha256") != _sha256_file(src_abs):
+                raise UserlandBuildError(f"{where}: source sha256 mismatch for {_rel_src}")
+        verified.append({"name": name, "output": rel_output, "sha256": digest, "size": size})
+    return {"ok": True, "targets": verified, "manifest_sha256": _sha256_file(manifest_path)}
+
+
 def check_userland(
     root: Path,
     *,
     config_path: str | None = None,
     cli: dict[str, str | None] | None = None,
     env: dict[str, str] | None = None,
+    platform_system: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     _pins, pin_errors = load_pins(root)
     errors.extend(pin_errors)
-    _toolchain, tc_errors = resolve_toolchain(root, config_path=config_path, cli=cli, env=env)
+    _toolchain, tc_errors = resolve_toolchain(
+        root, config_path=config_path, cli=cli, env=env, platform_system=platform_system
+    )
     errors.extend(tc_errors)
     return errors
 
@@ -991,6 +1456,8 @@ def _cli_overrides(args: argparse.Namespace) -> dict[str, str | None]:
         "ld64_lld": args.ld64_lld,
         "ldid": args.ldid,
         "sdk_root": args.sdk_root,
+        "xcrun": args.xcrun,
+        "xcode_sdk": "1" if args.xcode_sdk else None,
     }
 
 
@@ -1000,6 +1467,16 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         "--toolchain-config",
         default=None,
         help=f"local toolchain TOML config (default: <root>/{DEFAULT_CONFIG_REL}; must be gitignored)",
+    )
+    parser.add_argument(
+        "--xcode-sdk",
+        action="store_true",
+        help="macOS only: resolve the iPhoneOS SDK, clang and linker via xcrun (plan B)",
+    )
+    parser.add_argument(
+        "--xcrun",
+        default=None,
+        help=f"xcrun executable for --xcode-sdk (env {ENV_XCRUN}; default {DEFAULT_XCRUN} on macOS)",
     )
     parser.add_argument("--clang", default=None, help=f"clang executable (env {ENV_CLANG})")
     parser.add_argument("--ld64-lld", default=None, help=f"ld64.lld executable (env {ENV_LD64_LLD})")
@@ -1026,11 +1503,36 @@ def main(argv: list[str] | None = None) -> int:
         help=f"output directory (default: <root>/{DEFAULT_OUTPUT_REL}/<version>)",
     )
     build_parser.add_argument("--version", default=None, help="project version (default: <root>/VERSION)")
-    check_parser = sub.add_parser("check", help="validate pins and explicit toolchain/SDK configuration")
+    check_parser = sub.add_parser(
+        "check", help="validate pins and explicit or macOS xcode SDK toolchain configuration"
+    )
     _add_common_args(check_parser)
+    verify_parser = sub.add_parser(
+        "verify", help="independently verify a published userland output directory and manifest"
+    )
+    verify_parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    verify_parser.add_argument("--output", required=True, help="published userland output directory")
 
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
+    if args.command == "verify":
+        output = _resolve(root, args.output)
+        try:
+            result = verify_userland_output(root, output)
+        except UserlandBuildError as exc:
+            for line in str(exc).splitlines():
+                if line.strip():
+                    print(f"FAIL: {line}", file=sys.stderr)
+            print("userland verify: FAIL", file=sys.stderr)
+            return 1
+        for item in result["targets"]:
+            print(
+                f"OK:   {item['output']} ({item['size']} bytes, sha256 {item['sha256']})"
+            )
+        print(f"manifest sha256: {result['manifest_sha256']}")
+        print(f"userland verify: OK ({len(result['targets'])} target(s))")
+        return 0
+
     cli = _cli_overrides(args)
     if args.command == "check":
         errors = check_userland(root, config_path=args.toolchain_config, cli=cli)
@@ -1040,7 +1542,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"userland check: FAIL ({len(errors)} error(s))", file=sys.stderr)
             return 1
         print(f"OK:   pins ({TOOLING_PIN} [userland_toolchain])")
-        print("OK:   explicit arm64e/iOS toolchain and SDK configuration")
+        print("OK:   arm64e/iOS toolchain and SDK configuration")
         print("userland check: OK")
         return 0
 

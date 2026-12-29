@@ -1,0 +1,116 @@
+name: userland
+
+on:
+  push:
+    paths:
+      - "userland/**"
+      - "tools/build"
+      - "pins/tooling.toml"
+      - "pins/gpu-userland.toml"
+      - ".github/workflows/userland.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: userland-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-examples:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record Xcode and iPhoneOS SDK
+        id: host
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          test -d "$SDK_PATH"
+          python3 - "$SDK_PATH" <<'PY'
+          import json, sys
+          from pathlib import Path
+          sdk = Path(sys.argv[1])
+          settings = json.loads((sdk / "SDKSettings.json").read_text(encoding="utf-8"))
+          canonical = settings["CanonicalName"]
+          version = settings["Version"]
+          assert "iphoneos" in canonical.lower() and "simulator" not in canonical.lower()
+          print(f"sdk_canonical={canonical} sdk_version={version}")
+          PY
+          sw_vers
+          python3 --version
+          echo "sdk_version=$SDK_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Run userland host tests
+        run: python3 -m unittest tests/test_userland_toolchain.py tests/test_userland_ci.py tests/test_pins.py -v
+
+      - name: Fetch and verify pinned ldid macOS binary
+        run: |
+          set -euo pipefail
+          LDID_PATH="inputs/userland/toolchain/ldid_macosx_x86_64"
+          mkdir -p "$(dirname "$LDID_PATH")"
+          META="$(python3 - <<'PY'
+          import tomllib
+          asset = tomllib.load(open("pins/tooling.toml", "rb"))["ldid"]["macosx_x86_64"]
+          print(asset["release_url"], asset["size"], asset["sha256"])
+          PY
+          )"
+          set -- $META
+          URL="$1"
+          EXPECTED_SIZE="$2"
+          EXPECTED_SHA="$3"
+          curl -fsSL --retry 3 -o "$LDID_PATH" "$URL"
+          python3 - "$LDID_PATH" "$EXPECTED_SIZE" "$EXPECTED_SHA" <<'PY'
+          import hashlib, sys
+          path, size, sha = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          data = open(path, "rb").read()
+          assert len(data) == size, f"ldid size mismatch: {len(data)} != {size}"
+          assert hashlib.sha256(data).hexdigest() == sha, "ldid sha256 mismatch"
+          print(f"ldid macOS asset verified: {len(data)} bytes sha256={sha}")
+          PY
+          chmod 0755 "$LDID_PATH"
+          ("$LDID_PATH" 2>&1 || true) | sed -n '1p'
+
+      - name: Build userland examples (run 1)
+        run: |
+          set -euo pipefail
+          ./tools/build userland --xcode-sdk \
+            --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+            --manifest userland/examples/targets.toml \
+            --output artifacts/userland-ci/run1
+
+      - name: Rebuild examples (run 2), verify and compare determinism
+        run: |
+          set -euo pipefail
+          ./tools/build userland --xcode-sdk \
+            --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+            --manifest userland/examples/targets.toml \
+            --output artifacts/userland-ci/run2
+          ./tools/build userland --verify artifacts/userland-ci/run1
+          ./tools/build userland --verify artifacts/userland-ci/run2
+          diff -r artifacts/userland-ci/run1 artifacts/userland-ci/run2
+
+      - name: Record Mach-O hashes and manifest
+        run: |
+          set -euo pipefail
+          python3 userland/build_framework.py verify --root . --output artifacts/userland-ci/run1
+          cat artifacts/userland-ci/run1/manifest.json
+          shasum -a 256 \
+            artifacts/userland-ci/run1/bin/hello-example \
+            artifacts/userland-ci/run1/lib/libexample.dylib \
+            artifacts/userland-ci/run1/manifest.json
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: userland-examples
+          path: |
+            artifacts/userland-ci/run1/bin/hello-example
+            artifacts/userland-ci/run1/lib/libexample.dylib
+            artifacts/userland-ci/run1/manifest.json
+          retention-days: 7
