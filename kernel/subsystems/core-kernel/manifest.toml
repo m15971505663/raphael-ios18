@@ -1,21 +1,26 @@
 schema_version = 1
 name = "core-kernel"
 status = "porting"
-description = "XNU 11215 generic adaptation, external-module link hook, logging/trace"
+description = "XNU 11215 generic adaptation, external-module link hook, boot_args bring-up hook, logging/trace"
 depends = []
-modules = ["common/hello"]
+modules = ["common/hello", "common/kernel-log", "board/raphael/bringup"]
 host_tests = [
   "tests/test_hello_module.py",
   "tests/test_module_contract.py",
   "tests/test_drivers_build.py",
   "tests/test_kernel_manifest.py",
   "tests/test_ci_modules.py",
+  "drivers/common/kernel-log/tests/test_kernel_log.c",
+  "drivers/board/raphael/bringup/tests/test_bringup.c",
+  "tests/test_kernel_boot_glue.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "M1: add power-policy and platform/storage/usb driver modules on the module framework"
+next_action = "T-M1-25/26: consume raphael_bringup boot_args/kernel-log ring in UFS/HFS+ and USB/ECM/UDP 5140 glue; collect on-device XNU boot evidence in T-M1-16"
 limits = [
-  "M0 hello link spike only; no business drivers yet",
+  "Minimal XNU arm64 startup patch only: DarwinLoader boot_args DRAM fallback and one external bring-up hook in arm_init(); no full Apple platform/ADT adaptation",
+  "Boot_args consumer is the external raphael_bringup module (arm64 boot_args ABI mirror locked against T-M1-18); no on-device boot evidence yet (T-M1-16)",
+  "Kernel log ring is transport-agnostic and has no bound sink until T-M1-26 USB CDC-ECM/UDP 5140 glue",
   "macOS CI uses RELEASE config; DEVELOPMENT toolchain path not yet resolved",
 ]

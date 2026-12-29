@@ -232,6 +232,7 @@ BOARD_INT_FIELDS = {
         "rtc_time_reg_bytes",
         "charger_spmi_usid",
         "usb_icl_ua",
+        "spmi_arb_ee",
     ),
     "keys": ("volume_up_debounce_ms",),
     "usb": ("assigned_mock_utmi_hz", "assigned_master_hz", "log_udp_port"),
@@ -269,6 +270,14 @@ BOARD_HEX_STRING_FIELDS = {
         "rtc_write_offset",
         "rtc_read_offset",
         "rtc_alarm_ctrl_offset",
+        "spmi_arb_base",
+        "spmi_arb_core_size",
+        "spmi_arb_chnls_base",
+        "spmi_arb_chnls_size",
+        "spmi_arb_obsrvr_base",
+        "spmi_arb_obsrvr_size",
+        "spmi_arb_cnfg_base",
+        "spmi_arb_cnfg_size",
     ),
     "usb": (
         "dwc3_base",
@@ -359,6 +368,15 @@ BOARD_REQUIRED_SOURCES = {
         "spmi_controller",
         "pmic",
         "pmic_spmi_usid",
+        "spmi_arb_base",
+        "spmi_arb_core_size",
+        "spmi_arb_chnls_base",
+        "spmi_arb_chnls_size",
+        "spmi_arb_obsrvr_base",
+        "spmi_arb_obsrvr_size",
+        "spmi_arb_cnfg_base",
+        "spmi_arb_cnfg_size",
+        "spmi_arb_ee",
         "pon_compatible",
         "pon_reg",
         "pon_bootloader_mode",
@@ -759,6 +777,31 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
             bit = power.get(field)
             if _is_int(bit) and not 0 <= bit <= 7:
                 errors.append(f"{rel}: [power].{field} out of 0..7 range: {bit}")
+        ee = power.get("spmi_arb_ee")
+        if _is_int(ee) and not 0 <= ee <= 5:
+            errors.append(f"{rel}: [power].spmi_arb_ee must be in 0..5, got {ee!r}")
+        for base_field, size_field in (
+            ("spmi_arb_base", "spmi_arb_core_size"),
+            ("spmi_arb_chnls_base", "spmi_arb_chnls_size"),
+            ("spmi_arb_obsrvr_base", "spmi_arb_obsrvr_size"),
+            ("spmi_arb_cnfg_base", "spmi_arb_cnfg_size"),
+        ):
+            base = power.get(base_field)
+            size = power.get(size_field)
+            if (
+                _is_nonempty_str(base)
+                and _is_nonempty_str(size)
+                and HEX_STRING_RE.fullmatch(str(base))
+                and HEX_STRING_RE.fullmatch(str(size))
+            ):
+                base_value = int(str(base), 16)
+                size_value = int(str(size), 16)
+                if size_value <= 0:
+                    errors.append(f"{rel}: [power].{size_field} must be > 0")
+                elif base_value + size_value - 1 > 0xFFFFFFFF:
+                    errors.append(
+                        f"{rel}: [power].{base_field}+{size_field} exceeds 32-bit range"
+                    )
 
     adt = sections.get("adt")
     if adt is not None:

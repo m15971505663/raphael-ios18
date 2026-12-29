@@ -157,3 +157,47 @@ disable.
   source citations, module wiring and mutations that must fail the C host test
   (opened critical disable, wrong FSM status value, wrong CXO_A mask, missing
   RCG mode mask clear, missing cmd-db bounds check).
+
+## Real-device GCC MMIO + RPMh RSC/TCS backend (T-M1-24)
+
+`include/sm8150_clock_rpmh_backend.h` + `src/sm8150_clock_rpmh_backend.c`
+provide the concrete backend for the portable clock/RPMh module:
+
+- `sm8150_clock_rpmh_hw_bind()` takes caller-mapped GCC and RSC driver-window
+  pointers plus the mapped `aop_cmd_db` image, probes the RSC version
+  (`DRV_PRNT_CHLD_CONFIG` at `+0x0c`: `max_tcs` bits for drv-id 2 and
+  `ncpt`), validates the board TCS counts (ACTIVE 2 / SLEEP 3 / WAKE 3,
+  sequential offsets 0/2/5 per DT order and Linux probe), writes the active
+  TCS IRQ-enable mask, and fills `struct sm8150_clock_rpmh_backend`.
+- GCC `mmio_read32/write32` translate absolute `SM8150_CLOCK_GCC_BASE+offset`
+  addresses over the mapped window with alignment/range/overflow checks;
+  `delay_us` forwards to the injected XNU delay callback.
+- RPMh `rpmh_send` mirrors pinned mainline `drivers/soc/qcom/rpmh-rsc.c`:
+  - version 2.7 vs 3.0 register tables (`:157-193`), TCS stride 672,
+    CMD_MSGID LEN|WRITE|RESP_REQ, CMD_ENABLE bits, AMC enable/trigger
+    sequence (`__tcs_set_trigger :383-406`) with `write_tcs_reg_sync`
+    readback polling up to 1,000,000 x 1 us (`:230-248`);
+  - active TCS: reclaim completed TCS via IRQ_STATUS -> CMD_ENABLE=0 +
+    IRQ_CLEAR (`tcs_tx_done :440-480`), reject conflicting in-flight
+    addresses/all-busy (no wait/retry), trigger, bounded completion poll
+    (10 s `RPMH_TIMEOUT_MS` from `drivers/soc/qcom/rpmh.c:25` with 1 us poll
+    step); asynchronous sends return after trigger and are reclaimed on the
+    next call;
+  - sleep/wake TCS: slot allocation/reuse over `tcs_count * ncpt` slots with
+    the same single-TCS contiguous rule as Linux `find_slots` (`:706-740`);
+    slots are written without AP trigger; writes/readbacks propagate errors
+    immediately; no interrupts are used.
+- `tests/test_clock_rpmh_backend.c` (`sm8150_clock_rpmh_backend_host`) covers
+  bind validation (config/ncpt/window/version), v2.7/v3.0 register offsets,
+  GCC absolute-address bounds, active sync/async/conflict/busy sequences,
+  delay failure propagation, sleep/wake slot placement/reuse/exhaustion,
+  cmd-db `xo.lvl` resolution and portable `sm8150_clock_enable` GCC + CXO
+  votes through the real backend. `tests/test_kernel_boot_glue.py` mutates
+  v3 offsets, inflight conflict check, IRQ_CLEAR ack and trigger bit; all
+  must fail the host test.
+
+Pending device evidence (T-M1-16): actual RSC version (2.7 vs 3.0), TCS
+config/`ncpt` values, completion latency/status behavior, GCC halt bits and
+output frequencies, cmd-db contents/aux data. RSC interrupts, CONTROL TCS
+wakeup data, power domains, BCM state machines, remaining clocks, fractional
+MND dividers and DVFS/thermal remain out of scope (see limits above).

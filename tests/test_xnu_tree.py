@@ -498,7 +498,10 @@ class XnuTreeTest(unittest.TestCase):
     def test_repository_patch_skeleton_matches_pin(self) -> None:
         pin = xnu_tree.load_pin(ROOT)
         patches = ROOT / "kernel" / "patches" / pin.xnu_version
-        expected = ["link/0001-add-external-module-object-link-hook.patch"]
+        expected = [
+            "link/0001-add-external-module-object-link-hook.patch",
+            "core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch",
+        ]
         self.assertEqual(
             (patches / "series").read_text(encoding="utf-8"),
             xnu_tree.series_text(pin, expected),

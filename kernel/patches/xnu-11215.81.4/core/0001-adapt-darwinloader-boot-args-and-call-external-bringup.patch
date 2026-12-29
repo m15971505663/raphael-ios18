@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Tue, 29 Dec 2026 10:28:43 +0800
+Subject: [PATCH] core: adapt DarwinLoader boot_args and call external bringup
+
+T-M1-24 minimal XNU arm64 startup adaptation against pinned xnu-11215.81.4
+(commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
+
+- Consume the DarwinLoader arm64 boot_args passed in x0 (T-M1-18 layout,
+  pexpert/pexpert/arm64/boot.h:25-71; osfmk/arm64/start.s:460-472,481-486).
+  The D22AP-derived ADT has no /chosen "dram-base"/"dram-size" properties,
+  while arm_init() panics without them (osfmk/arm/arm_init.c:545-563).
+  Fall back to boot_args->physBase and memSizeActual/memSize only when the
+  ADT property is absent; existing Apple ADT behavior is unchanged.
+- Add one minimal external driver bring-up call entry
+  raphael_kernel_bringup(boot_args *) after arm_vm_init()/timebase/console
+  setup and before machine_startup() (osfmk/arm/arm_init.c:677). A nonzero
+  return panics so bring-up errors are never swallowed; the symbol is
+  provided by the raphael external bring-up module linked through the
+  existing external-module link hook.
+
+Sources: pinned XNU commit above (osfmk/arm/arm_init.c:545-563,677);
+T-M1-18 boot_args ABI verification. Verified by tools/xnu-tree verify and
+the macOS kernel CI build/link (T-M1-24).
+
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index f96a24595c2abd134f7af2526b88808514d61252..88a7765312b6ce18d504ebf1d7510ab87983ba78 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -203,6 +203,13 @@ extern void configure_timer_apple_regs(void);
+ extern void configure_late_apple_regs(bool cold_boot);
+ #endif /* __arm64__ */
+ 
++/*
++ * raphael-ios18 external driver bring-up entry point (consumes boot_args).
++ * Implemented by the external bring-up module linked through the module link
++ * hook; it returns 0 on success and nonzero on failure.
++ */
++extern int raphael_kernel_bringup(boot_args *args);
++
+ 
+ /*
+  * JOP rebasing
+@@ -552,16 +559,23 @@ arm_init(
+ 	}
+ 
+ 	if (SecureDTGetProperty(chosen, "dram-base", (void const **)&dram_base, &dt_entry_size) != kSuccess) {
+-		panic("%s: Unable to find 'dram-base' entry in the 'chosen' DT node", __FUNCTION__);
++		/*
++		 * raphael-ios18: DarwinLoader hands the kernel window in boot_args
++		 * (T-M1-18) and the generated ADT does not carry iBoot's /chosen
++		 * DRAM properties; consume the boot_args physical base instead.
++		 */
++		gDramBase = (unsigned long)args->physBase;
++	} else {
++		gDramBase = *dram_base;
+ 	}
+ 
+ 	if (SecureDTGetProperty(chosen, "dram-size", (void const **)&dram_size, &dt_entry_size) != kSuccess) {
+-		panic("%s: Unable to find 'dram-size' entry in the 'chosen' DT node", __FUNCTION__);
++		/* Same fallback: use the boot_args actual size, else memSize. */
++		gDramSize = (unsigned long)(args->memSizeActual ? args->memSizeActual : args->memSize);
++	} else {
++		gDramSize = *dram_size;
+ 	}
+ 
+-	gDramBase = *dram_base;
+-	gDramSize = *dram_size;
+-
+ 
+ 	arm_vm_init(xmaxmem, args);
+ 
+@@ -674,6 +688,17 @@ arm_init(
+ 	 * against string vulnerabilities
+ 	 */
+ 	__stack_chk_guard &= ~(0xFFULL << 8);
++
++	/*
++	 * raphael-ios18: run external driver bring-up after arm_vm_init(),
++	 * timebase and console setup are available and before kernel_bootstrap().
++	 * A failure is fatal and never silently ignored.
++	 */
++	int bringup_status = raphael_kernel_bringup(args);
++	if (bringup_status != 0) {
++		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
++	}
++
+ 	machine_startup(args);
+ }
+ 

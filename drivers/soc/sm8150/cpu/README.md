@@ -126,3 +126,36 @@ checked by `tests/test_cpu_driver.py` against the pinned mainline commit
   fail the C host test (MPIDR mapping, CPU_ON function ID, boot-core rejection,
   PSCI < 0.2 rejection, DENIED error swallowing, CPUSS clock error
   swallowing).
+
+## Real-device SMC conduit and trigger binding (T-M1-24)
+
+`include/sm8150_cpu_backend.h` + `src/sm8150_cpu_backend.c` provide the
+concrete CPU backend glue:
+
+- `sm8150_cpu_backend_init(out, call, ctx)` fills the portable
+  `struct sm8150_cpu_backend` with the DT-required SMC conduit (`board.toml
+  [cpu].psci_method = "smc"` <- pinned `sm8150.dtsi:627-629`) and the supplied
+  call function (rejects NULL arguments and clears the output).
+- `sm8150_cpu_smc_call()` issues the real arm64 `smc #0` instruction with
+  `x0=function_id`, `x1=arg0`, `x2=arg1`, `x3=arg2`, `x4..x7=0` and returns
+  the raw `x0` in `*result` (mirrors pinned Linux
+  `drivers/firmware/psci/psci.c:123-131` and
+  `include/linux/arm-smccc.h:459,470,529-559`). On non-arm64 host builds
+  it returns nonzero without issuing an instruction, so host tests inject a
+  mock `psci_call`.
+- `sm8150_cpu_platform_trigger_bind()` binds `platform_backend.trigger` to
+  the existing `sm8150_cpu_platform_trigger` adapter (PSCI `SYSTEM_OFF` for
+  poweroff / `SYSTEM_RESET` for restart); `raphael_bringup` calls it after
+  initializing the platform backend.
+- `tests/test_cpu_backend.c` (`sm8150_cpu_backend_host`) verifies conduit/call
+  wiring, argument rejection, PSCI version probe encoding and trigger
+  binding producing SYSTEM_OFF/SYSTEM_RESET and propagating DENIED.
+  `tests/test_kernel_boot_glue.py` cross-compiles the source for
+  `aarch64-none-elf` and checks the generated assembly emits `smc #0` with
+  `x4..x7` zeroed (with `nop`/nonzero-x4 mutations that must fail), compiles
+  all new kernel sources freestanding, and mutates the trigger/conduit
+  bindings.
+
+Pending device evidence (T-M1-16): real raphael ATF/PSCI behavior, secondary
+CPU entry/context path, CPU_ON/AFFINITY_INFO results and 8-core bring-up are
+not validated here; cpufreq/DVFS remains out of scope.

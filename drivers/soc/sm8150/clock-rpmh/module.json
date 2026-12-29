@@ -4,14 +4,16 @@
   "subsystem": "platform",
   "description": "Minimal SM8150/raphael GCC clock enable/rate control and RPMh resource/clock vote interface for UFS, USB and CPU bring-up.",
   "sources": [
-    "src/sm8150_clock_rpmh.c"
+    "src/sm8150_clock_rpmh.c",
+    "src/sm8150_clock_rpmh_backend.c"
   ],
   "include_dirs": [
     "include"
   ],
   "depends": [],
   "exports": [
-    "include/sm8150_clock_rpmh.h"
+    "include/sm8150_clock_rpmh.h",
+    "include/sm8150_clock_rpmh_backend.h"
   ],
   "link_check": {
     "symbol": "sm8150_rpmh_vote",
@@ -22,6 +24,14 @@
       "name": "sm8150_clock_rpmh_host",
       "sources": [
         "tests/test_clock_rpmh.c",
+        "src/sm8150_clock_rpmh.c"
+      ]
+    },
+    {
+      "name": "sm8150_clock_rpmh_backend_host",
+      "sources": [
+        "tests/test_clock_rpmh_backend.c",
+        "src/sm8150_clock_rpmh_backend.c",
         "src/sm8150_clock_rpmh.c"
       ]
     }

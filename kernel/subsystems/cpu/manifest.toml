@@ -6,15 +6,17 @@ depends = ["platform"]
 modules = ["soc/sm8150/cpu"]
 host_tests = [
   "drivers/soc/sm8150/cpu/tests/test_cpu.c",
+  "drivers/soc/sm8150/cpu/tests/test_cpu_backend.c",
   "tests/test_cpu_driver.py",
+  "tests/test_kernel_boot_glue.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-16: bind the PSCI SMC conduit glue and validate 8-core bring-up on device; schedule follow-up minimal cpufreq/DVFS once the qcom,cpufreq-hw OSM hardware DVFS path and RPMh/OPP/LMH dependencies are specified"
+next_action = "T-M1-16: validate the SM8150 arm64 smc #0 conduit and 8-core bring-up on device (secondary entry path still caller-supplied); schedule follow-up minimal cpufreq/DVFS once the qcom,cpufreq-hw OSM hardware DVFS path and RPMh/OPP/LMH dependencies are specified"
 limits = [
-  "Portable core only: kernel glue must provide the PSCI SMC call backend (DT method=smc), physical secondary entry point and clock/RPMh backend; no MMIO, SMC instruction or ATF interaction is implemented",
-  "PSCI version/CPU_ON/AFFINITY_INFO/SYSTEM_OFF/SYSTEM_RESET behavior of the actual raphael ATF firmware is unverified until T-M1-16; CPU_SUSPEND/CPU_OFF/MIGRATE/idle states and hotplug polling are out of scope",
+  "Kernel glue provides the arm64 smc #0 PSCI conduit (x0..x3 args, x4..x7 zero, x0 result) and binds the platform trigger callback to sm8150_cpu_platform_trigger; host builds use an injected mock psci_call (no SMC instruction on host)",
+  "PSCI version/CPU_ON/AFFINITY_INFO/SYSTEM_OFF/SYSTEM_RESET behavior of the actual raphael ATF firmware is unverified until T-M1-16; secondary entry point/context are still caller-supplied (no secondary bring-up glue in T-M1-24); CPU_SUSPEND/CPU_OFF/MIGRATE/idle states and hotplug polling are out of scope",
   "cpufreq/DVFS is not implemented: SM8150 uses qcom,cpufreq-hw hardware DVFS with three frequency domains, OPP tables and RPMh/LMH/thermal dependencies; no frequency table or voltage/performance-state register is hardcoded",
   "No thermal/energy policy or cpufreq governor; topology frequency-domain assignments are recorded for future work only",
 ]

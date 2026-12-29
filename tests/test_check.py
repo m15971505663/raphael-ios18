@@ -210,6 +210,15 @@ power_off_delay_us = "spec:docs/ARCHITECTURE.md#fixture"
 
 [power]
 spmi_controller = "qcom,spmi-pmic-arb"
+spmi_arb_base = "0xc440000"
+spmi_arb_core_size = "0x1100"
+spmi_arb_chnls_base = "0xc600000"
+spmi_arb_chnls_size = "0x2000000"
+spmi_arb_obsrvr_base = "0xe600000"
+spmi_arb_obsrvr_size = "0x100000"
+spmi_arb_cnfg_base = "0xc40a000"
+spmi_arb_cnfg_size = "0x26000"
+spmi_arb_ee = 0
 pmic = "pm8150"
 pmic_spmi_usid = 0
 pon_compatible = "qcom,pm8998-pon"
@@ -252,6 +261,15 @@ fuel_gauge_compatible = "qcom,fg-gen4"
 
 [power.sources]
 spmi_controller = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_base = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_core_size = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_chnls_base = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_chnls_size = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_obsrvr_base = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_obsrvr_size = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_cnfg_base = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_cnfg_size = "spec:docs/ARCHITECTURE.md#fixture"
+spmi_arb_ee = "spec:docs/ARCHITECTURE.md#fixture"
 pmic = "spec:docs/ARCHITECTURE.md#fixture"
 pmic_spmi_usid = "spec:docs/ARCHITECTURE.md#fixture"
 pon_compatible = "spec:docs/ARCHITECTURE.md#fixture"

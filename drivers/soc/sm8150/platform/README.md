@@ -131,3 +131,44 @@ trigger step.
   temporary copy to prove the C host test fails when the PON public-write
   whitelist is opened, the reset-type encoding is changed, the PON enable
   register selection is wrong or the RTC write order is swapped.
+
+## Real-device SPMI PMIC arbiter backend (T-M1-24)
+
+`include/sm8150_platform_backend.h` + `src/sm8150_platform_backend.c` implement
+the concrete backend over caller-mapped volatile MMIO windows:
+
+- Board facts mirrored from `boards/raphael/board.toml [power]` `spmi_arb_*`
+  (pinned mainline `sm8150.dtsi:4195-4211`): core `0xc440000/0x1100`, chnls
+  `0xc600000/0x2000000`, obsrvr `0xe600000/0x100000`, cnfg
+  `0xc40a000/0x26000`, EE 0.
+- Register/bitfield/command/APID-map facts cited in the header to pinned
+  mainline `drivers/spmi/spmi-pmic-arb.c` (`:23-105,290-339,393-416,473-498,
+  1163-1237,1265-1334,1432-1435,1613-1655,1797-1866`): v5 PMIC arbiter
+  version/features decode, APID→PPID map scan (`core+0x900+4*n`) and owner
+  table (`cnfg+0x700+4*n`) selection mirroring `pmic_arb_read_apid_map_v5`,
+  write-owner EE enforcement, v5 RW channel offset `0x10000*apid` / OBS
+  offset `0x10000*ee + 0x80*apid`, command word
+  `(opc<<27)|((addr&0xff)<<4)|(len-1)`, WDATA0/1 and RDATA0/1 little-endian
+  packing, 1000 x 1 us status poll with DONE/DENIED/FAILURE/DROPPED handling.
+- Only long extended SPMI commands (`0x30..0x37` write / `0x38..0x3f` read)
+  are implemented. Arbiter v1-v3 and v7 are rejected as unsupported: the
+  SM8150 core window 0x1100 fits v5's APID map (`0x900+4*511=0x10fc`) but not
+  v7's `0x2000+4*APID` map.
+- `sm8150_platform_backend_init()` builds the `struct platform_backend`
+  callbacks; `delay_us` waits the pinned upper bound of the `usleep_range`
+  range (early boot single-threaded), and the optional trigger is bound by
+  the bring-up glue via `sm8150_cpu_platform_trigger_bind` (PSCI
+  `SYSTEM_OFF`/`SYSTEM_RESET`).
+- `tests/test_platform_backend.c` (`sm8150_platform_backend_host`) uses
+  synthetic v5 MMIO to check init validation, read/write command/offset/data
+  bytes, owner denial, unknown PPID, DONE/error status bits, timeout (exact
+  1000 x 1 us), delay failure propagation, APID duplicate selection and real
+  `sm8150_platform.c` init/reboot through the backend (including trigger
+  callback and max-bound delay). `tests/test_kernel_boot_glue.py` adds source
+  mutations (owner check, command field, status bit, delay swallowing) that
+  must fail the host test.
+
+Pending device evidence (T-M1-16): actual SM8150 arbiter version/APID map,
+PM8150 USID/register behavior, clock/power dependencies (DTS has no clocks on
+the SPMI node; none invented), SPMI interrupts (not implemented; polling
+only), PON/RTC on-device validation; no charging/fuel gauge (M2).

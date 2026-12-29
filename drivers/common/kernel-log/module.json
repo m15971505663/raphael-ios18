@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "name": "kernel_log",
+  "subsystem": "core-kernel",
+  "description": "Minimal fixed-capacity kernel boot log ring and sink interface for later USB/ECM/UDP 5140 log glue.",
+  "sources": [
+    "src/raphael_kernel_log.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [],
+  "exports": [
+    "include/raphael_kernel_log.h"
+  ],
+  "link_check": {
+    "symbol": "raphael_kernel_log_emit",
+    "marker": "raphael-ios18-kernel-log-module"
+  },
+  "tests": [
+    {
+      "name": "kernel_log_host",
+      "sources": [
+        "tests/test_kernel_log.c",
+        "src/raphael_kernel_log.c"
+      ]
+    }
+  ]
+}

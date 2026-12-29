@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "name": "raphael_bringup",
+  "subsystem": "core-kernel",
+  "description": "XNU boot_args consumer and minimal SM8150/raphael bring-up order glue binding clock/RPMh, platform/SPMI and CPU/SMC backends.",
+  "sources": [
+    "src/raphael_bringup.c",
+    "src/raphael_xnu_glue.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [
+    "common/kernel-log",
+    "soc/sm8150/clock-rpmh",
+    "soc/sm8150/platform",
+    "soc/sm8150/cpu"
+  ],
+  "exports": [
+    "include/raphael_bringup.h"
+  ],
+  "link_check": {
+    "symbol": "raphael_kernel_bringup",
+    "marker": "raphael-ios18-bringup-module"
+  },
+  "tests": [
+    {
+      "name": "raphael_bringup_host",
+      "sources": [
+        "tests/test_bringup.c",
+        "src/raphael_bringup.c"
+      ]
+    }
+  ]
+}

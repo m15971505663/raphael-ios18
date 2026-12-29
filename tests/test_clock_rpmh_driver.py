@@ -389,7 +389,22 @@ class ClockBoardAndHeaderSyncTest(unittest.TestCase):
         module = json.loads((MODULE_DIR / "module.json").read_text(encoding="utf-8"))
         self.assertEqual(module["name"], "sm8150_clock_rpmh")
         self.assertEqual(module["subsystem"], "platform")
-        self.assertEqual(module["exports"], ["include/sm8150_clock_rpmh.h"])
+        self.assertEqual(
+            module["exports"],
+            ["include/sm8150_clock_rpmh.h", "include/sm8150_clock_rpmh_backend.h"],
+        )
+        self.assertIn("src/sm8150_clock_rpmh_backend.c", module["sources"])
+        self.assertIn(
+            {
+                "name": "sm8150_clock_rpmh_backend_host",
+                "sources": [
+                    "tests/test_clock_rpmh_backend.c",
+                    "src/sm8150_clock_rpmh_backend.c",
+                    "src/sm8150_clock_rpmh.c",
+                ],
+            },
+            module["tests"],
+        )
         self.assertEqual(module["link_check"]["symbol"], "sm8150_rpmh_vote")
         self.assertEqual(
             module["link_check"]["marker"],

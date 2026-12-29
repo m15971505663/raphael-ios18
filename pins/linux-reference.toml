@@ -30,6 +30,10 @@
 # overlay were re-checked for the USB wrapper/DWC3/HS PHY nodes.
 # T-M1-23 addition (arm64 boot protocol): Documentation/arch/arm64/booting.rst
 # was verified (HTTP 200) at the same pinned mainline commit.
+# T-M1-24 additions (SPMI PMIC arbiter and RPMh RSC/TCS transport):
+# drivers/spmi/spmi-pmic-arb.c, drivers/soc/qcom/rpmh-rsc.c and
+# drivers/soc/qcom/rpmh-internal.h were verified (HTTP 200) at the same
+# pinned mainline commit.
 schema_version = 1
 
 [mainline]
@@ -79,7 +83,9 @@ paths = [
   "include/soc/qcom/cmd-db.h",
   "drivers/soc/qcom/rpmh.c",
   "drivers/soc/qcom/rpmh-rsc.c",
+  "drivers/soc/qcom/rpmh-internal.h",
   "drivers/soc/qcom/cmd-db.c",
+  "drivers/spmi/spmi-pmic-arb.c",
   "drivers/clk/qcom/clk-rpmh.c",
   "drivers/clk/qcom/clk-rcg2.c",
   "drivers/clk/qcom/clk-branch.c",

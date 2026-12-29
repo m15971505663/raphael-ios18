@@ -329,7 +329,22 @@ class CpuBoardAndHeaderSyncTest(unittest.TestCase):
         module = json.loads((MODULE_DIR / "module.json").read_text(encoding="utf-8"))
         self.assertEqual(module["name"], "sm8150_cpu")
         self.assertEqual(module["subsystem"], "cpu")
-        self.assertEqual(module["exports"], ["include/sm8150_cpu.h"])
+        self.assertEqual(
+            module["exports"],
+            ["include/sm8150_cpu.h", "include/sm8150_cpu_backend.h"],
+        )
+        self.assertIn("src/sm8150_cpu_backend.c", module["sources"])
+        self.assertIn(
+            {
+                "name": "sm8150_cpu_backend_host",
+                "sources": [
+                    "tests/test_cpu_backend.c",
+                    "src/sm8150_cpu_backend.c",
+                    "src/sm8150_cpu.c",
+                ],
+            },
+            module["tests"],
+        )
         self.assertEqual(
             set(module["depends"]),
             {"soc/sm8150/clock-rpmh", "soc/sm8150/platform"},

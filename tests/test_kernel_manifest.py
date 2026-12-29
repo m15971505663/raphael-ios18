@@ -355,11 +355,13 @@ class KernelManifestTest(unittest.TestCase):
             self.assertEqual(
                 [m["path"] for m in result["modules"]],
                 [
-                    "common/hello",
-                    "protocol/power-policy",
+                    "common/kernel-log",
                     "soc/sm8150/clock-rpmh",
+                    "protocol/power-policy",
                     "soc/sm8150/platform",
                     "soc/sm8150/cpu",
+                    "board/raphael/bringup",
+                    "common/hello",
                     "soc/sm8150/ufs",
                     "soc/sm8150/usb",
                 ],

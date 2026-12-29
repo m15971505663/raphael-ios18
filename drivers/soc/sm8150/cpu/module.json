@@ -4,7 +4,8 @@
   "subsystem": "cpu",
   "description": "Minimal SM8150/raphael PSCI 8-core bring-up and CPU topology with CPUSS clock prerequisite and platform trigger adapter.",
   "sources": [
-    "src/sm8150_cpu.c"
+    "src/sm8150_cpu.c",
+    "src/sm8150_cpu_backend.c"
   ],
   "include_dirs": [
     "include"
@@ -14,7 +15,8 @@
     "soc/sm8150/platform"
   ],
   "exports": [
-    "include/sm8150_cpu.h"
+    "include/sm8150_cpu.h",
+    "include/sm8150_cpu_backend.h"
   ],
   "link_check": {
     "symbol": "sm8150_cpu_init",
@@ -25,6 +27,14 @@
       "name": "sm8150_cpu_host",
       "sources": [
         "tests/test_cpu.c",
+        "src/sm8150_cpu.c"
+      ]
+    },
+    {
+      "name": "sm8150_cpu_backend_host",
+      "sources": [
+        "tests/test_cpu_backend.c",
+        "src/sm8150_cpu_backend.c",
         "src/sm8150_cpu.c"
       ]
     }

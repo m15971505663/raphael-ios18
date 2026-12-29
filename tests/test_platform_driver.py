@@ -229,7 +229,22 @@ class PlatformConstantsAndSourcesTest(unittest.TestCase):
         self.assertEqual(module["name"], "sm8150_platform")
         self.assertEqual(module["subsystem"], "platform")
         self.assertEqual(module["depends"], ["protocol/power-policy"])
-        self.assertEqual(module["exports"], ["include/sm8150_platform.h"])
+        self.assertEqual(
+            module["exports"],
+            ["include/sm8150_platform.h", "include/sm8150_platform_backend.h"],
+        )
+        self.assertIn("src/sm8150_platform_backend.c", module["sources"])
+        self.assertIn(
+            {
+                "name": "sm8150_platform_backend_host",
+                "sources": [
+                    "tests/test_platform_backend.c",
+                    "src/sm8150_platform_backend.c",
+                    "src/sm8150_platform.c",
+                ],
+            },
+            module["tests"],
+        )
         self.assertEqual(module["link_check"]["symbol"], "platform_reboot")
         self.assertEqual(
             module["link_check"]["marker"],
