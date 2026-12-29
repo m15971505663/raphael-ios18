@@ -1,4 +1,4 @@
-# SM8150/raphael UFS + XNU HFS+ read-only root glue (T-M1-13 / T-M1-25)
+# SM8150/raphael UFS + XNU HFS+ root glue (T-M1-13 / T-M1-25 / T-M2-05)
 
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
 
@@ -22,15 +22,26 @@ volume. It has three layers:
      absolute-LBA bounds inside `userdata`, sector count, 4096-byte
      alignment/size, buffer capacity and error propagation (`ERR_TRANSPORT`,
      no retries); rejected requests never call the backend.
-   - `sm8150_ufs_write_partition()` is an unconditional read-only lock
-     returning `SM8150_UFS_ERR_WRITE_PROTECTED`; no write callback exists.
+   - The default write lock is still unconditional: `sm8150_ufs_write_partition()`
+     returns `SM8150_UFS_ERR_WRITE_PROTECTED` before init, before
+     `sm8150_ufs_unlock_root_writes()`, and after `sm8150_ufs_lock_writes()` /
+     `deinit`. The explicit unlock validates the board whitelist
+     (`[storage].write_whitelist = ["userdata"]`, `root_fs = "hfsplus"`) and
+     requires non-NULL write/flush backend callbacks. Only `ROOT` whose name
+     equals the whitelist with `read_only == false` is writable; boot, unknown
+     or non-whitelisted partition descriptors are rejected before any backend
+     call. `sm8150_ufs_validate_write_descriptor()` adds the same LBA/count/
+     buffer-capacity bounds as reads, and `sm8150_ufs_flush()` propagates
+     backend flush failures as `ERR_FLUSH` without retry.
    - `sm8150_ufs_mount_root_read_only()` re-validates `root_fs == "hfsplus"`
      and passes the complete read-only mount descriptor to kernel glue's
-     `mount_hfsplus_root` callback (failure -> `ERR_MOUNT`, no retry). The
-     module intentionally contains **no filesystem parser**: it reuses XNU's
-     existing HFS+ implementation.
+     `mount_hfsplus_root` callback (failure -> `ERR_MOUNT`, no retry);
+     `sm8150_ufs_mount_root_read_write()` requires the explicit unlock and
+     passes `read_only = false` with the same board geometry. The module
+     intentionally contains **no filesystem parser**: it reuses XNU's existing
+     HFS+ implementation.
 
-2. **Real UFSHCI/QMP PHY read backend** (`src/sm8150_ufs_backend.c`, API in
+2. **Real UFSHCI/QMP PHY block backend** (`src/sm8150_ufs_backend.c`, API in
    `include/sm8150_ufs_backend.h`):
    - Hardware reset (`reset_core` assert/deassert), QMP UFS PHY v4 init/power/
      PCS table programming (sm8150 serdes/TX/RX/PCS plus HS-G4 overlays for
@@ -48,8 +59,20 @@ volume. It has three layers:
      doorbell, invalidate after completion, descriptor/UPIU response/OCS/
      residual validation, doorbell timeout with UTRLCLR (~slot 0), and strict
      argument/LBA/overflow/buffer checks before any MMIO.
-   - `sm8150_ufs_backend_write_sectors()` always returns
-     `WRITE_PROTECTED`; there is no write/flush/durability/journal entry.
+   - `sm8150_ufs_backend_set_writable()` is the explicit backend lock; reads
+     keep working locked, while writes/flush return `WRITE_PROTECTED` until
+     unlocked. `sm8150_ufs_backend_write_sectors()` issues polled SCSI
+     WRITE(10) (opcode `0x2a`, UPIU flags `UPIU_CMD_FLAGS_WRITE = 0x20`,
+     UTRD data direction `UTP_HOST_TO_DEVICE = 1`, CDB byte 1 = 0; FUA bit
+     `0x8` from `sd.c:1371` is not set because durability uses explicit
+     SYNCHRONIZE CACHE), up to 64 sectors / 256 KiB per command with
+     descriptor+bounce DMA flush before the doorbell, invalidate after
+     completion and OCS/UPIU response/status/residual validation (no retry).
+     `sm8150_ufs_backend_flush()` issues SCSI SYNCHRONIZE CACHE(10) (opcode
+     `0x35`, UPIU flags `NONE`, UTRD data direction `NO_DATA_TRANSFER = 0`,
+     PRDT length 0) using the same pinned completion polling/timeout bounds
+     and error propagation. Trim/UNMAP, FUA and journal features are not
+     implemented; no new timing or retry constant is invented.
    - Unimplemented/pending hardware items are injected via `struct
      sm8150_ufs_backend_hw` (regulator/power rail hook, clock rate selection,
      AUX/CLKREF/SYS1CLK_1US programming, interrupts) and are not invented.
@@ -62,24 +85,50 @@ volume. It has three layers:
      (`sm8150_ufs_init`), then performs the single read-only HFS+ root mount
      (`sm8150_ufs_mount_root_read_only`). Failure returns stable status codes
      1..4 or panics in `bsd_init` (no fallback root loop).
-   - `sm8150_ufs_root_read_bytes()` serves XNU HFS+ sector reads through a
-     4096-byte sector cache and `sm8150_ufs_read_root_sectors()` with strict
-     offset/length/overflow validation and transport error propagation.
+     `sm8150_ufs_root_mount_read_write(ops)` runs the same sequence but unlocks
+     the whitelisted root writes (backend + core), mounts with `read_only=0`,
+     and rolls the lock/backend/core state back on every failure (fail closed).
+   - `sm8150_ufs_root_read_bytes()` / `sm8150_ufs_root_write_bytes()` serve
+     XNU HFS+ sector I/O through a 4096-byte sector cache with strict
+     offset/length/overflow validation and transport error propagation. Byte
+     I/O must be 512-byte aligned (`DEV_BSIZE`, pinned
+     `bsd/arm/param.h:67-68`); partial 4096-byte device sectors use
+     read-modify-write through the cache, cache-hit reads stay coherent after
+     writes, rejected requests never touch the backend/caller buffer and a
+     failed write invalidates the cache. `sm8150_ufs_root_flush()` forwards the
+     durability flush (`ERR_FLUSH` propagation) and is rejected on read-only
+     mounts.
    - `src/sm8150_ufs_xnu_glue.c` binds to pinned XNU symbols `ml_io_map`,
      `delay`, `IOMallocContiguous` and `flush_dcache64` and exposes
-     `raphael_kernel_mount_root()` and `raphael_ufs_kernel_read_bytes()`.
+     `raphael_kernel_mount_root()` (read-write mount path),
+     `raphael_ufs_kernel_read_bytes()`, `raphael_ufs_kernel_write_bytes()` and
+     `raphael_ufs_kernel_flush()`.
    - Tree patches (managed by `tools/xnu-tree`, source staged by
      `kernel/setup/10-stage-hfs-source.py` from pinned `pins/xnu.toml [hfs]`
      `hfs-677.81.4`, never copied into this repository):
      `core/0002-add-built-in-apple-oss-hfs-filesystem.patch` registers the
      built-in HFS+ filesystem right after `vfsinit()`;
      `core/0003-bind-read-only-ufs-root-to-hfs-mount.patch` adds
-     `bsd/dev/raphael_ufs_root.c` (a read-only bdevsw with all data writes
-     returning `EROFS`, `DKIOCISWRITABLE=0`, block-size/geometry/feature
-     ioctls) and calls `raphael_kernel_mount_root()` from `bsd_init` in place
-     of `setconf()`/`vfs_mountroot()`. Because this research root is unsealed,
-     `bsd_init` skips `IOSecureBSDRoot` and treats the expected
-     `FSIOC_KERNEL_ROOTAUTH` failure as a logged warning instead of a panic.
+     `bsd/dev/raphael_ufs_root.c`, a bdevsw plus `bsd_init` binding that calls
+     `raphael_kernel_mount_root()` in place of `setconf()`/`vfs_mountroot()`,
+     skips `IOSecureBSDRoot` for this unsealed research root and treats the
+     expected `FSIOC_KERNEL_ROOTAUTH` failure as a logged warning instead of a
+     panic (the T-M1-25 read-only patch remains unchanged and its read-only
+     portable API/tests still pass).
+     `core/0005-enable-read-write-hfs-root-with-flush-durability.patch` extends
+     that file to serve `B_WRITE` strategy requests via
+     `raphael_ufs_kernel_write_bytes()`, report `DKIOCISWRITABLE=1` only for
+     an explicitly read-write mount, implement `DKIOCSYNCHRONIZE` via
+     `raphael_ufs_kernel_flush()` (propagating failures as `EIO`; `DKIOCUNMAP`
+     remains `EROFS`), roll back the writable flag on mount failure, and add
+     the `raphael_xnu_root_mount_rw()` hook consumed at the single
+     `MNT_RDONLY | MNT_ROOTFS` assignment in
+     `bsd/vfs/vfs_subr.c:1146` (pinned XNU) so HFS+ itself mounts read-write
+     through normal VFS/HFS semantics. HFS+ was not modified: it already keys
+     writability on `DKIOCISWRITABLE` (`core/hfs_vfsops.c:1120,1350-1352,
+     1392-1397`), syncs through `hfs_sync`/`hfs_fsync`
+     (`core/hfs_vfsops.c:2399-2520`, `core/hfs_vnops.c:3095-3245`) and issues
+     `DKIOCSYNCHRONIZE` via `hfs_flush` (`core/hfs_vfsutils.c:3483-3545`).
 
 ## Hardware sources
 
@@ -212,29 +261,66 @@ path+line citation (raw HTTP 200 verified at the pinned commit):
 - `uic_result_mask` — `linux:mainline:include/ufs/ufshci.h:320-355`
 - `uic_timeout_ms` — `linux:mainline:drivers/ufs/core/ufshcd.c:53-57`
 - `upiu_flags_read` — `linux:mainline:include/ufs/ufs.h:102-114`
+- `upiu_flags_write` — `linux:mainline:include/ufs/ufs.h:102-108`
+- `upiu_flags_none` — `linux:mainline:include/ufs/ufs.h:102-108`
 - `upiu_transaction_command` — `linux:mainline:include/ufs/ufs.h:82-100`
 - `upiu_transaction_response` — `linux:mainline:include/ufs/ufs.h:82-100`
 - `utp_device_to_host` — `linux:mainline:include/ufs/ufshci.h:439-444`
+- `utp_host_to_device` — `linux:mainline:include/ufs/ufshci.h:439-444`
+- `utp_no_data_transfer` — `linux:mainline:include/ufs/ufshci.h:439-444`
+- `scsi_read_10_opcode` — `linux:mainline:include/scsi/scsi_proto.h:49`
+- `scsi_write_10_opcode` — `linux:mainline:include/scsi/scsi_proto.h:50`
+- `scsi_synchronize_cache_opcode` — `linux:mainline:include/scsi/scsi_proto.h:61`
+
+## T-M2-05 write/flush source additions
+
+- `include/scsi/scsi_proto.h:49` READ(10), `:50` WRITE(10), `:61`
+  SYNCHRONIZE CACHE.
+- `drivers/scsi/sd.c:1154-1164` flush CDB length/zeroed CDB,
+  `drivers/scsi/sd.c:1230-1243` WRITE(10)/READ(10) CDB layout (LBA bytes 2-5,
+  count bytes 7-8), `drivers/scsi/sd.c:1371` FUA bit `0x8` in CDB byte 1
+  (documented but not set because durability is explicit cache flush),
+  `drivers/scsi/sd.c:1778-1786` SYNCHRONIZE CACHE command.
+- `include/ufs/ufs.h:102-108` `UPIU_CMD_FLAGS_NONE/WRITE/READ`;
+  `include/ufs/ufshci.h:439-444` `UTP_NO_DATA_TRANSFER/HOST_TO_DEVICE/
+  DEVICE_TO_HOST`; `include/ufs/ufshci.h:466-469` PRDT max 256 KiB.
+- `drivers/ufs/core/ufshcd.c:2700-2781` UTRD data direction/UPIU flags/SCSI
+  CDB copy and `drivers/ufs/core/ufshcd.c:3965-4002` response/PRDT offsets
+  (already pinned for T-M1-25); `pins/linux-reference.toml` adds
+  `drivers/scsi/sd.c` (raw HTTP 200 verified at the pinned mainline commit).
+- XNU/HFS anchors in `pins/xnu.toml [hfs]` (`rw_mount_sources`,
+  `rw_flush_sources`, `dev_bsize_source`): `core/hfs_vfsops.c:1120,1350-1352,
+  1392-1397,2399-2520`, `core/hfs_vnops.c:3095-3245`,
+  `core/hfs_vfsutils.c:3483-3545`, and `bsd/arm/param.h:67-68` (`DEV_BSIZE`
+  512). `bsd/sys/disk.h:193,203` defines `DKIOCSYNCHRONIZE`/`DKIOCISWRITABLE`;
+  `bsd/vfs/vfs_subr.c:1146` is the root mount flag assignment hooked by
+  patch 0005.
 
 ## Tests and verification
 
-- `tests/test_ufs_driver.py` (T-M1-13): board/header sync, pinned DTS
-  citations, storage validator negatives, module wiring and 8 portable-core
-  C host mutations.
-- `tests/test_storage_glue.py` (T-M1-25): board/header/QMP-table sync,
+- `tests/test_ufs_driver.py` (T-M1-13/T-M2-05): board/header sync, pinned DTS
+  citations, storage whitelist/validator negatives, module wiring and
+  portable-core C host mutations (default write lock, root whitelist/descriptor
+  bounds, unlock/relock, write/flush failure propagation, read-only vs
+  read-write mount).
+- `tests/test_storage_glue.py` (T-M1-25/T-M2-05): board/header/QMP-table sync,
   `[ufs]` validator negatives, pins/README citation completeness, module/
   manifest wiring, XNU patch/series/setup-hook checks, synthetic setup-hook
   staging/transform/failure tests, and C host test mutations for the backend
-  (write lock, LBA overflow, OCS/residual checks, doorbell timeout, QMP table,
-  DMA flush order) and root glue (clocks, read-only mount argument, mount LBA,
-  sector cache).
+  (locked write, WRITE(10) opcode/flags/direction, SYNCHRONIZE CACHE no-data
+  command, LBA overflow, OCS/residual checks, doorbell timeout, QMP table,
+  DMA flush order, write/flush failure propagation) and root glue (clocks,
+  read-only/read-write mount arguments, mount failure rollback, write
+  alignment/RMW/cache/whitelist, flush failure, read-only guard, mount LBA).
 - `drivers/soc/sm8150/ufs/tests/test_ufs_backend.c` (`sm8150_ufs_backend_host`):
   constants/QMP tables/init register sequence/failures/read chunking/error
-  propagation/write lock with mock UFSHCI/QMP MMIO and DMA.
+  propagation/WRITE(10)/SYNCHRONIZE CACHE/flush/write lock with mock
+  UFSHCI/QMP MMIO and DMA.
 - `drivers/soc/sm8150/ufs/tests/test_ufs_xnu_glue.c`
   (`sm8150_ufs_xnu_glue_host`): mock clock/UFSHCI/QMP/mount backend exercising
   root mount failure paths, window mapping, clock failure, init/mount errors,
-  root byte reads/sector cache/bounds/transport error.
+  root byte reads/writes/sector cache/RMW/alignment/flush/bounds/transport
+  errors and read-only/write mount rollback.
 - `tests/test_xnu_tree.py`: setup hook execution/order/failure/non-executable
   checks plus sync/export/verify determinism.
 - macOS kernel CI (`kernel.yml`) compiles all module sources with `-mkernel`,
@@ -259,8 +345,14 @@ path+line citation (raw HTTP 200 verified at the pinned commit):
   out of scope for the minimal read-only boot path; DME_LINK_STARTUP and
   DEVICE_PRESENT are checked and HS-G4 tables are programmed as Linux does
   for sm8150.
-- `boot` partition is size-only/not addressable; no write/flush/durability/
-  recovery journal; no rootfs image build (M2); no on-device evidence yet
-  (T-M1-16). The unsealed-root auth exemption does not add sealing/AMFI.
-- No boot-arg, diagnostic switch, retry or unsourced delay is added.
+- `boot` partition is size-only/not addressable and never writable; trim/UNMAP
+  is never exposed (`DKIOCUNMAP`/`DKIOCGETFEATURES` reject/disable it). No
+  journal creation/replay, filesystem repair, external GPT partition write or
+  rootfs image build is added; rootfs work stays with T-M2-04/T-M2-18.
+- Write/flush hardware behavior (SM8150 UFS WRITE(10)/SYNCHRONIZE CACHE
+  completion, residual/error paths, HFS+ read-write mount and durability) has
+  host/CI coverage only; real-device verification is T-M2-16. The unsealed-root
+  auth exemption does not add sealing/AMFI.
+- No boot-arg, diagnostic switch, retry or unsourced delay is added; flush
+  uses the same pinned poll timeout as READ(10) (no new timing constant).
 

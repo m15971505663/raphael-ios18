@@ -174,6 +174,12 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
             self.assertIn(citation, readme, f"missing README source citation {citation}")
         for expected in (
             "include/scsi/scsi_proto.h:49",
+            "include/scsi/scsi_proto.h:50",
+            "include/scsi/scsi_proto.h:61",
+            "drivers/scsi/sd.c:1154-1164",
+            "drivers/scsi/sd.c:1230-1243",
+            "drivers/scsi/sd.c:1371",
+            "include/ufs/ufs.h:102-108",
             "include/ufs/ufshci.h",
             "drivers/ufs/core/ufshcd.c",
             "drivers/ufs/host/ufs-qcom.c",
@@ -190,10 +196,15 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
         self.assertIn("osfmk/kern/clock.c:1632-1636", glue)
         for symbol in ("ml_io_map", "delay", "IOMallocContiguous", "flush_dcache64",
                        "raphael_xnu_mount_hfs_root", "raphael_kernel_mount_root",
-                       "raphael_ufs_kernel_read_bytes"):
+                       "raphael_ufs_kernel_read_bytes",
+                       "raphael_ufs_kernel_write_bytes",
+                       "raphael_ufs_kernel_flush",
+                       "sm8150_ufs_root_mount_read_write"):
             self.assertIn(symbol, glue)
         self.assertIn('#include "sm8150_ufs_backend.h"', glue)
         self.assertIn('#include "sm8150_ufs_root.h"', glue)
+        self.assertIn("sd.c", readme)
+        self.assertIn("hfs_vfsutils.c:3483-3545", readme)
 
     def test_ufs_validator_negative_cases(self) -> None:
         base = copy.deepcopy(self.board)
@@ -261,7 +272,9 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
             self.assertIn(test_rel, manifest["host_tests"])
         self.assertTrue(any("read-only" in limit.lower() for limit in manifest["limits"]))
         self.assertTrue(any("HFS+" in limit for limit in manifest["limits"]))
-        self.assertIn("T-M1-25", manifest["next_action"])
+        self.assertTrue(any("write" in limit.lower() for limit in manifest["limits"]))
+        self.assertIn("T-M2-05", manifest["next_action"])
+        self.assertIn("T-M2-16", manifest["next_action"])
         modules = tomllib.loads(MODULES.read_text(encoding="utf-8"))["profiles"]
         for profile in ("daily", "debug", "recovery"):
             self.assertIn("soc/sm8150/ufs", modules[profile])
@@ -298,11 +311,13 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
                 "core/0002-add-built-in-apple-oss-hfs-filesystem.patch",
                 "core/0003-bind-read-only-ufs-root-to-hfs-mount.patch",
                 "core/0004-start-usb-glue-after-root-mount.patch",
+                "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
             ],
         )
         hfs_patch = PATCH_DIR / "core/0002-add-built-in-apple-oss-hfs-filesystem.patch"
         root_patch = PATCH_DIR / "core/0003-bind-read-only-ufs-root-to-hfs-mount.patch"
-        for patch in (hfs_patch, root_patch):
+        rw_patch = PATCH_DIR / "core/0005-enable-read-write-hfs-root-with-flush-durability.patch"
+        for patch in (hfs_patch, root_patch, rw_patch):
             self.assertTrue(patch.is_file())
             self.assertIn(
                 "SPDX-License-Identifier: APSL-2.0",
@@ -330,6 +345,25 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
         ):
             self.assertIn(marker, root_text)
         self.assertNotIn("B_WRITE", root_text)
+        rw_text = rw_patch.read_text(encoding="utf-8")
+        for marker in (
+            "raphael_ufs_kernel_write_bytes",
+            "raphael_ufs_kernel_flush",
+            "raphael_ufs_open",
+            "FWRITE",
+            "DKIOCISWRITABLE",
+            "DKIOCSYNCHRONIZE",
+            "DKIOCUNMAP",
+            "raphael_xnu_root_mount_rw",
+            "MNT_RDONLY",
+            "vfs_subr.c",
+            "raphael_ufs_kernel_flush() == 0 ? 0 : EIO",
+            "raphael_root_writable = 0;",
+        ):
+            self.assertIn(marker, rw_text)
+        self.assertNotIn("stage-", rw_text.lower())
+        self.assertNotIn("B_WRITE", rw_text)
+        self.assertIn("hfs_vfsutils.c:3483-3545", (PINS_XNU.read_text(encoding="utf-8")))
         # Apple HFS sources are staged by kernel/setup, never committed.
         for forbidden in ("hfs_vfsops.c", "hfs_vnops.c", "hfs_catalog.c", "hfs_iokit.h"):
             matches = [
@@ -593,8 +627,14 @@ class StorageGlueHostMutationTest(unittest.TestCase):
     def test_backend_mutations_fail(self) -> None:
         self._assert_mutation_fails(
             "backend", "src/sm8150_ufs_backend.c",
-            "    return SM8150_UFS_BACKEND_ERR_WRITE_PROTECTED;",
-            "    return SM8150_UFS_BACKEND_OK;",
+            "    if (state->writable == 0u) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_WRITE_PROTECTED;\n"
+            "    }\n"
+            "    if (sector_count == 0u || buffer == NULL) {",
+            "    if (0) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_WRITE_PROTECTED;\n"
+            "    }\n"
+            "    if (sector_count == 0u || buffer == NULL) {",
             "the backend write lock returns success",
         )
         self._assert_mutation_fails(
@@ -602,11 +642,42 @@ class StorageGlueHostMutationTest(unittest.TestCase):
             "    if (lba > UINT32_MAX ||\n"
             "        (uint64_t)sector_count - 1u > UINT32_MAX - lba) {\n"
             "        return SM8150_UFS_BACKEND_ERR_OUT_OF_RANGE;\n"
-            "    }",
+            "    }\n"
+            "    if ((uint64_t)sector_count > SIZE_MAX / SM8150_UFS_SECTOR_SIZE ||\n"
+            "        buffer_size < (size_t)sector_count * SM8150_UFS_SECTOR_SIZE) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_BUFFER_TOO_SMALL;\n"
+            "    }\n"
+            "    bounce = (uint8_t *)state->dma_va + SM8150_UFS_DMA_BOUNCE_OFFSET;",
             "    if (lba > UINT32_MAX) {\n"
             "        return SM8150_UFS_BACKEND_ERR_OUT_OF_RANGE;\n"
-            "    }",
-            "LBA+count 32-bit overflow validation is removed",
+            "    }\n"
+            "    if ((uint64_t)sector_count > SIZE_MAX / SM8150_UFS_SECTOR_SIZE ||\n"
+            "        buffer_size < (size_t)sector_count * SM8150_UFS_SECTOR_SIZE) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_BUFFER_TOO_SMALL;\n"
+            "    }\n"
+            "    bounce = (uint8_t *)state->dma_va + SM8150_UFS_DMA_BOUNCE_OFFSET;",
+            "read LBA+count 32-bit overflow validation is removed",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    if (lba > UINT32_MAX ||\n"
+            "        (uint64_t)sector_count - 1u > UINT32_MAX - lba) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_OUT_OF_RANGE;\n"
+            "    }\n"
+            "    if ((uint64_t)sector_count > SIZE_MAX / SM8150_UFS_SECTOR_SIZE ||\n"
+            "        buffer_size < (size_t)sector_count * SM8150_UFS_SECTOR_SIZE) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_BUFFER_TOO_SMALL;\n"
+            "    }\n"
+            "    while (done < sector_count) {",
+            "    if (lba > UINT32_MAX) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_OUT_OF_RANGE;\n"
+            "    }\n"
+            "    if ((uint64_t)sector_count > SIZE_MAX / SM8150_UFS_SECTOR_SIZE ||\n"
+            "        buffer_size < (size_t)sector_count * SM8150_UFS_SECTOR_SIZE) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_BUFFER_TOO_SMALL;\n"
+            "    }\n"
+            "    while (done < sector_count) {",
+            "write LBA+count 32-bit overflow validation is removed",
         )
         self._assert_mutation_fails(
             "backend", "src/sm8150_ufs_backend.c",
@@ -644,13 +715,127 @@ class StorageGlueHostMutationTest(unittest.TestCase):
         )
         self._assert_mutation_fails(
             "backend", "src/sm8150_ufs_backend.c",
+            "    /* PRDT entry: 64-bit address, reserved, 0-based byte count. */\n"
+            "    ufs_put_le64(prdt + 0u, bounce_pa);\n"
+            "    ufs_put_le32(prdt + 8u, 0u);\n"
+            "    ufs_put_le32(prdt + 12u, bytes - 1u);\n\n"
+            "    UFS_COMPILER_BARRIER();\n"
+            "    if (state->hw.dma_flush(state->hw.ctx, state->dma_pa,\n"
+            "                            SM8150_UFS_DMA_UTRL_OFFSET +\n"
+            "                                SM8150_UFS_DMA_UCD_OFFSET + 0x1000u) != 0) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
+            "    }\n"
             "    if (state->hw.dma_flush(state->hw.ctx, bounce_pa, bytes) != 0) {\n"
             "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
             "    }",
+            "    /* PRDT entry: 64-bit address, reserved, 0-based byte count. */\n"
+            "    ufs_put_le64(prdt + 0u, bounce_pa);\n"
+            "    ufs_put_le32(prdt + 8u, 0u);\n"
+            "    ufs_put_le32(prdt + 12u, bytes - 1u);\n\n"
+            "    UFS_COMPILER_BARRIER();\n"
+            "    if (state->hw.dma_flush(state->hw.ctx, state->dma_pa,\n"
+            "                            SM8150_UFS_DMA_UTRL_OFFSET +\n"
+            "                                SM8150_UFS_DMA_UCD_OFFSET + 0x1000u) != 0) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
+            "    }\n"
             "    if (0 != 0) {\n"
             "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
             "    }",
-            "bounce buffer is not flushed before the doorbell",
+            "read bounce buffer is not flushed before the doorbell",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    ufs_put_le16(utrd + 30u,\n"
+            "                 (uint16_t)(SM8150_UFS_UCD_PRDT_OFFSET / 4u));\n"
+            "    ufs_put_le64(prdt + 0u, bounce_pa);\n"
+            "    ufs_put_le32(prdt + 8u, 0u);\n"
+            "    ufs_put_le32(prdt + 12u, bytes - 1u);\n\n"
+            "    UFS_COMPILER_BARRIER();\n"
+            "    if (state->hw.dma_flush(state->hw.ctx, state->dma_pa,\n"
+            "                            SM8150_UFS_DMA_UTRL_OFFSET +\n"
+            "                                SM8150_UFS_DMA_UCD_OFFSET + 0x1000u) != 0) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
+            "    }\n"
+            "    if (state->hw.dma_flush(state->hw.ctx, bounce_pa, bytes) != 0) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
+            "    }",
+            "    ufs_put_le16(utrd + 30u,\n"
+            "                 (uint16_t)(SM8150_UFS_UCD_PRDT_OFFSET / 4u));\n"
+            "    ufs_put_le64(prdt + 0u, bounce_pa);\n"
+            "    ufs_put_le32(prdt + 8u, 0u);\n"
+            "    ufs_put_le32(prdt + 12u, bytes - 1u);\n\n"
+            "    UFS_COMPILER_BARRIER();\n"
+            "    if (state->hw.dma_flush(state->hw.ctx, state->dma_pa,\n"
+            "                            SM8150_UFS_DMA_UTRL_OFFSET +\n"
+            "                                SM8150_UFS_DMA_UCD_OFFSET + 0x1000u) != 0) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
+            "    }\n"
+            "    if (0 != 0) {\n"
+            "        return SM8150_UFS_BACKEND_ERR_DMA;\n"
+            "    }",
+            "write bounce buffer is not flushed before the doorbell",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    cmd_upiu[16] = SM8150_UFS_SCSI_WRITE_10_OPCODE;\n"
+            "    cmd_upiu[17] = 0u;",
+            "    cmd_upiu[16] = SM8150_UFS_SCSI_READ_10_OPCODE;\n"
+            "    cmd_upiu[17] = 0u;",
+            "WRITE(10) uses the wrong SCSI opcode",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    cmd_upiu[1] = SM8150_UFS_UPIU_FLAGS_WRITE;",
+            "    cmd_upiu[1] = SM8150_UFS_UPIU_FLAGS_NONE;",
+            "WRITE(10) UPIU flags are not WRITE",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    ufs_put_le32(utrd + 0u,\n"
+            "                 (1u << 28) | (SM8150_UFS_UTP_HOST_TO_DEVICE << 25));",
+            "    ufs_put_le32(utrd + 0u,\n"
+            "                 (1u << 28) | (SM8150_UFS_UTP_DEVICE_TO_HOST << 25));",
+            "WRITE(10) UTRD data direction is not HOST_TO_DEVICE",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    ufs_copy_bytes(bounce, buffer, bytes);",
+            "    ufs_copy_bytes(bounce, buffer, 0u);",
+            "WRITE(10) payload is not copied into the bounce buffer",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    cmd_upiu[16] = SM8150_UFS_SCSI_SYNCHRONIZE_CACHE_OPCODE;",
+            "    cmd_upiu[16] = 0x36u;",
+            "flush uses the wrong SCSI opcode",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    ufs_put_le32(utrd + 0u,\n"
+            "                 (1u << 28) | (SM8150_UFS_UTP_NO_DATA_TRANSFER << 25));",
+            "    ufs_put_le32(utrd + 0u,\n"
+            "                 (1u << 28) | (SM8150_UFS_UTP_HOST_TO_DEVICE << 25));",
+            "flush UTRD data direction is not NO_DATA_TRANSFER",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    ufs_put_le16(utrd + 28u, 0u);\n"
+            "    ufs_put_le16(utrd + 30u, 0u);",
+            "    ufs_put_le16(utrd + 28u, 1u);\n"
+            "    ufs_put_le16(utrd + 30u, 0u);",
+            "flush advertises a PRDT entry despite no data",
+        )
+        self._assert_mutation_fails(
+            "backend", "src/sm8150_ufs_backend.c",
+            "    status = ufs_flush_chunk(state);\n"
+            "    if (status != SM8150_UFS_BACKEND_OK) {\n"
+            "        return status;\n"
+            "    }",
+            "    status = ufs_flush_chunk(state);\n"
+            "    if (status != SM8150_UFS_BACKEND_OK) {\n"
+            "        return SM8150_UFS_BACKEND_OK;\n"
+            "    }",
+            "flush failure is swallowed",
         )
 
     def test_root_glue_mutations_fail(self) -> None:
@@ -666,26 +851,177 @@ class StorageGlueHostMutationTest(unittest.TestCase):
         )
         self._assert_mutation_fails(
             "root", "src/sm8150_ufs_root.c",
+            "    return root_state.ops.mount_hfs_root(\n"
             "               root_state.ops.ctx, mount->lba_start, mount->lba_end,\n"
-            "               mount->sector_size, 1) == 0",
+            "               mount->sector_size, expect_read_only) == 0",
+            "    return root_state.ops.mount_hfs_root(\n"
             "               root_state.ops.ctx, mount->lba_start, mount->lba_end,\n"
             "               mount->sector_size, 0) == 0",
-            "the HFS+ mount callback is not read-only",
+            "the read-only HFS+ mount callback is not read-only",
         )
         self._assert_mutation_fails(
             "root", "src/sm8150_ufs_root.c",
-            "        uint64_t absolute_lba = geometry->root_lba_start + sector;",
-            "        uint64_t absolute_lba = geometry->root_lba_start + sector + 1u;",
+            "    return root_state.ops.mount_hfs_root(\n"
+            "               root_state.ops.ctx, mount->lba_start, mount->lba_end,\n"
+            "               mount->sector_size, expect_read_only) == 0",
+            "    return root_state.ops.mount_hfs_root(\n"
+            "               root_state.ops.ctx, mount->lba_start, mount->lba_end,\n"
+            "               mount->sector_size, 1) == 0",
+            "the read-write HFS+ mount callback is forced read-only",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "int sm8150_ufs_root_mount_read_write(const struct sm8150_ufs_root_ops *ops)\n"
+            "{\n"
+            "    return root_mount_internal(ops, true);\n"
+            "}",
+            "int sm8150_ufs_root_mount_read_write(const struct sm8150_ufs_root_ops *ops)\n"
+            "{\n"
+            "    return root_mount_internal(ops, false);\n"
+            "}",
+            "read-write mount entry point mounts read-only",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "        uint32_t chunk = SM8150_UFS_SECTOR_SIZE - skip;\n"
+            "        uint64_t absolute_lba = geometry->root_lba_start + sector;\n"
+            "        enum sm8150_ufs_status status;\n\n"
+            "        if (chunk > byte_count - done) {",
+            "        uint32_t chunk = SM8150_UFS_SECTOR_SIZE - skip;\n"
+            "        uint64_t absolute_lba = geometry->root_lba_start + sector + 1u;\n"
+            "        enum sm8150_ufs_status status;\n\n"
+            "        if (chunk > byte_count - done) {",
             "root byte reads address the wrong absolute LBA",
         )
         self._assert_mutation_fails(
             "root", "src/sm8150_ufs_root.c",
             "        if (root_state.cache_valid == 0u ||\n"
-            "            root_state.cache_lba != absolute_lba) {",
-            "        if (1) {",
-            "the root sector cache is bypassed on every slice",
+            "            root_state.cache_lba != absolute_lba) {\n"
+            "            status = sm8150_ufs_read_root_sectors(\n"
+            "                absolute_lba, 1u, root_state.sector_cache,\n"
+            "                sizeof(root_state.sector_cache));\n"
+            "            if (status != SM8150_UFS_OK) {\n"
+            "                return (int)status;\n"
+            "            }\n"
+            "            root_state.cache_lba = absolute_lba;\n"
+            "            root_state.cache_valid = 1u;\n"
+            "        }",
+            "        if (1) {\n"
+            "            status = sm8150_ufs_read_root_sectors(\n"
+            "                absolute_lba, 1u, root_state.sector_cache,\n"
+            "                sizeof(root_state.sector_cache));\n"
+            "            if (status != SM8150_UFS_OK) {\n"
+            "                return (int)status;\n"
+            "            }\n"
+            "            root_state.cache_lba = absolute_lba;\n"
+            "            root_state.cache_valid = 1u;\n"
+            "        }",
+            "the root read sector cache is bypassed on every slice",
         )
-
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "        uint32_t chunk = SM8150_UFS_SECTOR_SIZE - skip;\n"
+            "        uint64_t absolute_lba = geometry->root_lba_start + sector;\n"
+            "        enum sm8150_ufs_status status;\n"
+            "        uint32_t index;",
+            "        uint32_t chunk = SM8150_UFS_SECTOR_SIZE - skip;\n"
+            "        uint64_t absolute_lba = geometry->root_lba_start + sector + 1u;\n"
+            "        enum sm8150_ufs_status status;\n"
+            "        uint32_t index;",
+            "root byte writes address the wrong absolute LBA",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "        if (skip != 0u || chunk != SM8150_UFS_SECTOR_SIZE) {\n"
+            "            if (root_state.cache_valid == 0u ||\n"
+            "                root_state.cache_lba != absolute_lba) {\n"
+            "                status = sm8150_ufs_read_root_sectors(\n"
+            "                    absolute_lba, 1u, root_state.sector_cache,\n"
+            "                    sizeof(root_state.sector_cache));\n"
+            "                if (status != SM8150_UFS_OK) {\n"
+            "                    root_state.cache_valid = 0u;\n"
+            "                    return (int)status;\n"
+            "                }\n"
+            "                root_state.cache_lba = absolute_lba;\n"
+            "                root_state.cache_valid = 1u;\n"
+            "            }\n"
+            "        } else {",
+            "        if (0) {\n"
+            "            if (root_state.cache_valid == 0u ||\n"
+            "                root_state.cache_lba != absolute_lba) {\n"
+            "                status = sm8150_ufs_read_root_sectors(\n"
+            "                    absolute_lba, 1u, root_state.sector_cache,\n"
+            "                    sizeof(root_state.sector_cache));\n"
+            "                if (status != SM8150_UFS_OK) {\n"
+            "                    root_state.cache_valid = 0u;\n"
+            "                    return (int)status;\n"
+            "                }\n"
+            "                root_state.cache_lba = absolute_lba;\n"
+            "                root_state.cache_valid = 1u;\n"
+            "            }\n"
+            "        } else {",
+            "root partial-sector writes skip read-modify-write",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "    if ((byte_offset % SM8150_UFS_LOGICAL_BLOCK_SIZE) != 0u ||\n"
+            "        (byte_count % SM8150_UFS_LOGICAL_BLOCK_SIZE) != 0u) {\n"
+            "        return (int)SM8150_UFS_ERR_UNALIGNED;\n"
+            "    }",
+            "    if (0) {\n"
+            "        return (int)SM8150_UFS_ERR_UNALIGNED;\n"
+            "    }",
+            "root byte writes accept misaligned ranges",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "        status = sm8150_ufs_write_root_sectors(\n"
+            "            absolute_lba, 1u, root_state.sector_cache,\n"
+            "            sizeof(root_state.sector_cache));\n"
+            "        if (status != SM8150_UFS_OK) {\n"
+            "            root_state.cache_valid = 0u;\n"
+            "            return (int)status;\n"
+            "        }",
+            "        status = sm8150_ufs_write_root_sectors(\n"
+            "            absolute_lba, 1u, root_state.sector_cache,\n"
+            "            sizeof(root_state.sector_cache));\n"
+            "        if (status != SM8150_UFS_OK) {\n"
+            "            return (int)status;\n"
+            "        }",
+            "failed root write leaves a stale sector cache",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "    if (status != SM8150_UFS_OK) {\n"
+            "        root_reset_state();\n"
+            "        return 4;\n"
+            "    }\n"
+            "    root_state.initialized = 1u;",
+            "    if (status != SM8150_UFS_OK) {\n"
+            "        root_reset_state();\n"
+            "        return 0;\n"
+            "    }\n"
+            "    root_state.initialized = 1u;",
+            "mount failure rollback returns success",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "    return (int)sm8150_ufs_flush();",
+            "    return 0;",
+            "root flush failure is swallowed",
+        )
+        self._assert_mutation_fails(
+            "root", "src/sm8150_ufs_root.c",
+            "    if (root_state.write_mode == 0u) {\n"
+            "        return (int)SM8150_UFS_ERR_WRITE_PROTECTED;\n"
+            "    }\n"
+            "    return (int)sm8150_ufs_flush();",
+            "    if (root_state.write_mode == 0u) {\n"
+            "        return 0;\n"
+            "    }\n"
+            "    return (int)sm8150_ufs_flush();",
+            "root flush is allowed on a read-only mount",
+        )
 
 if __name__ == "__main__":
     unittest.main()

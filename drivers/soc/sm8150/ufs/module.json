@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "sm8150_ufs",
   "subsystem": "storage",
-  "description": "Minimal SM8150/raphael UFS block-device geometry, read-only root block path and read-only HFS+ root mount contract core.",
+  "description": "SM8150/raphael UFS block-device geometry, UFSHCI/QMP PHY read/write/flush backend, whitelist-gated userdata root write/flush/durability core and HFS+ root mount contract glue.",
   "sources": [
     "src/sm8150_ufs.c",
     "src/sm8150_ufs_backend.c",
@@ -20,7 +20,7 @@
   ],
   "link_check": {
     "symbol": "sm8150_ufs_init",
-    "marker": "raphael-ios18-sm8150-ufs-module"
+    "marker": "raphael-ios18-sm8150-ufs-rw-module"
   },
   "tests": [
     {

@@ -4,11 +4,11 @@
  * (T-M1-13).
  *
  * Scope: partition/LBA geometry validation from boards/raphael/board.toml
- * [storage], read-only block reads bounded to the userdata root partition,
- * unconditional write rejection and a root-mount contract that reuses XNU's
- * existing HFS+ implementation through kernel glue. This module contains no
- * filesystem parser, no MMIO, no allocation, no locking and no retry/delay
- * loop; portable C11 only.
+ * [storage], block reads bounded to the userdata root partition, an explicit
+ * whitelist-gated root write path (locked by default), flush propagation and
+ * root-mount contracts that reuse XNU's existing HFS+ implementation through
+ * kernel glue. This module contains no filesystem parser, no MMIO, no
+ * allocation, no locking and no retry/delay loop; portable C11 only.
  *
  * Hardware facts are mirrored from boards/raphael/board.toml [storage] and
  * transcribed from the pinned mainline Linux commit
@@ -31,12 +31,22 @@
  *     work and is not encoded here.
  *
  * Design boundaries:
- *   - The root partition is read-only. Write entry points always return
- *     SM8150_UFS_ERR_WRITE_PROTECTED and no write callback exists in the
- *     backend contract; a caller cannot opt out or override the lock.
+ *   - The portable core starts write-locked (SM8150_UFS_READ_ONLY = 1). Only
+ *     an explicit sm8150_ufs_unlock_root_writes() call opens writes, and only
+ *     for the ROOT partition whose name matches the board.toml
+ *     [storage].write_whitelist entry ("userdata") and root_fs == "hfsplus".
+ *     Boot, unknown, non-addressable or non-whitelisted partitions always
+ *     return SM8150_UFS_ERR_WRITE_PROTECTED and never reach a backend.
+ *   - T-M2-05 adds WRITE(10) and SYNCHRONIZE CACHE(10) / durability flush
+ *     through explicit backend callbacks; writes/flush still validate bounds,
+ *     buffer capacity and alignment before touching the backend. Trim/UNMAP is
+ *     never exposed or issued.
+ *   - Logical byte I/O alignment is 512 bytes (XNU DEV_BSIZE, pinned
+ *     bsd/arm/param.h:67-68); the device sector remains 4096 bytes.
  *   - The boot partition has only its board.toml size constraint
  *     (boot_size_bytes); its LBA range is not present in board.toml and is
- *     therefore not addressable here (read returns NOT_SUPPORTED).
+ *     therefore not addressable here (read/write return NOT_SUPPORTED or
+ *     WRITE_PROTECTED as specified below).
  *   - Actual controller/PHY/clock-reset MMIO programming is supplied by
  *     kernel glue through controller_init(); the portable core validates the
  *     board controller configuration and propagates failures without retries.
@@ -44,8 +54,9 @@
  *     binds the read-only mount spec to XNU's existing HFS+ VFS mount. This
  *     task does not modify XNU configuration or patches; the final XNU glue
  *     hook is pending integration. No custom filesystem parser is implemented.
- *   - No flush/durability/journal, no rootfs image build and no on-device
- *     validation (T-M1-16) are in scope.
+ *   - No journal creation/replay, no filesystem repair, no external GPT
+ *     partition writes, no rootfs image build and no on-device validation
+ *     (T-M2-16) are in scope.
  */
 #ifndef RAPHAEL_SM8150_UFS_H
 #define RAPHAEL_SM8150_UFS_H
@@ -74,8 +85,12 @@ extern "C" {
 #define SM8150_UFS_ROOT_LBA_END 123365370ull
 #define SM8150_UFS_ROOT_SIZE_BYTES 0x752A7FB000ull
 #define SM8150_UFS_SECTOR_SIZE 4096u
+/* XNU DEV_BSIZE (pinned xnu bsd/arm/param.h:67-68): byte I/O alignment. */
+#define SM8150_UFS_LOGICAL_BLOCK_SIZE 512u
+/* Board.toml [storage].write_whitelist (test-synced). */
+#define SM8150_UFS_WRITE_WHITELIST_PARTITION "userdata"
 
-/* Strong read-only lock: there is no runtime switch to disable it. */
+/* Default read-only lock: writes require the explicit root unlock below. */
 #define SM8150_UFS_READ_ONLY 1u
 
 enum sm8150_ufs_status {
@@ -95,6 +110,8 @@ enum sm8150_ufs_status {
     SM8150_UFS_ERR_TRANSPORT,
     SM8150_UFS_ERR_CLOCK,
     SM8150_UFS_ERR_MOUNT,
+    SM8150_UFS_ERR_UNALIGNED,
+    SM8150_UFS_ERR_FLUSH,
 };
 
 enum sm8150_ufs_partition_id {
@@ -143,10 +160,18 @@ struct sm8150_ufs_read_descriptor {
     size_t buffer_size;
 };
 
+/* Absolute-LBA block write request (root whitelist only). */
+struct sm8150_ufs_write_descriptor {
+    uint64_t lba;
+    uint32_t sector_count;
+    const void *buffer;
+    size_t buffer_size;
+};
+
 /*
- * Read-only root mount request passed to kernel glue. The glue callback must
- * mount the supplied HFS+ partition through XNU's existing HFS+ VFS
- * implementation with read_only enforced; this module never parses the
+ * Root mount request passed to kernel glue. The glue callback must mount the
+ * supplied HFS+ partition through XNU's existing HFS+ VFS implementation with
+ * the requested read_only mode enforced; this module never parses the
  * filesystem itself.
  */
 struct sm8150_ufs_root_mount {
@@ -168,8 +193,13 @@ struct sm8150_ufs_root_mount {
  *   - read_sectors reads sector_count full 4096-byte sectors at absolute
  *     device LBA into buffer; the module has already validated the request
  *     bounds and buffer capacity.
- *   - mount_hfsplus_root binds the read-only mount request to XNU's existing
- *     HFS+ mount implementation.
+ *   - write_sectors writes sector_count full 4096-byte sectors at absolute
+ *     device LBA from buffer; optional for read-only init, required by
+ *     sm8150_ufs_unlock_root_writes(), only reached for the whitelisted root.
+ *   - flush issues the device durability flush (SYNCHRONIZE CACHE) and
+ *     propagates failures; optional for read-only init, required by unlock.
+ *   - mount_hfsplus_root binds the mount request to XNU's existing HFS+
+ *     mount implementation.
  */
 struct sm8150_ufs_backend {
     void *ctx;
@@ -177,6 +207,9 @@ struct sm8150_ufs_backend {
                            const struct sm8150_ufs_controller_config *config);
     int (*read_sectors)(void *ctx, uint64_t lba, uint32_t sector_count,
                         void *buffer, size_t buffer_size);
+    int (*write_sectors)(void *ctx, uint64_t lba, uint32_t sector_count,
+                         const void *buffer, size_t buffer_size);
+    int (*flush)(void *ctx);
     int (*mount_hfsplus_root)(void *ctx,
                               const struct sm8150_ufs_root_mount *mount);
 };
@@ -231,13 +264,48 @@ enum sm8150_ufs_status sm8150_ufs_read_root_sectors(
     uint64_t lba, uint32_t sector_count, void *buffer, size_t buffer_size);
 
 /*
- * Write path is locked read-only: always returns SM8150_UFS_ERR_WRITE_PROTECTED.
- * The lock is unconditional and no backend write callback exists, so a write
- * cannot reach storage or change module state.
+ * Validate a write descriptor against a partition: enforces the sourced root
+ * whitelist (id/name/read_only/addressable/root_fs) before the same sector,
+ * LBA, count and buffer-capacity checks as reads. Rejected requests never call
+ * a backend and never modify the caller buffer.
+ */
+enum sm8150_ufs_status sm8150_ufs_validate_write_descriptor(
+    const struct sm8150_ufs_partition *partition,
+    const struct sm8150_ufs_write_descriptor *descriptor);
+
+/*
+ * Explicit write unlock for the whitelisted userdata root only. Requires an
+ * initialized module and non-NULL write_sectors/flush backend callbacks;
+ * re-validates board geometry/root_fs/whitelist. Writes remain locked until
+ * this succeeds, and deinit/lock_writes restore the lock. Returns
+ * NOT_INITIALIZED before init, NOT_SUPPORTED without write/flush callbacks,
+ * and WRITE_PROTECTED when the board geometry/whitelist is invalid.
+ */
+enum sm8150_ufs_status sm8150_ufs_unlock_root_writes(void);
+enum sm8150_ufs_status sm8150_ufs_lock_writes(void);
+
+/*
+ * Write path. Locked (default, before init, or after lock/failed init) always
+ * returns SM8150_UFS_ERR_WRITE_PROTECTED. After unlock, only the whitelisted
+ * userdata root is writable; boot/non-whitelisted/unknown partitions,
+ * out-of-range/cross-boundary requests, illegal arguments and too-small
+ * buffers are rejected before the backend is called and caller data is never
+ * modified. Backend failures propagate as ERR_TRANSPORT without retry.
  */
 enum sm8150_ufs_status sm8150_ufs_write_partition(
     enum sm8150_ufs_partition_id id, uint64_t lba, uint32_t sector_count,
     const void *buffer, size_t buffer_size);
+enum sm8150_ufs_status sm8150_ufs_write_root_sectors(
+    uint64_t lba, uint32_t sector_count, const void *buffer,
+    size_t buffer_size);
+
+/*
+ * Durability flush: requires an initialized module and (for writes) the
+ * explicit root unlock; calls the backend flush callback and propagates its
+ * failure as ERR_FLUSH without retry. Locked/read-only calls fail with
+ * WRITE_PROTECTED; missing callback fails with NOT_SUPPORTED.
+ */
+enum sm8150_ufs_status sm8150_ufs_flush(void);
 
 /*
  * Mount the userdata root read-only via kernel glue's mount_hfsplus_root()
@@ -245,6 +313,13 @@ enum sm8150_ufs_status sm8150_ufs_write_partition(
  * mount descriptor; callback failure propagates as ERR_MOUNT without retry.
  */
 enum sm8150_ufs_status sm8150_ufs_mount_root_read_only(void);
+
+/*
+ * Mount the userdata root read-write via kernel glue's mount_hfsplus_root()
+ * callback. Requires the explicit write unlock; passes read_only = false and
+ * propagates callback failure as ERR_MOUNT without retry.
+ */
+enum sm8150_ufs_status sm8150_ufs_mount_root_read_write(void);
 
 #ifdef __cplusplus
 }

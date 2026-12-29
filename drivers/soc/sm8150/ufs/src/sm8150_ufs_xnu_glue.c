@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * XNU glue for the SM8150/raphael UFS + HFS+ read-only root (T-M1-25).
+ * XNU glue for the SM8150/raphael UFS + HFS+ root
+ * (T-M1-25 read-only + T-M2-05 read-write/write/flush).
  *
  * XNU symbols used (pinned xnu-11215.81.4 commit d4514f0b):
  *   - ml_io_map(phys, size): osfmk/arm64/machine_routines.c:1788-1794,
@@ -220,11 +221,22 @@ int raphael_kernel_mount_root(void)
     ops.phy_read = xnu_phy_read;
     ops.phy_write = xnu_phy_write;
     ops.mount_hfs_root = xnu_mount_hfs_root;
-    return sm8150_ufs_root_mount(&ops);
+    return sm8150_ufs_root_mount_read_write(&ops);
 }
 
 int raphael_ufs_kernel_read_bytes(uint64_t byte_offset, void *buffer,
                                   uint32_t byte_count)
 {
     return sm8150_ufs_root_read_bytes(byte_offset, buffer, byte_count);
+}
+
+int raphael_ufs_kernel_write_bytes(uint64_t byte_offset, const void *buffer,
+                                   uint32_t byte_count)
+{
+    return sm8150_ufs_root_write_bytes(byte_offset, buffer, byte_count);
+}
+
+int raphael_ufs_kernel_flush(void)
+{
+    return sm8150_ufs_root_flush();
 }

@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Tue, 29 Dec 2026 20:45:07 +0800
+Subject: [PATCH] core: enable read-write HFS+ root with flush durability
+
+
+diff --git a/bsd/dev/raphael_ufs_root.c b/bsd/dev/raphael_ufs_root.c
+index 47a7f0964424ab92510d0892a0e157a88a4e9995..fcaaa923a192b4eb265809db7bbaa262154a064b 100644
+--- a/bsd/dev/raphael_ufs_root.c
++++ b/bsd/dev/raphael_ufs_root.c
+@@ -1,12 +1,14 @@
+ /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+ /*
+  * raphael-ios18: minimal XNU block-device binding for the SM8150/raphael
+- * read-only userdata root (T-M1-25).
++ * userdata root (T-M1-25 read-only + T-M2-05 read-write/flush/durability).
+  *
+- * All UFSHCI/QMP PHY/DMA and portable geometry/read-only validation lives in
+- * drivers/soc/sm8150/ufs; this file only translates XNU bdevsw/vfs_mountroot()
+- * binding to those exported module calls and keeps every data write rejected
+- * (EROFS) with no write path to storage.
++ * All UFSHCI/QMP PHY/DMA, portable geometry/whitelist validation and byte
++ * range/RMW checks live in drivers/soc/sm8150/ufs; this file only translates
++ * XNU bdevsw/vfs_mountroot() binding to those exported module calls. Writes
++ * and DKIOCSYNCHRONIZE remain rejected (EROFS) unless the portable root mount
++ * explicitly requested read-write and unlocked the whitelisted root; failures
++ * propagate from the portable layer and no trim/UNMAP path is exposed.
+  */
+ #include <sys/param.h>
+ #include <sys/systm.h>
+@@ -28,12 +30,16 @@
+ 
+ extern int raphael_ufs_kernel_read_bytes(uint64_t byte_offset, void *buffer,
+     uint32_t byte_count);
++extern int raphael_ufs_kernel_write_bytes(uint64_t byte_offset,
++    const void *buffer, uint32_t byte_count);
++extern int raphael_ufs_kernel_flush(void);
+ extern dev_t rootdev;
+ extern char rootdevice[];
+ extern int (*mountroot)(void);
+ 
+ #define RAPHAEL_UFS_DEVICE_SECTOR_SIZE 4096u /* board.toml [storage].sector_size */
+ #define RAPHAEL_UFS_MAX_READ_BYTES 0x40000u  /* PRDT max 256 KiB (ufshci.h) */
++#define RAPHAEL_UFS_MAX_WRITE_BYTES RAPHAEL_UFS_MAX_READ_BYTES
+ #define RAPHAEL_UFS_ROOTDEVICE_NAME "ufsroot0"
+ 
+ static int raphael_bmajor = -1;
+@@ -41,6 +47,8 @@ static uint64_t raphael_partition_bytes;
+ static uint32_t raphael_logical_block_size = DEV_BSIZE;
+ static uint32_t raphael_device_block_size = RAPHAEL_UFS_DEVICE_SECTOR_SIZE;
+ static int raphael_root_unsealed;
++static int raphael_root_writable;
++static int raphael_root_mounting_rw;
+ 
+ static int
+ raphael_ufs_open(dev_t dev, int flags, int devtype, struct proc *p)
+@@ -48,7 +56,7 @@ raphael_ufs_open(dev_t dev, int flags, int devtype, struct proc *p)
+ 	(void)dev;
+ 	(void)devtype;
+ 	(void)p;
+-	if ((flags & FWRITE) != 0) {
++	if ((flags & FWRITE) != 0 && !raphael_root_writable) {
+ 		return EROFS;
+ 	}
+ 	return raphael_bmajor >= 0 ? 0 : ENXIO;
+@@ -70,11 +78,13 @@ raphael_ufs_strategy(buf_t bp)
+ 	caddr_t vaddr = NULL;
+ 	uint64_t offset;
+ 	uint32_t count;
++	int is_write;
+ 	int error = 0;
+ 
+ 	count = buf_count(bp);
+ 	buf_setresid(bp, count);
+-	if ((buf_flags(bp) & B_READ) == 0) {
++	is_write = (buf_flags(bp) & B_READ) == 0;
++	if (is_write && !raphael_root_writable) {
+ 		error = EROFS;
+ 		goto done;
+ 	}
+@@ -91,10 +101,18 @@ raphael_ufs_strategy(buf_t bp)
+ 		error = EIO;
+ 		goto done;
+ 	}
+-	if (raphael_ufs_kernel_read_bytes(offset, vaddr, count) != 0) {
+-		error = EIO;
++	if (is_write) {
++		if (raphael_ufs_kernel_write_bytes(offset, vaddr, count) != 0) {
++			error = EIO;
++		} else {
++			buf_setresid(bp, 0u);
++		}
+ 	} else {
+-		buf_setresid(bp, 0u);
++		if (raphael_ufs_kernel_read_bytes(offset, vaddr, count) != 0) {
++			error = EIO;
++		} else {
++			buf_setresid(bp, 0u);
++		}
+ 	}
+ 	(void)buf_unmap(bp);
+ done:
+@@ -136,7 +154,7 @@ raphael_ufs_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag,
+ 		*u64 = raphael_partition_bytes / raphael_logical_block_size;
+ 		return 0;
+ 	case DKIOCISWRITABLE:
+-		*u32 = 0u;
++		*u32 = raphael_root_writable ? 1u : 0u;
+ 		return 0;
+ 	case DKIOCGETFEATURES:
+ 		*u32 = 0u;
+@@ -145,25 +163,26 @@ raphael_ufs_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag,
+ 		*u64 = RAPHAEL_UFS_MAX_READ_BYTES / raphael_logical_block_size;
+ 		return 0;
+ 	case DKIOCGETMAXBLOCKCOUNTWRITE:
+-		*u64 = 0u;
++		*u64 = raphael_root_writable ?
++		    RAPHAEL_UFS_MAX_WRITE_BYTES / raphael_logical_block_size : 0u;
+ 		return 0;
+ 	case DKIOCGETMAXBYTECOUNTREAD:
+ 		*u64 = RAPHAEL_UFS_MAX_READ_BYTES;
+ 		return 0;
+ 	case DKIOCGETMAXBYTECOUNTWRITE:
+-		*u64 = 0u;
++		*u64 = raphael_root_writable ? RAPHAEL_UFS_MAX_WRITE_BYTES : 0u;
+ 		return 0;
+ 	case DKIOCGETMAXSEGMENTCOUNTREAD:
+ 		*u64 = 1u;
+ 		return 0;
+ 	case DKIOCGETMAXSEGMENTCOUNTWRITE:
+-		*u64 = 0u;
++		*u64 = raphael_root_writable ? 1u : 0u;
+ 		return 0;
+ 	case DKIOCGETMAXSEGMENTBYTECOUNTREAD:
+ 		*u64 = RAPHAEL_UFS_MAX_READ_BYTES;
+ 		return 0;
+ 	case DKIOCGETMAXSEGMENTBYTECOUNTWRITE:
+-		*u64 = 0u;
++		*u64 = raphael_root_writable ? RAPHAEL_UFS_MAX_WRITE_BYTES : 0u;
+ 		return 0;
+ 	case DKIOCGETMINSEGMENTALIGNMENTBYTECOUNT:
+ 		*u64 = RAPHAEL_UFS_DEVICE_SECTOR_SIZE;
+@@ -184,6 +203,10 @@ raphael_ufs_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag,
+ 		*u64 = DK_LOCATION_INTERNAL;
+ 		return 0;
+ 	case DKIOCSYNCHRONIZE:
++		if (!raphael_root_writable) {
++			return EROFS;
++		}
++		return raphael_ufs_kernel_flush() == 0 ? 0 : EIO;
+ 	case DKIOCUNMAP:
+ 		return EROFS;
+ 	default:
+@@ -218,7 +241,8 @@ raphael_xnu_mount_hfs_root(uint64_t lba_start, uint64_t lba_end,
+ 	uint64_t sectors;
+ 	int error;
+ 
+-	if (read_only == 0 || sector_size != RAPHAEL_UFS_DEVICE_SECTOR_SIZE ||
++	if ((read_only != 0 && read_only != 1) ||
++	    sector_size != RAPHAEL_UFS_DEVICE_SECTOR_SIZE ||
+ 	    lba_end < lba_start) {
+ 		return EINVAL;
+ 	}
+@@ -239,16 +263,27 @@ raphael_xnu_mount_hfs_root(uint64_t lba_start, uint64_t lba_end,
+ 	strlcpy(rootdevice, RAPHAEL_UFS_ROOTDEVICE_NAME,
+ 	    sizeof(RAPHAEL_UFS_ROOTDEVICE_NAME));
+ 	mountroot = NULL;
++	raphael_root_writable = read_only == 0 ? 1 : 0;
++	raphael_root_mounting_rw = read_only == 0 ? 1 : 0;
+ 	error = vfs_mountroot();
++	raphael_root_mounting_rw = 0;
+ 	if (error == 0) {
+ 		raphael_root_unsealed = 1;
+-		printf("raphael: userdata HFS+ root mounted read-only\n");
++		printf("raphael: userdata HFS+ root mounted %s\n",
++		    read_only ? "read-only" : "read-write");
+ 	} else {
++		raphael_root_writable = 0;
+ 		printf("raphael: userdata HFS+ root mount failed: %d\n", error);
+ 	}
+ 	return error;
+ }
+ 
++int
++raphael_xnu_root_mount_rw(void)
++{
++	return raphael_root_mounting_rw;
++}
++
+ int
+ raphael_xnu_root_mounted_unsealed(void)
+ {
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 85bab4575c5cb7563f8dab542a20344c52db9ed7..bc7915ef9c46d6d1049e1f7b49b19fd7bfc5ffab 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -897,23 +897,24 @@ bsd_init(void)
+ 
+ #if RAPHAEL_HFS
+ 	/*
+-	 * raphael-ios18: single read-only root path. The external UFS module
+-	 * initializes the SM8150 UFSHCI/QMP PHY, mounts the userdata HFS+ volume
+-	 * read-only through raphael_xnu_mount_hfs_root()/vfs_mountroot() and
+-	 * rejects every write. Failure is fatal (no fallback root loop).
++	 * raphael-ios18: single root path. The external UFS module initializes
++	 * the SM8150 UFSHCI/QMP PHY, mounts the userdata HFS+ volume (read-write
++	 * with its whitelist-gated write/flush path, or read-only when requested)
++	 * through raphael_xnu_mount_hfs_root()/vfs_mountroot() and propagates
++	 * every write/flush failure. Failure is fatal (no fallback root loop).
+ 	 */
+ 	bsd_init_kprintf("calling raphael_kernel_mount_root\n");
+ 	{
+ 		int raphael_err = raphael_kernel_mount_root();
+ 		if (raphael_err != 0) {
+-			panic("raphael: failed to mount read-only HFS+ root (status %d): %s",
++			panic("raphael: failed to mount HFS+ root (status %d): %s",
+ 			    raphael_err, PE_boot_args());
+ 		}
+ 	}
+ 	if (!raphael_xnu_root_mounted_unsealed()) {
+ 		IOSecureBSDRoot(rootdevice);
+ 	} else {
+-		printf("raphael: unsealed read-only HFS+ root; skipping IOSecureBSDRoot\n");
++		printf("raphael: unsealed HFS+ root; skipping IOSecureBSDRoot\n");
+ 	}
+ #else
+ 	/* Mount the root file system. */
+@@ -985,7 +986,7 @@ bsd_init(void)
+ 			if (autherr) {
+ #if RAPHAEL_HFS
+ 				if (raphael_xnu_root_mounted_unsealed()) {
+-					printf("raphael: unsealed read-only HFS+ root "
++					printf("raphael: unsealed HFS+ root "
+ 					    "(FSIOC_KERNEL_ROOTAUTH error %d); continuing\n",
+ 					    autherr);
+ 				} else {
+diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
+index 77fe5241eded066fedb7f23df5f9a72abc95601f..ce55819a71ffcf5995adf48e45f484d639cc075a 100644
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -1107,6 +1107,10 @@ vfs_rootmountfailed(mount_t mp)
+ 	zfree(mount_zone, mp);
+ }
+ 
++#if RAPHAEL_HFS
++extern int raphael_xnu_root_mount_rw(void);
++#endif
++
+ /*
+  * Lookup a filesystem type, and if found allocate and initialize
+  * a mount structure for it.
+@@ -1144,6 +1148,16 @@ vfs_rootmountalloc_internal(struct vfstable *vfsp, const char *devname)
+ 	mp->mnt_vtable = vfsp;
+ 	mp->mnt_op = vfsp->vfc_vfsops;
+ 	mp->mnt_flag = MNT_RDONLY | MNT_ROOTFS;
++#if RAPHAEL_HFS
++	/*
++	 * raphael-ios18: the single userdata HFS+ root is mounted read-write
++	 * when the external UFS root glue requested it (whitelist already
++	 * validated); all other root mounts keep the upstream read-only flag.
++	 */
++	if (raphael_xnu_root_mount_rw() != 0) {
++		mp->mnt_flag &= ~MNT_RDONLY;
++	}
++#endif
+ 	mp->mnt_vnodecovered = NULLVP;
+ 	//mp->mnt_stat.f_type = vfsp->vfc_typenum;
+ 	mp->mnt_flag |= vfsp->vfc_flags & MNT_VISFLAGMASK;

@@ -366,6 +366,10 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
         self.assertIn(
             "core/0004-start-usb-glue-after-root-mount.patch", series
         )
+        self.assertIn(
+            "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
+            series,
+        )
         self.assertTrue(USB_PATCH.is_file())
         self.assertIn(
             "SPDX-License-Identifier: APSL-2.0",

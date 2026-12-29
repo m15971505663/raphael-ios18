@@ -1,7 +1,7 @@
 schema_version = 1
 name = "storage"
 status = "porting"
-description = "UFS controller, read-only HFS+ root volume mount, flush/durability"
+description = "UFS controller, userdata root HFS+ read-only/read-write mount, whitelisted write/flush/durability"
 depends = ["platform"]
 modules = ["soc/sm8150/ufs"]
 host_tests = [
@@ -14,11 +14,11 @@ host_tests = [
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-16: collect read-only UFS/QMP/HFS+ root mount evidence on device with the T-M1-25 kernel glue; host tests and kernel CI remain the verification boundary"
+next_action = "T-M2-05: host tests and kernel CI cover whitelisted UFS write/flush/durability and XNU HFS+ read-write root binding; T-M2-16: collect real-device read/write/flush/root mount evidence"
 limits = [
-  "Read-only path only: all writes return WRITE_PROTECTED/EROFS with no write callback or write/flush/durability/recovery journal entry (deferred); HFS+ mount is read-only and bsd_init rejects/panics on mount failure with no fallback loop",
-  "Root filesystem is reused from XNU's existing HFS+ implementation via the built-in RAPHAEL_HFS binding (Apple OSS hfs-677.81.4 staged by kernel/setup from pins/xnu.toml [hfs], never copied into this repository); no custom filesystem parser is added",
-  "T-M1-25 kernel glue implements the sourced UFSHCI/QMP UFS PHY/reset/clock/DMA read backend and XNU HFS+ VFS mount binding; regulator/PHY GDSC/AUX/CLKREF exact rates/SMMU/ICE/interrupts and full device enumeration/gear negotiation remain pending T-M1-16 evidence (injected/deliberately omitted, never invented)",
-  "Only the userdata root LBA range from board.toml is addressable; boot has only a size constraint (no LBA range in board.toml) and is not readable here; no other partitions are touched",
-  "Unsealed research root skips IOSecureBSDRoot and treats FSIOC_KERNEL_ROOTAUTH failure as a warning (no sealing/AMFI added); no full rootfs image build (M2) and no on-device mount evidence until T-M1-16",
+  "Default write lock remains closed (READ_ONLY=1): writes require the explicit root unlock, only the userdata root partition matching board.toml [storage].write_whitelist is writable, and boot/unknown/non-whitelisted partitions are rejected before any backend call; WRITE(10) and SYNCHRONIZE CACHE(10) errors propagate without retry; no trim/UNMAP, journal creation/replay, filesystem repair, recovery journal or external GPT partition write is implemented",
+  "Root filesystem is reused from XNU's existing HFS+ implementation via the built-in RAPHAEL_HFS binding (Apple OSS hfs-677.81.4 staged by kernel/setup from pins/xnu.toml [hfs], never copied into this repository); no custom filesystem parser is added; T-M2-05 mounts the single userdata root read-write via the minimal root-flag hook and serves bdevsw B_WRITE/DKIOCSYNCHRONIZE/DKIOCISWRITABLE, while T-M1-25 read-only portable API/behavior remains intact",
+  "T-M1-25/T-M2-05 kernel glue implements the sourced UFSHCI/QMP UFS PHY/reset/clock/DMA read+write backend and XNU HFS+ VFS mount binding; regulator/PHY GDSC/AUX/CLKREF exact rates/SMMU/ICE/interrupts and full device enumeration/gear negotiation remain pending T-M2-16 evidence (injected/deliberately omitted, never invented)",
+  "Only the userdata root LBA range from board.toml is addressable; boot has only a size constraint (no LBA range in board.toml), is never readable/writable, and no other partitions are touched; byte I/O is 512-byte aligned (XNU DEV_BSIZE) with 4096-byte sector RMW",
+  "Unsealed research root skips IOSecureBSDRoot and treats FSIOC_KERNEL_ROOTAUTH failure as a warning (no sealing/AMFI added); no rootfs image build (T-M2-04/T-M2-18) and no real-device write/flush/root mount evidence until T-M2-16",
 ]

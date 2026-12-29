@@ -18,12 +18,14 @@
  *   - init not validating callbacks/geometry, invoking controller_init on
  *     failure, losing backend failure propagation or leaving state initialized
  *     after failure;
- *   - read/write paths: read errors not propagating as TRANSPORT without
- *     retry, any write bypassing the unconditional read-only lock, and
- *     transport calls happening on rejected requests;
- *   - root mount not requesting read-only HFS+ on userdata with board LBA
- *     bounds, not rejecting missing callbacks, or swallowing/retrying mount
- *     failures;
+ *   - read/write paths: read/write errors not propagating as TRANSPORT/FLUSH
+ *     without retry, any write bypassing the default read-only lock, writes
+ *     reaching non-whitelisted partition names/ids (boot/other), and transport
+ *     calls happening on rejected requests or modifying input buffers;
+ *   - root mount not requesting read-only/read-write HFS+ on userdata with
+ *     board LBA bounds, not rejecting missing callbacks, or swallowing/retrying
+ *     mount failures;
+ *   - flush before init/locked or swallowing backend flush failure;
  *   - UFS clock preparation not enabling the pinned DT clock list in order,
  *     including RPMH CXO, or not stopping at the first clock failure.
  */
@@ -47,6 +49,14 @@ struct ufs_mock {
     uint32_t last_read_sector_count;
     void *last_read_buffer;
     size_t last_read_buffer_size;
+    int write_calls;
+    int write_result;
+    uint64_t last_write_lba;
+    uint32_t last_write_sector_count;
+    const void *last_write_buffer;
+    size_t last_write_buffer_size;
+    int flush_calls;
+    int flush_result;
     int mount_calls;
     int mount_result;
     struct sm8150_ufs_root_mount last_mount;
@@ -77,6 +87,30 @@ static int mock_controller_init(void *ctx,
                                 const struct sm8150_ufs_controller_config *config);
 static int mock_read_sectors(void *ctx, uint64_t lba, uint32_t sector_count,
                              void *buffer, size_t buffer_size);
+static int mock_write_sectors(void *ctx, uint64_t lba, uint32_t sector_count,
+                              const void *buffer, size_t buffer_size);
+static int mock_flush_device(void *ctx);
+static int mock_write_sectors(void *ctx, uint64_t lba, uint32_t sector_count,
+                              const void *buffer, size_t buffer_size)
+{
+    struct ufs_mock *m = (struct ufs_mock *)ctx;
+
+    m->write_calls++;
+    m->last_write_lba = lba;
+    m->last_write_sector_count = sector_count;
+    m->last_write_buffer = buffer;
+    m->last_write_buffer_size = buffer_size;
+    return m->write_result;
+}
+
+static int mock_flush_device(void *ctx)
+{
+    struct ufs_mock *m = (struct ufs_mock *)ctx;
+
+    m->flush_calls++;
+    return m->flush_result;
+}
+
 static int mock_mount_hfsplus_root(void *ctx,
                                    const struct sm8150_ufs_root_mount *mount);
 
@@ -100,6 +134,8 @@ static void setup_ufs_backend(void)
     backend.ctx = &mock;
     backend.controller_init = mock_controller_init;
     backend.read_sectors = mock_read_sectors;
+    backend.write_sectors = mock_write_sectors;
+    backend.flush = mock_flush_device;
     backend.mount_hfsplus_root = mock_mount_hfsplus_root;
 }
 
@@ -315,6 +351,10 @@ static void test_board_facts(void)
     }
     check(SM8150_UFS_READ_ONLY == 1u,
           "read-only lock constant must stay enabled");
+    check(SM8150_UFS_LOGICAL_BLOCK_SIZE == 512u,
+          "byte I/O alignment must match XNU DEV_BSIZE=512");
+    check(strcmp(SM8150_UFS_WRITE_WHITELIST_PARTITION, "userdata") == 0,
+          "write whitelist must name only userdata");
 }
 
 static void test_geometry_validation(void)
@@ -878,6 +918,275 @@ static void test_prepare_clocks(void)
     sm8150_clock_rpmh_deinit();
 }
 
+static void test_write_whitelist_and_descriptors(void)
+{
+    struct sm8150_ufs_partition root;
+    struct sm8150_ufs_partition boot;
+    struct sm8150_ufs_partition bad;
+    struct sm8150_ufs_write_descriptor descriptor;
+    struct sm8150_ufs_backend limited;
+    static uint8_t buffer[MAX_TEST_BUFFER];
+
+    sm8150_ufs_deinit();
+    check(sm8150_ufs_unlock_root_writes() == SM8150_UFS_ERR_NOT_INITIALIZED,
+          "write unlock before init must fail as NOT_INITIALIZED");
+    check(sm8150_ufs_flush() == SM8150_UFS_ERR_NOT_INITIALIZED,
+          "flush before init must fail as NOT_INITIALIZED");
+    check(sm8150_ufs_mount_root_read_write() ==
+              SM8150_UFS_ERR_NOT_INITIALIZED,
+          "read-write mount before init must fail");
+
+    setup_ufs_backend();
+    check(sm8150_ufs_init(&backend) == SM8150_UFS_OK,
+          "init for write tests must succeed");
+    check(sm8150_ufs_unlock_root_writes() == SM8150_UFS_OK,
+          "unlock with write/flush callbacks must succeed");
+    check(sm8150_ufs_get_partition(SM8150_UFS_PARTITION_ROOT, &root) ==
+              SM8150_UFS_OK,
+          "root partition lookup after unlock must succeed");
+    check(sm8150_ufs_get_partition(SM8150_UFS_PARTITION_BOOT, &boot) ==
+              SM8150_UFS_OK,
+          "boot partition lookup for write tests must succeed");
+    check(!root.read_only,
+          "unlocked root partition descriptor must report writable");
+    check(boot.read_only,
+          "boot partition descriptor must remain read-only");
+
+    memset(buffer, 0x33, sizeof(buffer));
+    descriptor = (struct sm8150_ufs_write_descriptor){
+        SM8150_UFS_ROOT_LBA_START, 1u, buffer, SM8150_UFS_SECTOR_SIZE,
+    };
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_OK,
+          "valid root write descriptor must validate");
+    descriptor.lba = SM8150_UFS_ROOT_LBA_END - 1u;
+    descriptor.sector_count = 2u;
+    descriptor.buffer_size = sizeof(buffer);
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_OK,
+          "root write ending at root_lba_end must validate");
+    descriptor.lba = SM8150_UFS_ROOT_LBA_START - 1u;
+    descriptor.sector_count = 1u;
+    descriptor.buffer_size = SM8150_UFS_SECTOR_SIZE;
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_ERR_OUT_OF_RANGE,
+          "write below root_lba_start must be rejected");
+    descriptor.lba = SM8150_UFS_ROOT_LBA_END + 1u;
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_ERR_OUT_OF_RANGE,
+          "write above root_lba_end must be rejected");
+    descriptor.lba = SM8150_UFS_ROOT_LBA_END;
+    descriptor.sector_count = 2u;
+    descriptor.buffer_size = sizeof(buffer);
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_ERR_OUT_OF_RANGE,
+          "write crossing root_lba_end must be rejected");
+    descriptor.lba = SM8150_UFS_ROOT_LBA_START;
+    descriptor.sector_count = 0u;
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_ERR_INVALID_ARGUMENT,
+          "zero-sector write must be rejected");
+    descriptor.sector_count = 1u;
+    descriptor.buffer = NULL;
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_ERR_INVALID_ARGUMENT,
+          "NULL write buffer must be rejected");
+    descriptor.buffer = buffer;
+    descriptor.buffer_size = SM8150_UFS_SECTOR_SIZE - 1u;
+    check(sm8150_ufs_validate_write_descriptor(&root, &descriptor) ==
+              SM8150_UFS_ERR_BUFFER_TOO_SMALL,
+          "too-small write buffer must be rejected");
+    check(sm8150_ufs_validate_write_descriptor(NULL, &descriptor) ==
+              SM8150_UFS_ERR_INVALID_ARGUMENT,
+          "NULL write partition must be rejected");
+    check(sm8150_ufs_validate_write_descriptor(&root, NULL) ==
+              SM8150_UFS_ERR_INVALID_ARGUMENT,
+          "NULL write descriptor must be rejected");
+    check(sm8150_ufs_validate_write_descriptor(&boot, &descriptor) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "boot partition write descriptor must be rejected");
+
+    bad = root;
+    bad.name = "system";
+    check(sm8150_ufs_validate_write_descriptor(&bad, &descriptor) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "non-whitelisted partition name must be rejected");
+    bad = root;
+    bad.id = SM8150_UFS_PARTITION_BOOT;
+    check(sm8150_ufs_validate_write_descriptor(&bad, &descriptor) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "non-root partition id must be rejected even if name is userdata");
+    bad = root;
+    bad.read_only = true;
+    check(sm8150_ufs_validate_write_descriptor(&bad, &descriptor) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "read-only partition descriptor must be rejected");
+    bad = root;
+    bad.addressable = false;
+    check(sm8150_ufs_validate_write_descriptor(&bad, &descriptor) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "non-addressable partition must not be writable");
+    bad = root;
+    bad.sector_size = 512u;
+    check(sm8150_ufs_validate_write_descriptor(&bad, &descriptor) ==
+              SM8150_UFS_ERR_INVALID_BLOCK_SIZE,
+          "wrong write block size must be rejected");
+    bad = root;
+    bad.size_bytes -= SM8150_UFS_SECTOR_SIZE;
+    check(sm8150_ufs_validate_write_descriptor(&bad, &descriptor) ==
+              SM8150_UFS_ERR_INVALID_GEOMETRY,
+          "inconsistent write partition geometry must be rejected");
+
+    setup_ufs_backend();
+    limited = backend;
+    limited.write_sectors = NULL;
+    check(sm8150_ufs_init(&limited) == SM8150_UFS_OK,
+          "read-only init without write callback must stay supported");
+    check(sm8150_ufs_unlock_root_writes() == SM8150_UFS_ERR_NOT_SUPPORTED,
+          "unlock without write callback must fail NOT_SUPPORTED");
+    check(sm8150_ufs_flush() == SM8150_UFS_ERR_WRITE_PROTECTED,
+          "flush after failed unlock must stay locked");
+    setup_ufs_backend();
+    limited = backend;
+    limited.flush = NULL;
+    check(sm8150_ufs_init(&limited) == SM8150_UFS_OK,
+          "read-only init without flush callback must stay supported");
+    check(sm8150_ufs_unlock_root_writes() == SM8150_UFS_ERR_NOT_SUPPORTED,
+          "unlock without flush callback must fail NOT_SUPPORTED");
+    sm8150_ufs_deinit();
+}
+
+static void test_root_write_and_flush(void)
+{
+    uint8_t buffer[SM8150_UFS_SECTOR_SIZE * 2u];
+    uint8_t snapshot[SM8150_UFS_SECTOR_SIZE * 2u];
+    struct sm8150_ufs_backend bad;
+
+    sm8150_ufs_deinit();
+    setup_ufs_backend();
+    check(sm8150_ufs_init(&backend) == SM8150_UFS_OK,
+          "init for write path test must succeed");
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_START, 1u,
+                                        buffer, sizeof(buffer)) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "write must stay locked before explicit unlock");
+    check(sm8150_ufs_flush() == SM8150_UFS_ERR_WRITE_PROTECTED,
+          "flush must stay locked before explicit unlock");
+    check(mock.write_calls == 0 && mock.flush_calls == 0,
+          "locked write/flush must not call backend");
+    check(sm8150_ufs_mount_root_read_write() ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "read-write mount must be rejected while locked");
+
+    check(sm8150_ufs_unlock_root_writes() == SM8150_UFS_OK,
+          "write unlock for root path test must succeed");
+    memset(buffer, 0x5a, sizeof(buffer));
+    memcpy(snapshot, buffer, sizeof(buffer));
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_START, 2u,
+                                        buffer, sizeof(buffer)) ==
+              SM8150_UFS_OK,
+          "valid root write must succeed after unlock");
+    check(mock.write_calls == 1 &&
+              mock.last_write_lba == SM8150_UFS_ROOT_LBA_START &&
+              mock.last_write_sector_count == 2u &&
+              mock.last_write_buffer == buffer &&
+              mock.last_write_buffer_size == sizeof(buffer),
+          "root write must pass exact LBA/count/buffer to backend");
+    check(memcmp(buffer, snapshot, sizeof(buffer)) == 0,
+          "successful write must not modify caller buffer");
+
+    check(sm8150_ufs_write_partition(SM8150_UFS_PARTITION_BOOT, 0u, 1u,
+                                     buffer, sizeof(buffer)) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED &&
+              mock.write_calls == 1,
+          "boot write must be rejected before backend even when unlocked");
+    check(sm8150_ufs_write_partition((enum sm8150_ufs_partition_id)8u,
+                                     SM8150_UFS_ROOT_LBA_START, 1u, buffer,
+                                     sizeof(buffer)) ==
+              SM8150_UFS_ERR_INVALID_PARTITION &&
+              mock.write_calls == 1,
+          "unknown partition write must be rejected before backend");
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_START - 1u, 1u,
+                                        buffer, sizeof(buffer)) ==
+              SM8150_UFS_ERR_OUT_OF_RANGE &&
+              mock.write_calls == 1,
+          "out-of-range write must be rejected before backend");
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_END, 2u,
+                                        buffer, sizeof(buffer)) ==
+              SM8150_UFS_ERR_OUT_OF_RANGE &&
+              mock.write_calls == 1,
+          "cross-boundary write must be rejected before backend");
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_START, 1u,
+                                        buffer, SM8150_UFS_SECTOR_SIZE - 1u) ==
+              SM8150_UFS_ERR_BUFFER_TOO_SMALL &&
+              mock.write_calls == 1,
+          "too-small write buffer must be rejected before backend");
+    check(sm8150_ufs_write_root_sectors(UINT64_MAX, UINT32_MAX, NULL, 0u) ==
+              SM8150_UFS_ERR_INVALID_ARGUMENT &&
+              mock.write_calls == 1,
+          "invalid write arguments must be rejected before backend");
+    check(memcmp(buffer, snapshot, sizeof(buffer)) == 0,
+          "rejected writes must not modify caller buffer");
+
+    mock.write_result = 1;
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_START, 1u,
+                                        buffer, sizeof(buffer)) ==
+              SM8150_UFS_ERR_TRANSPORT,
+          "write backend failure must propagate as TRANSPORT");
+    check(mock.write_calls == 2,
+          "write backend failure must not be retried");
+    mock.write_result = 0;
+
+    check(sm8150_ufs_flush() == SM8150_UFS_OK && mock.flush_calls == 1,
+          "flush after unlock must call backend once");
+    mock.flush_result = 1;
+    check(sm8150_ufs_flush() == SM8150_UFS_ERR_FLUSH,
+          "flush backend failure must propagate as FLUSH");
+    check(mock.flush_calls == 2,
+          "flush failure must not be retried");
+    mock.flush_result = 0;
+
+    check(sm8150_ufs_lock_writes() == SM8150_UFS_OK,
+          "explicit lock_writes must succeed");
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_START, 1u,
+                                        buffer, sizeof(buffer)) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED &&
+              mock.write_calls == 2,
+          "write after explicit lock must be rejected");
+    check(sm8150_ufs_flush() == SM8150_UFS_ERR_WRITE_PROTECTED &&
+              mock.flush_calls == 2,
+          "flush after explicit lock must be rejected");
+
+    check(sm8150_ufs_unlock_root_writes() == SM8150_UFS_OK,
+          "re-unlock for mount test must succeed");
+    mock.mount_result = 0;
+    check(sm8150_ufs_mount_root_read_write() == SM8150_UFS_OK,
+          "read-write HFS+ mount request must succeed");
+    check(mock.mount_calls == 1 && !mock.last_mount.read_only &&
+              mock.last_mount.partition_name != NULL &&
+              strcmp(mock.last_mount.partition_name, "userdata") == 0 &&
+              mock.last_mount.fs_type != NULL &&
+              strcmp(mock.last_mount.fs_type, "hfsplus") == 0 &&
+              mock.last_mount.lba_start == SM8150_UFS_ROOT_LBA_START &&
+              mock.last_mount.lba_end == SM8150_UFS_ROOT_LBA_END &&
+              mock.last_mount.sector_size == SM8150_UFS_SECTOR_SIZE,
+          "read-write mount must carry board root geometry and read_only=false");
+    mock.mount_result = 1;
+    check(sm8150_ufs_mount_root_read_write() == SM8150_UFS_ERR_MOUNT,
+          "read-write mount callback failure must propagate as MOUNT");
+    check(mock.mount_calls == 2,
+          "read-write mount failure must not be retried");
+
+    sm8150_ufs_deinit();
+    check(sm8150_ufs_unlock_root_writes() == SM8150_UFS_ERR_NOT_INITIALIZED,
+          "deinit must restore lock/uninitialized state");
+    check(sm8150_ufs_write_root_sectors(SM8150_UFS_ROOT_LBA_START, 1u,
+                                        buffer, sizeof(buffer)) ==
+              SM8150_UFS_ERR_WRITE_PROTECTED,
+          "write after deinit must return WRITE_PROTECTED");
+    (void)bad;
+}
+
 int main(void)
 {
     test_board_facts();
@@ -888,6 +1197,8 @@ int main(void)
     test_init_read_and_write_protection();
     test_mount_root_read_only();
     test_prepare_clocks();
+    test_write_whitelist_and_descriptors();
+    test_root_write_and_flush();
 
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);

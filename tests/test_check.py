@@ -119,6 +119,7 @@ root_lba_start = 0
 root_lba_end = 0
 root_size_bytes = "0x1000"
 sector_size = 4096
+write_whitelist = ["userdata"]
 
 [storage.sources]
 medium = "spec:docs/ARCHITECTURE.md#fixture"
@@ -137,6 +138,7 @@ root_lba_start = "spec:docs/ARCHITECTURE.md#fixture"
 root_lba_end = "spec:docs/ARCHITECTURE.md#fixture"
 root_size_bytes = "spec:docs/ARCHITECTURE.md#fixture"
 sector_size = "spec:docs/ARCHITECTURE.md#fixture"
+write_whitelist = "spec:docs/ARCHITECTURE.md#fixture"
 
 [display]
 panel = "fixture-panel"

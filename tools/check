@@ -233,6 +233,11 @@ UFS_HEX_FIELDS = (
     "upiu_transaction_command",
     "upiu_transaction_response",
     "upiu_flags_read",
+    "upiu_flags_write",
+    "upiu_flags_none",
+    "scsi_read_10_opcode",
+    "scsi_write_10_opcode",
+    "scsi_synchronize_cache_opcode",
     "prdt_max_bytes",
     "qmp_serdes_offset",
     "qmp_pcs_offset",
@@ -254,6 +259,8 @@ UFS_INT_FIELDS = (
     "max_transfer_req_slots",
     "max_task_mgmt_slots",
     "utp_device_to_host",
+    "utp_host_to_device",
+    "utp_no_data_transfer",
     "hce_enable_delay_us",
     "hce_disable_poll_interval_us",
     "hce_disable_timeout_ms",
@@ -1657,8 +1664,35 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         root_fs = storage.get("root_fs")
         if _is_nonempty_str(root_fs) and root_fs != "hfsplus":
             errors.append(f"{rel}: [storage].root_fs must be hfsplus (XNU HFS+ reuse)")
+        whitelist = storage.get("write_whitelist")
+        if (
+            not isinstance(whitelist, list)
+            or not whitelist
+            or not all(_is_nonempty_str(item) for item in whitelist)
+        ):
+            errors.append(
+                f"{rel}: [storage].write_whitelist must be a non-empty list of partition names"
+            )
+        elif len(set(whitelist)) != len(whitelist):
+            errors.append(f"{rel}: [storage].write_whitelist must not contain duplicates")
         boot_partition = storage.get("boot_partition")
         root_partition = storage.get("root_partition")
+        if (
+            isinstance(whitelist, list)
+            and _is_nonempty_str(boot_partition)
+            and boot_partition in whitelist
+        ):
+            errors.append(
+                f"{rel}: [storage].write_whitelist must not include boot_partition"
+            )
+        if (
+            isinstance(whitelist, list)
+            and _is_nonempty_str(root_partition)
+            and whitelist != [root_partition]
+        ):
+            errors.append(
+                f"{rel}: [storage].write_whitelist must be exactly [root_partition]"
+            )
         if (
             _is_nonempty_str(boot_partition)
             and _is_nonempty_str(root_partition)
@@ -2415,7 +2449,7 @@ def _validate_ufs_section(root: Path, ufs: object, errors: list[str]) -> None:
                 f"{rel}.{field} must be a non-negative integer, got {value!r}"
             )
             continue
-        if value == 0:
+        if value == 0 and field != "utp_no_data_transfer":
             errors.append(f"{rel}.{field} must be > 0")
         elif value > 0xFFFFFFFF:
             errors.append(f"{rel}.{field} exceeds 32-bit range")

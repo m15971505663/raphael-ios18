@@ -50,6 +50,18 @@ archive_url = "https://codeload.github.com/apple-oss-distributions/hfs/tar.gz/03
 tarball_sha256 = "570ed75dbf9cc4d3ab29906a3277a5650d77d82d836357056e6503460fb18926"
 size = 1800264
 verified_with = "git ls-remote <url> refs/tags/hfs-677.81.4 refs/tags/hfs-677.81.4^{}; sha256sum of archive_url tarball"
+# T-M2-05 read-write mount and flush/durability anchors in the pinned
+# hfs-677.81.4 tarball (source verified at commit 0379993f...):
+#   - root-vs-rw HFS_READ_ONLY and DKIOCISWRITABLE media detection:
+#     core/hfs_vfsops.c:1120,1350-1352,1392-1397
+#   - hfs_sync dirty flush/EROFS guard: core/hfs_vfsops.c:2399-2520
+#   - hfs_fsync non-journaled full sync: core/hfs_vnops.c:3095-3245
+#   - DKIOCSYNCHRONIZE flush hook: core/hfs_vfsutils.c:3483-3545
+#   - journal barrier/flush call sites (not enabled by this task):
+#     core/hfs_journal.c:482,538,4759-4763
+rw_mount_sources = "core/hfs_vfsops.c:1120,1350-1352,1392-1397,2399-2520; core/hfs_vnops.c:3095-3245; core/hfs_vfsutils.c:3483-3545"
+rw_flush_sources = "core/hfs_vfsutils.c:3483-3545; core/hfs_vfsutils.c:3526-3538"
+dev_bsize_source = "bsd/arm/param.h:67-68"
 
 [runner]
 provider = "github-actions"

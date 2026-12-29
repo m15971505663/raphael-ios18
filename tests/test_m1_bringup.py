@@ -427,13 +427,18 @@ class M1BringupHarnessTest(unittest.TestCase):
         )
 
     def test_harness_fails_when_ufs_write_lock_opened(self) -> None:
-        old = "    return SM8150_UFS_ERR_WRITE_PROTECTED;"
-        new = "    return SM8150_UFS_OK;"
+        old = """    ufs_state.backend = *backend;
+    ufs_state.initialized = true;
+    return SM8150_UFS_OK;"""
+        new = """    ufs_state.backend = *backend;
+    ufs_state.initialized = true;
+    ufs_state.write_unlocked = true;
+    return SM8150_UFS_OK;"""
         self._assert_mutation_fails(
             "drivers/soc/sm8150/ufs/src/sm8150_ufs.c",
             old,
             new,
-            "unconditional UFS read-only write lock is opened",
+            "init leaves the default UFS write lock open",
         )
 
     def test_harness_fails_when_ufs_mount_read_only_flag_dropped(self) -> None:

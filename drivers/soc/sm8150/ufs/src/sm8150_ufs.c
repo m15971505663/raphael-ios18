@@ -15,9 +15,12 @@
 
 __attribute__((used)) const char raphael_sm8150_ufs_marker[] =
     "raphael-ios18-sm8150-ufs-module";
+__attribute__((used)) const char raphael_sm8150_ufs_rw_marker[] =
+    "raphael-ios18-sm8150-ufs-rw-module";
 
 struct ufs_state {
     bool initialized;
+    bool write_unlocked;
     struct sm8150_ufs_backend backend;
 };
 
@@ -87,9 +90,12 @@ static bool is_power_of_two_u32(uint32_t value)
 static void ufs_reset_state(void)
 {
     ufs_state.initialized = false;
+    ufs_state.write_unlocked = false;
     ufs_state.backend.ctx = NULL;
     ufs_state.backend.controller_init = NULL;
     ufs_state.backend.read_sectors = NULL;
+    ufs_state.backend.write_sectors = NULL;
+    ufs_state.backend.flush = NULL;
     ufs_state.backend.mount_hfsplus_root = NULL;
 }
 
@@ -249,7 +255,7 @@ enum sm8150_ufs_status sm8150_ufs_get_partition(
         partition.sector_size = board_geometry.sector_size;
         partition.size_bytes = board_geometry.root_size_bytes;
         partition.addressable = true;
-        partition.read_only = true;
+        partition.read_only = !ufs_state.write_unlocked;
         break;
     default:
         return SM8150_UFS_ERR_INVALID_PARTITION;
@@ -336,6 +342,62 @@ enum sm8150_ufs_status sm8150_ufs_validate_read_descriptor(
     return SM8150_UFS_OK;
 }
 
+static enum sm8150_ufs_status validate_write_partition(
+    const struct sm8150_ufs_partition *partition)
+{
+    if (partition == NULL) {
+        return SM8150_UFS_ERR_INVALID_ARGUMENT;
+    }
+    if (partition->id != SM8150_UFS_PARTITION_ROOT ||
+        partition->read_only || !partition->addressable ||
+        !strings_equal(partition->name,
+                       SM8150_UFS_WRITE_WHITELIST_PARTITION) ||
+        !strings_equal(board_geometry.root_partition,
+                       SM8150_UFS_WRITE_WHITELIST_PARTITION) ||
+        !strings_equal(board_geometry.root_fs, SM8150_UFS_ROOT_FS)) {
+        return SM8150_UFS_ERR_WRITE_PROTECTED;
+    }
+    return validate_partition(partition);
+}
+
+enum sm8150_ufs_status sm8150_ufs_validate_write_descriptor(
+    const struct sm8150_ufs_partition *partition,
+    const struct sm8150_ufs_write_descriptor *descriptor)
+{
+    enum sm8150_ufs_status status;
+    uint64_t max_sectors;
+    uint64_t byte_count;
+
+    status = validate_write_partition(partition);
+    if (status != SM8150_UFS_OK) {
+        return status;
+    }
+    if (descriptor == NULL) {
+        return SM8150_UFS_ERR_INVALID_ARGUMENT;
+    }
+    if (descriptor->sector_count == 0u) {
+        return SM8150_UFS_ERR_INVALID_ARGUMENT;
+    }
+    if (descriptor->buffer == NULL) {
+        return SM8150_UFS_ERR_INVALID_ARGUMENT;
+    }
+    if (descriptor->lba < partition->lba_start ||
+        descriptor->lba > partition->lba_end) {
+        return SM8150_UFS_ERR_OUT_OF_RANGE;
+    }
+    max_sectors = partition->lba_end - descriptor->lba + 1u;
+    if ((uint64_t)descriptor->sector_count > max_sectors) {
+        return SM8150_UFS_ERR_OUT_OF_RANGE;
+    }
+    byte_count = (uint64_t)descriptor->sector_count *
+                 (uint64_t)partition->sector_size;
+    if (byte_count > (uint64_t)SIZE_MAX ||
+        descriptor->buffer_size < (size_t)byte_count) {
+        return SM8150_UFS_ERR_BUFFER_TOO_SMALL;
+    }
+    return SM8150_UFS_OK;
+}
+
 enum sm8150_ufs_status sm8150_ufs_read_partition(
     enum sm8150_ufs_partition_id id, uint64_t lba, uint32_t sector_count,
     void *buffer, size_t buffer_size)
@@ -373,16 +435,93 @@ enum sm8150_ufs_status sm8150_ufs_read_root_sectors(
         SM8150_UFS_PARTITION_ROOT, lba, sector_count, buffer, buffer_size);
 }
 
+enum sm8150_ufs_status sm8150_ufs_unlock_root_writes(void)
+{
+    enum sm8150_ufs_status status;
+
+    if (!ufs_state.initialized) {
+        return SM8150_UFS_ERR_NOT_INITIALIZED;
+    }
+    status = sm8150_ufs_validate_geometry(&board_geometry);
+    if (status != SM8150_UFS_OK) {
+        return status;
+    }
+    if (!strings_equal(board_geometry.root_partition,
+                       SM8150_UFS_WRITE_WHITELIST_PARTITION) ||
+        !strings_equal(board_geometry.root_fs, SM8150_UFS_ROOT_FS)) {
+        return SM8150_UFS_ERR_WRITE_PROTECTED;
+    }
+    if (ufs_state.backend.write_sectors == NULL ||
+        ufs_state.backend.flush == NULL) {
+        return SM8150_UFS_ERR_NOT_SUPPORTED;
+    }
+    ufs_state.write_unlocked = true;
+    return SM8150_UFS_OK;
+}
+
+enum sm8150_ufs_status sm8150_ufs_lock_writes(void)
+{
+    ufs_state.write_unlocked = false;
+    return SM8150_UFS_OK;
+}
+
 enum sm8150_ufs_status sm8150_ufs_write_partition(
     enum sm8150_ufs_partition_id id, uint64_t lba, uint32_t sector_count,
     const void *buffer, size_t buffer_size)
 {
-    (void)id;
-    (void)lba;
-    (void)sector_count;
-    (void)buffer;
-    (void)buffer_size;
-    return SM8150_UFS_ERR_WRITE_PROTECTED;
+    struct sm8150_ufs_partition partition;
+    struct sm8150_ufs_write_descriptor descriptor;
+    enum sm8150_ufs_status status;
+
+    if (!ufs_state.initialized || !ufs_state.write_unlocked) {
+        return SM8150_UFS_ERR_WRITE_PROTECTED;
+    }
+    status = sm8150_ufs_get_partition(id, &partition);
+    if (status != SM8150_UFS_OK) {
+        return status;
+    }
+    descriptor.lba = lba;
+    descriptor.sector_count = sector_count;
+    descriptor.buffer = buffer;
+    descriptor.buffer_size = buffer_size;
+    status = sm8150_ufs_validate_write_descriptor(&partition, &descriptor);
+    if (status != SM8150_UFS_OK) {
+        return status;
+    }
+    if (ufs_state.backend.write_sectors == NULL) {
+        return SM8150_UFS_ERR_NOT_SUPPORTED;
+    }
+    if (ufs_state.backend.write_sectors(
+            ufs_state.backend.ctx, lba, sector_count, buffer,
+            buffer_size) != 0) {
+        return SM8150_UFS_ERR_TRANSPORT;
+    }
+    return SM8150_UFS_OK;
+}
+
+enum sm8150_ufs_status sm8150_ufs_write_root_sectors(
+    uint64_t lba, uint32_t sector_count, const void *buffer,
+    size_t buffer_size)
+{
+    return sm8150_ufs_write_partition(
+        SM8150_UFS_PARTITION_ROOT, lba, sector_count, buffer, buffer_size);
+}
+
+enum sm8150_ufs_status sm8150_ufs_flush(void)
+{
+    if (!ufs_state.initialized) {
+        return SM8150_UFS_ERR_NOT_INITIALIZED;
+    }
+    if (!ufs_state.write_unlocked) {
+        return SM8150_UFS_ERR_WRITE_PROTECTED;
+    }
+    if (ufs_state.backend.flush == NULL) {
+        return SM8150_UFS_ERR_NOT_SUPPORTED;
+    }
+    if (ufs_state.backend.flush(ufs_state.backend.ctx) != 0) {
+        return SM8150_UFS_ERR_FLUSH;
+    }
+    return SM8150_UFS_OK;
 }
 
 enum sm8150_ufs_status sm8150_ufs_mount_root_read_only(void)
@@ -407,6 +546,38 @@ enum sm8150_ufs_status sm8150_ufs_mount_root_read_only(void)
     mount.sector_size = board_geometry.sector_size;
     mount.size_bytes = board_geometry.root_size_bytes;
     mount.read_only = true;
+    if (ufs_state.backend.mount_hfsplus_root(ufs_state.backend.ctx, &mount) !=
+        0) {
+        return SM8150_UFS_ERR_MOUNT;
+    }
+    return SM8150_UFS_OK;
+}
+
+enum sm8150_ufs_status sm8150_ufs_mount_root_read_write(void)
+{
+    struct sm8150_ufs_root_mount mount;
+    enum sm8150_ufs_status status;
+
+    if (!ufs_state.initialized) {
+        return SM8150_UFS_ERR_NOT_INITIALIZED;
+    }
+    status = sm8150_ufs_validate_geometry(&board_geometry);
+    if (status != SM8150_UFS_OK) {
+        return status;
+    }
+    if (!ufs_state.write_unlocked) {
+        return SM8150_UFS_ERR_WRITE_PROTECTED;
+    }
+    if (ufs_state.backend.mount_hfsplus_root == NULL) {
+        return SM8150_UFS_ERR_NOT_SUPPORTED;
+    }
+    mount.partition_name = board_geometry.root_partition;
+    mount.fs_type = board_geometry.root_fs;
+    mount.lba_start = board_geometry.root_lba_start;
+    mount.lba_end = board_geometry.root_lba_end;
+    mount.sector_size = board_geometry.sector_size;
+    mount.size_bytes = board_geometry.root_size_bytes;
+    mount.read_only = false;
     if (ufs_state.backend.mount_hfsplus_root(ufs_state.backend.ctx, &mount) !=
         0) {
         return SM8150_UFS_ERR_MOUNT;

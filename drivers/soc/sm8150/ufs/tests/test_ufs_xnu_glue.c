@@ -1,18 +1,20 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * Host tests for the T-M1-25 SM8150/raphael UFS/HFS+ root orchestration
- * (sm8150_ufs_root.c) with a synthetic UFSHCI/QMP/clock/mount backend.
+ * Host tests for the SM8150/raphael UFS/HFS+ root orchestration
+ * (sm8150_ufs_root.c, T-M1-25 read-only + T-M2-05 read-write/write/flush)
+ * with a synthetic UFSHCI/QMP/clock/mount backend.
  *
  * These checks catch:
  *   - missing map of UFSHCI/PHY/GCC windows or failure propagation;
  *   - skipping clock preparation or swallowing clock errors;
- *   - not binding controller/read/mount callbacks or swallowing backend init
- *     or HFS+ mount errors;
- *   - wrong mount descriptor (root geometry/read-only) or repeated mount
- *     remapping;
- *   - root byte reads using the wrong absolute LBA, breaking sector cache/
- *     slice handling, accepting out-of-range reads or ignoring transport
- *     errors;
+ *   - not binding controller/read/write/flush/mount callbacks or swallowing
+ *     backend init or HFS+ mount errors;
+ *   - wrong mount descriptor (root geometry/read-only vs read-write) or
+ *     repeated mount remapping;
+ *   - root byte reads/writes using the wrong absolute LBA, breaking sector
+ *     cache/slice/RMW handling, accepting out-of-range/misaligned writes or
+ *     ignoring transport/flush errors;
+ *   - mount failure not rolling back the root write unlock/state;
  *   - reset callback failure, DMA failure, PHY/controller error propagation.
  */
 #include <stdint.h>
@@ -55,6 +57,16 @@ struct mock {
     int clock_fail;
     int rpmh_sends;
     int inject_ocs;
+    int writes;
+    uint64_t write_lba;
+    uint32_t write_count;
+    uint32_t write_len;
+    uint8_t write_data[SM8150_UFS_SECTOR_SIZE * 2u];
+    int flushes;
+    uint8_t last_opcode;
+    uint8_t last_upiu_flags;
+    uint32_t last_utrd_dw0;
+    uint16_t last_prdt_length;
 };
 
 static struct mock mock;
@@ -283,17 +295,43 @@ static int ops_ctrl_write(void *ctx, uint32_t offset, uint32_t value)
                        ((uint32_t)ucd[19] << 16) |
                        ((uint32_t)ucd[20] << 8) | (uint32_t)ucd[21];
         uint32_t count = ((uint32_t)ucd[23] << 8) | (uint32_t)ucd[24];
+        uint32_t bytes = ((uint32_t)ucd[12] << 24) |
+                         ((uint32_t)ucd[13] << 16) |
+                         ((uint32_t)ucd[14] << 8) | (uint32_t)ucd[15];
 
         if (value != 0u) {
             mock.transfers++;
             mock.last_lba = lba;
+            mock.last_opcode = ucd[16];
+            mock.last_upiu_flags = ucd[1];
+            mock.last_utrd_dw0 = (uint32_t)utrd[0] |
+                                 ((uint32_t)utrd[1] << 8) |
+                                 ((uint32_t)utrd[2] << 16) |
+                                 ((uint32_t)utrd[3] << 24);
+            mock.last_prdt_length = (uint16_t)((uint16_t)utrd[28] |
+                                               ((uint16_t)utrd[29] << 8));
             memset(rsp, 0, SM8150_UFS_UPIU_SIZE);
             rsp[0] = SM8150_UFS_UPIU_TRANSACTION_RESPONSE;
-            for (uint32_t s = 0u; s < count; s++) {
-                for (uint32_t i = 0u; i < SM8150_UFS_SECTOR_SIZE; i++) {
-                    bounce[s * SM8150_UFS_SECTOR_SIZE + i] =
-                        (uint8_t)(((lba + s) >> 8) ^ (i & 0xffu));
+            if (ucd[16] == SM8150_UFS_SCSI_READ_10_OPCODE) {
+                for (uint32_t s = 0u; s < count; s++) {
+                    for (uint32_t i = 0u; i < SM8150_UFS_SECTOR_SIZE; i++) {
+                        bounce[s * SM8150_UFS_SECTOR_SIZE + i] =
+                            (uint8_t)(((lba + s) >> 8) ^ (i & 0xffu));
+                    }
                 }
+            } else if (ucd[16] == SM8150_UFS_SCSI_WRITE_10_OPCODE) {
+                uint32_t copy = bytes;
+                if (copy > sizeof(mock.write_data)) {
+                    copy = (uint32_t)sizeof(mock.write_data);
+                }
+                mock.writes++;
+                mock.write_lba = lba;
+                mock.write_count = count;
+                mock.write_len = bytes;
+                memcpy(mock.write_data, bounce, copy);
+            } else if (ucd[16] ==
+                       SM8150_UFS_SCSI_SYNCHRONIZE_CACHE_OPCODE) {
+                mock.flushes++;
             }
             utrd[8] = (uint8_t)(mock.inject_ocs & SM8150_UFS_MASK_OCS);
             mock_controller[offset / 4u] = 0u;
@@ -518,12 +556,218 @@ static void test_mount_and_byte_reads(void)
     check(sm8150_ufs_root_read_bytes(0u, buffer, 4u) ==
               (int)SM8150_UFS_ERR_TRANSPORT,
           "backend transport failure must propagate from byte read");
+    sm8150_ufs_root_deinit();
+}
+
+static void test_read_write_mount_write_and_flush(void)
+{
+    struct sm8150_ufs_root_ops ops;
+    uint8_t sector[SM8150_UFS_SECTOR_SIZE];
+    uint8_t two[SM8150_UFS_SECTOR_SIZE * 2u];
+    uint8_t small[SM8150_UFS_SECTOR_SIZE];
+    uint8_t snapshot[SM8150_UFS_SECTOR_SIZE];
+    uint8_t expected;
+
+    sm8150_ufs_root_deinit();
+    fill_ops(&ops);
+    setup_mock();
+    check(setup_glue(), "clock mock init for rw mount must succeed");
+    check(sm8150_ufs_root_mount_read_write(&ops) == 0,
+          "read-write root mount orchestration must succeed");
+    check(mock.mount_calls == 1 && mock.mount_read_only == 0 &&
+              mock.mount_lba_start == SM8150_UFS_ROOT_LBA_START &&
+              mock.mount_lba_end == SM8150_UFS_ROOT_LBA_END &&
+              mock.mount_sector_size == SM8150_UFS_SECTOR_SIZE,
+          "rw mount callback must receive board root geometry with read_only=0");
+    check(sm8150_ufs_root_mount_read_write(&ops) == 0 &&
+              mock.mount_calls == 1 && mock.map_calls == 3,
+          "repeated rw mount must return success without remapping");
+
+    memset(sector, 0x11, sizeof(sector));
+    check(sm8150_ufs_root_write_bytes(0u, sector, sizeof(sector)) == 0,
+          "full-sector aligned root write must succeed");
+    check(mock.writes == 1 && mock.write_lba == SM8150_UFS_ROOT_LBA_START &&
+              mock.write_count == 1u &&
+              mock.write_len == SM8150_UFS_SECTOR_SIZE &&
+              memcmp(mock.write_data, sector, sizeof(sector)) == 0,
+          "full-sector write must address root_lba_start and pass caller data");
+    check(mock.last_opcode == SM8150_UFS_SCSI_WRITE_10_OPCODE &&
+              mock.last_upiu_flags == SM8150_UFS_UPIU_FLAGS_WRITE &&
+              ((mock.last_utrd_dw0 >> 25) & 3u) ==
+                  SM8150_UFS_UTP_HOST_TO_DEVICE,
+          "rw write must issue WRITE(10) with HOST_TO_DEVICE/upiu write flags");
+    {
+        int transfers = mock.transfers;
+        check(sm8150_ufs_root_read_bytes(0u, small, 512u) == 0 &&
+                  small[0] == 0x11u && small[511] == 0x11u &&
+                  mock.transfers == transfers,
+              "write must keep sector cache coherent for cache-hit reads");
+    }
+
+    /* Partial-sector write through committed cache must RMW without a read. */
+    memset(small, 0x22, 512u);
+    check(sm8150_ufs_root_write_bytes(512u, small, 512u) == 0,
+          "512-byte aligned partial write must succeed");
+    check(mock.writes == 2 && mock.write_lba == SM8150_UFS_ROOT_LBA_START &&
+              mock.write_count == 1u,
+          "partial write must write the containing 4096-byte sector");
+    check(mock.write_data[0] == 0x11u && mock.write_data[511] == 0x11u &&
+              mock.write_data[512] == 0x22u &&
+              mock.write_data[1023] == 0x22u &&
+              mock.write_data[1024] == 0x11u,
+          "partial write must preserve bytes outside the overwritten slice");
+
+    /* Un-cached partial write to sector 1 must read-modify-write. */
+    memset(small, 0x44, 512u);
+    {
+        int before_transfers = mock.transfers;
+        check(sm8150_ufs_root_write_bytes(SM8150_UFS_SECTOR_SIZE, small,
+                                          512u) == 0,
+              "un-cached partial write must read-modify-write");
+        check(mock.transfers == before_transfers + 2 &&
+                  mock.writes == 3 &&
+                  mock.write_lba == SM8150_UFS_ROOT_LBA_START + 1u,
+              "partial write must read old sector then write updated sector");
+        expected = (uint8_t)(((SM8150_UFS_ROOT_LBA_START + 1u) >> 8) & 0xffu);
+        check(mock.write_data[0] == 0x44u &&
+                  mock.write_data[511] == 0x44u &&
+                  mock.write_data[512] == expected &&
+                  mock.write_data[4095] ==
+                      (uint8_t)(expected ^ 0xffu),
+              "partial write must preserve old tail bytes from the read sector");
+    }
+
+    /* Two aligned sectors in one call. */
+    memset(two, 0x66, sizeof(two));
+    {
+        int transfers = mock.transfers;
+        int writes = mock.writes;
+        check(sm8150_ufs_root_write_bytes(2u * SM8150_UFS_SECTOR_SIZE, two,
+                                          sizeof(two)) == 0,
+              "two full-sector aligned write must succeed");
+        check(mock.writes == writes + 2 &&
+                  mock.transfers == transfers + 2 &&
+                  mock.write_lba == SM8150_UFS_ROOT_LBA_START + 3u,
+              "two-sector write must write each device sector");
+    }
+
+    /* Rejected writes: alignment/range/NULL/zero, no backend call/data change. */
+    memcpy(snapshot, sector, sizeof(snapshot));
+    {
+        int writes = mock.writes;
+        int transfers = mock.transfers;
+        check(sm8150_ufs_root_write_bytes(1u, sector, 512u) ==
+                  (int)SM8150_UFS_ERR_UNALIGNED,
+              "write offset not 512-byte aligned must be rejected");
+        check(sm8150_ufs_root_write_bytes(0u, sector, 256u) ==
+                  (int)SM8150_UFS_ERR_UNALIGNED,
+              "write length not 512-byte aligned must be rejected");
+        check(sm8150_ufs_root_write_bytes(SM8150_UFS_ROOT_SIZE_BYTES,
+                                          sector, 512u) ==
+                  (int)SM8150_UFS_ERR_OUT_OF_RANGE,
+              "write at root end must be rejected");
+        check(sm8150_ufs_root_write_bytes(UINT64_MAX, sector, 512u) ==
+                  (int)SM8150_UFS_ERR_OUT_OF_RANGE,
+              "write at UINT64_MAX must be rejected");
+        check(sm8150_ufs_root_write_bytes(0u, NULL, 512u) ==
+                  (int)SM8150_UFS_ERR_OUT_OF_RANGE,
+              "NULL write buffer must be rejected");
+        check(sm8150_ufs_root_write_bytes(0u, sector, 0u) ==
+                  (int)SM8150_UFS_ERR_OUT_OF_RANGE,
+              "zero-length write must be rejected");
+        check(mock.writes == writes && mock.transfers == transfers &&
+                  memcmp(sector, snapshot, sizeof(snapshot)) == 0,
+              "rejected writes must not touch backend or caller buffer");
+    }
+
+    /* Flush and failure propagation. */
+    check(sm8150_ufs_root_flush() == 0 && mock.flushes == 1 &&
+              mock.last_opcode ==
+                  SM8150_UFS_SCSI_SYNCHRONIZE_CACHE_OPCODE &&
+              mock.last_upiu_flags == SM8150_UFS_UPIU_FLAGS_NONE &&
+              ((mock.last_utrd_dw0 >> 25) & 3u) ==
+                  SM8150_UFS_UTP_NO_DATA_TRANSFER &&
+              mock.last_prdt_length == 0u,
+          "flush must issue SYNCHRONIZE CACHE(10) with no data transfer");
+    /* A failed partial write must invalidate the cached sector. */
+    memset(small, 0, sizeof(small));
+    check(sm8150_ufs_root_read_bytes(0u, small, 512u) == 0,
+          "pre-failure read must load the sector cache");
+    expected = (uint8_t)((SM8150_UFS_ROOT_LBA_START >> 8) & 0xffu);
+    check(small[0] == expected,
+          "pre-failure read must return device sector data");
+    memset(small, 0x99, 512u);
+    mock.inject_ocs = 5;
+    check(sm8150_ufs_root_write_bytes(0u, small, 512u) ==
+              (int)SM8150_UFS_ERR_TRANSPORT,
+          "partial write transport failure must propagate");
+    mock.inject_ocs = 0;
+    memset(small, 0, sizeof(small));
+    check(sm8150_ufs_root_read_bytes(0u, small, 512u) == 0 &&
+              small[0] == expected,
+          "failed partial write must invalidate the stale sector cache");
+    mock.inject_ocs = 5;
+    {
+        int writes = mock.writes;
+        int flushes = mock.flushes;
+        check(sm8150_ufs_root_write_bytes(0u, sector, sizeof(sector)) ==
+                  (int)SM8150_UFS_ERR_TRANSPORT,
+              "write transport failure must propagate");
+        check(mock.writes == writes + 1 &&
+                  sm8150_ufs_root_write_bytes(0u, sector, sizeof(sector)) ==
+                      (int)SM8150_UFS_ERR_TRANSPORT &&
+                  mock.writes == writes + 2,
+              "write transport failure must not retry");
+        check(sm8150_ufs_root_flush() == (int)SM8150_UFS_ERR_FLUSH &&
+                  mock.flushes == flushes + 1,
+              "flush failure must propagate as ERR_FLUSH without retry");
+    }
+    mock.inject_ocs = 0;
+
+    /* Read-write mount failure must roll back state/unlock (fail closed). */
+    sm8150_ufs_root_deinit();
+    fill_ops(&ops);
+    setup_mock();
+    check(setup_glue(), "clock mock init for rw rollback must succeed");
+    mock.mount_result = 1;
+    check(sm8150_ufs_root_mount_read_write(&ops) == 4 &&
+              mock.mount_calls == 1,
+          "rw mount failure must return status 4 without retry");
+    check(sm8150_ufs_root_write_bytes(0u, sector, sizeof(sector)) ==
+              (int)SM8150_UFS_ERR_NOT_INITIALIZED,
+          "failed rw mount must leave write path uninitialized");
+    check(sm8150_ufs_root_flush() == (int)SM8150_UFS_ERR_NOT_INITIALIZED,
+          "failed rw mount must leave flush uninitialized");
+
+    /* Read-only mount keeps reads and rejects writes/flush (old contract). */
+    sm8150_ufs_root_deinit();
+    fill_ops(&ops);
+    setup_mock();
+    check(setup_glue(), "clock mock init for ro guard must succeed");
+    check(sm8150_ufs_root_mount(&ops) == 0 && mock.mount_read_only == 1,
+          "read-only mount must still pass read_only=1");
+    memset(small, 0, sizeof(small));
+    check(sm8150_ufs_root_read_bytes(0u, small, 512u) == 0,
+          "read-only mount must still serve byte reads");
+    check(sm8150_ufs_root_write_bytes(0u, sector, sizeof(sector)) ==
+              (int)SM8150_UFS_ERR_WRITE_PROTECTED &&
+              mock.writes == 0,
+          "read-only mount must reject writes with WRITE_PROTECTED");
+    check(sm8150_ufs_root_flush() ==
+              (int)SM8150_UFS_ERR_WRITE_PROTECTED &&
+              mock.flushes == 0,
+          "read-only mount must reject flush with WRITE_PROTECTED");
+    sm8150_ufs_root_deinit();
+    check(sm8150_ufs_root_flush() ==
+              (int)SM8150_UFS_ERR_NOT_INITIALIZED,
+          "deinit root must leave flush uninitialized");
 }
 
 int main(void)
 {
     test_mount_failure_paths();
     test_mount_and_byte_reads();
+    test_read_write_mount_write_and_flush();
 
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);

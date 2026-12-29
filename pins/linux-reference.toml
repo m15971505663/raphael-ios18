@@ -75,6 +75,11 @@
 # verified (HTTP 200) at the same pinned mainline commit; the already pinned
 # raphael-dts panel/sde-display/common overlay files were re-checked for the
 # Visionox R66456 F11 timing, command-wait, brightness and TE facts.
+# T-M2-05 additions (UFS write/flush/durability): drivers/scsi/sd.c was
+# verified HTTP 200 at the pinned mainline commit for WRITE(10)/FUA and
+# SYNCHRONIZE CACHE CDB layouts, and the already pinned scsi_proto.h, ufs.h
+# and ufshci.h were re-checked for write/sync opcodes, UPIU flags and UTP
+# host-to-device/no-data directions.
 # T-M2-09 additions (CPU qcom,cpufreq-hw OSM hardware DVFS):
 # drivers/cpufreq/qcom-cpufreq-hw.c,
 # drivers/interconnect/qcom/osm-l3.c,
@@ -170,6 +175,7 @@ paths = [
   "drivers/ufs/host/ufshcd-pltfrm.c",
   "drivers/ufs/host/ufs-qcom.c",
   "drivers/ufs/host/ufs-qcom.h",
+  "drivers/scsi/sd.c",
   "drivers/phy/qualcomm/phy-qcom-qmp-ufs.c",
   "drivers/phy/qualcomm/phy-qcom-qmp.h",
   "drivers/phy/qualcomm/phy-qcom-qmp-common.h",

@@ -1,13 +1,20 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * SM8150/raphael real-device UFSHCI + QMP UFS PHY read-only backend
- * (T-M1-25).
+ * SM8150/raphael real-device UFSHCI + QMP UFS PHY block backend
+ * (T-M1-25 read-only + T-M2-05 whitelisted write/flush).
  *
  * Hardware facts are mirrored from boards/raphael/board.toml [ufs] (checked
  * by tests/test_storage_glue.py) and transcribed from the pinned mainline
  * Linux commit adc218676eef25575469234709c2d87185ca223a
  * (pins/linux-reference.toml):
  *   - SCSI READ(10) opcode 0x28: include/scsi/scsi_proto.h:49;
+ *     WRITE(10) opcode 0x2a: scsi_proto.h:50; SYNCHRONIZE CACHE opcode 0x35:
+ *     scsi_proto.h:61; WRITE(10)/flush CDB/flags layout: drivers/scsi/sd.c:
+ *     1154-1164,1230-1243,1371 (FUA bit = CDB byte 1 bit 3, not set here:
+ *     durability uses explicit SYNCHRONIZE CACHE flush) and ufshcd.c:
+ *     2700-2781 (UTRD direction/UPIU flags + SCSI CDB copy); upiu_flags_write
+ *     include/ufs/ufs.h:102-108; UTP data directions include/ufs/ufshci.h:
+ *     439-444;
  *   - UFSHCI registers: include/ufs/ufshci.h:24-55; status/ready bits
  *     :209-220, HCE bits :231-234, UPIU/OCS/PRDT/UTRD/UCD layout
  *     :439-559; UPIU header/CDB layout include/uapi/scsi/scsi_bsg_ufs.h:40-94,
@@ -47,7 +54,11 @@
  *   - DMA bounce/descriptor memory is supplied by the kernel glue through
  *     hw->dma_alloc/flush/invalidate (XNU IOMallocContiguous +
  *     flush_dcache64); no libc, allocation or locks are used here.
- *   - Read-only: there is no write/flush/durability/journal entry point.
+ *   - Write/flush: WRITE(10) and SYNCHRONIZE CACHE(10) use the same single
+ *     UTRL/UCD slot 0 and pinned completion polling/timeout (no new timing or
+ *     retry); writes require explicit sm8150_ufs_backend_set_writable(true)
+ *     from the whitelist-gated portable core. No UNMAP/trim, journal, FUA or
+ *     filesystem parser is implemented here.
  */
 #ifndef RAPHAEL_SM8150_UFS_BACKEND_H
 #define RAPHAEL_SM8150_UFS_BACKEND_H
@@ -110,7 +121,14 @@ extern "C" {
 #define SM8150_UFS_UPIU_TRANSACTION_COMMAND 0x1u
 #define SM8150_UFS_UPIU_TRANSACTION_RESPONSE 0x21u
 #define SM8150_UFS_UPIU_FLAGS_READ 0x40u
+#define SM8150_UFS_UPIU_FLAGS_WRITE 0x20u
+#define SM8150_UFS_UPIU_FLAGS_NONE 0x0u
 #define SM8150_UFS_UTP_DEVICE_TO_HOST 2u
+#define SM8150_UFS_UTP_HOST_TO_DEVICE 1u
+#define SM8150_UFS_UTP_NO_DATA_TRANSFER 0u
+#define SM8150_UFS_SCSI_READ_10_OPCODE 0x28u
+#define SM8150_UFS_SCSI_WRITE_10_OPCODE 0x2au
+#define SM8150_UFS_SCSI_SYNCHRONIZE_CACHE_OPCODE 0x35u
 #define SM8150_UFS_PRDT_MAX_BYTES 0x40000u
 #define SM8150_UFS_HW_MAJOR_SHIFT 28u
 #define SM8150_UFS_HW_MAJOR_MASK 0xfu
@@ -280,7 +298,8 @@ struct sm8150_ufs_backend_hw {
 
 struct sm8150_ufs_backend_state {
     uint8_t initialized;
-    uint8_t reserved[3];
+    uint8_t writable;
+    uint8_t reserved[2];
     struct sm8150_ufs_backend_hw hw;
     void *dma_va;
     uint64_t dma_pa;
@@ -298,9 +317,9 @@ struct sm8150_ufs_backend_state {
 /*
  * Allocate DMA memory through hw->dma_alloc, run the sourced reset/QMP
  * PHY/UFSHCI HCE/DME link startup/make-operational sequence once, and leave
- * the controller ready for read-only sector transfers. On failure the state
- * is reset to uninitialized and the first failing step's status is returned.
- * Read-only: no write/flush entry point exists.
+ * the controller ready for polled sector transfers. On failure the state is
+ * reset to uninitialized and the first failing step's status is returned.
+ * Writes remain locked until sm8150_ufs_backend_set_writable(true).
  */
 enum sm8150_ufs_backend_status sm8150_ufs_backend_init(
     struct sm8150_ufs_backend_state *state,
@@ -317,9 +336,36 @@ void sm8150_ufs_backend_deinit(struct sm8150_ufs_backend_state *state);
 enum sm8150_ufs_backend_status sm8150_ufs_backend_read_sectors(
     struct sm8150_ufs_backend_state *state, uint64_t lba,
     uint32_t sector_count, void *buffer, size_t buffer_size);
+/*
+ * Explicit transfer-write unlock/lock. Setting writable=true requires an
+ * initialized state; false always re-locks and is safe on any state. The
+ * portable root core is the only caller that unlocks (after whitelist and
+ * geometry validation). Deinit re-locks.
+ */
+enum sm8150_ufs_backend_status sm8150_ufs_backend_set_writable(
+    struct sm8150_ufs_backend_state *state, bool writable);
+
+/*
+ * Write sector_count 4096-byte sectors starting at 32-bit device LBA from
+ * buffer using polled SCSI WRITE(10) commands (up to 64 sectors / 256 KiB per
+ * command, sequential). Locked or uninitialized states return WRITE_PROTECTED
+ * / NOT_INITIALIZED before any MMIO; LBA/count/buffer validation mirrors
+ * reads (32-bit LBA overflow rejected). Backend/DMA/OCS/status/residual/
+ * timeout failures propagate without retry.
+ */
 enum sm8150_ufs_backend_status sm8150_ufs_backend_write_sectors(
     struct sm8150_ufs_backend_state *state, uint64_t lba,
     uint32_t sector_count, const void *buffer, size_t buffer_size);
+
+/*
+ * Durability flush: issue polled SCSI SYNCHRONIZE CACHE(10) with no data
+ * transfer (UTP_NO_DATA_TRANSFER / UPIU_FLAGS_NONE, PRDT length 0), flush/
+ * invalidate descriptors around the doorbell and propagate every
+ * DMA/controller/OCS/status/residual/timeout failure. Requires initialized
+ * and writable state (otherwise WRITE_PROTECTED/NOT_INITIALIZED).
+ */
+enum sm8150_ufs_backend_status sm8150_ufs_backend_flush(
+    struct sm8150_ufs_backend_state *state);
 
 #ifdef __cplusplus
 }

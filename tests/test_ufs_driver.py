@@ -6,12 +6,15 @@ These tests catch:
   - missing/unpinned Linux source citations for controller/PHY/reset fields;
   - missing validator rules for storage hex fields, nonzero window/PHY/lanes,
     32-bit window overflow, power-of-two sector size, hfsplus root_fs,
-    distinct boot/root partition names and LBA/size self-consistency;
+    distinct boot/root partition names, exact userdata write whitelist and
+    LBA/size self-consistency;
   - missing module wiring in modules.toml/storage manifest/module.json or a
     dependency cycle with clock-rpmh;
   - a C host test that silently passes when block-size validation, out-of-range
     rejection, root_fs constraint, buffer boundary, controller/transport/mount
-    error propagation or the unconditional write lock is broken.
+    error propagation, the default write lock, write whitelist/descriptor
+    checks, unlock/relock, flush failure propagation or read-write mount
+    read_only=false are broken.
 """
 from __future__ import annotations
 
@@ -112,6 +115,14 @@ class UfsBoardAndHeaderSyncTest(unittest.TestCase):
             "SM8150_UFS_BOOT_PARTITION": self.storage["boot_partition"],
             "SM8150_UFS_RESET_NAME": self.storage["reset_name"],
         }
+        self.assertIn("SM8150_UFS_WRITE_WHITELIST_PARTITION", self.public)
+        self.assertEqual(
+            self.public["SM8150_UFS_WRITE_WHITELIST_PARTITION"],
+            f'"{self.storage["write_whitelist"][0]}"',
+        )
+        self.assertEqual(
+            _uint(self.public["SM8150_UFS_LOGICAL_BLOCK_SIZE"]), 512
+        )
         for name, value in expected_strings.items():
             self.assertIn(name, self.public, msg=f"missing public macro {name}")
             self.assertEqual(
@@ -140,6 +151,7 @@ class UfsBoardAndHeaderSyncTest(unittest.TestCase):
         self.assertEqual(self.storage["root_lba_end"], 123365370)
         self.assertEqual(int(self.storage["root_size_bytes"], 0), 0x752A7FB000)
         self.assertEqual(self.storage["sector_size"], 4096)
+        self.assertEqual(self.storage["write_whitelist"], ["userdata"])
         self.assertEqual(
             (self.storage["root_lba_end"] - self.storage["root_lba_start"] + 1)
             * self.storage["sector_size"],
@@ -203,6 +215,9 @@ class UfsBoardAndHeaderSyncTest(unittest.TestCase):
             "sector_size",
         ):
             self.assertRegex(str(sources[field]), EVIDENCE_REF_RE)
+        self.assertEqual(
+            sources["write_whitelist"], "spec:docs/TASKS.md#T-M2-05"
+        )
         text = "\n".join(
             path.read_text(encoding="utf-8")
             for path in (PUBLIC_HEADER, SOURCE, MODULE_DIR / "README.md")
@@ -310,6 +325,26 @@ class UfsBoardAndHeaderSyncTest(unittest.TestCase):
         errors = check.validate_board_data(data, ROOT)
         self.assertTrue(any("root_size_bytes" in e and "sector_size" in e for e in errors), errors)
 
+        data = copy.deepcopy(base)
+        data["storage"]["write_whitelist"] = []
+        errors = check.validate_board_data(data, ROOT)
+        self.assertTrue(any("write_whitelist must be a non-empty list" in e for e in errors), errors)
+
+        data = copy.deepcopy(base)
+        data["storage"]["write_whitelist"] = ["boot"]
+        errors = check.validate_board_data(data, ROOT)
+        self.assertTrue(any("write_whitelist must not include boot_partition" in e for e in errors), errors)
+
+        data = copy.deepcopy(base)
+        data["storage"]["write_whitelist"] = ["userdata", "system"]
+        errors = check.validate_board_data(data, ROOT)
+        self.assertTrue(any("write_whitelist must be exactly [root_partition]" in e for e in errors), errors)
+
+        data = copy.deepcopy(base)
+        data["storage"]["write_whitelist"] = ["userdata", "userdata"]
+        errors = check.validate_board_data(data, ROOT)
+        self.assertTrue(any("write_whitelist must not contain duplicates" in e for e in errors), errors)
+
     def test_module_wiring(self) -> None:
         module = json.loads((MODULE_DIR / "module.json").read_text(encoding="utf-8"))
         self.assertEqual(module["name"], "sm8150_ufs")
@@ -318,11 +353,12 @@ class UfsBoardAndHeaderSyncTest(unittest.TestCase):
         self.assertEqual(module["depends"], ["soc/sm8150/clock-rpmh"])
         self.assertEqual(module["link_check"]["symbol"], "sm8150_ufs_init")
         self.assertEqual(
-            module["link_check"]["marker"], "raphael-ios18-sm8150-ufs-module"
+            module["link_check"]["marker"], "raphael-ios18-sm8150-ufs-rw-module"
         )
         source_text = SOURCE.read_text(encoding="utf-8")
         self.assertIn(module["link_check"]["symbol"], source_text)
         self.assertIn(module["link_check"]["marker"], source_text)
+        self.assertIn("raphael-ios18-sm8150-ufs-module", source_text)
         self.assertIn('#include "sm8150_ufs.h"', source_text)
         self.assertIn('#include "sm8150_clock_rpmh.h"', source_text)
         test_text = HOST_TEST.read_text(encoding="utf-8")
@@ -406,12 +442,144 @@ class UfsHostTestFailabilityTest(unittest.TestCase):
         def mutate(module: Path) -> None:
             path = module / "src" / "sm8150_ufs.c"
             text = path.read_text(encoding="utf-8")
-            original = "    return SM8150_UFS_ERR_WRITE_PROTECTED;"
-            replacement = "    return SM8150_UFS_OK;"
-            self.assertIn(original, text, msg="write lock return not found")
+            original = (
+                "    if (!ufs_state.initialized || !ufs_state.write_unlocked) {\n"
+                "        return SM8150_UFS_ERR_WRITE_PROTECTED;\n"
+                "    }"
+            )
+            replacement = (
+                "    if (0) {\n"
+                "        return SM8150_UFS_ERR_WRITE_PROTECTED;\n"
+                "    }"
+            )
+            self.assertIn(original, text, msg="default write lock guard not found")
             path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
 
-        self._assert_mutation_fails(mutate, "the read-only write lock returns success")
+        self._assert_mutation_fails(mutate, "the default write lock is bypassed")
+
+    def test_host_test_fails_when_write_whitelist_or_flush_broken(self) -> None:
+        def mutate_name(module: Path) -> None:
+            path = module / "src" / "sm8150_ufs.c"
+            text = path.read_text(encoding="utf-8")
+            original = (
+                "        !strings_equal(partition->name,\n"
+                "                       SM8150_UFS_WRITE_WHITELIST_PARTITION) ||"
+            )
+            replacement = "        0 ||"
+            self.assertIn(original, text, msg="whitelist name check not found")
+            path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+        self._assert_mutation_fails(mutate_name, "non-whitelisted partition name is writable")
+
+        def mutate_write_bounds(module: Path) -> None:
+            path = module / "src" / "sm8150_ufs.c"
+            text = path.read_text(encoding="utf-8")
+            original = (
+                "    if (descriptor->lba < partition->lba_start ||\n"
+                "        descriptor->lba > partition->lba_end) {\n"
+                "        return SM8150_UFS_ERR_OUT_OF_RANGE;\n"
+                "    }"
+            )
+            replacement = (
+                "    if (descriptor->lba > partition->lba_end) {\n"
+                "        return SM8150_UFS_ERR_OUT_OF_RANGE;\n"
+                "    }"
+            )
+            self.assertIn(original, text, msg="write LBA lower-bound check not found")
+            path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+        self._assert_mutation_fails(mutate_write_bounds, "write below root_lba_start is accepted")
+
+        def mutate_unlock_callbacks(module: Path) -> None:
+            path = module / "src" / "sm8150_ufs.c"
+            text = path.read_text(encoding="utf-8")
+            original = (
+                "    if (ufs_state.backend.write_sectors == NULL ||\n"
+                "        ufs_state.backend.flush == NULL) {\n"
+                "        return SM8150_UFS_ERR_NOT_SUPPORTED;\n"
+                "    }"
+            )
+            replacement = (
+                "    if (0) {\n"
+                "        return SM8150_UFS_ERR_NOT_SUPPORTED;\n"
+                "    }"
+            )
+            self.assertIn(original, text, msg="unlock callback requirement not found")
+            path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+        self._assert_mutation_fails(
+            mutate_unlock_callbacks, "unlock succeeds without write/flush callbacks"
+        )
+
+        def mutate_flush_swallow(module: Path) -> None:
+            path = module / "src" / "sm8150_ufs.c"
+            text = path.read_text(encoding="utf-8")
+            original = (
+                "    if (ufs_state.backend.flush(ufs_state.backend.ctx) != 0) {\n"
+                "        return SM8150_UFS_ERR_FLUSH;\n"
+                "    }"
+            )
+            replacement = (
+                "    if (ufs_state.backend.flush(ufs_state.backend.ctx) != 0) {\n"
+                "        return SM8150_UFS_OK;\n"
+                "    }"
+            )
+            self.assertIn(original, text, msg="flush error propagation not found")
+            path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+        self._assert_mutation_fails(mutate_flush_swallow, "backend flush failure is swallowed")
+
+        def mutate_write_swallow(module: Path) -> None:
+            path = module / "src" / "sm8150_ufs.c"
+            text = path.read_text(encoding="utf-8")
+            original = (
+                "    if (ufs_state.backend.write_sectors(\n"
+                "            ufs_state.backend.ctx, lba, sector_count, buffer,\n"
+                "            buffer_size) != 0) {\n"
+                "        return SM8150_UFS_ERR_TRANSPORT;\n"
+                "    }"
+            )
+            replacement = (
+                "    if (ufs_state.backend.write_sectors(\n"
+                "            ufs_state.backend.ctx, lba, sector_count, buffer,\n"
+                "            buffer_size) != 0) {\n"
+                "        return SM8150_UFS_OK;\n"
+                "    }"
+            )
+            self.assertIn(original, text, msg="write error propagation not found")
+            path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+        self._assert_mutation_fails(mutate_write_swallow, "backend write failure is swallowed")
+
+        def mutate_rw_mount_flag(module: Path) -> None:
+            path = module / "src" / "sm8150_ufs.c"
+            text = path.read_text(encoding="utf-8")
+            original = "    mount.read_only = false;"
+            replacement = "    mount.read_only = true;"
+            self.assertIn(original, text, msg="rw mount read_only=false not found")
+            path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+        self._assert_mutation_fails(mutate_rw_mount_flag, "read-write mount requests read-only")
+
+        def mutate_reset_lock(module: Path) -> None:
+            path = module / "src" / "sm8150_ufs.c"
+            text = path.read_text(encoding="utf-8")
+            original = (
+                "static void ufs_reset_state(void)\n"
+                "{\n"
+                "    ufs_state.initialized = false;\n"
+                "    ufs_state.write_unlocked = false;"
+            )
+            replacement = (
+                "static void ufs_reset_state(void)\n"
+                "{\n"
+                "    ufs_state.initialized = false;\n"
+                "    ufs_state.write_unlocked = true;"
+            )
+            self.assertIn(original, text, msg="reset write lock not found")
+            path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+        self._assert_mutation_fails(mutate_reset_lock, "reset/deinit leaves writes unlocked")
 
     def test_host_test_fails_when_lba_range_check_opened(self) -> None:
         def mutate(module: Path) -> None:

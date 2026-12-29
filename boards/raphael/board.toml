@@ -78,6 +78,8 @@ root_lba_start = 507904
 root_lba_end = 123365370
 root_size_bytes = "0x752A7FB000"
 sector_size = 4096
+# T-M2-05: only the userdata root partition is writable (explicit whitelist).
+write_whitelist = ["userdata"]
 
 [storage.sources]
 medium = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:2066-2068"
@@ -96,6 +98,7 @@ root_lba_start = "evidence:2026-12-28-board-toml"
 root_lba_end = "evidence:2026-12-28-board-toml"
 root_size_bytes = "evidence:2026-12-28-board-toml"
 sector_size = "evidence:2026-12-28-board-toml"
+write_whitelist = "spec:docs/TASKS.md#T-M2-05"
 
 [boot]
 # raphael boot partition / ABL layout facts observed read-only (T-M1-19).
@@ -1439,7 +1442,14 @@ mask_ocs = "0xf"
 upiu_transaction_command = "0x1"
 upiu_transaction_response = "0x21"
 upiu_flags_read = "0x40"
+upiu_flags_write = "0x20"
+upiu_flags_none = "0x0"
 utp_device_to_host = 2
+utp_host_to_device = 1
+utp_no_data_transfer = 0
+scsi_read_10_opcode = "0x28"
+scsi_write_10_opcode = "0x2a"
+scsi_synchronize_cache_opcode = "0x35"
 prdt_max_bytes = "0x40000"
 qmp_serdes_offset = "0x0"
 qmp_pcs_offset = "0xc00"
@@ -1625,7 +1635,14 @@ mask_ocs = "linux:mainline:include/ufs/ufshci.h:446-464"
 upiu_transaction_command = "linux:mainline:include/ufs/ufs.h:82-100"
 upiu_transaction_response = "linux:mainline:include/ufs/ufs.h:82-100"
 upiu_flags_read = "linux:mainline:include/ufs/ufs.h:102-114"
+upiu_flags_write = "linux:mainline:include/ufs/ufs.h:102-108"
+upiu_flags_none = "linux:mainline:include/ufs/ufs.h:102-108"
 utp_device_to_host = "linux:mainline:include/ufs/ufshci.h:439-444"
+utp_host_to_device = "linux:mainline:include/ufs/ufshci.h:439-444"
+utp_no_data_transfer = "linux:mainline:include/ufs/ufshci.h:439-444"
+scsi_read_10_opcode = "linux:mainline:include/scsi/scsi_proto.h:49"
+scsi_write_10_opcode = "linux:mainline:include/scsi/scsi_proto.h:50"
+scsi_synchronize_cache_opcode = "linux:mainline:include/scsi/scsi_proto.h:61"
 prdt_max_bytes = "linux:mainline:include/ufs/ufshci.h:466-469"
 qmp_serdes_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"
 qmp_pcs_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:1053-1060"

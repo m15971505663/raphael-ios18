@@ -9,7 +9,10 @@
  *   - any write of an out-of-window or misaligned register, wrong UTRD/UCD/
  *     PRDT field, wrong SCSI READ(10) CDB, wrong DMA direction/flush order;
  *   - accepted invalid arguments, misaligned DMA, overflow/out-of-range LBA,
- *     too-small buffer or writes (write path must always be write-protected);
+ *     too-small buffer, writes while locked, wrong WRITE(10)/SYNCHRONIZE
+ *     CACHE CDB/flags/direction/PRDT fields, writes/flush touching the
+ *     controller before validation or on failure, missing DMA flush/invalidate
+ *     order, and swallowed write/flush transport/timeout/DMA errors;
  *   - swallowed reset/DMA/PHY/controller/UIC/transport/timeout errors.
  */
 #include <stdint.h>
@@ -63,6 +66,13 @@ struct mock_state {
     uint32_t last_lba;
     uint32_t last_sector_count;
     uint8_t last_cdb[10];
+    uint8_t last_upiu_flags;
+    uint32_t last_utrd_dw0;
+    uint32_t last_exp_len;
+    uint16_t last_prdt_length;
+    uint8_t last_written[SM8150_UFS_SECTOR_SIZE];
+    uint32_t last_written_len;
+    int last_opcode;
     int transfers;
     int flush_before_doorbell;
 };
@@ -152,6 +162,17 @@ static int mock_dma_invalidate(void *ctx, uint64_t pa, size_t size)
     return 0;
 }
 
+static uint16_t put_le16_read(const uint8_t *data)
+{
+    return (uint16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
+}
+
+static uint32_t get_le32(const uint8_t *data)
+{
+    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+           ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+}
+
 static void simulate_transfer(void)
 {
     uint8_t *utrd = mock_dma + SM8150_UFS_DMA_UTRL_OFFSET;
@@ -176,12 +197,31 @@ static void simulate_transfer(void)
     mock.last_lba = lba;
     mock.last_sector_count = count;
     memcpy(mock.last_cdb, cmd + 16, sizeof(mock.last_cdb));
-    /* init flush + descriptor flush + bounce flush must all precede doorbell. */
-    mock.flush_before_doorbell = mock.dma_flush_calls >= 3 ? 1 : 0;
-    for (uint32_t sector = 0u; sector < count; sector++) {
-        for (uint32_t index = 0u; index < SM8150_UFS_SECTOR_SIZE; index++) {
-            bounce[sector * SM8150_UFS_SECTOR_SIZE + index] =
-                (uint8_t)((lba + sector) ^ (index & 0xffu));
+    mock.last_opcode = cmd[16];
+    mock.last_upiu_flags = cmd[1];
+    mock.last_utrd_dw0 = get_le32(utrd);
+    mock.last_exp_len = bytes;
+    mock.last_prdt_length = put_le16_read(utrd + 28u);
+    /* Read/write: init flush + descriptor flush + bounce flush.
+     * Flush: init flush + descriptor flush. All must precede doorbell. */
+    if (cmd[16] == SM8150_UFS_SCSI_SYNCHRONIZE_CACHE_OPCODE) {
+        mock.flush_before_doorbell = mock.dma_flush_calls >= 2 ? 1 : 0;
+    } else {
+        mock.flush_before_doorbell = mock.dma_flush_calls >= 3 ? 1 : 0;
+    }
+    if (cmd[16] == SM8150_UFS_SCSI_WRITE_10_OPCODE) {
+        uint32_t copy = bytes;
+        if (copy > sizeof(mock.last_written)) {
+            copy = (uint32_t)sizeof(mock.last_written);
+        }
+        memcpy(mock.last_written, bounce, copy);
+        mock.last_written_len = bytes;
+    } else if (cmd[16] == SM8150_UFS_SCSI_READ_10_OPCODE) {
+        for (uint32_t sector = 0u; sector < count; sector++) {
+            for (uint32_t index = 0u; index < SM8150_UFS_SECTOR_SIZE; index++) {
+                bounce[sector * SM8150_UFS_SECTOR_SIZE + index] =
+                    (uint8_t)((lba + sector) ^ (index & 0xffu));
+            }
         }
     }
     memset(rsp, 0, SM8150_UFS_UPIU_SIZE);
@@ -398,6 +438,16 @@ static void test_constants_and_tables(void)
               sm8150_ufs_qmp_hs_g4_pcs[1].offset == 0x060u &&
               sm8150_ufs_qmp_hs_g4_pcs[1].value == 0x0au,
           "sm8150 HS-G4 overlay tables must match phy-qcom-qmp-ufs.c");
+    check(SM8150_UFS_SCSI_READ_10_OPCODE == 0x28u &&
+              SM8150_UFS_SCSI_WRITE_10_OPCODE == 0x2au &&
+              SM8150_UFS_SCSI_SYNCHRONIZE_CACHE_OPCODE == 0x35u &&
+              SM8150_UFS_UPIU_FLAGS_READ == 0x40u &&
+              SM8150_UFS_UPIU_FLAGS_WRITE == 0x20u &&
+              SM8150_UFS_UPIU_FLAGS_NONE == 0x0u &&
+              SM8150_UFS_UTP_DEVICE_TO_HOST == 2 &&
+              SM8150_UFS_UTP_HOST_TO_DEVICE == 1 &&
+              SM8150_UFS_UTP_NO_DATA_TRANSFER == 0,
+          "write/flush SCSI opcodes, UPIU flags and UTP directions must match pinned Linux");
     check(SM8150_UFS_QMP_RESET_ASSERT_DELAY_US == 200u &&
               SM8150_UFS_QMP_RESET_DEASSERT_DELAY_US == 1000u &&
               SM8150_UFS_HCE_ENABLE_DELAY_US == 1000u &&
@@ -780,6 +830,275 @@ static void test_read_error_paths(void)
     sm8150_ufs_backend_deinit(&state);
 }
 
+static void test_write_paths_and_mutations(void)
+{
+    struct sm8150_ufs_backend_state state;
+    struct sm8150_ufs_backend_state fresh;
+    uint8_t sector[SM8150_UFS_SECTOR_SIZE];
+    uint8_t two[SM8150_UFS_SECTOR_SIZE * 2u];
+    uint8_t small[16];
+    uint8_t *large;
+    uint8_t snapshot[SM8150_UFS_SECTOR_SIZE * 2u];
+
+    memset(&fresh, 0, sizeof(fresh));
+    check(sm8150_ufs_backend_set_writable(NULL, true) ==
+              SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT,
+          "NULL state set_writable must be rejected");
+    check(sm8150_ufs_backend_set_writable(&fresh, true) ==
+              SM8150_UFS_BACKEND_ERR_NOT_INITIALIZED,
+          "set_writable(true) before init must fail NOT_INITIALIZED");
+    check(sm8150_ufs_backend_set_writable(&fresh, false) ==
+              SM8150_UFS_BACKEND_OK,
+          "set_writable(false) must be safe on uninitialized state");
+    check(sm8150_ufs_backend_write_sectors(&fresh, 0u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_NOT_INITIALIZED,
+          "write before init must fail NOT_INITIALIZED");
+    check(sm8150_ufs_backend_flush(&fresh) ==
+              SM8150_UFS_BACKEND_ERR_NOT_INITIALIZED,
+          "flush before init must fail NOT_INITIALIZED");
+
+    check(init_ok(&state), "backend init for write test must succeed");
+    for (uint32_t i = 0u; i < sizeof(sector); i++) {
+        sector[i] = (uint8_t)(0xa0u ^ (i & 0xffu));
+    }
+    check(sm8150_ufs_backend_write_sectors(&state, 0x1234u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_WRITE_PROTECTED,
+          "write before set_writable must return WRITE_PROTECTED");
+    check(sm8150_ufs_backend_flush(&state) ==
+              SM8150_UFS_BACKEND_ERR_WRITE_PROTECTED,
+          "flush before set_writable must return WRITE_PROTECTED");
+    check(mock.transfers == 0,
+          "locked write/flush must not submit a transfer");
+
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK && state.writable == 1u,
+          "set_writable(true) after init must unlock");
+
+    memset(mock.last_written, 0, sizeof(mock.last_written));
+    mock.transfers = 0;
+    memcpy(snapshot, sector, sizeof(sector));
+    check(sm8150_ufs_backend_write_sectors(&state, 0x1234u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_OK,
+          "single-sector WRITE(10) must succeed after unlock");
+    check(memcmp(sector, snapshot, sizeof(sector)) == 0,
+          "write must not modify caller buffer");
+    check(mock.transfers == 1 && mock.last_opcode == 0x2au &&
+              mock.last_cdb[0] == 0x2au && mock.last_cdb[1] == 0u &&
+              mock.last_lba == 0x1234u && mock.last_sector_count == 1u &&
+              mock.last_upiu_flags == SM8150_UFS_UPIU_FLAGS_WRITE &&
+              ((mock.last_utrd_dw0 >> 25) & 3u) ==
+                  SM8150_UFS_UTP_HOST_TO_DEVICE &&
+              (mock.last_utrd_dw0 >> 28) == 1u &&
+              mock.last_exp_len == SM8150_UFS_SECTOR_SIZE &&
+              mock.last_prdt_length == 1u &&
+              mock.last_written_len == SM8150_UFS_SECTOR_SIZE &&
+              memcmp(mock.last_written, sector, sizeof(sector)) == 0,
+          "WRITE(10) CDB/UPIU flags/UTRD direction/PRDT/bounce payload must match pinned Linux");
+    check(mock.flush_before_doorbell == 1 &&
+              mock.dma_invalidate_calls >= 2,
+          "write descriptors+bounce must be flushed before doorbell and invalidated after");
+
+    for (uint32_t i = 0u; i < sizeof(two); i++) {
+        two[i] = (uint8_t)(0x5cu + (i & 0x3fu));
+    }
+    mock.transfers = 0;
+    check(sm8150_ufs_backend_write_sectors(&state, 0x2000u, 2u, two,
+                                           sizeof(two)) ==
+              SM8150_UFS_BACKEND_OK &&
+              mock.last_sector_count == 2u &&
+              mock.last_written_len == 2u * SM8150_UFS_SECTOR_SIZE,
+          "multi-sector WRITE(10) count/length must match");
+
+    large = (uint8_t *)malloc(65u * SM8150_UFS_SECTOR_SIZE);
+    check(large != NULL, "large write buffer allocation must succeed");
+    if (large != NULL) {
+        memset(large, 0x77, 65u * SM8150_UFS_SECTOR_SIZE);
+        mock.transfers = 0;
+        check(sm8150_ufs_backend_write_sectors(&state, 0x100u, 65u, large,
+                                               65u * SM8150_UFS_SECTOR_SIZE) ==
+                  SM8150_UFS_BACKEND_OK &&
+                  mock.transfers == 2 && mock.last_lba == 0x140u &&
+                  mock.last_sector_count == 1u,
+              "writes over 64 sectors must split into 256 KiB commands");
+        free(large);
+    }
+
+    {
+        uint32_t transfers = (uint32_t)mock.transfers;
+        check(sm8150_ufs_backend_write_sectors(&state, UINT32_MAX, 1u,
+                                               sector, sizeof(sector)) ==
+                  SM8150_UFS_BACKEND_OK,
+              "LBA UINT32_MAX with one sector write must be accepted");
+        check(sm8150_ufs_backend_write_sectors(&state, UINT32_MAX, 2u,
+                                               two, sizeof(two)) ==
+                  SM8150_UFS_BACKEND_ERR_OUT_OF_RANGE,
+              "32-bit LBA overflow write must be rejected");
+        check(sm8150_ufs_backend_write_sectors(&state, 0x100000000ull, 1u,
+                                               sector, sizeof(sector)) ==
+                  SM8150_UFS_BACKEND_ERR_OUT_OF_RANGE,
+              "LBA above 32-bit WRITE(10) range must be rejected");
+        check(sm8150_ufs_backend_write_sectors(&state, 0u, 0u, sector,
+                                               sizeof(sector)) ==
+                  SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT,
+              "zero-sector write must be rejected");
+        check(sm8150_ufs_backend_write_sectors(&state, 0u, 1u, NULL,
+                                               sizeof(sector)) ==
+                  SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT,
+              "NULL write buffer must be rejected");
+        check(sm8150_ufs_backend_write_sectors(&state, 0u, 1u, small,
+                                               sizeof(small)) ==
+                  SM8150_UFS_BACKEND_ERR_BUFFER_TOO_SMALL,
+              "too-small write buffer must be rejected");
+        check(sm8150_ufs_backend_write_sectors(NULL, 0u, 1u, sector,
+                                               sizeof(sector)) ==
+                  SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT,
+              "NULL backend write state must be rejected");
+        /* Only the UINT32_MAX single-sector write should have transferred. */
+        check(mock.transfers == (int)transfers + 1,
+              "rejected writes must not submit transfers");
+    }
+
+    mock.inject_ocs = 5;
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_TRANSPORT,
+          "write OCS failure must propagate as TRANSPORT");
+    check(sm8150_ufs_backend_flush(&state) ==
+              SM8150_UFS_BACKEND_ERR_TRANSPORT,
+          "flush OCS failure must propagate as TRANSPORT");
+    setup_mock();
+    check(init_ok(&state), "re-init for write response error must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock for write response test must succeed");
+    mock.inject_response = 0x3f;
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_TRANSPORT,
+          "write non-RESPONSE UPIU must propagate as TRANSPORT");
+    setup_mock();
+    check(init_ok(&state), "re-init for write status error must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock for write status test must succeed");
+    mock.inject_status = 2;
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_TRANSPORT,
+          "write non-GOOD status must propagate as TRANSPORT");
+    setup_mock();
+    check(init_ok(&state), "re-init for write residual error must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock for write residual test must succeed");
+    mock.inject_residual = 1;
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_TRANSPORT,
+          "write residual must propagate as TRANSPORT");
+    setup_mock();
+    check(init_ok(&state), "re-init for write timeout must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock for write timeout test must succeed");
+    mock.doorbell_hold = 1;
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_TIMEOUT &&
+              mock.utrlclr_seen == ~(uint32_t)1u,
+          "write doorbell timeout must propagate and clear slot 0");
+    setup_mock();
+    check(init_ok(&state), "re-init for write dma flush error must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock for write dma flush test must succeed");
+    mock.dma_flush_fail = 1;
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_DMA,
+          "write DMA flush failure must propagate as DMA");
+    setup_mock();
+    check(init_ok(&state), "re-init for write dma invalidate error must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock for write dma invalidate test must succeed");
+    mock.dma_invalidate_fail = 1;
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_DMA,
+          "write DMA invalidate failure must propagate as DMA");
+
+    setup_mock();
+    check(init_ok(&state), "re-init for flush test must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock for flush test must succeed");
+    mock.transfers = 0;
+    check(sm8150_ufs_backend_flush(&state) == SM8150_UFS_BACKEND_OK,
+          "flush after unlock must succeed");
+    check(mock.transfers == 1 && mock.last_opcode == 0x35u &&
+              mock.last_cdb[0] == SM8150_UFS_SCSI_SYNCHRONIZE_CACHE_OPCODE &&
+              (mock.last_cdb[1] & 0xffu) == 0u &&
+              mock.last_upiu_flags == SM8150_UFS_UPIU_FLAGS_NONE &&
+              ((mock.last_utrd_dw0 >> 25) & 3u) ==
+                  SM8150_UFS_UTP_NO_DATA_TRANSFER &&
+              mock.last_exp_len == 0u && mock.last_prdt_length == 0u &&
+              mock.flush_before_doorbell == 1 &&
+              mock.dma_invalidate_calls >= 1,
+          "SYNCHRONIZE CACHE(10) must use no-data UPIU/UTRD, PRDT length 0 and flushed descriptors");
+    check(sm8150_ufs_backend_set_writable(&state, false) ==
+              SM8150_UFS_BACKEND_OK && state.writable == 0u,
+          "set_writable(false) must relock");
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_WRITE_PROTECTED &&
+              sm8150_ufs_backend_flush(&state) ==
+                  SM8150_UFS_BACKEND_ERR_WRITE_PROTECTED,
+          "relocked write/flush must be rejected");
+    check(sm8150_ufs_backend_flush(NULL) ==
+              SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT,
+          "NULL flush state must be rejected");
+
+    /* Flush error propagation. */
+    setup_mock();
+    check(init_ok(&state), "re-init flush timeout test must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock flush timeout test must succeed");
+    mock.doorbell_hold = 1;
+    check(sm8150_ufs_backend_flush(&state) ==
+              SM8150_UFS_BACKEND_ERR_TIMEOUT,
+          "flush doorbell timeout must propagate as TIMEOUT");
+    setup_mock();
+    check(init_ok(&state), "re-init flush status test must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock flush status test must succeed");
+    mock.inject_status = 2;
+    check(sm8150_ufs_backend_flush(&state) ==
+              SM8150_UFS_BACKEND_ERR_TRANSPORT,
+          "flush non-GOOD status must propagate as TRANSPORT");
+    setup_mock();
+    check(init_ok(&state), "re-init flush dma test must succeed");
+    check(sm8150_ufs_backend_set_writable(&state, true) ==
+              SM8150_UFS_BACKEND_OK,
+          "re-unlock flush dma test must succeed");
+    mock.dma_flush_fail = 1;
+    check(sm8150_ufs_backend_flush(&state) ==
+              SM8150_UFS_BACKEND_ERR_DMA,
+          "flush DMA descriptor flush failure must propagate as DMA");
+
+    sm8150_ufs_backend_deinit(&state);
+    check(sm8150_ufs_backend_write_sectors(&state, 1u, 1u, sector,
+                                           sizeof(sector)) ==
+              SM8150_UFS_BACKEND_ERR_NOT_INITIALIZED &&
+              state.writable == 0u,
+          "deinit must clear initialized/writable state");
+}
+
 int main(void)
 {
     test_constants_and_tables();
@@ -787,6 +1106,7 @@ int main(void)
     test_init_failures();
     test_reads_and_write_lock();
     test_read_error_paths();
+    test_write_paths_and_mutations();
 
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
