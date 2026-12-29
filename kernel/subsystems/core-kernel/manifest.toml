@@ -23,4 +23,5 @@ limits = [
   "Boot_args consumer is the external raphael_bringup module (arm64 boot_args ABI mirror locked against T-M1-18); no on-device boot evidence yet (T-M1-16)",
   "Kernel log ring is transport-agnostic and has no bound sink until T-M1-26 USB CDC-ECM/UDP 5140 glue",
   "macOS CI uses RELEASE config; DEVELOPMENT toolchain path not yet resolved",
+  "T-M1-24 kernel CI run 52436418166/52436587600 could not start (GitHub Actions account billing/spending limit annotation, 2026-12-29); local arm64e -mkernel compilation of all new objects passed, kernel link/kernel-manifest.json evidence is pending a successful CI rerun",
 ]
