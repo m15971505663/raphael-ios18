@@ -1,7 +1,7 @@
 # 任务看板（TASKS）
 
-> 更新时间：2026-12-28
-> 当前阶段：**M0 已验收关闭；M1 任务已拆分，待派发**
+> 更新时间：2026-12-29
+> 当前阶段：**M0 已验收关闭；M1 主机侧任务已验收，真机胶水线执行中（T-M1-23 doing；T-M1-24～26 todo；T-M1-16 blocked 待胶水完成）**
 > 架构依据：[`ARCHITECTURE.md`](ARCHITECTURE.md) 第 10 节；高层状态：[`STATUS.md`](STATUS.md)
 
 本文件是主控会话与执行会话之间的任务队列。高层进展仍写入 `docs/STATUS.md` / `docs/SUBSYSTEMS.md`，本文件只维护任务拆分、依赖、验收和派发状态。
@@ -285,13 +285,17 @@
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 用户决策 2026-12-28：SSH/recovery 用户态载荷延后至 M2，不阻塞 M1 Gate |
-| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-PRE-01 | 等待真机内核/引导链胶水任务拆分；fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
+| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-23～26, T-M1-PRE-01 | 等待 T-M1-23～26 真机胶水任务完成；fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
 | T-M1-20 | `boot/pack` Android boot v0/v2 支持与 `board [boot]` 事实消费 | done | T-M1-09, T-M1-19 | v0 header pack/parse/validate + v0/v2 地址/页大小/校验公式 + CLI 自动识别 + 测试（已验收 `ebe83c4`） |
 | T-M1-21 | `tools/device` 受控 `ram-boot`（RAM 启动，不写闪存） | done | T-M1-04, T-M1-20 | `fastboot boot` 安全封装（校验镜像/设备/超时/恢复提示/合并输出/绝不写 flash）+ mock tests（已验收 `c5c06b4`） |
 | T-M1-22 | M1 启动初始化序列 host 集成测试（platform/clock/CPU/UFS/USB 后端串接） | done | T-M1-10～T-M1-14 | 跨模块 mock 后端初始化顺序/失败传播/只读挂载/USB 日志帧 host harness + tests（已验收 `57cfdae`） |
+| T-M1-23 | 真机引导镜像布局与 ABL→引导链入口集成 | doing | T-M1-09, T-M1-17～20 | 有来源的 ABL 可加载镜像/真实内存布局/入口契约、引导链组件加载与确定性真机镜像 + host tests |
+| T-M1-24 | XNU 内核启动适配与 `platform`/`clock`/`cpu` 真机后端胶水 | todo | T-M1-10～12, T-M1-18, T-M1-23 | 最小 XNU 启动/链接 hook、`boot_args` 消费、SPMI/GCC/RPMh/PSCI 真机后端胶水 + CI 链接 |
+| T-M1-25 | XNU UFS/HFS+ 只读根卷内核胶水 | todo | T-M1-13, T-M1-24 | UFSHCI/QMP PHY 只读块路径与 XNU HFS+ 只读挂载绑定 + host tests/CI |
+| T-M1-26 | XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志 | todo | T-M1-14, T-M1-24 | HS PHY/事件/TRB/EP0/IOKit/DMA、运行时 MAC 注入、UDP 5140 日志通道 + host tests/CI |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
@@ -299,9 +303,10 @@
 - [x] profiles + 子系统 manifest + bootargs 登记/校验规则落地（T-M1-01，验收 commit `0c49448`）
 - [x] 驱动模块框架 + 主机测试 + kernel CI 编译/链接所有启用模块（T-M1-02，验收 commit `9da98ec`，CI run `52252872999`）
 - [x] 自研引导链 `stage0`/`uefi`/`menu`/`darwin` 最小链路 + `tools/build boot` 确定性产物（T-M1-05～09，验收 commit `71cd8ef`/`8a9b3a5`/`aefddae`/`410e91b`/`7d28f36`）
-- [ ] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14）
+- [x] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14，验收 commit `32d5319`/`57317fe`/`61e2f94`/`eef349a`/`a01be3f`）
 - 延期至 M2（2026-12-28 用户决策，非 M1 Gate）：最小 recovery 诊断载荷 init/网络/SSH（`T-M1-15`）；M1 保留 USB ECM + 内核日志 UDP 5140（T-M1-14）
-- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16，需先补齐真机内核/引导链胶水任务）
+- [ ] 真机胶水任务线完成：`T-M1-23`（引导镜像/ABL 入口）、`T-M1-24`（XNU 启动 + platform/clock/cpu 胶水）、`T-M1-25`（UFS/HFS+ 只读挂载胶水）、`T-M1-26`（USB/ECM/UDP 5140 日志胶水）
+- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16，依赖 T-M1-23～26 完成）
 
 ---
 
@@ -564,8 +569,8 @@
 
 ### T-M1-16 — M1 RAM 启动冒烟与 Gate 证据
 
-- **状态**：blocked（依赖的真机内核/引导链胶水任务尚未拆分；用户决策 SSH 延后至 M2）
-- **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-PRE-01（SSH/T-M1-15 已移出 M1 Gate）
+- **状态**：blocked（等待真机胶水任务 T-M1-23～26 完成；用户决策 SSH 延后至 M2）
+- **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01（SSH/T-M1-15 已移出 M1 Gate）
 - **目标**：在真机上用 `fastboot boot` 临时启动完成 M1 Gate 验证并归档证据：自研引导链进入 XNU 内核日志、USB 日志/UDP 5140、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic；SSH 验证移至 M2。
 - **范围**：
   - 先做 `tools/device preflight` 与只读基线，记录当前持久 boot/回退镜像/备份引用；使用 `fastboot boot <image>` 临时启动，**不写闪存**；不执行 `oem lock`/`fetch`。
@@ -577,7 +582,7 @@
 - **验收**：
   - M1 Gate 追踪各项有对应日志/`evidence.json` 证据（SSH 延后至 M2）；recovery/回退镜像经 RAM 启动验证可恢复；无 panic/崩溃循环。
   - 报告镜像/内核/ADT/bootargs sha256、CI run ID、证据路径与未测项。
-- **证据**：验收后由主控回填 commit/证据路径（当前 `blocked`：等待真机内核/引导链胶水任务）。
+- **证据**：验收后由主控回填 commit/证据路径（当前 `blocked`：等待 T-M1-23～26 真机胶水任务完成）。
 
 ### T-M1-17 — 引导链主机端到端集成与 stage0 payload 生成
 
@@ -673,6 +678,68 @@
   - [x] 文档记录测试覆盖的启动序列/失败矩阵与未覆盖的真机胶水部分（留后续内核胶水/T-M1-16）。
 - **证据**：commit `57cfdae`；`./tools/check`（337 项主机测试全绿，新增 `tests/test_m1_bringup.py` 12 项含 8 个模块源码 mutation）、`./drivers/soc/sm8150/tests/run_tests.sh`（`m1_bringup_host: all checks passed`）、`./tools/build drivers` 7/7 通过；覆盖 clock-rpmh→platform→CPU→UFS→USB/ECM/log UDP 5140 初始化顺序、board 参数、失败传播/回滚/只读保护；host 合成后端，不声明真机 bring-up。
 
+### T-M1-23 — 真机引导镜像布局与 ABL→引导链入口集成
+
+- **状态**：doing
+- **依赖**：T-M1-09, T-M1-17, T-M1-18, T-M1-19, T-M1-20
+- **目标**：把当前主机端引导集成的占位布局（v2 零加载地址、USTAR 组件 tar、分离的可重定位对象、host 占位内存图）收敛为**有来源、可校验、真机 ABL 可加载的引导镜像与入口契约**：产出确定性真机引导镜像/manifest 与 host 测试，为 T-M1-16 RAM 启动做准备；本任务不做真机 `fastboot boot`/不写闪存。
+- **范围**：
+  - 取证与设计（只用 pinned 规范/文档、本地既有备份只读解析与仓库内证据；不复制旧仓产物、不猜数字）：确认 ABL 可加载的 boot image header 版本/加载地址/segment 语义、arm64 入口寄存器/状态约定与交接给 stage0 的方式、ramdisk 实际格式与引导组件加载路径（或内嵌 flat image 路径）、AVB/vbmeta 在 unlocked 状态的约束（stock v0 无 footer 与自定义镜像的差异）；尽可能从既有 T-M1-19 备份解析/规范推导真机内存图与 XNU 窗口参数（`virtBase/physBase/memSize/topOfKernelData/memSizeActual`），无法离线确认的保留为显式参数并登记待取证。所有作为构建/运行时事实的数字/字段写入 `boards/raphael/board.toml` 并带 `source`（pinned 规范/文档条款/`evidence:...`）；无法确认的登记 `docs/STATUS.md`，不臆造。
+  - 实现：明确并实现 ABL → `stage0` 的真实入口与载荷布局（stage0 依据真实内存图/ADT/next_entry/一次性请求构造合法 payload，串联 stage0→uefi→menu→darwin→XNU 入口），把引导链组件组织为真机可加载/可执行的镜像内容（不再依赖 host 链接或未定义加载器）；保留/更新 host E2E 测试。扩展 `boot/integrate.py`/`tools/build boot` 支持真机布局（或明确 target/profile），输出确定性镜像与 `boot-manifest.json`（真实加载地址/布局字段/哈希/校验关联）；原 v2 host 集成测试可保留或迁移但不得减弱校验；双构建字节一致，新增测试必须能失败（mutation/负例）。私有输入策略不变，产物只写 gitignored 路径。
+  - 如 M1 真机入口链路必需的最小 UEFI/引导运行时后端（内存图移交、定时器/控制台/按键/块设备中的最小必需子集）在本任务实现并加 host mock 测试；不得硬编码板级地址/时序、不伪造未取证硬件；若发现 UFS/FAT 硬件驱动或显示驱动等超出范围，立即停下报告主控拆卡。
+  - 文档/边界：更新 `boot/README.md`、相关组件 README、`docs/STATUS.md`、`docs/SUBSYSTEMS.md`（如适用）；不改 `docs/TASKS.md`；不改 XNU 内核/驱动（归 T-M1-24+）；不引入私有内容/旧仓代码。
+- **非目标**：不执行真机 `fastboot boot`/不刷写/不改设备状态；不实现 AVB 签名生成（除非证据表明为 ABL 接受所必需且范围可控，超出停下报告）；不实现 XNU 内核胶水、platform/clock/CPU/UFS/USB 内核驱动；不实现显示面板/触控/菜单 UI；不写闪存。
+- **验收**：
+  - `./tools/check` 全绿；`./boot/stage0/run_tests.sh`、`./boot/uefi/run_tests.sh`、`./boot/darwin/run_tests.sh`、`./boot/e2e/run_tests.sh`（如涉及）通过；新增测试覆盖真机布局/入口字段/内存布局/失败路径/确定性并能抓到缺陷（mutation 必须失败）。
+  - `boards/raphael/board.toml` 新增/修改事实均有来源且由 `tools/check` 校验；真机镜像双次构建字节一致、manifest 校验通过；无私有/敏感内容入库；未测真机行为明确登记到 `docs/STATUS.md` 并留 T-M1-16。
+- **证据**：验收后由主控回填 commit/测试输出/产物哈希/证据路径。
+
+### T-M1-24 — XNU 内核启动适配与 `platform`/`clock`/`cpu` 真机后端胶水
+
+- **状态**：todo
+- **依赖**：T-M1-10, T-M1-11, T-M1-12, T-M1-18, T-M1-23
+- **目标**：在 pinned `xnu-11215.81.4` + `tools/xnu-tree` 上实现最小 XNU 启动适配与 `platform`/`clock-rpmh`/`cpu` 真机后端胶水，使内核能在 macOS CI 编译链接并具备 host 可测的 MMIO/SPMI/RPMh/SMC 后端，为 T-M1-16 真机 bring-up 提供内核侧基础；不接触设备。
+- **范围**：
+  - 树内最小补丁（经 `tools/xnu-tree` 开发/导出/verify，每补丁带来源/许可/说明，禁止旧式 stage 脚本/fuzz/手工行号补丁）：按 pinned XNU 源码证据实现最小启动适配（消费 DarwinLoader 传入的 `boot_args`、入口/内存窗口/ADT 交接所需的最小适配、外部模块 bring-up 调用入口/链接 hook）；一切改动遵循最小机制与单一路径，不引入旧仓补丁/代码、不新增未登记 boot-arg。
+  - 内核胶水模块/源（遵守模块目录、`module.json`、命名与所有权规则）：为 `platform` 提供真机 MMIO/SPMI PMIC arbiter 传输与 trigger 回调；为 `clock-rpmh` 提供 GCC MMIO 与 RPMh RSC/TCS/cmd-db 访问后端；为 `cpu` 提供 SMC conduit 调用与 platform trigger 绑定；实现最小 bring-up 初始化顺序（可参照 T-M1-22 host 序列），错误传播不吞、无无来源重试/魔法延迟；所有寄存器/地址/时序来自 `board.toml`/pinned 来源；未确认硬件后端不臆造，登记待取证。
+  - 内核日志输出：提供/预留可测试的最小日志 sink/ring 接口供后续 USB/ECM 胶水接入（T-M1-26）；不新增未登记 boot-arg/诊断开关。
+  - 验证与文档：`./tools/check`、`./tools/build drivers`、`./tools/xnu-tree verify`（按仓库入口）、kernel CI macOS 构建链接通过且 `kernel-manifest.json` 含新补丁/模块 marker；新增可移植逻辑 host tests 与 mutation 必须能失败；更新 `docs/STATUS.md`、`docs/SUBSYSTEMS.md`、对应子系统 manifest（`core-kernel`/`platform`/`cpu`）与模块 README；不改 `docs/TASKS.md`。
+- **非目标**：不实现 UFS/HFS+ 胶水（T-M1-25）与 USB/ECM/UDP 日志胶水（T-M1-26）；不做真机 RAM 启动/写设备；不实现完整 cpufreq/DVFS/充电/显示/GPU；不改已验收可移植模块的 API/行为（如确需修改先停下报告主控）。
+- **验收**：
+  - `./tools/xnu-tree verify` 可复现；kernel CI 成功且 `kernel-manifest.json` 含新增补丁/模块 marker；`./tools/check`、`./tools/build drivers` 通过；新增 host/mutation 测试能失败。
+  - 每处寄存器/常量/钩子有 pinned XNU/Linux 行号或 `board.toml` 来源；明确列出未测/待取证项（真机 SMC/SPMI/RPMh/RTC/8 核证据归 T-M1-16）；无私有内容入库。
+- **证据**：验收后由主控回填 commit/CI run/kernel sha256/测试输出/证据路径。
+
+### T-M1-25 — XNU UFS/HFS+ 只读根卷内核胶水
+
+- **状态**：todo
+- **依赖**：T-M1-13, T-M1-24
+- **目标**：为可移植 `soc/sm8150/ufs` 核心提供真机 UFSHCI/QMP PHY 与 XNU HFS+ VFS 只读根卷挂载胶水，能经 kernel CI 编译链接并在 host 合成后端测试，保持无条件只读，为 T-M1-16 真机只读挂载做准备。
+- **范围**：
+  - 按 pinned mainline UFS/QMP/XNU HFS+ 源码证据（登记路径/行号/pin，不复制 XNU 源码进仓，不改写自定义文件系统解析器）实现/补齐 UFS 控制器最小初始化（UFSHCI 寄存器、QMP PHY 序列、reset/时钟/电源轨中已取证部分、DMA/描述符只读块读取等，全部有来源；未取证项不臆造，可注入后端并登记待取证）；把 `mount_hfsplus_root` 回调绑定到 XNU 现有 HFS+ 实现完成只读根挂载；写路径继续无条件拒绝。
+  - 内核胶水归属 `drivers/soc/sm8150/ufs`（按现有模块结构增加内核胶水源/backend，遵守 `module.json` 契约与 `board.toml` 几何/窗口来源）；任何新硬件数字写入 `board.toml` 带来源；如需新增 pinned 路径更新 `pins/linux-reference.toml` 并校验（raw HTTP 200 核验）；如涉及树内补丁经 `tools/xnu-tree` 管理。
+  - host 合成寄存器/DMA/mount 后端测试覆盖初始化顺序、越界/对齐/错误传播、写锁、只读挂载失败路径与 mutation（必须能失败）；kernel CI 成功且 manifest 含新 marker；更新 `docs/STATUS.md`、`docs/SUBSYSTEMS.md`、`kernel/subsystems/storage/manifest.toml`、模块 README；不改 `docs/TASKS.md`。
+- **非目标**：不实现写/flush/durability/journal、不构建完整 rootfs（M2）、不碰 `userdata` 以外分区、不做真机验证/写设备；不改变 XNU HFS+ 语义（除最小绑定必要补丁）；不改已验收可移植核心 API/行为（确需修改先报告主控）。
+- **验收**：
+  - `./tools/check` 全绿、`./tools/build drivers` 全通过、XNU patch verify 可复现（如改树内补丁）、kernel CI 成功且 manifest 含新 marker；host mock/mutation 测试能失败。
+  - 来源引用完整、无私有内容；真机只读挂载证据登记归 T-M1-16。
+- **证据**：验收后由主控回填 commit/CI run/kernel sha256/测试输出/证据路径。
+
+### T-M1-26 — XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志
+
+- **状态**：todo
+- **依赖**：T-M1-14, T-M1-24
+- **目标**：为 `soc/sm8150/usb` 可移植核心提供 raphael 真机 HS PHY/DWC3 事件与 TRB/EP0 控制传输及 IOKit/DMA 胶水，打通 USB CDC-ECM 枚举与内核日志 UDP 5140 输出，为 T-M1-16 提供观测通道。
+- **范围**：
+  - 按 pinned mainline DWC3/PHY/CDC-ECM 证据实现：HS PHY 初始化（含 `board.toml [usb]` 的 `param-override-seq` 等已取证事实，逐项来源）、DWC3 事件缓冲/事件处理、TRB/端点传输与 EP0 控制传输（设备/配置/字符串/CDC class 请求）、CDC-ECM 数据收发与最小网络路径（M1 不要求 DHCP；内核日志 UDP 5140 按已有地址/端口事实）、XNU IOKit/中断/DMA 胶水与运行时 MAC 注入（私有 lock 运行时读取，绝不入库/不打印敏感值）；所有寄存器/时序有来源，不写无来源重试/延迟。
+  - 内核日志 sink：把 XNU/驱动启动里程碑日志经已验收 `sm8150_usb_log_*` 帧路径发送到主机 `192.168.7.1:5140`；不新增未登记 boot-arg/诊断开关。
+  - host 合成 MMIO/DMA/PHY/事件/主机交互测试覆盖枚举/EP0/TRB/ECM/日志帧/失败路径与 mutation（必须能失败）；kernel CI 编译链接成功且 manifest 含新 marker；更新 `docs/STATUS.md`、`docs/SUBSYSTEMS.md`、`kernel/subsystems/usb/manifest.toml`、模块 README；不改 `docs/TASKS.md`。
+- **非目标**：不实现 SSH server（T-M1-15 延后 M2）、不做 USB host/mass storage/USB3/QMP PHY、不做 Wi-Fi/蓝牙、不做真机枚举/写设备（T-M1-16）；不改已验收可移植核心 API/行为（确需修改先报告主控）。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers`、XNU patch verify（如涉及）、kernel CI 成功且 manifest 含新 marker 通过；host mock/mutation 测试能失败。
+  - 来源引用完整、无私有 MAC/序列号/密钥入库；真机 USB 枚举/UDP 5140 日志证据登记归 T-M1-16。
+- **证据**：验收后由主控回填 commit/CI run/kernel sha256/测试输出/证据路径。
+
 ---
 
 ### T-M1-待决/风险登记
@@ -680,7 +747,7 @@
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 需重新拆卡定义 recovery 载荷 ABI（XNU/Darwin userland 或 Linux initramfs）与 sshd 构建链。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；当前各驱动为可移植核心+backend 回调，真机仍缺 XNU 侧平台/时钟/RPMh/SPMI/CPU PSCI/UFS/HFS+ 挂载/USB DWC3 事件与 IOKit 胶水、boot chain 真机集成（payload/加载地址/AVB）以及 XNU boot_args/入口适配；主控需在派发 `T-M1-16` 前拆出对应真机胶水任务。
-- **真机胶水任务线进度（2026-12-29）**：`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，受控 RAM-only `ram-boot`，mock 测试，未执行真机）；`T-M1-22` 已验收（`57cfdae`，host 合成后端串接 platform/clock/CPU/UFS/USB 初始化序列）；当前主机侧可执行任务已完成，下一步需拆真机胶水实现任务（引导镜像真机布局/stage0 入口与 AVB、XNU kernel/IOKit backend 胶水与真机内存窗口取证），再进入 `T-M1-16` RAM 冒烟；`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
+- **真机胶水任务线与进度（2026-12-29）**：`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，受控 RAM-only `ram-boot`，mock 测试，未执行真机）；`T-M1-22` 已验收（`57cfdae`，host 合成后端串接 platform/clock/CPU/UFS/USB 初始化序列）；主控已拆分真机胶水线：`T-M1-23`（真机引导镜像布局与 ABL→引导链入口集成，**doing**）→ `T-M1-24`（XNU 启动适配 + platform/clock/cpu 真机后端胶水，todo）→ `T-M1-25`（UFS/HFS+ 只读挂载胶水，todo）→ `T-M1-26`（USB DWC3/CDC-ECM + UDP 5140 日志胶水，todo）；上述完成后再执行 `T-M1-16` RAM 启动冒烟与 M1 Gate；`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
 - **自研引导链风险**：`boot/stage0`/`uefi`/`darwin` 全部自研且无现成路径，按契约+host tests+freestanding 编译分层推进；真机只在 `T-M1-16` 做单变量 RAM 验证。
 - **不做持久写入**：M1 Gate 全程只用 `fastboot boot`；任何写 `boot`/overlay/分区操作必须另行用户确认、有回退镜像与发布 manifest。
