@@ -770,7 +770,7 @@
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | todo | T-M1-25 | 可移植读写/flush/durability 核心 + XNU HFS+ 读写挂载绑定 + host tests + kernel CI；写路径白名单/错误传播 |
 | T-M2-06 | `display` 可移植核心与板级事实 | done | T-M1-02, T-M1-11 | `drivers/protocol/display-panel` DSI DCS/时序/scanout 校验核心 + `board.toml [display]` 来源化事实 + host tests + CI 链接（已验收 `0e4f2a4`） |
 | T-M2-07 | `touch` GT9886 可移植核心与板级事实 | done | T-M1-02, T-M1-10 | `drivers/protocol/touch-core`（版本块/事件帧/坐标/触摸点状态/784 B 配置校验）+ `board.toml` 来源化事实 + fixtures + host tests（已验收 `5a533e5`） |
-| T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | todo | T-M1-10 | SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml` 来源化事实 + host tests；不臆造充电曲线 |
+| T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | done | T-M1-10 | `drivers/soc/sm8150/charger-fg` SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml [power]` 来源化事实 + host tests（已验收 `39b1083`） |
 | T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | todo | T-M1-12 | 按 pinned Linux/DTS 来源实现 OPP/域映射与 DVFS 可移植核心 + host tests；不硬填频率表 |
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | todo | T-M0-02 | 固定 arm64e/iOS 用户态工具与 dylib 构建所需开源工具链/头文件/签名流程（无合规工具链则阻塞报告），确定性 host 构建 + tests |
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
@@ -902,11 +902,11 @@
 - **非目标**：不实现 I2C/HID 硬件胶水（后续）；不提交私有 GT9886 配置固件文件；不接触设备。
 - **验收**：
   - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源与待取证项完整；测试能失败；无私有内容入库。
-- **证据**：commit `5a533e5`；`./tools/check` 504 项全绿；`./tools/build drivers` 11 模块 19/19（`protocol/touch-core:touch_core_host`）；`tests/test_touch_core.py` 30 项含 14 个 C 源 mutation；新增 `drivers/protocol/touch-core/*`（纯 C11：cfg-bin/784 B normandy 配置校验、版本块、GT9886 事件帧/触摸点/坐标缩放/按键映射）、`board.toml [touch]` 来源化 I2C/IRQ/复位/pinctrl/limit 等事实、`pins/linux-reference.toml` 新增核验路径、touch manifest/模块接线/文档；未测/遗留：GENI I2C/GPIO/regulator/IRQ/私有 cfg+fw 下载命令/ESD/doze 与 XNU input 胶水、私有固件加载校验、真实 sensor id/方向/时序/手感待后续与 T-M2-16；kernel CI 自动触发 run `52495603116`（待结果回填）。
+- **证据**：commit `5a533e5`；`./tools/check` 504 项全绿；`./tools/build drivers` 11 模块 19/19（`protocol/touch-core:touch_core_host`）；`tests/test_touch_core.py` 30 项含 14 个 C 源 mutation；新增 `drivers/protocol/touch-core/*`（纯 C11：cfg-bin/784 B normandy 配置校验、版本块、GT9886 事件帧/触摸点/坐标缩放/按键映射）、`board.toml [touch]` 来源化 I2C/IRQ/复位/pinctrl/limit 等事实、`pins/linux-reference.toml` 新增核验路径、touch manifest/模块接线/文档；未测/遗留：GENI I2C/GPIO/regulator/IRQ/私有 cfg+fw 下载命令/ESD/doze 与 XNU input 胶水、私有固件加载校验、真实 sensor id/方向/时序/手感待后续与 T-M2-16；kernel CI run `52495603116` 成功（host CI `52495603167` 成功）。
 
 ### T-M2-08 — `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心
 
-- **状态**：todo
+- **状态**：done（验收 commit `39b1083`；`./tools/check` 534 项全绿、`./tools/build drivers` 12 模块 20/20；新增 `drivers/soc/sm8150/charger-fg` 与 `tests/test_charger_fg.py` 24 项含 12 个 mutation；`xnu-tree verify` 5 patches 未回归；无真机 PMIC/FG 胶水，留后续/T-M2-16）
 - **依赖**：T-M1-10
 - **目标**：为 M2 充电输入/电量计实现有来源的可移植核心与板级事实，不臆造充电曲线/未取证阈值；为后续真机胶水提供接口。
 - **范围**：
@@ -916,7 +916,7 @@
 - **非目标**：不做完整充电策略/温控/待机（M4）；不实现真机 PMIC 胶水（后续）；不接触设备。
 - **验收**：
   - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源完整；host/mutation 测试能失败。
-- **证据**：验收后由主控回填 commit、CI run、测试输出与证据路径。
+- **证据**：commit `39b1083`；`./tools/check` 534 项全绿；`./tools/build drivers` 12 模块 20/20（`soc/sm8150/charger-fg:sm8150_charger_fg_host`）；`tests/test_charger_fg.py` 24 项含 12 个 C/facts mutation；本地 aarch64-none-elf `sm8150_charger_fg.o` 编译/符号/marker 命中；`board.toml [power]` 新增 87 个来源化 SMB5/FG 字段、`pins/linux-reference.toml` 新增 8 条 raphael-dts 核验路径、platform manifest/文档；未测/遗留：真机 SPMI/VADC/IMA/FG SRAM/IRQ 胶水、真机寄存器/APSD/ICL/FG 换算取证、充电曲线/JEITA/温控/step charging/profile/校准/QNOVO/ESR/SOH/Xiaomi report_full 平滑/PM8150B v1-v2 SRAM 差异（留后续/T-M2-16）；kernel CI 自动触发 run `52501381217`（待结果回填）。
 
 ### T-M2-09 — `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP）
 
