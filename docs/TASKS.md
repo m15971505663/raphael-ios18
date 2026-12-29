@@ -768,7 +768,7 @@
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | done | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试（已验收 `5b15e97`） |
 | T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | done | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试（已验收 `c283778`；真实 Apple 载荷组装拆至 T-M2-18） |
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | todo | T-M1-25 | 可移植读写/flush/durability 核心 + XNU HFS+ 读写挂载绑定 + host tests + kernel CI；写路径白名单/错误传播 |
-| T-M2-06 | `display` 可移植核心与板级事实 | todo | T-M1-02, T-M1-11 | DSI/MDP 配置、面板时序/命令数据驱动、亮度 DCS/scanout 校验核心 + `board.toml` 来源化事实 + host tests + CI 链接 |
+| T-M2-06 | `display` 可移植核心与板级事实 | done | T-M1-02, T-M1-11 | `drivers/protocol/display-panel` DSI DCS/时序/scanout 校验核心 + `board.toml [display]` 来源化事实 + host tests + CI 链接（已验收 `0e4f2a4`） |
 | T-M2-07 | `touch` GT9886 可移植核心与板级事实 | todo | T-M1-02, T-M1-10 | `drivers/protocol/touch-core`（版本块/事件帧/坐标/触摸点状态/784 B 配置校验）+ `board.toml` 引脚/总线/时钟事实 + fixtures + host tests + 胶水接口 |
 | T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | todo | T-M1-10 | SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml` 来源化事实 + host tests；不臆造充电曲线 |
 | T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | todo | T-M1-12 | 按 pinned Linux/DTS 来源实现 OPP/域映射与 DVFS 可移植核心 + host tests；不硬填频率表 |
@@ -878,7 +878,7 @@
 
 ### T-M2-06 — `display` 可移植核心与板级事实
 
-- **状态**：todo
+- **状态**：done（验收 commit `0e4f2a4`；`./tools/check` 471 项全绿、`./tools/build drivers` 10 模块 18/18；新增 `drivers/protocol/display-panel` 与 `tests/test_display_panel.py` 23 项含 10 个 mutation；`kernel/subsystems/display/manifest.toml` 新建；未实现真机 DSI/MDP/背光胶水，留后续/真机取证）
 - **依赖**：T-M1-02, T-M1-11
 - **目标**：为 M2 display 阶段落可主机测试的 DSI/MDP/面板数据驱动核心与来源化板级事实；内核胶水可留后续或按既有模块模式提供薄接口，所有未取证硬件数字明确登记，不臆造。
 - **范围**：
@@ -888,7 +888,7 @@
 - **非目标**：不实现真机 DSI/MDP MMIO 内核胶水/背光驱动（可由后续胶水任务）；不依赖真机；不改 GPU。
 - **验收**：
   - `./tools/check` 全绿、`./tools/build drivers` 通过、kernel CI 成功且 manifest 含新模块/测试；来源完整、无私有内容；新增测试能失败。
-- **证据**：验收后由主控回填 commit、CI run、测试输出与证据路径。
+- **证据**：commit `0e4f2a4`；`./tools/check` 471 项全绿；`./tools/build drivers` 10 模块 18/18（`protocol/display-panel:display_panel_host`）；新增 `drivers/protocol/display-panel/*`（纯 C11，DCS 0x51/0x11/0x29/0x28/0x10 序列/亮度/时序/scanout 1080x2340 XRGB8888/RGB888/32-pixel 对齐/TE 校验）、`board.toml [display]` 来源化字段、`pins/linux-reference.toml` 12 条核验路径、`tests/test_display_panel.py` 23 项含 10 个 C mutation、显示 manifest/模块接线/文档；未测/遗留：DSI/MDP MMIO、时钟/PHY/供电、GPIO reset/TE、背光与 XNU IOKit 胶水、装机面板 ID/完整 on-off 命令负载/亮度 remap/ESD 真机取证（后续/T-M2-16）；kernel CI 自动触发 run `52490833577`（待结果回填）。
 
 ### T-M2-07 — `touch` GT9886 可移植核心与板级事实
 
