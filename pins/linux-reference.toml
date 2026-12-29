@@ -52,6 +52,13 @@
 # were verified (HTTP 200) at the same pinned mainline commit; the already
 # pinned sm8150.dtsi and gcc-sm8150.c were re-checked for the UFS controller/PHY
 # and GCC_UFS_PHY_BCR/FDSC facts.
+# T-M2-07 additions (GT9886 touch): mainline drivers/i2c/busses/i2c-qcom-geni.c
+# and raphael-dts drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/
+# {goodix_ts_core.h,goodix_ts_core.c,goodix_ts_i2c.c,goodix_cfg_bin.h,
+# goodix_cfg_bin.c} plus arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/
+# raphael-pinctrl.dtsi were verified HTTP 200 at the pinned commits; the
+# already pinned mainline goodix.c/sm8150.dtsi and raphael overlay dtsi were
+# re-checked for the goodix,gt9889 touch node and GT9886 driver match.
 # T-M2-06 additions (display DSI/DCS/MDP): include/video/mipi_display.h,
 # drivers/gpu/drm/drm_mipi_dsi.c, include/uapi/drm/drm_fourcc.h,
 # drivers/gpu/drm/drm_fourcc.c, include/drm/drm_mipi_dsi.h,
@@ -82,6 +89,7 @@ paths = [
   "drivers/gpu/drm/msm/adreno/a6xx_gpu.c",
   "drivers/input/misc/pm8941-pwrkey.c",
   "drivers/input/touchscreen/goodix.c",
+  "drivers/i2c/busses/i2c-qcom-geni.c",
   "drivers/net/wireless/ath/ath10k/core.c",
   "drivers/net/wireless/ath/ath10k/qmi.c",
   "drivers/net/wireless/ath/ath10k/snoc.c",
@@ -188,5 +196,10 @@ paths = [
   "arch/arm64/boot/dts/qcom/pm8150b.dtsi",
   "arch/arm64/boot/dts/qcom/sm8150-qupv3.dtsi",
   "drivers/input/touchscreen/goodix.c",
+  "drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_core.h",
+  "drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_core.c",
+  "drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_i2c.c",
+  "drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_cfg_bin.h",
+  "drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_cfg_bin.c",
   "drivers/usb/phy/phy-msm-snps-hs.c",
 ]

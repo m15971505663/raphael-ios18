@@ -238,38 +238,97 @@ v_pulse_width = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/commo
 te_enabled = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:49-54"
 
 [touch]
+# GT9886 (DT compatible goodix,gt9889) on qupv3_se19 I2C; T-M2-07 adds the
+# pinned bus/clock/pin/pinctrl/reset/IRQ timing facts below. The GT9886
+# driver is the pinned raphael-dts vendor goodix_driver_gt9886 (mainline
+# goodix.c has no goodix,gt9889 match and caps config at 240 B). Device
+# bring-up and private cfg/fw contents remain pending (docs/STATUS.md).
 ic = "GT9886"
 compatible = "goodix,gt9889"
 i2c_bus = "qupv3_se19_i2c"
 i2c_base = "0xc88000"
+i2c_size = "0x4000"
+i2c_compatible = "qcom,geni-i2c"
+i2c_clock = "GCC_QUPV3_WRAP2_S2_CLK"
+i2c_clock_hz = 100000
+i2c_irq_gic_spi = 584
+i2c_max_transfer = 256
+register_addr_bytes = 2
 i2c_addr = 0x5d
 reset_gpio = 54
 irq_gpio = 122
 vdd_gpio = 98
 avdd_gpio = 100
+irq_flags = 2
+vtouch_load = 600000
+panel_max_id = 10
 panel_max_x = 1079
 panel_max_y = 2339
+panel_max_w = 127
+panel_max_p = 127
+panel_max_fod = 127
 cfg_name = "goodix_gt9886_cfg_f11.bin"
 fw_name = "goodix_gt9886_fw_f11.bin"
+sensor0_limit_name = "goodix_gt9886_limit_f11_second.tporder"
+sensor1_limit_name = "goodix_gt9886_limit_f11_first.tporder"
 power_on_delay_us = 300000
 power_off_delay_us = 5000
+reset_assert_us = 2000
+reset_release_ms = 100
+reset_assert_level = 0
+reset_release_level = 1
+irq_gpio_init_level = 1
+pinctrl_active_drive_strength = 16
+pinctrl_active_bias_pull_up = true
+pinctrl_suspend_int_drive_strength = 16
+pinctrl_suspend_int_input_enable = true
+pinctrl_suspend_reset_drive_strength = 16
+pinctrl_suspend_reset_bias_disable = true
+pinctrl_suspend_reset_output_high = true
 
 [touch.sources]
 ic = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:320"
-compatible = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:294-296"
-i2c_bus = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:292-296"
+compatible = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:295"
+i2c_bus = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:292"
 i2c_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:1627-1637"
-i2c_addr = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:294-296"
+i2c_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:1629"
+i2c_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:1628"
+i2c_clock = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:1631"
+i2c_clock_hz = "linux:mainline:drivers/i2c/busses/i2c-qcom-geni.c:796-801"
+i2c_irq_gic_spi = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:1637"
+i2c_max_transfer = "linux:raphael-dts:drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_i2c.c:34"
+register_addr_bytes = "linux:raphael-dts:drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_i2c.c:35"
+i2c_addr = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:296"
 reset_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:306"
 irq_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:307"
 vdd_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:308"
 avdd_gpio = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:309"
+irq_flags = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:310"
+vtouch_load = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:302"
+panel_max_id = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:311"
 panel_max_x = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:312"
 panel_max_y = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:313"
+panel_max_w = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:314"
+panel_max_p = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:315"
+panel_max_fod = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:316"
 cfg_name = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:320"
 fw_name = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:328"
+sensor0_limit_name = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:327"
+sensor1_limit_name = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:333"
 power_on_delay_us = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:318"
 power_off_delay_us = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:319"
+reset_assert_us = "linux:raphael-dts:drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_i2c.c:1483-1484"
+reset_release_ms = "linux:raphael-dts:drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_i2c.c:1485-1486"
+reset_assert_level = "linux:raphael-dts:drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_i2c.c:1483"
+reset_release_level = "linux:raphael-dts:drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_i2c.c:1485"
+irq_gpio_init_level = "linux:raphael-dts:drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_ts_core.c:1164-1165"
+pinctrl_active_drive_strength = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-pinctrl.dtsi:213"
+pinctrl_active_bias_pull_up = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-pinctrl.dtsi:214"
+pinctrl_suspend_int_drive_strength = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-pinctrl.dtsi:227"
+pinctrl_suspend_int_input_enable = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-pinctrl.dtsi:228"
+pinctrl_suspend_reset_drive_strength = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-pinctrl.dtsi:243"
+pinctrl_suspend_reset_bias_disable = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-pinctrl.dtsi:245"
+pinctrl_suspend_reset_output_high = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-pinctrl.dtsi:246"
 
 [power]
 spmi_controller = "qcom,spmi-pmic-arb"

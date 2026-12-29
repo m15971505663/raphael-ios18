@@ -211,34 +211,88 @@ ic = "GT9886"
 compatible = "goodix,gt9889"
 i2c_bus = "qupv3_se19_i2c"
 i2c_base = "0xc88000"
+i2c_size = "0x4000"
+i2c_compatible = "qcom,geni-i2c"
+i2c_clock = "GCC_QUPV3_WRAP2_S2_CLK"
+i2c_clock_hz = 100000
+i2c_irq_gic_spi = 584
+i2c_max_transfer = 256
+register_addr_bytes = 2
 i2c_addr = 0x5d
 reset_gpio = 54
 irq_gpio = 122
 vdd_gpio = 98
 avdd_gpio = 100
+irq_flags = 2
+vtouch_load = 600000
+panel_max_id = 10
 panel_max_x = 1079
 panel_max_y = 2339
+panel_max_w = 127
+panel_max_p = 127
+panel_max_fod = 127
 cfg_name = "goodix_gt9886_cfg_f11.bin"
 fw_name = "goodix_gt9886_fw_f11.bin"
+sensor0_limit_name = "goodix_gt9886_limit_f11_second.tporder"
+sensor1_limit_name = "goodix_gt9886_limit_f11_first.tporder"
 power_on_delay_us = 300000
 power_off_delay_us = 5000
+reset_assert_us = 2000
+reset_release_ms = 100
+reset_assert_level = 0
+reset_release_level = 1
+irq_gpio_init_level = 1
+pinctrl_active_drive_strength = 16
+pinctrl_active_bias_pull_up = true
+pinctrl_suspend_int_drive_strength = 16
+pinctrl_suspend_int_input_enable = true
+pinctrl_suspend_reset_drive_strength = 16
+pinctrl_suspend_reset_bias_disable = true
+pinctrl_suspend_reset_output_high = true
 
 [touch.sources]
 ic = "spec:docs/ARCHITECTURE.md#fixture"
 compatible = "spec:docs/ARCHITECTURE.md#fixture"
 i2c_bus = "spec:docs/ARCHITECTURE.md#fixture"
 i2c_base = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_size = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_clock = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_clock_hz = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_irq_gic_spi = "spec:docs/ARCHITECTURE.md#fixture"
+i2c_max_transfer = "spec:docs/ARCHITECTURE.md#fixture"
+register_addr_bytes = "spec:docs/ARCHITECTURE.md#fixture"
 i2c_addr = "spec:docs/ARCHITECTURE.md#fixture"
 reset_gpio = "spec:docs/ARCHITECTURE.md#fixture"
 irq_gpio = "spec:docs/ARCHITECTURE.md#fixture"
 vdd_gpio = "spec:docs/ARCHITECTURE.md#fixture"
 avdd_gpio = "spec:docs/ARCHITECTURE.md#fixture"
+irq_flags = "spec:docs/ARCHITECTURE.md#fixture"
+vtouch_load = "spec:docs/ARCHITECTURE.md#fixture"
+panel_max_id = "spec:docs/ARCHITECTURE.md#fixture"
 panel_max_x = "spec:docs/ARCHITECTURE.md#fixture"
 panel_max_y = "spec:docs/ARCHITECTURE.md#fixture"
+panel_max_w = "spec:docs/ARCHITECTURE.md#fixture"
+panel_max_p = "spec:docs/ARCHITECTURE.md#fixture"
+panel_max_fod = "spec:docs/ARCHITECTURE.md#fixture"
 cfg_name = "spec:docs/ARCHITECTURE.md#fixture"
 fw_name = "spec:docs/ARCHITECTURE.md#fixture"
+sensor0_limit_name = "spec:docs/ARCHITECTURE.md#fixture"
+sensor1_limit_name = "spec:docs/ARCHITECTURE.md#fixture"
 power_on_delay_us = "spec:docs/ARCHITECTURE.md#fixture"
 power_off_delay_us = "spec:docs/ARCHITECTURE.md#fixture"
+reset_assert_us = "spec:docs/ARCHITECTURE.md#fixture"
+reset_release_ms = "spec:docs/ARCHITECTURE.md#fixture"
+reset_assert_level = "spec:docs/ARCHITECTURE.md#fixture"
+reset_release_level = "spec:docs/ARCHITECTURE.md#fixture"
+irq_gpio_init_level = "spec:docs/ARCHITECTURE.md#fixture"
+pinctrl_active_drive_strength = "spec:docs/ARCHITECTURE.md#fixture"
+pinctrl_active_bias_pull_up = "spec:docs/ARCHITECTURE.md#fixture"
+pinctrl_suspend_int_drive_strength = "spec:docs/ARCHITECTURE.md#fixture"
+pinctrl_suspend_int_input_enable = "spec:docs/ARCHITECTURE.md#fixture"
+pinctrl_suspend_reset_drive_strength = "spec:docs/ARCHITECTURE.md#fixture"
+pinctrl_suspend_reset_bias_disable = "spec:docs/ARCHITECTURE.md#fixture"
+pinctrl_suspend_reset_output_high = "spec:docs/ARCHITECTURE.md#fixture"
 
 [power]
 spmi_controller = "qcom,spmi-pmic-arb"
@@ -548,6 +602,34 @@ owner = "root:wheel"
             joined = "\n".join(errors)
             self.assertIn("stage-old.sh", joined)
             self.assertIn("wifi_loud=1", joined)
+
+    def test_bad_touch_fixture_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_repo(root)
+            board = root / "boards" / "raphael" / "board.toml"
+            text = board.read_text(encoding="utf-8")
+            self.assertIn("reset_assert_us = 2000\n", text)
+            board.write_text(
+                text.replace("reset_assert_us = 2000\n", "", 1),
+                encoding="utf-8",
+            )
+            errors = check.run_checks(root)
+            self.assertTrue(
+                any("[touch].reset_assert_us must be a non-negative integer" in e for e in errors),
+                errors,
+            )
+
+            board.write_text(self.BOARD_FIXTURE, encoding="utf-8")
+            text = board.read_text(encoding="utf-8")
+            source_line = 'reset_assert_us = "spec:docs/ARCHITECTURE.md#fixture"\n'
+            self.assertIn(source_line, text)
+            board.write_text(text.replace(source_line, "", 1), encoding="utf-8")
+            errors = check.run_checks(root)
+            self.assertTrue(
+                any("[touch.sources] missing source for reset_assert_us" in e for e in errors),
+                errors,
+            )
 
     def test_invalid_toml_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

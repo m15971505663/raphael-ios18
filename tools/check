@@ -314,7 +314,17 @@ BOARD_STRING_FIELDS = {
         "root_fs",
     ),
     "display": ("panel", "panel_model", "panel_type", "mode"),
-    "touch": ("ic", "compatible", "i2c_bus", "cfg_name", "fw_name"),
+    "touch": (
+        "ic",
+        "compatible",
+        "i2c_bus",
+        "i2c_compatible",
+        "i2c_clock",
+        "cfg_name",
+        "fw_name",
+        "sensor0_limit_name",
+        "sensor1_limit_name",
+    ),
     "power": (
         "spmi_controller",
         "pmic",
@@ -389,14 +399,32 @@ BOARD_INT_FIELDS = {
     ),
     "touch": (
         "i2c_addr",
+        "i2c_clock_hz",
+        "i2c_irq_gic_spi",
+        "i2c_max_transfer",
+        "register_addr_bytes",
         "reset_gpio",
         "irq_gpio",
         "vdd_gpio",
         "avdd_gpio",
+        "irq_flags",
+        "vtouch_load",
+        "panel_max_id",
         "panel_max_x",
         "panel_max_y",
+        "panel_max_w",
+        "panel_max_p",
+        "panel_max_fod",
         "power_on_delay_us",
         "power_off_delay_us",
+        "reset_assert_us",
+        "reset_release_ms",
+        "reset_assert_level",
+        "reset_release_level",
+        "irq_gpio_init_level",
+        "pinctrl_active_drive_strength",
+        "pinctrl_suspend_int_drive_strength",
+        "pinctrl_suspend_reset_drive_strength",
     ),
     "power": (
         "pmic_spmi_usid",
@@ -434,7 +462,7 @@ BOARD_HEX_STRING_FIELDS = {
         "dcs_display_off",
         "dcs_sleep_in",
     ),
-    "touch": ("i2c_base",),
+    "touch": ("i2c_base", "i2c_size"),
     "power": (
         "pon_reg",
         "pon_bootloader_mode",
@@ -474,6 +502,12 @@ BOARD_HEX_STRING_FIELDS = {
 }
 BOARD_BOOL_FIELDS = {
     "display": ("te_enabled",),
+    "touch": (
+        "pinctrl_active_bias_pull_up",
+        "pinctrl_suspend_int_input_enable",
+        "pinctrl_suspend_reset_bias_disable",
+        "pinctrl_suspend_reset_output_high",
+    ),
     "keys": ("volume_up_active_low",),
     "usb": ("dis_u2_susphy_quirk", "dis_enblslpm_quirk"),
 }
@@ -551,17 +585,44 @@ BOARD_REQUIRED_SOURCES = {
         "compatible",
         "i2c_bus",
         "i2c_base",
+        "i2c_size",
+        "i2c_compatible",
+        "i2c_clock",
+        "i2c_clock_hz",
+        "i2c_irq_gic_spi",
+        "i2c_max_transfer",
+        "register_addr_bytes",
         "i2c_addr",
         "reset_gpio",
         "irq_gpio",
         "vdd_gpio",
         "avdd_gpio",
+        "irq_flags",
+        "vtouch_load",
+        "panel_max_id",
         "panel_max_x",
         "panel_max_y",
+        "panel_max_w",
+        "panel_max_p",
+        "panel_max_fod",
         "cfg_name",
         "fw_name",
+        "sensor0_limit_name",
+        "sensor1_limit_name",
         "power_on_delay_us",
         "power_off_delay_us",
+        "reset_assert_us",
+        "reset_release_ms",
+        "reset_assert_level",
+        "reset_release_level",
+        "irq_gpio_init_level",
+        "pinctrl_active_drive_strength",
+        "pinctrl_active_bias_pull_up",
+        "pinctrl_suspend_int_drive_strength",
+        "pinctrl_suspend_int_input_enable",
+        "pinctrl_suspend_reset_drive_strength",
+        "pinctrl_suspend_reset_bias_disable",
+        "pinctrl_suspend_reset_output_high",
     ),
     "power": (
         "spmi_controller",
@@ -1040,6 +1101,89 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         addr = touch.get("i2c_addr")
         if _is_int(addr) and not 0 <= addr <= 0x7F:
             errors.append(f"{rel}: [touch].i2c_addr out of 7-bit range: {addr:#x}")
+        clock_hz = touch.get("i2c_clock_hz")
+        if _is_int(clock_hz) and clock_hz not in (100000, 400000, 1000000):
+            errors.append(
+                f"{rel}: [touch].i2c_clock_hz must be one of the GENI I2C "
+                f"clock map values 100000/400000/1000000, got {clock_hz!r}"
+            )
+        base = touch.get("i2c_base")
+        size = touch.get("i2c_size")
+        if (
+            _is_nonempty_str(base)
+            and _is_nonempty_str(size)
+            and HEX_STRING_RE.fullmatch(str(base))
+            and HEX_STRING_RE.fullmatch(str(size))
+        ):
+            if int(str(size), 16) <= 0:
+                errors.append(f"{rel}: [touch].i2c_size must be > 0")
+            elif int(str(base), 16) + int(str(size), 16) - 1 > 0xFFFFFFFF:
+                errors.append(f"{rel}: [touch].i2c_base+i2c_size exceeds 32-bit range")
+        for field in (
+            "i2c_max_transfer",
+            "panel_max_id",
+            "panel_max_w",
+            "panel_max_p",
+            "panel_max_fod",
+            "reset_assert_us",
+            "reset_release_ms",
+            "pinctrl_active_drive_strength",
+            "pinctrl_suspend_int_drive_strength",
+            "pinctrl_suspend_reset_drive_strength",
+        ):
+            value = touch.get(field)
+            if _is_int(value) and value <= 0:
+                errors.append(
+                    f"{rel}: [touch].{field} must be > 0, got {value!r}"
+                )
+        register_bytes = touch.get("register_addr_bytes")
+        if _is_int(register_bytes) and register_bytes != 2:
+            errors.append(
+                f"{rel}: [touch].register_addr_bytes must be 2 (GT9886 two-byte "
+                f"register address), got {register_bytes!r}"
+            )
+        max_id = touch.get("panel_max_id")
+        if _is_int(max_id) and max_id > 10:
+            errors.append(
+                f"{rel}: [touch].panel_max_id must not exceed 10, got {max_id!r}"
+            )
+        for field in (
+            "panel_max_w",
+            "panel_max_p",
+            "panel_max_fod",
+        ):
+            value = touch.get(field)
+            if _is_int(value) and value > 0xFF:
+                errors.append(
+                    f"{rel}: [touch].{field} must fit in one byte, got {value!r}"
+                )
+        for field in (
+            "reset_assert_level",
+            "reset_release_level",
+            "irq_gpio_init_level",
+        ):
+            level = touch.get(field)
+            if _is_int(level) and level not in (0, 1):
+                errors.append(
+                    f"{rel}: [touch].{field} must be 0 or 1, got {level!r}"
+                )
+        if (
+            _is_int(touch.get("reset_assert_level"))
+            and _is_int(touch.get("reset_release_level"))
+            and touch.get("reset_assert_level") == touch.get("reset_release_level")
+        ):
+            errors.append(
+                f"{rel}: [touch].reset_assert_level must differ from reset_release_level"
+            )
+        pins = [
+            touch.get(field)
+            for field in ("reset_gpio", "irq_gpio", "vdd_gpio", "avdd_gpio")
+            if _is_int(touch.get(field))
+        ]
+        if len(pins) == 4 and len(set(pins)) != 4:
+            errors.append(
+                f"{rel}: [touch] reset/irq/vdd/avdd GPIO numbers must be distinct"
+            )
 
     power = sections.get("power")
     if power is not None:

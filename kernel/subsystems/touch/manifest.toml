@@ -1,0 +1,21 @@
+schema_version = 1
+name = "touch"
+status = "porting"
+description = "GT9886 I2C touch controller protocol core, coordinates, touch point states and keys"
+depends = ["platform"]
+modules = ["protocol/touch-core"]
+host_tests = [
+  "drivers/protocol/touch-core/tests/test_touch_core.c",
+  "tests/test_touch_core.py",
+]
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "M2 touch glue/T-M2-16: implement GENI I2C, GPIO pinctrl/reset/power sequencing, IRQ handler and private cfg/firmware loading kernel glue; validate touch coordinates, point states and keys on device"
+limits = [
+  "Portable core only (drivers/protocol/touch-core): cfg-bin/784-byte config/version/frame/keymap/coordinate transform validation; no I2C GENI transport, GPIO/pinctrl/regulator sequencing, IRQ handler, firmware/cfg download commands, ESD/doze handling or XNU input glue is implemented",
+  "Protocol layout follows the pinned raphael-dts vendor GT9886 driver for goodix,gt9889 because pinned mainline goodix.c has no goodix,gt9889 match and caps config at 240 B; generic 8-byte contact/max-10-contact/key conventions are corroborated by mainline goodix.c",
+  "No real GT9886 cfg/firmware content is stored; tests use synthetic generated fixtures only. Private cfg/firmware loading and validation against the real files remain for device bring-up",
+  "Board facts cover I2C bus/clock/IRQ, GPIO/pinctrl, reset/power timing and panel limits from pinned Linux/DTS sources; pin electrical behavior, sensor identity/orientation (x2x/y2y per sensor node) and actual timing behavior await T-M2-16 device evidence",
+  "Pen input is disabled in raphael DTS and not modeled; id bit 7/reserved bits are rejected. No unsourced retry/fallback or diagnostic boot-arg is added",
+]

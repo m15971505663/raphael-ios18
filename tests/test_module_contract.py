@@ -123,6 +123,7 @@ class ModuleContractTest(unittest.TestCase):
                 "board/raphael/bringup",
                 "common/hello",
                 "protocol/display-panel",
+                "protocol/touch-core",
                 "soc/sm8150/ufs",
                 "soc/sm8150/usb",
             ],
@@ -132,6 +133,8 @@ class ModuleContractTest(unittest.TestCase):
         self.assertEqual(by_path["common/kernel-log"].data["name"], "kernel_log")
         self.assertEqual(by_path["protocol/display-panel"].data["name"], "display_panel")
         self.assertEqual(by_path["protocol/display-panel"].data["subsystem"], "display")
+        self.assertEqual(by_path["protocol/touch-core"].data["name"], "touch_core")
+        self.assertEqual(by_path["protocol/touch-core"].data["subsystem"], "touch")
         self.assertEqual(
             by_path["soc/sm8150/clock-rpmh"].data["name"], "sm8150_clock_rpmh"
         )

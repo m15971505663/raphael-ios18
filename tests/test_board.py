@@ -158,6 +158,10 @@ class BoardSchemaTest(unittest.TestCase):
         cases = (
             ("display", "resolution"),
             ("touch", "cfg_name"),
+            ("touch", "i2c_clock_hz"),
+            ("touch", "panel_max_id"),
+            ("touch", "reset_assert_us"),
+            ("touch", "pinctrl_active_drive_strength"),
             ("power", "pon_reg"),
             ("power", "pon_reset_type_hard"),
             ("power", "rtc_ctrl_offset"),
@@ -311,6 +315,110 @@ class BoardSchemaTest(unittest.TestCase):
         del data["display"]["sources"]["refresh_hz"]
         errors = self.validate(data)
         self.assertTrue(any("[display.sources] missing source for refresh_hz" in e for e in errors), errors)
+
+    def test_touch_missing_fields_and_types_fail(self) -> None:
+        cases = (
+            ("i2c_size", "[touch].i2c_size must be a hex string"),
+            ("i2c_compatible", "[touch].i2c_compatible must be a non-empty string"),
+            ("i2c_clock", "[touch].i2c_clock must be a non-empty string"),
+            ("i2c_clock_hz", "[touch].i2c_clock_hz must be a non-negative integer"),
+            ("i2c_irq_gic_spi", "[touch].i2c_irq_gic_spi must be a non-negative integer"),
+            ("i2c_max_transfer", "[touch].i2c_max_transfer must be a non-negative integer"),
+            ("register_addr_bytes", "[touch].register_addr_bytes must be a non-negative integer"),
+            ("irq_flags", "[touch].irq_flags must be a non-negative integer"),
+            ("vtouch_load", "[touch].vtouch_load must be a non-negative integer"),
+            ("panel_max_id", "[touch].panel_max_id must be a non-negative integer"),
+            ("panel_max_w", "[touch].panel_max_w must be a non-negative integer"),
+            ("panel_max_p", "[touch].panel_max_p must be a non-negative integer"),
+            ("panel_max_fod", "[touch].panel_max_fod must be a non-negative integer"),
+            ("reset_assert_us", "[touch].reset_assert_us must be a non-negative integer"),
+            ("reset_release_ms", "[touch].reset_release_ms must be a non-negative integer"),
+            ("reset_assert_level", "[touch].reset_assert_level must be a non-negative integer"),
+            ("reset_release_level", "[touch].reset_release_level must be a non-negative integer"),
+            ("irq_gpio_init_level", "[touch].irq_gpio_init_level must be a non-negative integer"),
+            ("pinctrl_active_drive_strength", "[touch].pinctrl_active_drive_strength must be a non-negative integer"),
+            ("pinctrl_suspend_int_drive_strength", "[touch].pinctrl_suspend_int_drive_strength must be a non-negative integer"),
+            ("pinctrl_suspend_reset_drive_strength", "[touch].pinctrl_suspend_reset_drive_strength must be a non-negative integer"),
+            ("sensor0_limit_name", "[touch].sensor0_limit_name must be a non-empty string"),
+            ("sensor1_limit_name", "[touch].sensor1_limit_name must be a non-empty string"),
+        )
+        for field, message in cases:
+            with self.subTest(field=field):
+                data = copy.deepcopy(self.data)
+                del data["touch"][field]
+                errors = self.validate(data)
+                self.assertTrue(any(message in e for e in errors), (field, errors))
+        for field in (
+            "pinctrl_active_bias_pull_up",
+            "pinctrl_suspend_int_input_enable",
+            "pinctrl_suspend_reset_bias_disable",
+            "pinctrl_suspend_reset_output_high",
+        ):
+            with self.subTest(field=field):
+                data = copy.deepcopy(self.data)
+                data["touch"][field] = "true"
+                errors = self.validate(data)
+                self.assertTrue(
+                    any(f"[touch].{field} must be a boolean" in e for e in errors),
+                    (field, errors),
+                )
+
+    def test_touch_bounds_and_source_rules_fail(self) -> None:
+        cases = (
+            ("i2c_clock_hz", 12345, "GENI I2C clock map"),
+            ("register_addr_bytes", 1, "register_addr_bytes must be 2"),
+            ("panel_max_id", 11, "panel_max_id must not exceed 10"),
+            ("panel_max_id", 0, "panel_max_id must be > 0"),
+            ("panel_max_w", 256, "panel_max_w must fit in one byte"),
+            ("panel_max_p", 0, "panel_max_p must be > 0"),
+            ("reset_assert_us", 0, "reset_assert_us must be > 0"),
+            ("reset_release_ms", 0, "reset_release_ms must be > 0"),
+            ("reset_assert_level", 2, "reset_assert_level must be 0 or 1"),
+            ("pinctrl_active_drive_strength", 0, "pinctrl_active_drive_strength must be > 0"),
+        )
+        for field, value, expected in cases:
+            with self.subTest(field=field, value=value):
+                data = copy.deepcopy(self.data)
+                data["touch"][field] = value
+                errors = self.validate(data)
+                self.assertTrue(any(expected in e for e in errors), (field, errors))
+
+        data = copy.deepcopy(self.data)
+        data["touch"]["reset_release_level"] = 0
+        errors = self.validate(data)
+        self.assertTrue(
+            any("reset_assert_level must differ from reset_release_level" in e for e in errors),
+            errors,
+        )
+        data = copy.deepcopy(self.data)
+        data["touch"]["avdd_gpio"] = data["touch"]["vdd_gpio"]
+        errors = self.validate(data)
+        self.assertTrue(
+            any("GPIO numbers must be distinct" in e for e in errors), errors
+        )
+        data = copy.deepcopy(self.data)
+        data["touch"]["i2c_size"] = "0x0"
+        errors = self.validate(data)
+        self.assertTrue(any("i2c_size must be > 0" in e for e in errors), errors)
+        data = copy.deepcopy(self.data)
+        data["touch"]["sources"]["i2c_clock_hz"] = (
+            "linux:mainline:drivers/i2c/busses/not-pinned.c:1"
+        )
+        errors = self.validate(data)
+        self.assertTrue(
+            any("Linux path not listed in pins/linux-reference.toml" in e for e in errors),
+            errors,
+        )
+        data = copy.deepcopy(self.data)
+        del data["touch"]["sources"]["pinctrl_active_bias_pull_up"]
+        errors = self.validate(data)
+        self.assertTrue(
+            any(
+                "[touch.sources] missing source for pinctrl_active_bias_pull_up" in e
+                for e in errors
+            ),
+            errors,
+        )
 
     def test_boot_missing_field_fails(self) -> None:
         cases = (

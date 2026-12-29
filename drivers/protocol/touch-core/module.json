@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "touch_core",
+  "subsystem": "touch",
+  "description": "Portable GT9886 (goodix,gt9889) config-bin/784-byte config/version/frame/keymap/coordinate transform core (pure C11, no I2C/MMIO/locks/allocation/libc).",
+  "sources": [
+    "src/touch_core.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [],
+  "exports": [
+    "include/touch_core.h",
+    "include/touch_core_facts.h"
+  ],
+  "link_check": {
+    "symbol": "touch_core_parse_frame",
+    "marker": "raphael-ios18-touch-core-module"
+  },
+  "tests": [
+    {
+      "name": "touch_core_host",
+      "sources": [
+        "tests/test_touch_core.c",
+        "src/touch_core.c"
+      ]
+    }
+  ]
+}
