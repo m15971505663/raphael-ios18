@@ -239,10 +239,10 @@ index 0000000000000000000000000000000000000000..8e9fab1d711785cdf9b2e6687cd83d3c
 +}
 diff --git a/bsd/raphael_hfs/raphael_hfs_compat.h b/bsd/raphael_hfs/raphael_hfs_compat.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cfb4a743446a49650f35f1369ee348842b50f53
+index 0000000000000000000000000000000000000000..dca1bd53570801763fda6a189b4c476d6aac2b9e
 --- /dev/null
 +++ b/bsd/raphael_hfs/raphael_hfs_compat.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,53 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
 +/*
 + * raphael-ios18: compile Apple open-source HFS (staged under bsd/raphael_hfs
@@ -262,8 +262,6 @@ index 0000000000000000000000000000000000000000..6cfb4a743446a49650f35f1369ee3488
 +#ifndef RAPHAEL_HFS_COMPAT_H
 +#define RAPHAEL_HFS_COMPAT_H
 +
-+#undef BSD_KERNEL_PRIVATE
-+#undef XNU_KERNEL_PRIVATE
 +#undef CONFIG_PROTECT
 +#undef CONFIG_SEARCHFS
 +#undef CONFIG_HFS_DIRLINK
@@ -281,9 +279,21 @@ index 0000000000000000000000000000000000000000..6cfb4a743446a49650f35f1369ee3488
 +#undef CONFIG_SEARCHFS
 +#undef QUOTA
 +
++/*
++ * Built-in kernel view compatibility: the kernel build defines
++ * XNU_KERNEL_PRIVATE, so KPI-only names are hidden from headers and the
++ * old kext symbol names are linked through aliases. Redirect the HFS calls
++ * to the modern kernel-internal entry points and declare our built-in
++ * kext-load-tag stubs explicitly.
++ */
++#define sysctlbyname kernel_sysctlbyname
++#define ubc_create_upl ubc_create_upl_external
 +#define OSKextGetCurrentLoadTag raphael_hfs_load_tag
 +#define OSKextRetainKextWithLoadTag raphael_hfs_kext_retain
 +#define OSKextReleaseKextWithLoadTag raphael_hfs_kext_release
++#include <libkern/sysctl.h>
++#include <libkern/OSKextLib.h>
++OSKextLoadTag raphael_hfs_load_tag(void);
 +
 +#endif /* RAPHAEL_HFS_COMPAT_H */
 diff --git a/config/MASTER b/config/MASTER
