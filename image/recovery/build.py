@@ -1174,8 +1174,8 @@ def _run_tool_capture(
         raise RecoveryBuildError(f"failed to execute {tool}: {exc}") from exc
     if cp.returncode != 0:
         detail = (cp.stderr or cp.stdout).strip()
-        if len(detail) > 400:
-            detail = detail[:400] + "..."
+        if len(detail) > 6000:
+            detail = detail[:6000] + "..."
         raise RecoveryBuildError(f"{tool} failed (rc={cp.returncode}): {detail}")
     return (cp.stdout or "") + (cp.stderr or "")
 
