@@ -156,6 +156,7 @@ jobs:
         if: success()
         with:
           name: recovery-payload
+          include-hidden-files: true
           path: |
             artifacts/recovery-ci/run1/manifest.json
             artifacts/recovery-ci/run1/raphael-recovery-*.tar

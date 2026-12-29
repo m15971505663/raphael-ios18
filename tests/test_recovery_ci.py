@@ -76,6 +76,7 @@ def validate_recovery_workflow(text: str) -> list[str]:
         ("manifest.json", "manifest artifact"),
         ("raphael-recovery-*.tar", "tar artifact"),
         ("artifacts/recovery-ci/run1/payload/", "payload artifact"),
+        ("include-hidden-files: true", "hidden authorized_keys included in artifact"),
         ("tests/test_recovery_payload.py", "recovery host tests"),
         ("xcrun --sdk iphoneos --show-sdk-path", "iPhoneOS SDK discovery check"),
     ):
@@ -128,6 +129,7 @@ class RecoveryCiTest(unittest.TestCase):
             (r"chmod 0755 \"\$LDID_PATH\"", 'chmod 0755 "$LDID_PATH"\nsudo true', "sudo usage"),
             (r"actions/checkout@v4", "actions/checkout@v4\n          git add artifacts", "staging build artifacts"),
             (r"base64\.b64encode", "base64.b64decode", "synthetic key base64 construction"),
+            (r"include-hidden-files: true", "include-hidden-files: false", "hidden authorized_keys included in artifact"),
         ]
         for pattern, replacement, needle in mutations:
             with self.subTest(needle=needle, replacement=replacement[:40]):
