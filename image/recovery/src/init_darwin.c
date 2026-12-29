@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,13 +32,83 @@
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <net/if.h>
-#include <net/route.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
-#if defined(__APPLE__)
-#include <sys/sockio.h>
+
+/*
+ * Public BSD/Darwin ABI definitions not exported by the iPhoneOS SDK:
+ *   - socket ioctl request codes: pinned XNU bsd/sys/sockio.h:83,88,89,91
+ *     (the SDK sys/ioctl.h provides _IOW/_IOWR via sys/ioccom.h);
+ *   - AF_ROUTE: pinned XNU bsd/sys/socket.h:408;
+ *   - route socket message layout/constants: pinned XNU bsd/net/route.h:
+ *     75-87 (rt_metrics), 158-171 (rt_msghdr), 192-244 (RTM/RTF/RTA).
+ * These are open XNU BSD ABI constants, not Apple private frameworks.
+ */
+#ifndef AF_ROUTE
+#define AF_ROUTE 17
 #endif
+#ifndef SIOCSIFADDR
+#define SIOCSIFADDR _IOW('i', 12, struct ifreq)
+#endif
+#ifndef SIOCSIFFLAGS
+#define SIOCSIFFLAGS _IOW('i', 16, struct ifreq)
+#endif
+#ifndef SIOCGIFFLAGS
+#define SIOCGIFFLAGS _IOWR('i', 17, struct ifreq)
+#endif
+#ifndef SIOCSIFNETMASK
+#define SIOCSIFNETMASK _IOW('i', 22, struct ifreq)
+#endif
+
+struct raphael_rt_metrics {
+    uint32_t rmx_locks;
+    uint32_t rmx_mtu;
+    uint32_t rmx_hopcount;
+    int32_t rmx_expire;
+    uint32_t rmx_recvpipe;
+    uint32_t rmx_sendpipe;
+    uint32_t rmx_ssthresh;
+    uint32_t rmx_rtt;
+    uint32_t rmx_rttvar;
+    uint32_t rmx_pksent;
+    uint32_t rmx_filler[4];
+};
+
+struct raphael_rt_msghdr {
+    uint16_t rtm_msglen;
+    uint8_t rtm_version;
+    uint8_t rtm_type;
+    uint16_t rtm_index;
+    int32_t rtm_flags;
+    int32_t rtm_addrs;
+    int32_t rtm_pid;
+    int32_t rtm_seq;
+    int32_t rtm_errno;
+    int32_t rtm_use;
+    uint32_t rtm_inits;
+    struct raphael_rt_metrics rtm_rmx;
+};
+
+_Static_assert(sizeof(struct raphael_rt_msghdr) == 92u,
+               "XNU bsd/net/route.h rt_msghdr layout");
+_Static_assert(offsetof(struct raphael_rt_msghdr, rtm_flags) == 8u,
+               "rt_msghdr rtm_flags offset");
+_Static_assert(offsetof(struct raphael_rt_msghdr, rtm_addrs) == 12u,
+               "rt_msghdr rtm_addrs offset");
+_Static_assert(offsetof(struct raphael_rt_msghdr, rtm_errno) == 24u,
+               "rt_msghdr rtm_errno offset");
+_Static_assert(offsetof(struct raphael_rt_msghdr, rtm_rmx) == 36u,
+               "rt_msghdr rtm_rmx offset");
+
+#define RAPHAEL_RTM_VERSION 5
+#define RAPHAEL_RTM_ADD 0x1
+#define RAPHAEL_RTF_UP 0x1
+#define RAPHAEL_RTF_GATEWAY 0x2
+#define RAPHAEL_RTF_STATIC 0x800
+#define RAPHAEL_RTA_DST 0x1
+#define RAPHAEL_RTA_GATEWAY 0x2
+#define RAPHAEL_RTA_NETMASK 0x4
 
 struct darwin_ctx {
     int log_fd;
@@ -244,7 +315,7 @@ static int set_sockaddr_addr(const char *ifname, int request,
 static int add_default_route(const char *gateway, const char *ifname) {
     int fd;
     unsigned char msg[256];
-    struct rt_msghdr *rtm;
+    struct raphael_rt_msghdr *rtm;
     struct sockaddr_in dst;
     struct sockaddr_in gw;
     struct sockaddr_in mask;
@@ -256,8 +327,8 @@ static int add_default_route(const char *gateway, const char *ifname) {
         return -1;
     }
     memset(msg, 0, sizeof(msg));
-    rtm = (struct rt_msghdr *)msg;
-    off = sizeof(struct rt_msghdr);
+    rtm = (struct raphael_rt_msghdr *)msg;
+    off = sizeof(struct raphael_rt_msghdr);
     if (off + 3u * sizeof(struct sockaddr_in) > sizeof(msg)) {
         (void)close(fd);
         return -1;
@@ -283,14 +354,14 @@ static int add_default_route(const char *gateway, const char *ifname) {
     off += sizeof(gw);
     memcpy(msg + off, &mask, sizeof(mask));
     off += sizeof(mask);
-    rtm->rtm_msglen = (u_short)off;
-    rtm->rtm_version = RTM_VERSION;
-    rtm->rtm_type = RTM_ADD;
-    rtm->rtm_flags = RTF_UP | RTF_GATEWAY | RTF_STATIC;
-    rtm->rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
-    rtm->rtm_pid = getpid();
+    rtm->rtm_msglen = (uint16_t)off;
+    rtm->rtm_version = RAPHAEL_RTM_VERSION;
+    rtm->rtm_type = RAPHAEL_RTM_ADD;
+    rtm->rtm_flags = RAPHAEL_RTF_UP | RAPHAEL_RTF_GATEWAY | RAPHAEL_RTF_STATIC;
+    rtm->rtm_addrs = RAPHAEL_RTA_DST | RAPHAEL_RTA_GATEWAY | RAPHAEL_RTA_NETMASK;
+    rtm->rtm_pid = (int32_t)getpid();
     rtm->rtm_seq = 1;
-    rtm->rtm_index = (u_short)if_nametoindex(ifname);
+    rtm->rtm_index = (uint16_t)if_nametoindex(ifname);
     if (rtm->rtm_index == 0u) {
         (void)close(fd);
         return -1;
@@ -304,7 +375,7 @@ static int add_default_route(const char *gateway, const char *ifname) {
         return saved == EEXIST ? 0 : -1;
     }
     for (;;) {
-        struct rt_msghdr ack;
+        struct raphael_rt_msghdr ack;
         memset(&ack, 0, sizeof(ack));
         rc = read(fd, &ack, sizeof(ack));
         if (rc < 0 && errno == EINTR) {
