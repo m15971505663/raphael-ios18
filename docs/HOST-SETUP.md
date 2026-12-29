@@ -1,6 +1,6 @@
 # 主机与 CI 环境准备
 
-> 更新时间：2026-12-29
+> 更新时间：2026-12-30
 > 主机：Ubuntu 24.04，x86_64，24 核 / 15 GiB RAM / 可用磁盘约 349 GiB
 > 检查入口：`./tools/preflight`
 
@@ -181,6 +181,17 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 合成样例 `userland/examples/`（SPDX 完整）：`hello-example`（`MH_EXECUTE` +
   entitlements）/ `libexample.dylib`（`MH_DYLIB`）；不实现 T-M2-02/11/12 具体
   工具或 Safari 修复。未测：真机 AMFI/entitlements/PAC/dyld 执行（T-M2-16）。
+- 已验证（2026-12-30）：macOS CI run `52605702062` 成功（`macos-15-intel`，Xcode
+  16.4/16F6，SDK `iphoneos18.5`/`18.5`，min iOS 18.0，ldid `v2.1.5-procursus8`
+  `-Cadhoc`）；artifact `userland-examples`：`bin/hello-example` 50,656 B sha256
+  `201258ac2ec678ee6c6a97763b914e6d6d7e451af1b8fad276de062f056d2b17`、
+  `lib/libexample.dylib` 33,536 B sha256
+  `9513474b31a6043026dee7ac8971b24e2568ae8b742aed046a97beff1c356fdd`、
+  `manifest.json` 3,467 B sha256
+  `46bbbf602bfece1bea945ca6ce9b147ababe91fbbbf510c6c4e55864092a87ac`；`file`
+  确认 Mach-O 64-bit arm64e (caps: PAC00) executable/dylib，CodeDirectory
+  flags=0x2(adhoc)/`LC_CODE_SIGNATURE`/hello 嵌入 entitlements 校验通过，run1/run2
+  字节一致；证据 `调试记录/2026-12-30-tm2-19-userland-ci/`。
 - 文档：`userland/README.md`（schema/模式/构建/校验/测试）、
   `userland/TOOLCHAIN.md`（pin 核验、方案 B 决策/步骤/局限）、
   `tests/test_userland_toolchain.py`、`tests/test_userland_ci.py`。

@@ -25,6 +25,12 @@ T-M2-11、T-M2-12、T-M2-02 实现（不在本阶段预填）。
   伪造产物；本地真实构建仍可用显式模式 + gitignored SDK（见
   [`TOOLCHAIN.md`](TOOLCHAIN.md)）。Apple SDK 不入库、不分发；Xcode/SDK 版本
   与工具哈希记录在每个 `manifest.json`，workflow 固定 runner `macos-15-intel`。
+- 已验证（2026-12-30）：`.github/workflows/userland.yml` run `52605702062` 在
+  Xcode 16.4/16F6、SDK `iphoneos18.5` 上构建 `userland/examples/` 真实
+  `hello-example`（50,656 B sha256 `201258ac…`）与 `libexample.dylib`
+  （33,536 B sha256 `9513474b…`），`manifest.json` sha256 `46bbbf60…`，两次
+  构建字节一致，artifact `userland-examples` 已上传；证据
+  `调试记录/2026-12-30-tm2-19-userland-ci/`。
 
 ## 入口
 

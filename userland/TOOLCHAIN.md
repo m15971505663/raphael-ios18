@@ -3,9 +3,15 @@
 > 日期：2026-12-30
 > 决策：**用户已选择方案 B（macOS CI runner Xcode iPhoneOS SDK）**。
 > 状态：真实 arm64e/iOS Mach-O 可执行文件与 dylib 的 CI 构建/签名/校验链路
-> 已落地（`.github/workflows/userland.yml`，`macos-15-intel`）；本机 Linux 上的
-> `--xcode-sdk` 必须显式失败，显式本地工具链仍可通过 gitignored SDK 配置使用。
-> 真机 AMFI/entitlements/PAC 行为仍待 T-M2-16，不在本任务范围。
+> 已落地并经 macOS CI 验证（`.github/workflows/userland.yml`，`macos-15-intel`；
+> 2026-12-30 run `52605702062` 成功，Xcode 16.4/16F6、SDK `iphoneos18.5`、min
+> iOS 18.0、ldid `v2.1.5-procursus8 -Cadhoc`；`hello-example` 50,656 B sha256
+> `201258ac…`、`libexample.dylib` 33,536 B sha256 `9513474b…`、`manifest.json`
+> 3,467 B sha256 `46bbbf60…`，两次构建字节一致，`file` 确认为 Mach-O 64-bit
+> arm64e (caps: PAC00) executable/dylib，CodeDirectory flags=0x2/嵌入
+> entitlements 校验通过）。本机 Linux 上的 `--xcode-sdk` 必须显式失败，显式本地
+> 工具链仍可通过 gitignored SDK 配置使用。真机 AMFI/entitlements/PAC 行为仍待
+> T-M2-16，不在本任务范围。
 
 ## 1. 需求与目标 ABI
 
