@@ -771,7 +771,7 @@
 | T-M2-06 | `display` 可移植核心与板级事实 | done | T-M1-02, T-M1-11 | `drivers/protocol/display-panel` DSI DCS/时序/scanout 校验核心 + `board.toml [display]` 来源化事实 + host tests + CI 链接（已验收 `0e4f2a4`） |
 | T-M2-07 | `touch` GT9886 可移植核心与板级事实 | done | T-M1-02, T-M1-10 | `drivers/protocol/touch-core`（版本块/事件帧/坐标/触摸点状态/784 B 配置校验）+ `board.toml` 来源化事实 + fixtures + host tests（已验收 `5a533e5`） |
 | T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | done | T-M1-10 | `drivers/soc/sm8150/charger-fg` SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml [power]` 来源化事实 + host tests（已验收 `39b1083`） |
-| T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | todo | T-M1-12 | 按 pinned Linux/DTS 来源实现 OPP/域映射与 DVFS 可移植核心 + host tests；不硬填频率表 |
+| T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | done | T-M1-12 | `soc/sm8150/cpu` 新增 OSM DVFS/OPP 核心与 `board.toml [cpu.dvfs]` 来源化 55 OPP/3 域事实 + host tests（已验收 `892eb09`） |
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | todo | T-M0-02 | 固定 arm64e/iOS 用户态工具与 dylib 构建所需开源工具链/头文件/签名流程（无合规工具链则阻塞报告），确定性 host 构建 + tests |
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
@@ -916,11 +916,11 @@
 - **非目标**：不做完整充电策略/温控/待机（M4）；不实现真机 PMIC 胶水（后续）；不接触设备。
 - **验收**：
   - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源完整；host/mutation 测试能失败。
-- **证据**：commit `39b1083`；`./tools/check` 534 项全绿；`./tools/build drivers` 12 模块 20/20（`soc/sm8150/charger-fg:sm8150_charger_fg_host`）；`tests/test_charger_fg.py` 24 项含 12 个 C/facts mutation；本地 aarch64-none-elf `sm8150_charger_fg.o` 编译/符号/marker 命中；`board.toml [power]` 新增 87 个来源化 SMB5/FG 字段、`pins/linux-reference.toml` 新增 8 条 raphael-dts 核验路径、platform manifest/文档；未测/遗留：真机 SPMI/VADC/IMA/FG SRAM/IRQ 胶水、真机寄存器/APSD/ICL/FG 换算取证、充电曲线/JEITA/温控/step charging/profile/校准/QNOVO/ESR/SOH/Xiaomi report_full 平滑/PM8150B v1-v2 SRAM 差异（留后续/T-M2-16）；kernel CI 自动触发 run `52501381217`（待结果回填）。
+- **证据**：commit `39b1083`；`./tools/check` 534 项全绿；`./tools/build drivers` 12 模块 20/20（`soc/sm8150/charger-fg:sm8150_charger_fg_host`）；`tests/test_charger_fg.py` 24 项含 12 个 C/facts mutation；本地 aarch64-none-elf `sm8150_charger_fg.o` 编译/符号/marker 命中；`board.toml [power]` 新增 87 个来源化 SMB5/FG 字段、`pins/linux-reference.toml` 新增 8 条 raphael-dts 核验路径、platform manifest/文档；未测/遗留：真机 SPMI/VADC/IMA/FG SRAM/IRQ 胶水、真机寄存器/APSD/ICL/FG 换算取证、充电曲线/JEITA/温控/step charging/profile/校准/QNOVO/ESR/SOH/Xiaomi report_full 平滑/PM8150B v1-v2 SRAM 差异（留后续/T-M2-16）；kernel CI run `52501381217` 成功（host CI `52501381340` 成功）。
 
 ### T-M2-09 — `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP）
 
-- **状态**：todo
+- **状态**：done（验收 commit `892eb09`；`./tools/check` 564 项全绿、`./tools/build drivers` 12 模块 21/21；新增 `tests/test_cpu_dvfs.py` 30 项含 18 个 mutation；原 PSCI/拓扑 API 未回归；`xnu-tree verify` 5 patches 未回归；无真机 MMIO/时钟框架胶水，留后续/T-M2-16）
 - **依赖**：T-M1-12
 - **目标**：补齐 M1 遗留的最小 cpufreq/DVFS 可移植核心：按 pinned Linux `qcom,cpufreq-hw`/OSM/DTS 来源实现频域/OPP/硬件 DVFS 寄存器映射与频率切换校验，不硬填频率表；host 可测、CI 可链接。
 - **范围**：
@@ -930,7 +930,7 @@
 - **非目标**：不做 thermal/能效/governor/真机频率验证；不改已验收 PSCI API；不接触设备。
 - **验收**：
   - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源与待取证项完整；测试能失败。
-- **证据**：验收后由主控回填 commit、CI run、测试输出与证据路径。
+- **证据**：commit `892eb09`；`./tools/check` 564 项全绿；`./tools/build drivers` 12 模块 21/21（`soc/sm8150/cpu:sm8150_cpu_dvfs_host`）；`tests/test_cpu_dvfs.py` 30 项含 18 个 mutation；`board.toml [cpu.dvfs]` 24 标量/3 频域/55 OPP 来源化事实，`pins/linux-reference.toml` 新增/核验 `qcom-cpufreq-hw.c` 等 4 路径；本地 aarch64-none-elf `sm8150_cpu_dvfs.o` 编译/符号/marker 命中；未测/遗留：真机 MMIO/时钟框架胶水、真实硬件 LUT/boost 行、逐 OPP 电压（DTS 无 `opp-microvolt`）、GPLL0 alternate rate、per-core DCVS 状态、thermal/governor/LMH/OSM-L3 互连/RPMh 投票（后续/T-M2-16）；kernel CI 自动触发 run `52506338890`（待结果回填）。
 
 ### T-M2-10 — Userland 构建工具链 pin 与宿主构建框架
 
