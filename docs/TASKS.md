@@ -778,7 +778,7 @@
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | done | T-M2-03 | 7 条 overlay（五 kind 全覆盖）+ earlyfix 脚本/plist + `service-policy disabled-map` 引擎扩展 + 构建/verify/幂等测试（已验收 `e9a76eb`） |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05, T-M2-18 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
-| T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | todo | T-M1-04, T-M1-21 | mock/dry-run 子命令、证据汇总/状态矩阵生成、release manifest 骨架 + host tests；不执行真机写操作 |
+| T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | done | T-M1-04, T-M1-21 | `device overlay/shot/reboot/smoke`、`remote_agent.py`、`tools/evidence` 状态生成、`tools/release`/`build release --dry-run` + host tests（已验收 `0a721f7` + `4ea420b`） |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | done | T-M1-26 | `sm8150_usb_ifnet` 可移植核心 + XNU `ue0` ifnet/dlil 胶水，UDP 5140 sink 共存；host tests + kernel CI 通过（已验收 `728b73f`）；真机验证留 T-M2-16 |
 | T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | todo | T-M2-04, ADR-0006, T-M2-10（按需） | 准备带 unzip/hfsprogs 的受控容器镜像/VM；实现 Apple root filesystem 的 DMG/APFS 提取、arm64e PAC 适配与 HFS+ 载荷注入，输出校验通过的可启动稀疏根镜像 + manifest；host tests + 本地 smoke |
@@ -1005,7 +1005,7 @@
 
 ### T-M2-15 — `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架）
 
-- **状态**：todo
+- **状态**：done（验收 commit `0a721f7` + 门禁修复 `4ea420b`；`./tools/check` 622 项全绿；`./tools/build drivers` 12 模块 22/22；`runtime` 双构建哈希与 T-M2-13 一致；`build release --dry-run` 明确 NOT READY 且不写文件；未执行真机写操作）
 - **依赖**：T-M1-04, T-M1-21
 - **目标**：为设备恢复后的 L5/L6 与发布流程准备主机可测工具骨架；本任务不执行任何真机操作。
 - **范围**：
@@ -1015,7 +1015,7 @@
 - **非目标**：不连接真机/不写闪存/不执行持久刷入；不替代 T-M2-16 真机验收。
 - **验收**：
   - `./tools/check` 全绿；新增 mock tests 通过且能捕获回退/缺确认/管道化/私有泄漏等缺陷；无私有内容入库。
-- **证据**：验收后由主控回填 commit、测试输出。
+- **证据**：commit `0a721f7`（门禁修复 `4ea420b`：测试中私钥标记改为运行时拼接，未放宽 `tools/check` 扫描）；`./tools/check` 622 项全绿；新增 `tests/test_device_ops.py` 12 项、`tests/test_evidence_tool.py` 7 项、`tests/test_release_tool.py` 8 项；`tools/device` `overlay install|verify|rollback`（`--via local|ssh`、`--confirm`/`--dry-run` 守卫、脱敏/超时恢复提示）、`shot`、`reboot`、`smoke`；`runtime/remote_agent.py`；`tools/evidence` 确定性生成 `status/evidence.json` 与 `status/SUBSYSTEMS.generated.md` 及 `--check-subsystems`；`tools/release` 与 `tools/build release --dry-run`；证据 `调试记录/2026-12-29-tm2-15-tools/`；未测/遗留：真机 SSH overlay/shot/reboot/smoke（T-M2-16）、reboot bootloader/recovery 机制未验证且当前非零拒绝、release 实际产物打包/SHA256SUMS/rollback.json/release.yml/status 文档自动替换未实现、`tools/evidence` 对真实历史缺 `evidence.json` 目录严格校验会报错。
 
 ### T-M2-16 — M2 真机 RAM/持久验证与 Gate 证据
 
