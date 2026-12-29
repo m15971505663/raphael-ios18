@@ -594,31 +594,63 @@ def load_patch_metadata(root: Path) -> list[dict[str, Any]]:
     return result
 
 
-def _check_symlink_components(root: Path, raw: str) -> tuple[Path | None, str | None]:
-    if "\x00" in raw or "\\" in raw:
-        return None, "authorized_keys path contains invalid characters"
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        if any(part == ".." for part in candidate.parts):
-            return None, "authorized_keys path must not contain '..'"
-        current = root.resolve()
-        parts = candidate.parts
-    else:
-        if any(part == ".." for part in candidate.parts):
-            return None, "authorized_keys path must not contain '..'"
-        current = Path(candidate.anchor)
-        parts = candidate.parts[1:]
+def _walk_no_symlink(base: Path, parts: tuple[str, ...] | list[str]) -> str | None:
+    current = base
     for index, part in enumerate(parts):
         current = current / part
         try:
             st = current.lstat()
         except OSError:
-            return None, "authorized_keys input does not exist"
+            return "authorized_keys input does not exist"
         if stat.S_ISLNK(st.st_mode):
-            return None, "authorized_keys path symlink is not allowed"
+            return "authorized_keys path symlink is not allowed"
         if index < len(parts) - 1 and not stat.S_ISDIR(st.st_mode):
-            return None, "authorized_keys parent path is not a directory"
-    return current, None
+            return "authorized_keys parent path is not a directory"
+    return None
+
+
+def _check_symlink_components(root: Path, raw: str) -> tuple[Path | None, str | None]:
+    if "\x00" in raw or "\\" in raw:
+        return None, "authorized_keys path contains invalid characters"
+    candidate = Path(raw)
+    if any(part == ".." for part in candidate.parts):
+        return None, "authorized_keys path must not contain '..'"
+    resolved_root = root.resolve()
+    if not candidate.is_absolute():
+        err = _walk_no_symlink(resolved_root, candidate.parts)
+        if err:
+            return None, err
+        return resolved_root / candidate, None
+    # Absolute paths outside the repository may legitimately traverse platform
+    # symlinks such as /var -> /private/var or /tmp -> /private/tmp on macOS.
+    # Reject a symlink at the final input path and any symlink component while
+    # walking inside the repository root (including a symlinked parent dir).
+    try:
+        final_st = candidate.lstat()
+    except OSError:
+        return None, "authorized_keys input does not exist"
+    if stat.S_ISLNK(final_st.st_mode):
+        return None, "authorized_keys path symlink is not allowed"
+    lexical_root_forms = (resolved_root, Path(os.path.abspath(root)))
+    for form in lexical_root_forms:
+        try:
+            lexical = Path(os.path.normpath(str(candidate)))
+            rel = lexical.relative_to(form)
+        except ValueError:
+            continue
+        err = _walk_no_symlink(resolved_root, rel.parts)
+        if err:
+            return None, err
+        return candidate, None
+    try:
+        resolved_candidate = candidate.resolve()
+        rel_resolved = resolved_candidate.relative_to(resolved_root)
+    except (OSError, ValueError):
+        return candidate, None
+    err = _walk_no_symlink(resolved_root, rel_resolved.parts)
+    if err:
+        return None, err
+    return candidate, None
 
 
 def _check_authorized_keys_location(root: Path, path: Path) -> None:
