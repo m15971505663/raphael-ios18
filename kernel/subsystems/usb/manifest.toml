@@ -1,21 +1,26 @@
 schema_version = 1
 name = "usb"
 status = "porting"
-description = "SM8150/raphael DWC3 device mode core, CDC-ECM gadget and kernel log UDP 5140 framing"
+description = "SM8150/raphael DWC3 device mode core, HS PHY/event/TRB/EP0/CDC-ECM transfer engine and kernel log UDP 5140 glue"
 depends = ["platform"]
 modules = ["soc/sm8150/usb"]
 host_tests = [
   "drivers/soc/sm8150/usb/tests/test_usb.c",
+  "drivers/soc/sm8150/usb/tests/test_usb_phy.c",
+  "drivers/soc/sm8150/usb/tests/test_usb_xfer.c",
+  "drivers/soc/sm8150/usb/tests/test_usb_glue.c",
   "tests/test_usb_driver.py",
+  "tests/test_usb_glue.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-16: bind DWC3/PHY/clock MMIO and event/TRB/IOKit glue plus runtime MAC, then collect USB enumeration and UDP 5140 log evidence on device"
+next_action = "T-M1-16: run RAM-boot smoke to collect on-device USB enumeration/UDP 5140 evidence and verify PHY rails/GDSC/clock/runtime ADT MAC property injection"
 limits = [
-  "Portable core only: kernel glue must supply DWC3 wrapper/PHY/clock MMIO/reset/PHY callbacks, event-buffer DMA, DWC3 event/TRB endpoint data path and XNU IOKit attachment; no HS PHY register sequence or event/control-transfer engine is implemented in this task",
-  "High-speed USB2 only (board max_speed=high-speed, usb_nop_phy, QMP USB3/DP PHY disabled); USB host/mass storage/SSH server (T-M1-15) and Wi-Fi are out of scope",
-  "Local MAC addresses are runtime/private-lock injected only; no real MAC, keys or secrets are stored in the repository",
-  "No unsourced delay/retry value or diagnostic boot-arg is added; polling bounds are copied from the pinned Linux DWC3 sources",
+  "Runtime local/peer MACs are injected from ADT /chosen properties generated from the gitignored private lock (boot/adt --usb-mac-from-lock); no MAC is stored in the repository. device.lock.toml currently lacks usb_peer_mac: T-M1-16 must add it or configure the host interface MAC",
+  "HS PHY regulator rails (vdda-pll/vdda33/vdda18) have no board mapping; phy_power stays an optional injected hook pending T-M1-16 evidence",
+  "DWC3 GIC SPI 133 is recorded; XNU uses a polled event-buffer kernel thread (1 ms pinned run/stop poll interval) because the Apple interrupt-controller path is not adapted for SM8150",
+  "High-speed USB2 only (board max_speed=high-speed, usb_nop_phy, QMP USB3/DP PHY disabled); USB host/mass storage/SSH server (T-M1-15, deferred to M2) and Wi-Fi are out of scope",
+  "No unsourced delay/retry value or diagnostic boot-arg is added; polling bounds are copied from the pinned Linux DWC3/GDSC/reset sources",
   "No on-device USB enumeration/UDP 5140 evidence until T-M1-16",
 ]

@@ -228,6 +228,69 @@ UFS_QMP_TABLES = (
 UFS_SCALAR_FIELDS = (
     UFS_STRING_FIELDS + UFS_HEX_FIELDS + UFS_INT_FIELDS + UFS_QMP_TABLES
 )
+USB_PHY_STRING_FIELDS = ("compatible",)
+USB_PHY_HEX_FIELDS = (
+    "utmi_ctrl0_offset",
+    "utmi_ctrl0_sleepm",
+    "utmi_ctrl5_offset",
+    "utmi_ctrl5_por",
+    "ctrl_common0_offset",
+    "ctrl_common0_siddq",
+    "ctrl_common0_fsel_mask",
+    "ctrl_common1_offset",
+    "ctrl_common1_vbusvldextsel0",
+    "ctrl_common1_pllbtune",
+    "ctrl_common2_offset",
+    "ctrl_common2_vregbypass",
+    "ctrl1_offset",
+    "ctrl1_vbusvldext0",
+    "ctrl2_offset",
+    "ctrl2_usb2_auto_resume",
+    "ctrl2_usb2_suspend_n",
+    "ctrl2_usb2_suspend_n_sel",
+    "override_x0_offset",
+    "override_x1_offset",
+    "override_x2_offset",
+    "override_x3_offset",
+    "param_ovrd_mask",
+    "cfg0_offset",
+    "cfg0_datapath_ctrl_override_en",
+    "cfg0_cmn_ctrl_override_en",
+    "refclk_ctrl_offset",
+    "refclk_sel_mask",
+    "refclk_sel_default",
+)
+USB_PHY_INT_FIELDS = ("reset_delay_min_us", "reset_delay_max_us")
+USB_PHY_TABLES = ("param_override",)
+USB_PHY_SCALAR_FIELDS = (
+    USB_PHY_STRING_FIELDS + USB_PHY_HEX_FIELDS + USB_PHY_INT_FIELDS +
+    USB_PHY_TABLES
+)
+USB_GLUE_HEX_FIELDS = (
+    "event_count_mask",
+    "event_count_ehb",
+    "geventsiz_intmask",
+    "usb30_prim_bcr_offset",
+    "qusb2phy_prim_bcr_offset",
+    "reset_mask",
+    "gdsc_gdscr_offset",
+    "gdsc_cfg_offset",
+    "gdsc_sw_collapse_mask",
+    "gdsc_power_up_complete",
+    "gdsc_power_down_complete",
+)
+USB_GLUE_INT_FIELDS = (
+    "irq_gic_spi",
+    "event_buffer_size",
+    "ep0_setup_trb_len",
+    "ep0_buffer_size",
+    "ep0_trb_count",
+    "status_poll_interval_us",
+    "reset_delay_us",
+    "gdsc_status_poll_timeout_us",
+    "gdsc_enable_delay_us",
+)
+USB_GLUE_SCALAR_FIELDS = USB_GLUE_HEX_FIELDS + USB_GLUE_INT_FIELDS
 BOARD_STRING_FIELDS = {
     "project": ("name", "device", "soc"),
     "adt": (
@@ -1048,6 +1111,10 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
         _validate_cpu_section(root, data.get("cpu"), errors)
     if "usb" in data:
         _validate_usb_section(root, data.get("usb"), data.get("clock"), errors)
+    if "usb_phy" in data:
+        _validate_usb_phy_section(root, data.get("usb_phy"), errors)
+    if "usb_glue" in data:
+        _validate_usb_glue_section(root, data.get("usb_glue"), errors)
     if "boot" in data:
         _validate_boot_section(root, data.get("boot"), data.get("storage"), errors)
     if "ufs" in data:
@@ -1674,6 +1741,113 @@ def _validate_usb_section(
         and host == device
     ):
         errors.append(f"{rel}.host_address must differ from device_address")
+
+
+def _validate_usb_phy_section(root: Path, usb_phy: object,
+                              errors: list[str]) -> None:
+    """Validate optional [usb_phy] facts (T-M1-26) and their pinned sources."""
+    rel = f"{BOARD_REL}: [usb_phy]"
+    if not isinstance(usb_phy, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field in USB_PHY_STRING_FIELDS:
+        if not _is_nonempty_str(usb_phy.get(field)):
+            errors.append(f"{rel}.{field} must be a non-empty string")
+    for field in USB_PHY_HEX_FIELDS:
+        value = usb_phy.get(field)
+        if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+            errors.append(
+                f"{rel}.{field} must be a hex string (0x...), got {value!r}"
+            )
+        elif int(str(value), 16) > 0xFFFFFFFF:
+            errors.append(f"{rel}.{field} exceeds 32-bit range")
+    ints: dict[str, int] = {}
+    for field in USB_PHY_INT_FIELDS:
+        value = usb_phy.get(field)
+        if not _is_int(value) or value <= 0:
+            errors.append(f"{rel}.{field} must be a positive integer")
+        elif value > 0xFFFFFFFF:
+            errors.append(f"{rel}.{field} exceeds 32-bit range")
+        else:
+            ints[field] = value
+    if (
+        "reset_delay_min_us" in ints
+        and "reset_delay_max_us" in ints
+        and ints["reset_delay_max_us"] < ints["reset_delay_min_us"]
+    ):
+        errors.append(f"{rel}.reset_delay_max_us must be >= reset_delay_min_us")
+    table = usb_phy.get("param_override")
+    if not isinstance(table, list) or not table:
+        errors.append(f"{rel}.param_override must be a non-empty list")
+    else:
+        for index, entry in enumerate(table):
+            where = f"{rel}.param_override[{index}]"
+            if not isinstance(entry, dict):
+                errors.append(f"{where} must be a table")
+                continue
+            extra = set(entry) - {"value", "offset"}
+            if extra:
+                errors.append(
+                    f"{where} has unknown key(s): {', '.join(sorted(extra))}"
+                )
+            for key in ("value", "offset"):
+                raw = entry.get(key)
+                if not _is_nonempty_str(raw) or not HEX_STRING_RE.fullmatch(str(raw)):
+                    errors.append(
+                        f"{where}.{key} must be a hex string (0x...), got {raw!r}"
+                    )
+                elif int(str(raw), 16) > 0xFF:
+                    errors.append(f"{where}.{key} exceeds 8-bit range")
+    sources = usb_phy.get("sources")
+    if not isinstance(sources, dict):
+        errors.append(f"{rel}.sources must be a table")
+        return
+    for field in USB_PHY_SCALAR_FIELDS:
+        if field not in sources:
+            errors.append(f"{rel}.sources missing source for {field}")
+    for field, ref in sources.items():
+        if field not in USB_PHY_SCALAR_FIELDS:
+            errors.append(f"{rel}.sources.{field} does not name a field in [usb_phy]")
+            continue
+        errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
+
+
+def _validate_usb_glue_section(root: Path, usb_glue: object,
+                               errors: list[str]) -> None:
+    """Validate optional [usb_glue] facts (T-M1-26) and their pinned sources."""
+    rel = f"{BOARD_REL}: [usb_glue]"
+    if not isinstance(usb_glue, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field in USB_GLUE_HEX_FIELDS:
+        value = usb_glue.get(field)
+        if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+            errors.append(
+                f"{rel}.{field} must be a hex string (0x...), got {value!r}"
+            )
+        elif int(str(value), 16) > 0xFFFFFFFF:
+            errors.append(f"{rel}.{field} exceeds 32-bit range")
+    for field in USB_GLUE_INT_FIELDS:
+        value = usb_glue.get(field)
+        if not _is_int(value) or value <= 0:
+            errors.append(f"{rel}.{field} must be a positive integer, got {value!r}")
+        elif value > 0xFFFFFFFF:
+            errors.append(f"{rel}.{field} exceeds 32-bit range")
+    irq = usb_glue.get("irq_gic_spi")
+    if _is_int(irq) and not 0 <= irq <= 1020:
+        errors.append(f"{rel}.irq_gic_spi must be in 0..1020")
+    sources = usb_glue.get("sources")
+    if not isinstance(sources, dict):
+        errors.append(f"{rel}.sources must be a table")
+        return
+    for field in USB_GLUE_SCALAR_FIELDS:
+        if field not in sources:
+            errors.append(f"{rel}.sources missing source for {field}")
+    for field, ref in sources.items():
+        if field not in USB_GLUE_SCALAR_FIELDS:
+            errors.append(f"{rel}.sources.{field} does not name a field in [usb_glue]")
+            continue
+        errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
 
 
 def validate_board(root: Path) -> list[str]:

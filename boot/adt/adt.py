@@ -12,6 +12,7 @@ from adtlib import (
     AdtError,
     generate_adt,
     load_board,
+    load_usb_macs_from_device_lock,
     manifest_bytes,
     parse_adt,
     resolve_template_from_lock,
@@ -40,8 +41,24 @@ def cmd_generate(args: argparse.Namespace) -> int:
             template_path, _digest = resolve_template_from_lock(ROOT)
         template_bytes = template_path.read_bytes()
         root = parse_adt(template_bytes)
-        output_bytes, manifest = generate_adt(root, board_data)
-        output_bytes2, _manifest2 = generate_adt(parse_adt(template_bytes), board_data)
+        usb_mac = None
+        usb_peer_mac = None
+        if args.usb_mac_from_lock:
+            lock_path = (
+                Path(args.device_lock)
+                if args.device_lock
+                else ROOT / "boards" / "raphael" / "device.lock.toml"
+            )
+            usb_mac, usb_peer_mac = load_usb_macs_from_device_lock(lock_path)
+        output_bytes, manifest = generate_adt(
+            root, board_data, usb_mac=usb_mac, usb_peer_mac=usb_peer_mac
+        )
+        output_bytes2, _manifest2 = generate_adt(
+            parse_adt(template_bytes),
+            board_data,
+            usb_mac=usb_mac,
+            usb_peer_mac=usb_peer_mac,
+        )
         if output_bytes != output_bytes2:
             raise AdtError("generation is not byte-deterministic")
     except (OSError, AdtError) as exc:
@@ -108,6 +125,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=str(ROOT / "artifacts" / "adt" / "kernel.adt"),
     )
     p_gen.add_argument("--manifest", default=None)
+    p_gen.add_argument(
+        "--usb-mac-from-lock",
+        action="store_true",
+        help="inject runtime USB local/peer MAC properties into /chosen from the gitignored device lock (values are never printed)",
+    )
+    p_gen.add_argument(
+        "--device-lock",
+        default=None,
+        help="private device lock TOML (default: boards/raphael/device.lock.toml, only used with --usb-mac-from-lock)",
+    )
 
     p_val = sub.add_parser("validate", help="validate ADT binary structure/identity")
     p_val.add_argument("adt")

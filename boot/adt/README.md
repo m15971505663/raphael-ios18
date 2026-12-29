@@ -17,5 +17,13 @@ Minimal Apple Device Tree (ADT) generator/validator for M0 (`T-M0-10`).
 
 Applied identity fields: root `model`, `target-type`, `target-sub-type`,
 `compatible`; `/product/product-name`; `/chosen/crypto-hash-method`.
+Optional runtime MAC injection (`generate --usb-mac-from-lock [--device-lock
+<path>]`, T-M1-26): reads the gitignored private device lock at runtime
+(`[private_note].usb_mac` falling back to `wifi_mac`, plus
+`[private_note].usb_peer_mac`), validates both as non-zero unicast MACs, and
+adds 6-byte binary `/chosen` properties `raphael-usb-mac` and
+`raphael-usb-peer-mac` consumed by the XNU USB glue. Values are never printed
+or copied into the repository; the manifest only records
+`usb_mac_injected`/`usb_peer_mac_injected` booleans. Tests use synthetic MACs.
 The template never enters git; tests use synthetic minimal ADT fixtures.
 This is an M0 generator/validator only — on-device ADT boot validation is M1.

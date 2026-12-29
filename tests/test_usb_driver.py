@@ -382,8 +382,19 @@ class UsbBoardAndHeaderSyncTest(unittest.TestCase):
         module = json.loads((MODULE_DIR / "module.json").read_text(encoding="utf-8"))
         self.assertEqual(module["name"], "sm8150_usb")
         self.assertEqual(module["subsystem"], "usb")
-        self.assertEqual(module["exports"], ["include/sm8150_usb.h"])
-        self.assertEqual(module["depends"], ["soc/sm8150/clock-rpmh"])
+        self.assertEqual(
+            module["exports"],
+            [
+                "include/sm8150_usb.h",
+                "include/sm8150_usb_phy.h",
+                "include/sm8150_usb_xfer.h",
+                "include/sm8150_usb_glue.h",
+                "include/sm8150_usb_xnu.h",
+            ],
+        )
+        self.assertEqual(
+            module["depends"], ["common/kernel-log", "soc/sm8150/clock-rpmh"]
+        )
         self.assertEqual(module["link_check"]["symbol"], "sm8150_usb_init")
         self.assertEqual(module["link_check"]["marker"], "raphael-ios18-sm8150-usb-module")
         source_text = SOURCE.read_text(encoding="utf-8")

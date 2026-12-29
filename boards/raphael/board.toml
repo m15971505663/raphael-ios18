@@ -426,6 +426,129 @@ host_address = "spec:docs/ARCHITECTURE.md#8.2"
 device_address = "spec:docs/ARCHITECTURE.md#8.2"
 log_udp_port = "spec:docs/ARCHITECTURE.md#8.2"
 
+[usb_phy]
+# T-M1-26 SM8150/raphael USB2 HS PHY (femto-v2) facts transcribed from the
+# pinned mainline phy-qcom-snps-femto-v2.c and the raphael overlay
+# qcom,param-override-seq pairs. The property pairs are <value offset> writes
+# (pinned raphael-dts drivers/usb/phy/phy-msm-snps-hs.c:335-349,418-420).
+compatible = "qcom,sm8150-usb-hs-phy"
+reset_delay_min_us = 100
+reset_delay_max_us = 150
+utmi_ctrl0_offset = "0x3c"
+utmi_ctrl0_sleepm = "0x1"
+utmi_ctrl5_offset = "0x50"
+utmi_ctrl5_por = "0x2"
+ctrl_common0_offset = "0x54"
+ctrl_common0_siddq = "0x4"
+ctrl_common0_fsel_mask = "0x70"
+ctrl_common1_offset = "0x58"
+ctrl_common1_vbusvldextsel0 = "0x10"
+ctrl_common1_pllbtune = "0x20"
+ctrl_common2_offset = "0x5c"
+ctrl_common2_vregbypass = "0x1"
+ctrl1_offset = "0x60"
+ctrl1_vbusvldext0 = "0x1"
+ctrl2_offset = "0x64"
+ctrl2_usb2_auto_resume = "0x1"
+ctrl2_usb2_suspend_n = "0x4"
+ctrl2_usb2_suspend_n_sel = "0x8"
+override_x0_offset = "0x6c"
+override_x1_offset = "0x70"
+override_x2_offset = "0x74"
+override_x3_offset = "0x78"
+param_ovrd_mask = "0xff"
+cfg0_offset = "0x94"
+cfg0_datapath_ctrl_override_en = "0x1"
+cfg0_cmn_ctrl_override_en = "0x2"
+refclk_ctrl_offset = "0xa0"
+refclk_sel_mask = "0x3"
+refclk_sel_default = "0x2"
+param_override = [
+  { value = "0x83", offset = "0x70" },
+  { value = "0x2c", offset = "0x74" },
+]
+
+[usb_phy.sources]
+compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3450-3451"
+reset_delay_min_us = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:409"
+reset_delay_max_us = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:409"
+utmi_ctrl0_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:20-21"
+utmi_ctrl0_sleepm = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:20-21"
+utmi_ctrl5_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:30-31"
+utmi_ctrl5_por = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:30-31"
+ctrl_common0_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:33-36"
+ctrl_common0_siddq = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:33-36"
+ctrl_common0_fsel_mask = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:33-36"
+ctrl_common1_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:39-41"
+ctrl_common1_vbusvldextsel0 = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:39-41"
+ctrl_common1_pllbtune = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:39-41"
+ctrl_common2_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:43-44"
+ctrl_common2_vregbypass = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:43-44"
+ctrl1_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:46-47"
+ctrl1_vbusvldext0 = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:46-47"
+ctrl2_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:49-52"
+ctrl2_usb2_auto_resume = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:49-52"
+ctrl2_usb2_suspend_n = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:49-52"
+ctrl2_usb2_suspend_n_sel = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:49-52"
+override_x0_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:54-58"
+override_x1_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:54-58"
+override_x2_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:54-58"
+override_x3_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:54-58"
+param_ovrd_mask = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:54-58"
+cfg0_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:60-62"
+cfg0_datapath_ctrl_override_en = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:60-62"
+cfg0_cmn_ctrl_override_en = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:60-62"
+refclk_ctrl_offset = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:64-66"
+refclk_sel_mask = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:64-66"
+refclk_sel_default = "linux:mainline:drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c:64-66"
+param_override = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/raphael/raphael-sm8150.dtsi:226-230"
+
+[usb_glue]
+# T-M1-26 DWC3 event/TRB/EP0, GCC reset/PDN facts and the bounded poll
+# interval used by the XNU event pump.
+irq_gic_spi = 133
+event_buffer_size = 4096
+event_count_mask = "0xfffc"
+event_count_ehb = "0x80000000"
+geventsiz_intmask = "0x80000000"
+ep0_setup_trb_len = 8
+ep0_buffer_size = 512
+ep0_trb_count = 2
+status_poll_interval_us = 1000
+usb30_prim_bcr_offset = "0xf000"
+qusb2phy_prim_bcr_offset = "0x12000"
+reset_mask = "0x1"
+reset_delay_us = 1
+gdsc_gdscr_offset = "0xf004"
+gdsc_cfg_offset = "0x4"
+gdsc_sw_collapse_mask = "0x1"
+gdsc_power_up_complete = "0x10000"
+gdsc_power_down_complete = "0x8000"
+gdsc_status_poll_timeout_us = 1500
+gdsc_enable_delay_us = 1
+
+[usb_glue.sources]
+irq_gic_spi = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:3657"
+event_buffer_size = "linux:mainline:drivers/usb/dwc3/core.h:54"
+event_count_mask = "linux:mainline:drivers/usb/dwc3/core.h:78"
+event_count_ehb = "linux:mainline:drivers/usb/dwc3/core.h:79"
+geventsiz_intmask = "linux:mainline:drivers/usb/dwc3/core.h:350"
+ep0_setup_trb_len = "linux:mainline:drivers/usb/dwc3/ep0.c:288-289"
+ep0_buffer_size = "linux:mainline:drivers/usb/dwc3/core.h:48"
+ep0_trb_count = "linux:mainline:drivers/usb/dwc3/gadget.c:4569-4571"
+status_poll_interval_us = "linux:mainline:drivers/usb/dwc3/gadget.c:2606"
+usb30_prim_bcr_offset = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3717"
+qusb2phy_prim_bcr_offset = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3706"
+reset_mask = "linux:mainline:drivers/clk/qcom/reset.c:25-42"
+reset_delay_us = "linux:mainline:drivers/clk/qcom/reset.c:19"
+gdsc_gdscr_offset = "linux:mainline:drivers/clk/qcom/gcc-sm8150.c:3460-3467"
+gdsc_cfg_offset = "linux:mainline:drivers/clk/qcom/gdsc.c:34"
+gdsc_sw_collapse_mask = "linux:mainline:drivers/clk/qcom/gdsc.c:26"
+gdsc_power_up_complete = "linux:mainline:drivers/clk/qcom/gdsc.c:31"
+gdsc_power_down_complete = "linux:mainline:drivers/clk/qcom/gdsc.c:32"
+gdsc_status_poll_timeout_us = "linux:mainline:drivers/clk/qcom/gdsc.c:49"
+gdsc_enable_delay_us = "linux:mainline:drivers/clk/qcom/gdsc.c:293"
+
 [wifi]
 chip = "WCN3990"
 transport = "snoc"

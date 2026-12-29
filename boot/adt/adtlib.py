@@ -279,6 +279,77 @@ def _set_prop(node: Node, path: str, key: str, value: bytes) -> bool:
     return True
 
 
+def _set_or_add_prop(node: Node, key: str, value: bytes) -> bool:
+    prop = node.get(key)
+    if prop is None:
+        key_bytes = key.encode("utf-8")
+        if not key_bytes or len(key_bytes) >= KEY_SIZE:
+            raise AdtError(f"property key does not fit 32-byte field: {key!r}")
+        node.properties.append(
+            Property(key=key, key_raw=key_bytes + b"\0" * (KEY_SIZE - len(key_bytes)),
+                     value=value, flag=0)
+        )
+        return True
+    if prop.value == value:
+        return False
+    prop.value = value
+    return True
+
+
+def _validate_runtime_mac(value: bytes, label: str) -> bytes:
+    if not isinstance(value, (bytes, bytearray)) or len(value) != 6:
+        raise AdtError(f"{label} must be exactly 6 bytes")
+    raw = bytes(value)
+    if raw == b"\0" * 6 or (raw[0] & 1) != 0:
+        raise AdtError(f"{label} must be a non-zero unicast MAC")
+    return raw
+
+
+def _parse_mac_text(text: object, label: str) -> bytes:
+    if not isinstance(text, str):
+        raise AdtError(f"{label} must be a MAC text string")
+    cleaned = text.strip().replace(":", "").replace("-", "")
+    if len(cleaned) != 12:
+        raise AdtError(f"{label} must contain 6 hex bytes")
+    try:
+        raw = bytes.fromhex(cleaned)
+    except ValueError as exc:
+        raise AdtError(f"{label} must contain 6 hex bytes") from exc
+    return _validate_runtime_mac(raw, label)
+
+
+def load_usb_macs_from_device_lock(lock_path: Path) -> tuple[bytes, bytes]:
+    """Read runtime USB local/peer MACs from a gitignored device lock.
+
+    The lock is read at runtime by the host tool; values are returned to the
+    caller and never printed or copied into the repository. Accepted keys are
+    [private_note].usb_mac (falling back to wifi_mac) and
+    [private_note].usb_peer_mac.
+    """
+    lock_path = Path(lock_path)
+    if not lock_path.is_file():
+        raise AdtError(f"private device lock not found: {lock_path}")
+    try:
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise AdtError(f"invalid device lock TOML {lock_path}: {exc}") from exc
+    note = lock.get("private_note")
+    if not isinstance(note, dict):
+        raise AdtError("device lock missing [private_note] table")
+    if "usb_mac" in note:
+        local = _parse_mac_text(note.get("usb_mac"), "private_note.usb_mac")
+    elif "wifi_mac" in note:
+        local = _parse_mac_text(note.get("wifi_mac"), "private_note.wifi_mac")
+    else:
+        raise AdtError("device lock missing [private_note].usb_mac/wifi_mac")
+    if "usb_peer_mac" not in note:
+        raise AdtError("device lock missing [private_note].usb_peer_mac")
+    peer = _parse_mac_text(note.get("usb_peer_mac"), "private_note.usb_peer_mac")
+    if local == peer:
+        raise AdtError("device lock USB local and peer MACs must differ")
+    return local, peer
+
+
 def validate_required_structure(root: Node) -> tuple[Node, Node]:
     if root.name != "device-tree":
         raise AdtError(f"root node name is {root.name!r}, expected 'device-tree'")
@@ -296,11 +367,18 @@ def validate_required_structure(root: Node) -> tuple[Node, Node]:
 def generate_adt(
     root: Node,
     board_data: dict,
+    *,
+    usb_mac: bytes | None = None,
+    usb_peer_mac: bytes | None = None,
 ) -> tuple[bytes, dict[str, object]]:
     """Apply board identity fields to a parsed template and serialize it."""
     identity = _identity_from_board(board_data)
     product, chosen = validate_required_structure(root)
     updated: list[str] = []
+    if usb_mac is not None:
+        usb_mac = _validate_runtime_mac(usb_mac, "usb_mac")
+    if usb_peer_mac is not None:
+        usb_peer_mac = _validate_runtime_mac(usb_peer_mac, "usb_peer_mac")
 
     if _set_prop(root, "/", "model", _string_value(str(identity["model"]))):
         updated.append("/model")
@@ -325,6 +403,14 @@ def generate_adt(
         _string_value(str(identity["crypto_hash_method"])),
     ):
         updated.append("/chosen/crypto-hash-method")
+    if usb_mac is not None and _set_or_add_prop(
+        chosen, "raphael-usb-mac", usb_mac
+    ):
+        updated.append("/chosen/raphael-usb-mac")
+    if usb_peer_mac is not None and _set_or_add_prop(
+        chosen, "raphael-usb-peer-mac", usb_peer_mac
+    ):
+        updated.append("/chosen/raphael-usb-peer-mac")
 
     output = serialize_adt(root)
     # Self-check serialized bytes parse back identically.
@@ -339,6 +425,8 @@ def generate_adt(
         "identity": identity,
         "updated_properties": updated,
         "required_fields_present": True,
+        "usb_mac_injected": usb_mac is not None,
+        "usb_peer_mac_injected": usb_peer_mac is not None,
     }
     return output, manifest
 

@@ -34,6 +34,12 @@
 # drivers/spmi/spmi-pmic-arb.c, drivers/soc/qcom/rpmh-rsc.c and
 # drivers/soc/qcom/rpmh-internal.h were verified (HTTP 200) at the same
 # pinned mainline commit.
+# T-M1-26 additions (USB HS PHY/DWC3 EP0/GDSC/legacy ether): drivers/phy/qualcomm/
+# phy-qcom-snps-femto-v2.c, drivers/usb/dwc3/ep0.c, drivers/clk/qcom/gdsc.c,
+# drivers/clk/qcom/gdsc.h and drivers/usb/gadget/legacy/ether.c were verified
+# (HTTP 200) at the same pinned mainline commit; raphael-dts
+# drivers/usb/phy/phy-msm-snps-hs.c was verified (HTTP 200) at the pinned
+# raphael-dts commit as the qcom,param-override-seq sequence source.
 # T-M1-25 additions (UFSHCI/QMP PHY): include/ufs/ufshci.h, include/ufs/ufs.h,
 # include/ufs/ufshcd.h, include/uapi/scsi/scsi_bsg_ufs.h, include/scsi/scsi_proto.h,
 # drivers/ufs/core/ufshcd.c, drivers/ufs/host/ufshcd-pltfrm.c,
@@ -82,6 +88,11 @@ paths = [
   "drivers/usb/dwc3/gadget.c",
   "drivers/usb/dwc3/core.h",
   "drivers/usb/dwc3/gadget.h",
+  "drivers/usb/dwc3/ep0.c",
+  "drivers/phy/qualcomm/phy-qcom-snps-femto-v2.c",
+  "drivers/clk/qcom/gdsc.c",
+  "drivers/clk/qcom/gdsc.h",
+  "drivers/usb/gadget/legacy/ether.c",
   "drivers/usb/gadget/function/f_ecm.c",
   "drivers/usb/gadget/function/u_ether.c",
   "drivers/usb/gadget/function/u_ether.h",
@@ -156,4 +167,5 @@ paths = [
   "arch/arm64/boot/dts/qcom/pm8150b.dtsi",
   "arch/arm64/boot/dts/qcom/sm8150-qupv3.dtsi",
   "drivers/input/touchscreen/goodix.c",
+  "drivers/usb/phy/phy-msm-snps-hs.c",
 ]
