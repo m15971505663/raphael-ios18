@@ -301,6 +301,35 @@ def _validate_tooling(data: dict, errors: list[str]) -> None:
         _require_str(package, "url", label, errors)
         _require_sha256(package, "sha256", label, errors)
 
+    dropbear = _require_table(data, "dropbear", where, errors)
+    for key in (
+        "name",
+        "version",
+        "url",
+        "tag",
+        "archive_url",
+        "archive_sha256",
+        "license",
+        "adr",
+        "verified_with",
+    ):
+        _require_str(dropbear, key, f"{where} [dropbear]", errors)
+    _require_commit(dropbear, "commit", f"{where} [dropbear]", errors)
+    _require_sha256(dropbear, "archive_sha256", f"{where} [dropbear]", errors)
+    size = dropbear.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        errors.append(f"{where} [dropbear]: size must be a positive integer")
+    if dropbear.get("version") != "2024.86":
+        errors.append(f"{where} [dropbear]: version must be 2024.86")
+    if dropbear.get("tag") != "DROPBEAR_2024.86":
+        errors.append(f"{where} [dropbear]: tag must be DROPBEAR_2024.86")
+    archive_url = dropbear.get("archive_url")
+    if isinstance(archive_url, str) and isinstance(dropbear.get("tag"), str):
+        if dropbear["tag"] not in archive_url:
+            errors.append(
+                f"{where} [dropbear]: archive_url must reference tag {dropbear['tag']}"
+            )
+
     host = _require_table(data, "host_baseline", where, errors)
     for key in (
         "os",

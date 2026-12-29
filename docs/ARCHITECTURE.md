@@ -167,6 +167,7 @@ raphael-ios18/
 │   ├── darwin/                      # 自研 DarwinLoader/DarwinBoot（内存表/参数/ADT 交接）
 │   ├── adt/                         # board.toml + Apple 模板 → ADT 生成器 + tests
 │   ├── pack/                        # Android boot v2 打包器（内核/ADT/bootargs/FAT payload）+ tests
+│   ├── recovery/                    # recovery 诊断载荷契约（ADR-0009；实现归 image/recovery/）
 │   └── README.md
 ├── kernel/
 │   ├── lock.toml                    # 复用 pins/xnu.toml 或唯一化到此
@@ -202,6 +203,7 @@ raphael-ios18/
 ├── image/
 │   ├── build_rootfs.py              # IPSW → 基础 rootfs（HFS+ 稀疏镜像）+ manifest
 │   ├── firstboot/                   # 首启数据初始化/权限修复模板
+│   ├── recovery/                    # 最小 recovery 诊断载荷构建（ADR-0009/T-M2-02）
 │   ├── layout.py                    # 分区/大小计算与校验
 │   └── tests/
 ├── tools/
@@ -577,8 +579,9 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 | ADR-016 | 许可证 BSD-2-Clause-Patent；第三方代码按 Origin/许可/来源 pin 规则导入，预编译必须可溯源 | 合规与供应链；详见 `docs/adr/0007-license-and-provenance.md` |
 | ADR-017 | `main` + 特性分支、小步直接提交、提交前 `tools/check`；`host.yml` + `macos-15-intel` 验证 | 轻量工作流；详见 `docs/adr/0008-branch-and-ci.md` |
 | ADR-018 | 私有输入放 gitignored `inputs/`，由 `tools/inputs` 按本机 lock 校验；Apple/固件/密钥/设备标识不入库 | 安全边界；详见 `docs/adr/0008-branch-and-ci.md` |
+| ADR-019 | Recovery 诊断载荷采用 XNU/Darwin 用户态 arm64 Mach-O + 确定性 USTAR/manifest 契约（`boot/recovery/`、`pins/tooling.toml [dropbear]`）；拒绝独立 Linux initramfs/内核内 SSH；工具链/ifnet/overlay 阻塞显式登记 | M2 诊断链路与主线一致；详见 `docs/adr/0009-recovery-payload-abi.md` |
 
-> ADR 详细文档位于 `docs/adr/0001-…` 至 `0008-…`（文件名与上表对应）。
+> ADR 详细文档位于 `docs/adr/0001-…` 至 `0009-…`（文件名与上表对应）。
 
 ---
 

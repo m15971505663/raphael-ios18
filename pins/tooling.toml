@@ -21,6 +21,24 @@ sha256 = "d7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9"
 license = "AGPL-3.0"
 verified_with = "git ls-remote <url> refs/tags/v2.1.5-procursus8"
 
+[dropbear]
+# T-M2-01 recovery diagnostic SSH server source pin (ADR-0009, T-M2-02).
+# Verified 2026-12-29:
+#   git ls-remote https://github.com/mkj/dropbear refs/tags/DROPBEAR_2024.86
+#   -> 155639d40113a8ffc61aff3078e49f6e20090481 (lightweight tag)
+#   codeload tar.gz sha256/size verified locally.
+name = "mkj/dropbear"
+version = "2024.86"
+url = "https://github.com/mkj/dropbear"
+tag = "DROPBEAR_2024.86"
+commit = "155639d40113a8ffc61aff3078e49f6e20090481"
+archive_url = "https://codeload.github.com/mkj/dropbear/tar.gz/refs/tags/DROPBEAR_2024.86"
+archive_sha256 = "d16285f0233a2400a84affa0235e34a71c660908079c639fdef889c2e90c9f5f"
+size = 2838980
+license = "MIT-style (Dropbear) + public domain (LibTomCrypt/LibTomMath) + BSD-2-Clause/OpenSSH/PuTTY-derived components"
+adr = "docs/adr/0009-recovery-payload-abi.md"
+verified_with = "git ls-remote <url> refs/tags/DROPBEAR_2024.86; codeload tar.gz sha256sum/size"
+
 [python]
 minimum_version = "3.12"
 stdlib_toml = "tomllib"

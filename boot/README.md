@@ -78,6 +78,11 @@ T-M1-16). Neither runs on device.
   validated.
 - `boot/adt/` and `boot/pack/` own host-side ADT generation and Android boot
   v0/v2 packaging/validation (T-M0-09/T-M0-10/T-M1-20).
+- `boot/recovery/` owns the T-M2-01 recovery diagnostic payload contract
+  (ADR-0009: XNU/Darwin arm64 Mach-O payload bundle, init/network/SSH/key
+  conventions, blockers) and shares frozen constants with
+  `boot/common/include/raphael_recovery_payload.h`; the minimal payload build
+  implementation belongs to `image/recovery/` (T-M2-02).
 - `boot/integrate.py` owns T-M1-09 host-side boot-chain integration/packaging
   and T-M1-23 real-device boot v0 image integration (`--target device`) plus
   `boot-manifest.json` validation; it consumes prebuilt artifacts plus the
