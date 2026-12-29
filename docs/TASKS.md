@@ -766,7 +766,7 @@
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | done | T-M1-13, T-M1-14, T-M1-23（主机侧） | 目标 ABI/payload 格式/init 注入/网络与 SSH 构建链决策 ADR + 契约文档，解阻原 T-M1-15（已验收 `877f6a4`） |
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01, T-M2-10（ADR-0009 工具链前置） | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | done | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试（已验收 `5b15e97`） |
-| T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | todo | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试 + 本地 smoke |
+| T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | done | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试（已验收 `c283778`；真实 Apple 载荷组装拆至 T-M2-18） |
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | todo | T-M1-25 | 可移植读写/flush/durability 核心 + XNU HFS+ 读写挂载绑定 + host tests + kernel CI；写路径白名单/错误传播 |
 | T-M2-06 | `display` 可移植核心与板级事实 | todo | T-M1-02, T-M1-11 | DSI/MDP 配置、面板时序/命令数据驱动、亮度 DCS/scanout 校验核心 + `board.toml` 来源化事实 + host tests + CI 链接 |
 | T-M2-07 | `touch` GT9886 可移植核心与板级事实 | todo | T-M1-02, T-M1-10 | `drivers/protocol/touch-core`（版本块/事件帧/坐标/触摸点状态/784 B 配置校验）+ `board.toml` 引脚/总线/时钟事实 + fixtures + host tests + 胶水接口 |
@@ -776,10 +776,11 @@
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | todo | T-M2-03 | 声明式 overlay 条目与源码（service-policy/plist-edit/symlink/file-replace/firmware-stage）+ 构建/verify 测试；禁止手机手工改动 |
-| T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
+| T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05, T-M2-18 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | todo | T-M1-04, T-M1-21 | mock/dry-run 子命令、证据汇总/状态矩阵生成、release manifest 骨架 + host tests；不执行真机写操作 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | todo | T-M1-26 | 把 DWC3/ECM 原始帧与 XNU BSD `ifnet`/dlil 连接为 `ue0`，支持 IPv4/默认路由/DNS 与 socket/SSH 路径；host 测试 + kernel CI；真机验证留 T-M2-16 |
+| T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | todo | T-M2-04, ADR-0006, T-M2-10（按需） | 准备带 unzip/hfsprogs 的受控容器镜像/VM；实现 Apple root filesystem 的 DMG/APFS 提取、arm64e PAC 适配与 HFS+ 载荷注入，输出校验通过的可启动稀疏根镜像 + manifest；host tests + 本地 smoke |
 
 ### M2 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -788,7 +789,7 @@
 - [ ] PMIC 电量计/充电输入（T-M2-08，真机证据归 T-M2-16）
 - [ ] display DSI/MDP + 上电/背光/亮度（T-M2-06，真机证据归 T-M2-16）
 - [ ] touch GT9886 + 按键（T-M2-07，真机证据归 T-M2-16）
-- [ ] `image/build_rootfs.py` 产出可启动 rootfs（T-M2-04）
+- [ ] `image/build_rootfs.py` 产出可启动 rootfs（T-M2-04 布局/校验/编排/dry-run 已验收，真实 Apple 载荷组装未完成 → T-M2-18）
 - [ ] 最小 recovery 诊断载荷 init/网络/SSH（T-M1-15 → T-M2-01/02）
 - [ ] CPU 合成下 SpringBoard/Settings（T-M2-14 + T-M2-16）
 - [ ] runtime overlay 最小集（容器权限/early job/工具，T-M2-03/10/11/12/13）
@@ -848,7 +849,7 @@
 
 ### T-M2-04 — `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像）
 
-- **状态**：todo
+- **状态**：done（验收 commit `c283778`；`./tools/check` 447 项全绿、新增 `tests/test_image_rootfs.py` 23 项；`tools/build rootfs --check-layout` 通过；真实私有 IPSW `--dry-run` 通过且未写文件；本任务只交付布局/校验/容器编排/dry-run/manifest 骨架，**真实 Apple rootfs 组装未实现**（helper 在未实现组装前 exit 4 明确拒绝），拆分为 `T-M2-18`）
 - **依赖**：T-M0-03, T-M0-04, ADR-0006
 - **目标**：实现 rootfs 底包构建的主机可测最小链路：按 `board.toml` 分区/大小约束布局，IPSW→rootfs 基础镜像 + manifest；构建在一次性 Linux VM/容器内完成（ADR-0006），宿主不依赖 sudo/loop。
 - **范围**：
@@ -859,7 +860,7 @@
 - **非目标**：不实现运行时 overlay（T-M2-03/13）；不实现用户态启动/launchd（T-M2-14）；不向手机写入/刷机；不提交 IPSW/rootfs 镜像。
 - **验收**：
   - `./tools/check` 全绿；host tests 通过且负例能失败；`tools/build rootfs --dry-run` 可运行；若本机完成 smoke，记录产物哈希/大小/manifest 证据路径且不入库；无私有内容入库。
-- **证据**：验收后由主控回填 commit、测试输出、smoke 证据路径与哈希。
+- **证据**：commit `c283778`；`./tools/check` 447 项全绿；`./tools/build rootfs --check-layout` real board layout OK；真实私有 IPSW `--dry-run` 通过（大小/SHA256/ZIP/布局/Docker/宿主机 `fsck.hfsplus` 校验，未写文件）；合成 ZIP 容器 smoke 因默认 `ubuntu:24.04` 缺 `unzip` 按预期失败；证据目录 `调试记录/2026-12-29-tm2-04-rootfs/`；未测/遗留：Apple DMG/APFS 提取、arm64e PAC 适配、HFS+ 载荷注入（→ T-M2-18）、含 `unzip`/`hfsprogs` 的受控容器镜像、完整 8.68 GB IPSW 构建、真实 468 GiB 稀疏镜像 `fsck.hfsplus` 耗时、`rootfs.yml` 接入。
 
 ### T-M2-05 — `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水
 
@@ -1042,6 +1043,21 @@
 - **验收**：
   - `./tools/check` 全绿、`./tools/build drivers` 通过、`tools/xnu-tree verify` 可复现、kernel CI 成功且 manifest 校验通过；host/mutation 测试能失败；无私有内容入库。
 - **证据**：验收后由主控回填 commit、CI run、补丁/树哈希、测试输出。
+
+### T-M2-18 — `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs）
+
+- **状态**：todo
+- **依赖**：T-M2-04, ADR-0006, T-M2-10（按需；仅当需要 Mach-O/PAC 用户态处理时）
+- **目标**：在 T-M2-04 的布局/容器编排骨架上完成真实 Apple iOS 18.7.8 IPSW → 可启动稀疏 HFS+ 根镜像的组装与校验，满足 M2 Gate “`image/build_rootfs.py` 产出可启动 rootfs”。
+- **范围**：
+  - 准备可重复的受控容器镜像/VM 工具链（含 `unzip`、`hfsprogs` 及所需的 Apple 文件系统提取工具；来源/pin 与许可必须可溯源，缺失则先报告阻塞，不引入来源不明预编译二进制）。
+  - 实现/接入 Apple root filesystem 的 DMG/APFS 提取、arm64e PAC 适配（依据公开/本机私有输入与可溯源工具，不复制旧仓脚本/产物）、HFS+ 载荷注入与目录/权限/设备节点初始化；保持宿主不依赖 sudo/loop、输入私有文件不入库/不打印内容、输出只写 gitignored。
+  - 产出真实稀疏根镜像 + manifest（大小/sha256/IPSW 指纹/布局/工具版本），在 `T-M2-04` manifest 校验基础上扩展实际组装步骤校验；本机有 IPSW 时可做真实 smoke（记录脱敏证据到 `调试记录/`，产物不入库；完整构建耗时/磁盘预算需在报告写明）。
+  - host tests 用合成 fixture + fake/封装工具覆盖各步骤错误传播与确定性；真实 smoke 结果写入 `docs/STATUS.md`，未测项登记；不改 `docs/TASKS.md`。
+- **非目标**：不实现 runtime overlay 内容/安装（T-M2-03/13 已完成引擎）；不做用户态 launchd 启动（T-M2-14）；不接触设备/不写闪存；不提交 IPSW/rootfs 镜像/私有文件。
+- **验收**：
+  - `./tools/check` 全绿；host tests 通过且失败路径明确；如完成真实构建，产出镜像通过布局/manifest/`fsck.hfsplus` 校验并记录哈希与证据路径；工具链/许可来源完整；无私有内容入库。
+- **证据**：验收后由主控回填。
 
 ---
 
