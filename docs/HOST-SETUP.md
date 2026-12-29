@@ -209,4 +209,5 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
   ./tools/build userland --verify artifacts/userland-tools-ci/run1
   ```
   workflow 双构建 run1/run2、`diff -r` 确定性、`--verify` 校验 Mach-O arm64e/`CS_ADHOC`/嵌入 entitlements，打印 sha256/manifest 并上传 `userland-tools` artifact（`bin/{fbsopen,sbswake,sweettouch,sweetreboot,sweetdhcp}` + `manifest.json`；产物不入库）。
+- 已验证（2026-12-30）：macOS `userland.yml` CI run `52610792708` 成功（`macos-15-intel`，Xcode 16.4/16F6，SDK `iphoneos18.5`，ldid `v2.1.5-procursus8 -Cadhoc`）；artifact `userland-tools`：五个 `MH_EXECUTE` arm64e (caps: PAC00) + `manifest.json` 9,056 B sha256 `bf7a57bfb621f2a7fed92d42e04c0b575082e18893783e6d09a8141c183b4061`，双构建 `diff -r` 字节一致，`--verify` 校验 `LC_CODE_SIGNATURE`/CodeDirectory flags `0x2`(adhoc)/嵌入 entitlements 通过；`fbsopen` 51,680 B `c6ec5e05…`、`sbswake` 51,216 B `32e8657d…`、`sweettouch` 51,648 B `da65dc77…`、`sweetreboot` 51,440 B `bcfb6f77…`、`sweetdhcp` 52,128 B `1239796b…`；证据 `调试记录/2026-12-30-tm2-11-userland-tools/`。
 - 未测/遗留：真机 AMFI/entitlements/五个工具运行行为与 `sweetreboot` 的 `kern.sweet_reboot_mode` 内核接口/sweettouch HID responder 待 T-M2-16/后续内核任务；未加入 runtime overlay。

@@ -200,6 +200,19 @@ python3 -m unittest tests/test_userland_tools.py -v           # manifest/entitle
 `diff -r` 确定性、sha256/manifest 输出与 `userland-tools` artifact 上传。
 构建产物不入库；真机安装/AMFI/行为验证归 T-M2-16，overlay 集成留后续任务。
 
+已验证（2026-12-30，macOS CI run `52610792708` 成功，Xcode 16.4/16F6、SDK
+`iphoneos18.5`、arm64e/`-miphoneos-version-min=18.0`、ldid
+`v2.1.5-procursus8 -Cadhoc`）：artifact `userland-tools` 五个 executable 均为
+Mach-O 64-bit arm64e (caps: PAC00)、`LC_CODE_SIGNATURE`/CodeDirectory flags
+`0x2`(adhoc)/嵌入 entitlements 校验通过，run1/run2 `diff -r` 字节一致：
+`fbsopen` 51,680 B sha256 `c6ec5e0571173234342ded44f3a54db2acc007ad311b34592bf9a5fe95148538`、
+`sbswake` 51,216 B sha256 `32e8657dad95d46e0f3eff4200305585704bb1b294bc0817610739b09a8554b4`、
+`sweettouch` 51,648 B sha256 `da65dc7710fd2ab9493db9e724df0dbcfa3e6df6cc7dd96f3786da11bba98359`、
+`sweetreboot` 51,440 B sha256 `bcfb6f7773d428fa4852ed48282800faf66d55c4311c3b2ff11f9bfe3b106ba7`、
+`sweetdhcp` 52,128 B sha256 `1239796b1bd3898cdd98f673de22b4c31c09b795feb10cd5ef185411bc03d7b7`、
+`manifest.json` 9,056 B sha256 `bf7a57bfb621f2a7fed92d42e04c0b575082e18893783e6d09a8141c183b4061`；
+证据 `调试记录/2026-12-30-tm2-11-userland-tools/`。
+
 ## 后续任务边界（方案 B 已解阻）
 
 - **T-M2-02**：按 `docs/adr/0009-recovery-payload-abi.md` 构建 recovery
