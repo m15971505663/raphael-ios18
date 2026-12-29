@@ -423,7 +423,7 @@ raphael-ios18/
 
 ### 6.3 首启与数据初始化
 
-`image/firstboot/` + runtime early job：仅在首次启动/需要时创建 Data 基础目录/权限、生成健康标记；幂等且失败可见；不长期驻留大进程。健康标记 `/private/var/tmp/raphael-boot-healthy` 记录 boot 版本/kernel sha/时间，供 `device smoke` 与回退流程检查。
+`image/firstboot/` + runtime early job：仅在首次启动/需要时创建 Data 基础目录/权限、生成健康标记；幂等且失败可见；不长期驻留大进程。健康标记 `/private/var/tmp/raphael-boot-healthy` 记录 boot 版本/kernel sha/时间，供 `device smoke` 与回退流程检查。boot 版本与 kernel sha 由 `boot/integrate.py` 写入嵌入 ADT 的 `/chosen/raphael-boot-version` 与 `/chosen/raphael-kernel-sha256`（不新增 boot-arg），XNU `core/0006` 在启动早期从 `/chosen` 读取并以只读 sysctl `kern.raphael_boot_version`/`kern.raphael_kernel_sha256` 暴露；`image/firstboot.py` 校验 pinned XNU RELEASE 入口 `/sbin/launchd` 与 1777 `/private/var/tmp`，earlyfix 读取 sysctl 写标记（缺失/非法/写失败为 degraded/非零，保留旧标记）。
 
 ---
 
