@@ -760,6 +760,7 @@
 > 阶段目标（ARCHITECTURE 第 10 节）：**M2 存储/显示/触控/I/O 基础**——UFS/HFS+ 读写与根卷挂载；PMIC 电量计/充电输入；display DSI/MDP + 上电/背光/亮度；touch GT9886 + 按键；`image/build_rootfs.py` 产出可启动 rootfs；最小 recovery 诊断载荷（原 `T-M1-15`）；CPU 合成下 SpringBoard/Settings；runtime overlay 最小集（容器权限/early job/工具）。
 > **设备离线期间的执行边界（2026-12-29 主控约定）**：手机当前无法连接电脑，`T-M1-16` 保持 `todo`；先串行执行不依赖真机的 M2 主机侧任务（可移植核心、主机测试、CI 构建链接、工具/文档/构建链）。任何需要真机取证的硬件事实只可引用 pinned Linux/DTS/规格书/既有证据，未取证项登记 `docs/STATUS.md`，不得声称真机验证通过；真机验证统一留 `T-M2-16`（并等待 `T-M1-16` 与用户确认）。M1 Gate 未完成前不得宣称 M2 Gate 通过。
 > 默认串行：一次只派一个执行会话；每个任务完成后主控检查 `git log`/`git diff`、验收命令与证据，再更新本看板状态。
+> **Userland 工具链阻塞（T-M2-10，2026-12-29）**：`T-M2-10` 宿主框架/测试已验收，但真实 arm64e/iOS Mach-O/dylib 构建缺合规 iPhoneOS SDK/`libSystem.tbd`/框架 stub，详见 `userland/TOOLCHAIN.md`（方案 A 本机 gitignored SDK / B macOS CI runner SDK / C 保持阻塞）。`T-M2-02`/`T-M2-11`/`T-M2-12` 的真实二进制构建需先由用户选择方案解除；纯逻辑/契约/宿主测试可先行推进。
 
 | ID | 任务 | 状态 | 依赖 | 主要交付 |
 | --- | --- | --- | --- | --- |
@@ -772,7 +773,7 @@
 | T-M2-07 | `touch` GT9886 可移植核心与板级事实 | done | T-M1-02, T-M1-10 | `drivers/protocol/touch-core`（版本块/事件帧/坐标/触摸点状态/784 B 配置校验）+ `board.toml` 来源化事实 + fixtures + host tests（已验收 `5a533e5`） |
 | T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | done | T-M1-10 | `drivers/soc/sm8150/charger-fg` SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml [power]` 来源化事实 + host tests（已验收 `39b1083`） |
 | T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | done | T-M1-12 | `soc/sm8150/cpu` 新增 OSM DVFS/OPP 核心与 `board.toml [cpu.dvfs]` 来源化 55 OPP/3 域事实 + host tests（已验收 `892eb09`） |
-| T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | todo | T-M0-02 | 固定 arm64e/iOS 用户态工具与 dylib 构建所需开源工具链/头文件/签名流程（无合规工具链则阻塞报告），确定性 host 构建 + tests |
+| T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | done | T-M0-02 | 工具链 pin/宿主构建框架/`tools/build userland`/fake 工具链测试（已验收 `9301123`）；真实 iPhoneOS SDK 工具链阻塞，待用户选方案（`userland/TOOLCHAIN.md`） |
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | todo | T-M2-03 | 声明式 overlay 条目与源码（service-policy/plist-edit/symlink/file-replace/firmware-stage）+ 构建/verify 测试；禁止手机手工改动 |
@@ -930,11 +931,11 @@
 - **非目标**：不做 thermal/能效/governor/真机频率验证；不改已验收 PSCI API；不接触设备。
 - **验收**：
   - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源与待取证项完整；测试能失败。
-- **证据**：commit `892eb09`；`./tools/check` 564 项全绿；`./tools/build drivers` 12 模块 21/21（`soc/sm8150/cpu:sm8150_cpu_dvfs_host`）；`tests/test_cpu_dvfs.py` 30 项含 18 个 mutation；`board.toml [cpu.dvfs]` 24 标量/3 频域/55 OPP 来源化事实，`pins/linux-reference.toml` 新增/核验 `qcom-cpufreq-hw.c` 等 4 路径；本地 aarch64-none-elf `sm8150_cpu_dvfs.o` 编译/符号/marker 命中；未测/遗留：真机 MMIO/时钟框架胶水、真实硬件 LUT/boost 行、逐 OPP 电压（DTS 无 `opp-microvolt`）、GPLL0 alternate rate、per-core DCVS 状态、thermal/governor/LMH/OSM-L3 互连/RPMh 投票（后续/T-M2-16）；kernel CI 自动触发 run `52506338890`（待结果回填）。
+- **证据**：commit `892eb09`；`./tools/check` 564 项全绿；`./tools/build drivers` 12 模块 21/21（`soc/sm8150/cpu:sm8150_cpu_dvfs_host`）；`tests/test_cpu_dvfs.py` 30 项含 18 个 mutation；`board.toml [cpu.dvfs]` 24 标量/3 频域/55 OPP 来源化事实，`pins/linux-reference.toml` 新增/核验 `qcom-cpufreq-hw.c` 等 4 路径；本地 aarch64-none-elf `sm8150_cpu_dvfs.o` 编译/符号/marker 命中；未测/遗留：真机 MMIO/时钟框架胶水、真实硬件 LUT/boost 行、逐 OPP 电压（DTS 无 `opp-microvolt`）、GPLL0 alternate rate、per-core DCVS 状态、thermal/governor/LMH/OSM-L3 互连/RPMh 投票（后续/T-M2-16）；kernel CI run `52506338890` 成功（host CI `52506338796` 成功）。
 
 ### T-M2-10 — Userland 构建工具链 pin 与宿主构建框架
 
-- **状态**：todo
+- **状态**：done（验收 commit `9301123`；`./tools/check` 580 项全绿；`tools/build userland --check` 按预期因缺本地 SDK/工具链失败且不产半成品；pin LLVM 19.1.0 源码/ldid 核验；**真实 iPhoneOS SDK/`libSystem.tbd` 工具链阻塞**，详见 `userland/TOOLCHAIN.md` 方案 A 本地 gitignored SDK / B macOS CI SDK / C 保持阻塞，待用户决策）
 - **依赖**：T-M0-02
 - **目标**：为 M2 用户态工具/dylib 建立可复现、可溯源的构建工具链与宿主构建框架（不依赖来源不明预编译二进制，不复制旧仓产物）。
 - **范围**：
@@ -944,7 +945,7 @@
 - **非目标**：不实现具体工具/Safari 修复（T-M2-11/12）；不提交 Apple 私有 SDK/头文件；不接触设备。
 - **验收**：
   - `./tools/check` 全绿；host tests 通过；所有新来源经核验并记录；如无法获取合规工具链则明确阻塞证据与后续选项，不假装构建通过。
-- **证据**：验收后由主控回填 commit、pin 核验摘要、测试输出。
+- **证据**：commit `9301123`；`./tools/check` 580 项全绿；`userland/build_framework.py`（显式工具链/SDK 配置、确定性 clang/ld64.lld 构建、`ldid -Cadhoc` 签名与 Mach-O/`LC_CODE_SIGNATURE` 校验、manifest、原子输出）、`tools/build userland`、`userland/README.md`、`userland/TOOLCHAIN.md`（阻塞报告与 A/B/C 方案）、`pins/tooling.toml [userland_toolchain]`、`pins/gpu-userland.toml` LLVM 19.1.0 源码 pin 核验、`tests/test_userland_toolchain.py` 14 项 + `tests/test_pins.py` 扩展；未测/遗留：真实 arm64e/iOS Mach-O/dylib/Dropbear 构建被 iPhoneOS SDK/libSystem.tbd/框架 stub 阻塞（需用户决策）、AMFI/entitlements/PAC 真机验证留 T-M2-16、未实现 T-M2-02/11/12 具体源码；kernel CI 自动触发 run `52511065412`（待回填，host run `52511065439`）。
 
 ### T-M2-11 — Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp）
 
