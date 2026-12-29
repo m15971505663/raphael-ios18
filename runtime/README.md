@@ -2,9 +2,13 @@
 
 `runtime/overlay.toml` 是 rootfs 改动的唯一声明入口；`runtime/build.py`
 负责确定性构建，`runtime/transaction.py` 负责设备侧事务化
-install/verify/rollback（`docs/ARCHITECTURE.md` 6.2）。本仓已存在用于
-规则校验的公开 `boards/raphael/firmware.toml`；真实 overlay 内容条目由
-T-M2-13 填充，`runtime/overlay.toml` 当前仍为空清单。
+install/verify/rollback（`docs/ARCHITECTURE.md` 6.2）。T-M2-13 已填充
+最小真实覆盖集（`runtime/overlay.toml` + `runtime/src/`）：launchd 禁用
+策略/缓存 plist 编辑、时区 symlink、earlyfix 脚本与早启 LaunchDaemon、
+以及按公开 `boards/raphael/firmware.toml` 组规则 staging 的本机固件。
+真实覆盖集含 `firmware-stage`，构建需要本机 gitignored
+`boards/raphael/firmware.lock.toml`；`./tools/check` 的主机测试使用合成
+fixture，不依赖真实私有输入。
 
 ## 构建
 
@@ -39,7 +43,7 @@ manifest（`schema_version = 1`）包含：`version`、`overlay_sha256`、
 | --- | --- | --- |
 | `file-replace` | `target`、`source`（仓库内公开相对路径，拒绝 `inputs/` 与私有 lock）、`owner`（`user:group`）、`mode`（`0001..0777` 八进制字符串）、可选 `sign` | 构建读取 source 放入 `payload/<target>`。若 source 是 Mach-O，必须提供 `sign = { flags = "-Cadhoc"[, entitlements = "<repo 相对 plist>"] }`，构建用 ldid 以 `-Cadhoc`（有 entitlements 时加 `-S <file>`）签名，manifest 记录 `signature{type,flags,entitlements,source_sha256,signed_sha256}`；非 Mach-O 禁止 `sign`（脚本按原字节安装）。缺 ldid 明确失败，不伪造签名。 |
 | `symlink` | `target`、`link_target`、`owner` | 安装时创建 `target -> link_target`；绝对或相对路径均拒绝 `.`/`..`/空段。 |
-| `service-policy` | `target`（`.plist`）、`services = [{ label, enabled = bool, visible = bool? }]`、可选 `owner`/`mode` | 声明式 LaunchDaemon 启用/禁用/可见性。构建确定性生成策略片段 `payload/generated/<id>.plist`（canonical binary plist：`{label: {"Disabled": !enabled, "Hidden": !visible}}`，按 label 排序），manifest 记录 `services`、`policy_format = "service-policy-v1"` 与 `generated{payload_path,sha256,size,format}`。安装时只对**已存在**目标 plist 合并：每个 label 必须已是 dictionary；保留该 dictionary 其他键，仅设置 `Disabled`/`Hidden`；不伪造/重建缺失的 Apple plist 或服务条目。`owner`/`mode` 省略时保留目标现有元数据。 |
+| `service-policy` | `target`（`.plist`）、`services = [{ label, enabled = bool, visible = bool? }]`、可选 `layout = "service-dict" \| "disabled-map"`（默认 `service-dict`）、可选 `owner`/`mode` | 声明式 LaunchDaemon 启用/禁用/可见性。`layout = "service-dict"`：目标 plist 根为 `label -> dictionary`（如缓存 job 字典），生成策略片段 `{label: {"Disabled": !enabled, "Hidden": !visible}}`，安装只合并已存在 dictionary 的 `Disabled`/`Hidden` 并保留其他键。`layout = "disabled-map"`：目标 plist 根为扁平 `label -> bool`（Apple `/private/var/db/com.apple.xpc.launchd/disabled.plist`），生成片段 `{label: !enabled}`（`visible = false` 被拒绝），安装/校验按 bool 严格匹配，已有非 bool 条目失败，缺失 label 可新增。两种 layout 都按 label 排序写入 manifest `services`/`layout`/`policy_format = "service-policy-v1"` 与 `generated{payload_path,sha256,size,format}`；不伪造/重建缺失的 Apple plist。`owner`/`mode` 省略时保留目标现有元数据。 |
 | `plist-edit` | `target`（`.plist`）、`set = [{ path = [非空键...], value = typed }]`、`delete = [{ path = [非空键...] }]`（至少一项；路径不得重复或互为前缀）、可选 `owner`/`mode` | 对现有 plist 做确定性 typed 修改（支持 bool/int/float/str/list/dict；拒绝 TOML 日期/NaN/Inf）。构建把校验并排序后的操作写入 manifest（`plist_format = "binary"`），不生成替身文件；安装时要求目标已存在、`delete` 路径存在、`set` 父路径均为 dictionary，按操作生成 canonical binary plist（`sort_keys=True`）并原子替换。`owner`/`mode` 省略时保留目标现有元数据。 |
 | `firmware-stage` | `group = ["wifi", ...]`（规则声明的组名，唯一） | 从 `boards/raphael/firmware.toml` 读取组规则（destination/mode/owner），从本机 gitignored `firmware.lock.toml` 读取 `[[file]]`（group/path/size/sha256），逐项校验存在/大小/SHA-256 后复制到 `payload/<destination>/<filename>`；manifest 只记录 group、目标路径、size、mode、owner、sha256 与 `rules_sha256`，不记录 lock 源路径/内容，错误信息也不打印私有路径或摘要值。未声明组、无匹配 lock 条目、路径穿越、校验失败均拒绝。 |
 
@@ -53,7 +57,45 @@ manifest（`schema_version = 1`）包含：`version`、`overlay_sha256`、
 `[groups.<name>]` 含 `destination`、`mode`、`owner`，可选 `source_refs`。
 真实固件路径与 SHA-256 只存在本机 gitignored `firmware.lock.toml`；测试
 使用合成 fixture（临时 root 下的假固件字节与假 lock），不依赖真实私有输入。
-`tools/check` 静态校验 `firmware.toml`，不会读取私有 lock。
+`tools/check` 静态校验 `firmware.toml`，不会读取私有 lock。真实
+`runtime/overlay.toml` 当前请求 `["wifi", "bt", "adsp", "gpu"]` 四组；
+`private_nv` 规则已声明但本机 lock 尚无条目，故未纳入本次 staging（待私有
+NV 输入就绪后单独立项），缺请求组条目时构建明确失败。
+
+## 真实覆盖集（T-M2-13）
+
+| id | kind | 目标 | 依据/行为 |
+| --- | --- | --- | --- |
+| `earlyfix-script` | `file-replace` | `/usr/local/libexec/raphael-earlyfix` | `runtime/src/earlyfix.sh`（0755 root:wheel），重启注入；幂等执行 rowalign sysctl、容器 `nobody(4294967294):000` 修复、健康标记；依据工作区 `调试记录/2026-12-26-firstboot`、`2026-12-26-display-seam`、`2026-12-26-opt4` 与 ARCHITECTURE 6.2/6.3。 |
+| `earlyfix-launchd` | `file-replace` | `/System/Library/LaunchDaemons/org.raphael.earlyfix.plist` | 一次性 `RunAtLoad=true`、`KeepAlive=false`、`UserName=root`；同时由 `launchd-cache-edits` 登记进 launchd 缓存。 |
+| `launchd-disabled-services` | `service-policy` (`disabled-map`) | `/private/var/db/com.apple.xpc.launchd/disabled.plist` | 仅设置已实测过的 10 个禁用项（fairplayd.H2、managedappdistributiond、MTLAssetUpgraderD、WebBookmarks.webbookmarksd、MessagesBlastDoorService、axassetsd、4 个 TTS 扩展）；`bluetoothd` 不列入；未列出的已有键原样保留。 |
+| `launchd-cache-edits` | `plist-edit` | `/System/Library/xpc/launchd.plist` | 删除 wifid 的 `_LimitLoadToDeviceTree`、将 bluetoothd `BT_HCI_TRANSPORT` 设为 `H4BC:POSIX:com.raphael.bt.uart,115200`、登记 `org.raphael.earlyfix` 缓存 job 字典；依据 `2026-12-26-opt4`/`2026-12-27-bluetooth-wifi`。 |
+| `wifid-launchd-edit` | `plist-edit` | `/System/Library/LaunchDaemons/com.apple.wifid.plist` | 删除 `_LimitLoadToDeviceTree`，使 wifid 开机启动。 |
+| `timezone-localtime` | `symlink` | `/private/var/db/timezone/localtime -> /var/db/timezone/zoneinfo/Asia/Shanghai` | 修复默认 `US/Pacific` 导致的时区错误（`2026-12-28-system-fixes`），保持 root:wheel。 |
+| `firmware-groups` | `firmware-stage` | `wifi`/`bt`/`adsp`/`gpu` 组目标 | 只引用公开 `boards/raphael/firmware.toml` 组名/目的地/权限；私有源路径与 SHA-256 仅存在本机 gitignored lock，manifest 只含目标路径/文件大小/哈希。 |
+
+`earlyfix.sh` 行为与来源：
+
+- 设置 `kern.sweet_surf_rowalign=2`（display/IOSurface 64 字节行对齐，
+  evidence `2026-12-26-firstboot`/`2026-12-26-display-seam`）；sysctl 缺失或
+  失败记录 warning 并将健康标记置 `degraded`/非零退出（失败可见）。
+- 用 `find <root>/private/var/containers/{Shared,Data} -xdev -uid 4294967294
+  -gid 0 -print` 查找 containermanagerd 误建条目，逐个 `chown 501:501` +
+  `chmod u+rwX,go-rwx`；不改其它 owner；不递归改写非匹配项；幂等（第二次
+  运行 `repaired=0`）。
+- 日志 `/private/var/tmp/raphael-earlyfix.log` 每次运行截断重写（有界），
+  健康标记 `/private/var/tmp/raphael-boot-healthy` 原子重写，记录
+  `status/time/epoch/kernel/rowalign/repaired/failed`。boot 版本/kernel sha
+  字段待 T-M2-14 用户态启动/发布元数据接入后补充；当前由 `device smoke`
+  结合 kernel/overlay manifest 校验。
+- `RAPHAEL_EARLYFIX_ROOT` 仅作主机测试 fixture 根（必须绝对路径）；设备
+  启动时未设置，根为 `/`。脚本不写任何私有值。
+
+未取证/限制：真实 Apple rootfs 上 `disabled.plist`/`launchd.plist` 当前
+内容与键存在性、earlyfix 在 iOS 18 用户态的实际执行（`find`/`sysctl`/
+`chown` 可用性）、`org.raphael.earlyfix` 在真实 launchd 缓存生效、以及
+`BTServer` 偏好 plist（基础 rootfs 中可能不存在，`plist-edit` 不创建缺失
+目标）均留待 T-M2-14/T-M2-16 真机验证；未执行任何真机安装/写操作。
 
 ## 设备侧事务（默认不连接真机）
 
@@ -138,13 +180,21 @@ JSON `{"checked": N, "errors": [...], "ok": bool}`（CLI 始终打印 JSON，
   kind 安装、verify 逐项篡改失败、rollback 恢复、备份/应用各阶段故障自动
   回滚、包篡改/恶意 tar 路径拒绝、命令/路径注入安全、CLI 本地 transport
   与 mutation。
+- `tests/test_runtime_overlay_real.py`（T-M2-13）：真实 overlay 合成固件
+  fixture 双构建字节一致、五种 kind 全覆盖与目标唯一、无私有路径泄漏、
+  缺 lock/缺组/篡改固件/未声明组/坏 layout/`visible=false` 负例；
+  `disabled-map` 安装/verify/rollback 与篡改失败；earlyfix 脚本在合成根
+  fixture 上的幂等、权限修复、健康标记、有界日志、sysctl/chown 失败路径、
+  fixture root 守卫与修复 mutation 必须失败。
 
 ## 限制（非本任务范围）
 
-- 不填充真实 overlay 内容条目（T-M2-13）；不在真机执行
-  install/verify/rollback（T-M2-16）。
-- `service-policy` 只定义/合并引擎级 `Disabled`/`Hidden` 语义，真实服务
-  清单与验证仍需 T-M2-13/T-M2-16 结合设备取证。
+- 不在真机执行 install/verify/rollback（T-M2-16）；T-M2-13 仅在合成
+  root/内存 transport 上验证事务与脚本，未验证真实 Apple plist 内容/
+  launchd 缓存生效。
+- `service-policy` 支持 `service-dict`（label→dict 的 Disabled/Hidden）与
+  `disabled-map`（label→bool 的 disabled.plist）；真实 Apple rootfs 的
+  服务清单仍需 T-M2-16 结合设备取证，未取证项不改动。
 - 旧备份目录按版本保留；重复安装同版本会在只读预检失败，需先回滚或使用
   新版本（后续清理/保留策略单独立项）。
 - ldid 签名输出确定性依赖固定的 ldid pin；本任务测试用合成 Mach-O 与 fake

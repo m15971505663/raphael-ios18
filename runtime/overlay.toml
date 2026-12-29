@@ -1,5 +1,144 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-# Declarative rootfs overlay manifest (schema v1).
-# Entries are added by runtime overlay tasks; M0 keeps a valid empty manifest.
+# Declarative rootfs overlay manifest (schema v1, docs/ARCHITECTURE.md 6.2/6.3).
+# Every entry records its evidence/spec provenance; private firmware paths and
+# hashes live only in the gitignored local firmware.lock.toml.
 
 schema_version = 1
+
+[[entry]]
+id = "earlyfix-script"
+kind = "file-replace"
+target = "/usr/local/libexec/raphael-earlyfix"
+source = "runtime/src/earlyfix.sh"
+owner = "root:wheel"
+mode = "0755"
+description = "Idempotent early boot rowalign + container permission repair + health marker script"
+source_refs = [
+  "spec:docs/ARCHITECTURE.md#6.2",
+  "spec:docs/ARCHITECTURE.md#6.3",
+  "evidence:2026-12-26-firstboot",
+  "evidence:2026-12-26-display-seam",
+  "evidence:2026-12-26-opt4",
+]
+
+[[entry]]
+id = "earlyfix-launchd"
+kind = "file-replace"
+target = "/System/Library/LaunchDaemons/org.raphael.earlyfix.plist"
+source = "runtime/src/org.raphael.earlyfix.plist"
+owner = "root:wheel"
+mode = "0644"
+description = "One-shot RunAtLoad LaunchDaemon for org.raphael.earlyfix (not KeepAlive)"
+source_refs = [
+  "spec:docs/ARCHITECTURE.md#6.2",
+  "evidence:2026-12-26-opt4",
+]
+
+[[entry]]
+id = "launchd-disabled-services"
+kind = "service-policy"
+target = "/private/var/db/com.apple.xpc.launchd/disabled.plist"
+layout = "disabled-map"
+description = "Disable launchd services that looped/crashed or blocked Settings; labels are device-tested evidence only (bluetoothd intentionally not listed)"
+source_refs = [
+  "spec:docs/ARCHITECTURE.md#6.2",
+  "evidence:2026-12-26-opt4",
+  "evidence:2026-12-27-bluetooth-wifi",
+]
+
+[[entry.services]]
+label = "com.apple.fairplayd.H2"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.managedappdistributiond"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.MTLAssetUpgraderD"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.WebBookmarks.webbookmarksd"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.MessagesBlastDoorService"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.accessibility.axassetsd"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.ax.KonaTTSSupport.KonaSynthesizer"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.ax.MauiTTSSupport.MauiAUSP"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.speech.MacinTalkFramework.MacinTalkAUSP"
+enabled = false
+
+[[entry.services]]
+label = "com.apple.texttospeech.SiriAUSP"
+enabled = false
+
+[[entry]]
+id = "launchd-cache-edits"
+kind = "plist-edit"
+target = "/System/Library/xpc/launchd.plist"
+description = "launchd cache: remove wifid device-tree limit, set bluetoothd H4BC transport, register org.raphael.earlyfix entry"
+source_refs = [
+  "spec:docs/ARCHITECTURE.md#6.2",
+  "evidence:2026-12-26-opt4",
+  "evidence:2026-12-27-bluetooth-wifi",
+]
+
+[[entry.set]]
+path = ["LaunchDaemons", "/System/Library/LaunchDaemons/com.apple.bluetoothd.plist", "EnvironmentVariables", "BT_HCI_TRANSPORT"]
+value = "H4BC:POSIX:com.raphael.bt.uart,115200"
+
+[[entry.set]]
+path = ["LaunchDaemons", "/System/Library/LaunchDaemons/org.raphael.earlyfix.plist"]
+value = { Label = "org.raphael.earlyfix", ProgramArguments = ["/bin/sh", "/usr/local/libexec/raphael-earlyfix"], RunAtLoad = true, KeepAlive = false, StandardOutPath = "/dev/null", StandardErrorPath = "/dev/null", UserName = "root" }
+
+[[entry.delete]]
+path = ["LaunchDaemons", "/System/Library/LaunchDaemons/com.apple.wifid.plist", "_LimitLoadToDeviceTree"]
+
+[[entry]]
+id = "wifid-launchd-edit"
+kind = "plist-edit"
+target = "/System/Library/LaunchDaemons/com.apple.wifid.plist"
+description = "Remove wifid _LimitLoadToDeviceTree so wifid starts on boot"
+source_refs = [
+  "spec:docs/ARCHITECTURE.md#6.2",
+  "evidence:2026-12-26-opt4",
+]
+
+[[entry.delete]]
+path = ["_LimitLoadToDeviceTree"]
+
+[[entry]]
+id = "timezone-localtime"
+kind = "symlink"
+target = "/private/var/db/timezone/localtime"
+link_target = "/var/db/timezone/zoneinfo/Asia/Shanghai"
+owner = "root:wheel"
+description = "Set system local timezone to Asia/Shanghai (was US/Pacific)"
+source_refs = [
+  "spec:docs/ARCHITECTURE.md#6.2",
+  "evidence:2026-12-28-system-fixes",
+]
+
+[[entry]]
+id = "firmware-groups"
+kind = "firmware-stage"
+group = ["wifi", "bt", "adsp", "gpu"]
+description = "Stage locally verified firmware using public boards/raphael/firmware.toml group rules; private paths/hashes never enter the repository"
+source_refs = [
+  "spec:docs/ARCHITECTURE.md#6.2",
+  "spec:boards/raphael/firmware.toml",
+]

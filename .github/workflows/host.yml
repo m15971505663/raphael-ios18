@@ -16,7 +16,12 @@ jobs:
         run: ./tools/check
       - name: Driver module host tests
         run: ./tools/build drivers --output /tmp/raphael-drivers
-      - name: Runtime overlay skeleton build
-        run: ./tools/build runtime --output /tmp/raphael-runtime
+      - name: Runtime overlay build
+        run: |
+          if [ -f boards/raphael/firmware.lock.toml ]; then
+            ./tools/build runtime --output /tmp/raphael-runtime
+          else
+            echo "local firmware lock absent (private input); runtime overlay build is covered by tools/check host tests with synthetic firmware fixtures"
+          fi
       - name: Rootfs layout validation
         run: ./tools/build rootfs --check-layout

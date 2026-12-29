@@ -70,12 +70,13 @@ SUPPORTED_KINDS = (
     "firmware-stage",
 )
 COMMON_OPTIONAL_KEYS = frozenset(("description", "source_refs"))
+SERVICE_POLICY_LAYOUTS = ("service-dict", "disabled-map")
 KIND_KEYS = {
     "file-replace": frozenset(("id", "kind", "target", "source", "owner", "mode", "sign"))
     | COMMON_OPTIONAL_KEYS,
     "symlink": frozenset(("id", "kind", "target", "link_target", "owner"))
     | COMMON_OPTIONAL_KEYS,
-    "service-policy": frozenset(("id", "kind", "target", "services", "owner", "mode"))
+    "service-policy": frozenset(("id", "kind", "target", "services", "layout", "owner", "mode"))
     | COMMON_OPTIONAL_KEYS,
     "plist-edit": frozenset(("id", "kind", "target", "set", "delete", "owner", "mode"))
     | COMMON_OPTIONAL_KEYS,
@@ -361,7 +362,27 @@ def normalize_services(services_raw: object, where: str) -> list[dict[str, objec
     return services
 
 
-def service_policy_fragment(services: list[dict[str, object]]) -> dict[str, dict[str, bool]]:
+def normalize_service_layout(raw: object, where: str) -> str:
+    """Validate the service-policy plist layout (default: label -> dict)."""
+    if raw is None:
+        return "service-dict"
+    if not isinstance(raw, str) or raw not in SERVICE_POLICY_LAYOUTS:
+        raise RuntimeBuildError(
+            f"{where}: layout must be one of {', '.join(SERVICE_POLICY_LAYOUTS)}"
+        )
+    return raw
+
+
+def service_policy_fragment(
+    services: list[dict[str, object]], layout: str = "service-dict"
+) -> dict[str, object]:
+    if layout == "disabled-map":
+        return {
+            str(svc["label"]): not bool(svc["enabled"])
+            for svc in services
+        }
+    if layout != "service-dict":
+        raise RuntimeBuildError(f"unknown service-policy layout: {layout!r}")
     return {
         str(svc["label"]): {
             "Disabled": not bool(svc["enabled"]),
@@ -425,10 +446,32 @@ def apply_plist_edit_ops(
 
 
 def apply_service_policy_ops(
-    base_bytes: bytes, services: list[dict[str, object]], where: str
+    base_bytes: bytes,
+    services: list[dict[str, object]],
+    where: str,
+    layout: str = "service-dict",
 ) -> bytes:
-    """Merge enabled/visible policy into existing per-label plist dictionaries."""
+    """Merge declarative service policy into an existing plist.
+
+    service-dict: label -> dictionary; merge Disabled/Hidden, preserving other
+                  keys (used for cached launchd job dictionaries).
+    disabled-map: flat label -> boolean map such as
+                  /private/var/db/com.apple.xpc.launchd/disabled.plist; set each
+                  label to True when the service is disabled.
+    """
     root = copy.deepcopy(_load_base_plist(base_bytes, where))
+    if layout == "disabled-map":
+        for svc in services:
+            label = str(svc["label"])
+            existing = root.get(label)
+            if existing is not None and type(existing) is not bool:
+                raise RuntimeBuildError(
+                    f"{where}: disabled-map entry for {label!r} must be a boolean"
+                )
+            root[label] = not bool(svc["enabled"])
+        return canonical_plist_bytes(root)
+    if layout != "service-dict":
+        raise RuntimeBuildError(f"{where}: unknown service-policy layout: {layout!r}")
     for svc in services:
         label = str(svc["label"])
         existing = root.get(label)
@@ -952,6 +995,11 @@ def _parse_overlay(
             if not target.endswith(".plist"):
                 raise RuntimeBuildError(f"{where}: service-policy target must end with .plist")
             services = normalize_services(raw_entry.get("services"), where)
+            layout = normalize_service_layout(raw_entry.get("layout"), where)
+            if layout == "disabled-map" and any(not bool(s["visible"]) for s in services):
+                raise RuntimeBuildError(
+                    f"{where}: layout disabled-map does not support visible=false"
+                )
             owner = None
             mode = None
             if "owner" in raw_entry:
@@ -960,11 +1008,12 @@ def _parse_overlay(
             if "mode" in raw_entry:
                 mode = _validate_mode(raw_entry.get("mode"), where)
                 entry["mode"] = mode
-            fragment = service_policy_fragment(services)
+            fragment = service_policy_fragment(services, layout)
             generated_bytes = canonical_plist_bytes(fragment)
             payload_rel = f"generated/{entry_id}.plist"
             add_payload(payload_rel, generated_bytes, where)
             entry["services"] = services
+            entry["layout"] = layout
             entry["policy_format"] = "service-policy-v1"
             entry["generated"] = {
                 "payload_path": f"payload/{payload_rel}",

@@ -101,6 +101,7 @@ ALLOWED_ENTRY_KEYS = {
             "owner",
             "mode",
             "services",
+            "layout",
             "policy_format",
             "generated",
             "description",
@@ -637,6 +638,9 @@ def _collect_manifest_refs(manifest: object) -> dict[str, tuple[str, int]]:
                 raise TransactionError(f"{where}: missing services/generated")
             if entry.get("policy_format") != "service-policy-v1":
                 raise TransactionError(f"{where}: unsupported policy_format")
+            layout = entry.get("layout")
+            if layout not in BUILD.SERVICE_POLICY_LAYOUTS:
+                raise TransactionError(f"{where}: unsupported service-policy layout")
             if "owner" in entry:
                 _validate_manifest_owner(entry["owner"], f"{where}.owner")
             if "mode" in entry:
@@ -647,6 +651,10 @@ def _collect_manifest_refs(manifest: object) -> dict[str, tuple[str, int]]:
                 raise TransactionError(str(exc)) from exc
             if not BUILD.plist_typed_equal(normalized, entry.get("services")):
                 raise TransactionError(f"{where}: services must be validated and label-sorted")
+            if layout == "disabled-map" and any(not bool(s["visible"]) for s in normalized):
+                raise TransactionError(
+                    f"{where}: layout disabled-map does not support visible=false"
+                )
             gen = entry.get("generated")
             if not isinstance(gen, dict) or set(gen) != {
                 "payload_path",
@@ -754,7 +762,7 @@ def _build_service_policy_ops(manifest: dict[str, Any], files: dict[str, bytes])
             raise TransactionError(
                 f"service-policy {entry['id']}: generated plist is invalid: {exc}"
             ) from exc
-        expected = BUILD.service_policy_fragment(entry["services"])
+        expected = BUILD.service_policy_fragment(entry["services"], entry["layout"])
         if not BUILD.plist_typed_equal(parsed, expected):
             raise TransactionError(
                 f"service-policy {entry['id']}: generated plist does not match services"
@@ -917,7 +925,10 @@ def _check_plist_transform(
     try:
         if op.kind == "service-policy":
             return BUILD.apply_service_policy_ops(
-                base_bytes, entry["services"], f"{op.kind} {op.target}"
+                base_bytes,
+                entry["services"],
+                f"{op.kind} {op.target}",
+                entry["layout"],
             )
         if op.kind == "plist-edit":
             return BUILD.apply_plist_edit_ops(
@@ -1444,25 +1455,35 @@ def verify_overlay(transport: Any, package_path: Path) -> dict[str, Any]:
                 check(False, f"{op.kind} {target}: plist root is not a dictionary")
                 continue
             if op.kind == "service-policy":
-                for svc in op.entry["services"]:
-                    label = svc["label"]
-                    item = root.get(label)
-                    check(
-                        isinstance(item, dict),
-                        f"service-policy {target}: service {label} missing or not a dictionary",
-                    )
-                    if not isinstance(item, dict):
-                        continue
-                    disabled = item.get("Disabled")
-                    hidden = item.get("Hidden")
-                    check(
-                        type(disabled) is bool and disabled == (not svc["enabled"]),
-                        f"service-policy {target}: service {label} Disabled mismatch",
-                    )
-                    check(
-                        type(hidden) is bool and hidden == (not svc["visible"]),
-                        f"service-policy {target}: service {label} Hidden mismatch",
-                    )
+                layout = op.entry["layout"]
+                if layout == "disabled-map":
+                    for svc in op.entry["services"]:
+                        label = svc["label"]
+                        disabled = root.get(label)
+                        check(
+                            type(disabled) is bool and disabled == (not svc["enabled"]),
+                            f"service-policy {target}: service {label} disabled-map mismatch",
+                        )
+                else:
+                    for svc in op.entry["services"]:
+                        label = svc["label"]
+                        item = root.get(label)
+                        check(
+                            isinstance(item, dict),
+                            f"service-policy {target}: service {label} missing or not a dictionary",
+                        )
+                        if not isinstance(item, dict):
+                            continue
+                        disabled = item.get("Disabled")
+                        hidden = item.get("Hidden")
+                        check(
+                            type(disabled) is bool and disabled == (not svc["enabled"]),
+                            f"service-policy {target}: service {label} Disabled mismatch",
+                        )
+                        check(
+                            type(hidden) is bool and hidden == (not svc["visible"]),
+                            f"service-policy {target}: service {label} Hidden mismatch",
+                        )
             else:
                 for sop in op.entry["set"]:
                     found, value = _plist_path_value(root, sop["path"])

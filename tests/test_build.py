@@ -213,7 +213,19 @@ class RuntimeBuildTest(unittest.TestCase):
         self.assertEqual(_sha256(direct / "runtime.tar"), _sha256(via_tool / "runtime.tar"))
         self.assertEqual(_sha256(direct / "manifest.json"), _sha256(via_tool / "manifest.json"))
 
-    def test_repository_empty_overlay_is_valid(self) -> None:
+    def test_repository_overlay_requires_private_firmware_lock(self) -> None:
+        repo = self.root / "repo-copy"
+        shutil.copytree(
+            ROOT / "runtime",
+            repo / "runtime",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        (repo / "boards" / "raphael").mkdir(parents=True)
+        shutil.copy2(
+            ROOT / "boards" / "raphael" / "firmware.toml",
+            repo / "boards" / "raphael" / "firmware.toml",
+        )
+        (repo / "VERSION").write_text("0.1.0\n", encoding="utf-8")
         out = self.root / "repo-out"
         rc, stdout, stderr = _run(
             [
@@ -221,17 +233,16 @@ class RuntimeBuildTest(unittest.TestCase):
                 str(RUNTIME_BUILD),
                 "build",
                 "--root",
-                str(ROOT),
+                str(repo),
                 "--version",
                 "0.1.0",
                 "--output",
                 str(out),
             ]
         )
-        self.assertEqual(rc, 0, msg=f"stdout={stdout}\nstderr={stderr}")
-        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["entries"], [])
-        self.assertTrue((out / "runtime.tar").is_file())
+        self.assertEqual(rc, 1, msg=f"stdout={stdout}\nstderr={stderr}")
+        self.assertIn("missing local firmware lock", stderr)
+        self.assertFalse(out.exists())
 
     def test_invalid_overlays_fail_cleanly(self) -> None:
         cases = {

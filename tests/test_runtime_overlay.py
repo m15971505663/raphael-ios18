@@ -868,7 +868,22 @@ class RuntimeOverlayBuildTest(unittest.TestCase):
             _sha256((direct / "manifest.json").read_bytes()),
         )
 
-    def test_tools_build_runtime_repository_empty_overlay_still_valid(self) -> None:
+    def test_tools_build_runtime_repository_overlay_requires_private_lock(self) -> None:
+        # T-M2-13: the real overlay stages firmware groups and must fail clearly
+        # when the gitignored local firmware lock is absent (host tests build
+        # the real overlay with a synthetic fixture lock elsewhere).
+        repo = self.root / "repo-copy"
+        shutil.copytree(
+            ROOT / "runtime",
+            repo / "runtime",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        (repo / "boards" / "raphael").mkdir(parents=True)
+        shutil.copy2(
+            ROOT / "boards" / "raphael" / "firmware.toml",
+            repo / "boards" / "raphael" / "firmware.toml",
+        )
+        (repo / "VERSION").write_text("0.1.0\n", encoding="utf-8")
         out = self.root / "repo-out"
         rc, stdout, stderr = _run(
             [
@@ -876,20 +891,16 @@ class RuntimeOverlayBuildTest(unittest.TestCase):
                 str(TOOLS_BUILD),
                 "runtime",
                 "--root",
-                str(ROOT),
+                str(repo),
                 "--version",
                 "0.1.0",
                 "--output",
                 str(out),
             ]
         )
-        self.assertEqual(rc, 0, msg=f"{stdout}\n{stderr}")
-        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["entries"], [])
-        self.assertEqual(
-            manifest["firmware_rules_sha256"],
-            _sha256((ROOT / "boards/raphael/firmware.toml").read_bytes()),
-        )
+        self.assertEqual(rc, 1, msg=f"{stdout}\n{stderr}")
+        self.assertIn("missing local firmware lock", stderr)
+        self.assertFalse(out.exists())
 
     # -- firmware.toml check ---------------------------------------------------
 
