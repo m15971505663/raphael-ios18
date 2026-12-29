@@ -111,6 +111,57 @@ CPU_STRING_FIELDS = (
 CPU_SCALAR_INT_FIELDS = ("core_count", "cluster_count", "freq_domain_count")
 CPU_SCALAR_FIELDS = CPU_STRING_FIELDS + CPU_SCALAR_INT_FIELDS
 CPU_PSCI_METHODS = ("smc", "hvc")
+CPU_DVFS_STRING_FIELDS = ("hw_compatible", "driver_compatible")
+CPU_DVFS_HEX_FIELDS = (
+    "reg_enable",
+    "reg_dcvs_ctrl",
+    "reg_freq_lut",
+    "reg_volt_lut",
+    "reg_perf_state",
+    "lut_src_mask",
+    "lut_l_val_mask",
+    "lut_core_count_mask",
+    "lut_volt_mask",
+)
+CPU_DVFS_REG_HEX_FIELDS = (
+    "reg_enable",
+    "reg_dcvs_ctrl",
+    "reg_freq_lut",
+    "reg_volt_lut",
+    "reg_perf_state",
+)
+CPU_DVFS_INT_FIELDS = (
+    "max_freq_domains",
+    "lut_max_entries",
+    "lut_row_size",
+    "enable_bit",
+    "per_core_dcvs_bit",
+    "lut_src_shift",
+    "lut_l_val_shift",
+    "lut_core_count_shift",
+    "lut_volt_shift",
+    "lut_turbo_ind",
+    "lut_volt_uv_per_lsb",
+    "perf_state_stride",
+    "clk_hw_div",
+)
+CPU_DVFS_POSITIVE_INT_FIELDS = (
+    "max_freq_domains",
+    "lut_max_entries",
+    "lut_row_size",
+    "lut_volt_uv_per_lsb",
+    "perf_state_stride",
+    "clk_hw_div",
+)
+CPU_DVFS_BITFIELDS = (
+    ("lut_src_shift", "lut_src_mask"),
+    ("lut_l_val_shift", "lut_l_val_mask"),
+    ("lut_core_count_shift", "lut_core_count_mask"),
+    ("lut_volt_shift", "lut_volt_mask"),
+)
+CPU_DVFS_SCALAR_FIELDS = (
+    CPU_DVFS_STRING_FIELDS + CPU_DVFS_HEX_FIELDS + CPU_DVFS_INT_FIELDS
+)
 BOOT_STRING_FIELDS = ("vbmeta_partition", "vbmeta_hash_algorithm")
 BOOT_HEX_FIELDS = (
     "kernel_addr",
@@ -1969,6 +2020,258 @@ def _validate_cpu_section(root: Path, cpu: object, errors: list[str]) -> None:
         ]
         if missing and len(cores) == core_count:
             errors.append(f"{rel}.core missing core index(es): {missing}")
+    _validate_cpu_dvfs_section(root, cpu, errors)
+
+
+def _validate_cpu_dvfs_section(
+    root: Path, cpu: dict, errors: list[str]
+) -> None:
+    """Validate [cpu.dvfs] qcom,cpufreq-hw facts and pinned sources (T-M2-09)."""
+    rel = f"{BOARD_REL}: [cpu.dvfs]"
+    dvfs = cpu.get("dvfs")
+    if not isinstance(dvfs, dict):
+        errors.append(f"{rel} must be a table")
+        return
+    for field in CPU_DVFS_STRING_FIELDS:
+        if not _is_nonempty_str(dvfs.get(field)):
+            errors.append(f"{rel}.{field} must be a non-empty string")
+    for field in CPU_DVFS_HEX_FIELDS:
+        value = dvfs.get(field)
+        if not _is_nonempty_str(value) or not HEX_STRING_RE.fullmatch(str(value)):
+            errors.append(f"{rel}.{field} must be a hex string (0x...), got {value!r}")
+    for field in CPU_DVFS_INT_FIELDS:
+        value = dvfs.get(field)
+        if not _is_int(value) or value < 0:
+            errors.append(
+                f"{rel}.{field} must be a non-negative integer, got {value!r}"
+            )
+        elif field in CPU_DVFS_POSITIVE_INT_FIELDS and value <= 0:
+            errors.append(f"{rel}.{field} must be a positive integer, got {value!r}")
+        elif field in ("enable_bit", "per_core_dcvs_bit") and value > 31:
+            errors.append(f"{rel}.{field} out of 0..31 range: {value}")
+        elif field.endswith("_shift") and value > 31:
+            errors.append(f"{rel}.{field} out of 0..31 range: {value}")
+
+    sources = dvfs.get("sources")
+    if not isinstance(sources, dict):
+        errors.append(f"{rel}.sources must be a table")
+    else:
+        for field in CPU_DVFS_SCALAR_FIELDS:
+            if field not in sources:
+                errors.append(f"{rel}.sources missing source for {field}")
+        for field, ref in sources.items():
+            if field not in CPU_DVFS_SCALAR_FIELDS:
+                errors.append(f"{rel}.sources.{field} does not name a field in [cpu.dvfs]")
+                continue
+            errors.extend(check_board_source_ref(root, ref, f"{rel}.sources.{field}"))
+
+    reg_offsets: dict[str, int] = {}
+    for field in CPU_DVFS_REG_HEX_FIELDS:
+        value = dvfs.get(field)
+        if _is_nonempty_str(value) and HEX_STRING_RE.fullmatch(str(value)):
+            reg_offsets[field] = int(str(value), 16)
+    bitfields: dict[str, tuple[int, int]] = {}
+    for shift_field, mask_field in CPU_DVFS_BITFIELDS:
+        shift = dvfs.get(shift_field)
+        mask_text = dvfs.get(mask_field)
+        if (
+            _is_int(shift)
+            and 0 <= shift <= 31
+            and _is_nonempty_str(mask_text)
+            and HEX_STRING_RE.fullmatch(str(mask_text))
+        ):
+            mask_value = int(str(mask_text), 16)
+            if mask_value == 0:
+                errors.append(f"{rel}.{mask_field} must be non-zero")
+                continue
+            if (mask_value & (mask_value + 1)) != 0:
+                errors.append(f"{rel}.{mask_field} must be a contiguous mask")
+                continue
+            if shift + mask_value.bit_length() > 32:
+                errors.append(
+                    f"{rel}.{shift_field}/{mask_field} exceeds a 32-bit LUT word"
+                )
+                continue
+            bitfields[shift_field] = (shift, mask_value)
+    core_mask = dvfs.get("lut_core_count_mask")
+    turbo_ind = dvfs.get("lut_turbo_ind")
+    if (
+        _is_int(turbo_ind)
+        and _is_nonempty_str(core_mask)
+        and HEX_STRING_RE.fullmatch(str(core_mask))
+        and turbo_ind > int(str(core_mask), 16)
+    ):
+        errors.append(f"{rel}.lut_turbo_ind must fit in lut_core_count_mask")
+    lut_max_entries = dvfs.get("lut_max_entries")
+    lut_row_size = dvfs.get("lut_row_size")
+    if _is_int(lut_row_size) and lut_row_size > 0 and lut_row_size % 4 != 0:
+        errors.append(f"{rel}.lut_row_size must be a multiple of 4")
+    freq_count = cpu.get("freq_domain_count")
+    max_domains = dvfs.get("max_freq_domains")
+    if _is_int(freq_count) and _is_int(max_domains) and freq_count > max_domains:
+        errors.append(f"{rel}.max_freq_domains must be >= [cpu].freq_domain_count")
+
+    cores = cpu.get("core")
+    core_domain_counts: dict[int, int] = {}
+    if isinstance(cores, list):
+        for core in cores:
+            if isinstance(core, dict) and _is_int(core.get("freq_domain")):
+                domain = core["freq_domain"]
+                core_domain_counts[domain] = core_domain_counts.get(domain, 0) + 1
+
+    domains = dvfs.get("domain")
+    if not isinstance(domains, list) or not domains:
+        errors.append(f"{rel}.domain must be a non-empty list of tables")
+    else:
+        if _is_int(freq_count) and len(domains) != freq_count:
+            errors.append(
+                f"{rel}.domain count ({len(domains)}) does not match "
+                f"[cpu].freq_domain_count ({freq_count})"
+            )
+        seen_domains: set[int] = set()
+        ranges: list[tuple[int, int, int]] = []
+        for entry_index, entry in enumerate(domains):
+            where = f"{rel}.domain[{entry_index}]"
+            if not isinstance(entry, dict):
+                errors.append(f"{where} must be a table")
+                continue
+            domain = entry.get("index")
+            if not _is_int(domain) or domain < 0:
+                errors.append(f"{where}.index must be a non-negative integer")
+            elif _is_int(freq_count) and domain >= freq_count:
+                errors.append(f"{where}.index out of range for freq_domain_count {freq_count}")
+            elif domain in seen_domains:
+                errors.append(f"{where}.index duplicate domain index {domain}")
+            else:
+                seen_domains.add(domain)
+            base_text = entry.get("base")
+            size_text = entry.get("size")
+            base_value = size_value = None
+            if not _is_nonempty_str(base_text) or not HEX_STRING_RE.fullmatch(str(base_text)):
+                errors.append(f"{where}.base must be a hex string (0x...), got {base_text!r}")
+            else:
+                base_value = int(str(base_text), 16)
+            if not _is_nonempty_str(size_text) or not HEX_STRING_RE.fullmatch(str(size_text)):
+                errors.append(f"{where}.size must be a hex string (0x...), got {size_text!r}")
+            else:
+                size_value = int(str(size_text), 16)
+                if size_value <= 0:
+                    errors.append(f"{where}.size must be > 0")
+            if (
+                base_value is not None
+                and size_value is not None
+                and size_value > 0
+            ):
+                if base_value + size_value - 1 > 0xFFFFFFFF:
+                    errors.append(f"{where}.base+size exceeds 32-bit range")
+                if _is_int(domain):
+                    ranges.append((domain, base_value, base_value + size_value - 1))
+                for field, offset in reg_offsets.items():
+                    if offset + 4 > size_value:
+                        errors.append(
+                            f"{rel}.{field} outside domain {domain} region"
+                        )
+                if (
+                    _is_int(lut_max_entries)
+                    and lut_max_entries > 0
+                    and _is_int(lut_row_size)
+                    and lut_row_size > 0
+                ):
+                    span = (lut_max_entries - 1) * lut_row_size + 4
+                    for field in ("reg_freq_lut", "reg_volt_lut"):
+                        if field in reg_offsets and reg_offsets[field] + span > size_value:
+                            errors.append(
+                                f"{rel}.{field} LUT rows outside domain {domain} region"
+                            )
+            core_count = entry.get("core_count")
+            if not _is_int(core_count) or core_count <= 0:
+                errors.append(f"{where}.core_count must be a positive integer")
+            else:
+                if _is_int(domain) and core_domain_counts.get(domain, 0) != core_count:
+                    errors.append(
+                        f"{where}.core_count ({core_count}) does not match "
+                        f"core freq_domain count ({core_domain_counts.get(domain, 0)})"
+                    )
+                if "reg_perf_state" in reg_offsets and size_value is not None:
+                    stride = dvfs.get("perf_state_stride")
+                    stride = stride if _is_int(stride) and stride > 0 else 4
+                    span = reg_offsets["reg_perf_state"] + (core_count - 1) * stride + 4
+                    if span > size_value:
+                        errors.append(
+                            f"{rel}.reg_perf_state per-core span outside domain {domain} region"
+                        )
+            for field in ("reg_source", "core_source"):
+                if field not in entry:
+                    errors.append(f"{where}.{field} is required")
+                else:
+                    errors.extend(
+                        check_board_source_ref(root, entry.get(field), f"{where}.{field}")
+                    )
+        for i in range(len(ranges)):
+            for j in range(i + 1, len(ranges)):
+                if ranges[i][1] <= ranges[j][2] and ranges[j][1] <= ranges[i][2]:
+                    errors.append(
+                        f"{rel}.domain({ranges[i][0]}) and domain({ranges[j][0]}) "
+                        f"regions overlap"
+                    )
+        if _is_int(freq_count):
+            missing_domains = [d for d in range(freq_count) if d not in seen_domains]
+            if missing_domains:
+                errors.append(f"{rel}.domain missing domain index(es): {missing_domains}")
+
+    opp_tables = dvfs.get("opp_table")
+    seen_opp_domains: set[int] = set()
+    seen_opp_names: set[str] = set()
+    if not isinstance(opp_tables, list) or not opp_tables:
+        errors.append(f"{rel}.opp_table must be a non-empty list of tables")
+    else:
+        for table_index, table in enumerate(opp_tables):
+            where = f"{rel}.opp_table[{table_index}]"
+            if not isinstance(table, dict):
+                errors.append(f"{where} must be a table")
+                continue
+            domain = table.get("domain")
+            if not _is_int(domain) or domain < 0:
+                errors.append(f"{where}.domain must be a non-negative integer")
+            elif _is_int(freq_count) and domain >= freq_count:
+                errors.append(f"{where}.domain out of range for freq_domain_count {freq_count}")
+            elif domain in seen_opp_domains:
+                errors.append(f"{where}.domain duplicate OPP table for domain {domain}")
+            else:
+                seen_opp_domains.add(domain)
+            name = table.get("name")
+            if not _is_nonempty_str(name):
+                errors.append(f"{where}.name must be a non-empty string")
+            elif name in seen_opp_names:
+                errors.append(f"{where}.name duplicate OPP table name {name!r}")
+            else:
+                seen_opp_names.add(name)
+            if "source" not in table:
+                errors.append(f"{where}.source is required")
+            else:
+                errors.extend(check_board_source_ref(root, table.get("source"), f"{where}.source"))
+            frequencies = table.get("frequencies_hz")
+            if not isinstance(frequencies, list) or not frequencies:
+                errors.append(f"{where}.frequencies_hz must be a non-empty list")
+                continue
+            if _is_int(lut_max_entries) and len(frequencies) > lut_max_entries:
+                errors.append(f"{where}.frequencies_hz exceeds lut_max_entries")
+            previous = 0
+            for index, frequency in enumerate(frequencies):
+                if not _is_int(frequency) or frequency <= 0:
+                    errors.append(
+                        f"{where}.frequencies_hz[{index}] must be a positive integer"
+                    )
+                elif frequency <= previous:
+                    errors.append(
+                        f"{where}.frequencies_hz[{index}] must be strictly increasing"
+                    )
+                else:
+                    previous = frequency
+        if _is_int(freq_count):
+            missing_tables = [d for d in range(freq_count) if d not in seen_opp_domains]
+            if missing_tables:
+                errors.append(f"{rel}.opp_table missing OPP table(s) for domain(s): {missing_tables}")
 
 
 def _validate_boot_section(

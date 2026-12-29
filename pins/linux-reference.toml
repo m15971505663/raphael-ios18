@@ -75,6 +75,16 @@
 # verified (HTTP 200) at the same pinned mainline commit; the already pinned
 # raphael-dts panel/sde-display/common overlay files were re-checked for the
 # Visionox R66456 F11 timing, command-wait, brightness and TE facts.
+# T-M2-09 additions (CPU qcom,cpufreq-hw OSM hardware DVFS):
+# drivers/cpufreq/qcom-cpufreq-hw.c,
+# drivers/interconnect/qcom/osm-l3.c,
+# include/dt-bindings/interconnect/qcom,osm-l3.h and
+# Documentation/devicetree/bindings/cpufreq/cpufreq-qcom-hw.yaml were verified
+# (HTTP 200) at the same pinned mainline commit; the already pinned mainline
+# sm8150.dtsi was re-checked for the cpufreq_hw node, OPP tables and LMH/OSM-L3
+# nodes, and the already pinned raphael-dts base sm8150.dtsi and
+# raphael-sm8150.dtsi overlay were re-checked (HTTP 200) for CPU/cpufreq
+# overrides (none; the vendor tree uses the legacy OSM clock driver).
 schema_version = 1
 
 [mainline]
@@ -179,6 +189,10 @@ paths = [
   "drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c",
   "drivers/gpu/drm/msm/dsi/dsi_host.c",
   "drivers/gpu/drm/drm_modes.c",
+  "drivers/cpufreq/qcom-cpufreq-hw.c",
+  "drivers/interconnect/qcom/osm-l3.c",
+  "include/dt-bindings/interconnect/qcom,osm-l3.h",
+  "Documentation/devicetree/bindings/cpufreq/cpufreq-qcom-hw.yaml",
 ]
 
 [raphael-dts]

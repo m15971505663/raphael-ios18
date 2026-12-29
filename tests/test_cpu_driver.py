@@ -331,9 +331,14 @@ class CpuBoardAndHeaderSyncTest(unittest.TestCase):
         self.assertEqual(module["subsystem"], "cpu")
         self.assertEqual(
             module["exports"],
-            ["include/sm8150_cpu.h", "include/sm8150_cpu_backend.h"],
+            [
+                "include/sm8150_cpu.h",
+                "include/sm8150_cpu_backend.h",
+                "include/sm8150_cpu_dvfs.h",
+            ],
         )
         self.assertIn("src/sm8150_cpu_backend.c", module["sources"])
+        self.assertIn("src/sm8150_cpu_dvfs.c", module["sources"])
         self.assertIn(
             {
                 "name": "sm8150_cpu_backend_host",

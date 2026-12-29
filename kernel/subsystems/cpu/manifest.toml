@@ -1,22 +1,24 @@
 schema_version = 1
 name = "cpu"
 status = "porting"
-description = "SM8150/raphael 8-core PSCI bring-up and CPU topology; cpufreq/DVFS tracked as follow-up"
+description = "SM8150/raphael 8-core PSCI bring-up, CPU topology and qcom,cpufreq-hw OSM hardware DVFS portable core"
 depends = ["platform"]
 modules = ["soc/sm8150/cpu"]
 host_tests = [
   "drivers/soc/sm8150/cpu/tests/test_cpu.c",
   "drivers/soc/sm8150/cpu/tests/test_cpu_backend.c",
+  "drivers/soc/sm8150/cpu/tests/test_cpu_dvfs.c",
   "tests/test_cpu_driver.py",
+  "tests/test_cpu_dvfs.py",
   "tests/test_kernel_boot_glue.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-16: validate the SM8150 arm64 smc #0 conduit and 8-core bring-up on device (secondary entry path still caller-supplied); schedule follow-up minimal cpufreq/DVFS once the qcom,cpufreq-hw OSM hardware DVFS path and RPMh/OPP/LMH dependencies are specified"
+next_action = "T-M1-16: validate the SM8150 arm64 smc #0 conduit and 8-core bring-up on device (secondary entry path still caller-supplied); T-M2-16/后续: add DVFS MMIO/clock glue and verify the real raphael hardware LUT rows/voltages/alternate clock rate on device"
 limits = [
   "Kernel glue provides the arm64 smc #0 PSCI conduit (x0..x3 args, x4..x7 zero, x0 result) and binds the platform trigger callback to sm8150_cpu_platform_trigger; host builds use an injected mock psci_call (no SMC instruction on host)",
   "PSCI version/CPU_ON/AFFINITY_INFO/SYSTEM_OFF/SYSTEM_RESET behavior of the actual raphael ATF firmware is unverified until T-M1-16; secondary entry point/context are still caller-supplied (no secondary bring-up glue in T-M1-24); CPU_SUSPEND/CPU_OFF/MIGRATE/idle states and hotplug polling are out of scope",
-  "cpufreq/DVFS is not implemented: SM8150 uses qcom,cpufreq-hw hardware DVFS with three frequency domains, OPP tables and RPMh/LMH/thermal dependencies; no frequency table or voltage/performance-state register is hardcoded",
-  "No thermal/energy policy or cpufreq governor; topology frequency-domain assignments are recorded for future work only",
+  "cpufreq/DVFS portable core (qcom,cpufreq-hw OSM LUT decode/OPP cross-check/perf-state write) is host-tested only: real raphael hardware LUT rows/boost rows, per-OPP voltages (DTS has no opp-microvolt), GPLL0 alternate clock rate and enable/per-core DCVS state are pending device evidence; no MMIO/clock-framework glue is implemented in this module",
+  "No thermal/energy policy, cpufreq governor, LMH throttling/polling, OSM-L3/DRAM interconnect scaling or RPMh vote; DT OPP table frequencies and LUT/register facts come from the pinned mainline Linux sources, not device measurements",
 ]

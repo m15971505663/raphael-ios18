@@ -2,10 +2,11 @@
   "schema_version": 1,
   "name": "sm8150_cpu",
   "subsystem": "cpu",
-  "description": "Minimal SM8150/raphael PSCI 8-core bring-up and CPU topology with CPUSS clock prerequisite and platform trigger adapter.",
+  "description": "Minimal SM8150/raphael PSCI 8-core bring-up, CPU topology and qcom,cpufreq-hw OSM hardware DVFS portable core with CPUSS clock prerequisite and platform trigger adapter.",
   "sources": [
     "src/sm8150_cpu.c",
-    "src/sm8150_cpu_backend.c"
+    "src/sm8150_cpu_backend.c",
+    "src/sm8150_cpu_dvfs.c"
   ],
   "include_dirs": [
     "include"
@@ -16,7 +17,8 @@
   ],
   "exports": [
     "include/sm8150_cpu.h",
-    "include/sm8150_cpu_backend.h"
+    "include/sm8150_cpu_backend.h",
+    "include/sm8150_cpu_dvfs.h"
   ],
   "link_check": {
     "symbol": "sm8150_cpu_init",
@@ -36,6 +38,13 @@
         "tests/test_cpu_backend.c",
         "src/sm8150_cpu_backend.c",
         "src/sm8150_cpu.c"
+      ]
+    },
+    {
+      "name": "sm8150_cpu_dvfs_host",
+      "sources": [
+        "tests/test_cpu_dvfs.c",
+        "src/sm8150_cpu_dvfs.c"
       ]
     }
   ]
