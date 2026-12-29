@@ -174,8 +174,9 @@ def validate_targets_manifest(root: Path) -> list[str]:
     if targets is None:
         return errors
     names = [target["name"] for target in targets]
-    if names != sorted(TOOL_SPECS):
-        errors.append(f"target names mismatch: {names}")
+    missing = sorted(set(TOOL_SPECS) - set(names))
+    if missing:
+        errors.append(f"missing base tool targets: {missing}")
         return errors
     by_name = {target["name"]: target for target in targets}
     for name, spec in TOOL_SPECS.items():
@@ -350,6 +351,7 @@ class UserlandToolsTest(unittest.TestCase):
             root = Path(tmp)
             shutil.copytree(ROOT / "pins", root / "pins")
             shutil.copytree(ROOT / "userland" / "tools", root / "userland" / "tools")
+            shutil.copytree(ROOT / "userland" / "safari", root / "userland" / "safari")
             shutil.copy2(ROOT / "userland" / "targets.toml", root / "userland" / "targets.toml")
             mutations = (
                 ('"userland/tools/fbsopen/src/fbsopen_main.c"',
@@ -478,6 +480,11 @@ class UserlandToolsTest(unittest.TestCase):
         self.addCleanup(fixture.cleanup)
         tools_dst = fixture.root / "userland" / "tools"
         shutil.copytree(ROOT / "userland" / "tools", tools_dst, dirs_exist_ok=True)
+        shutil.copytree(
+            ROOT / "userland" / "safari",
+            fixture.root / "userland" / "safari",
+            dirs_exist_ok=True,
+        )
         shutil.copy2(ROOT / "userland" / "targets.toml", fixture.root / "userland" / "targets.toml")
         manifest = fixture.root / "userland" / "targets.toml"
         out1 = fixture.root / "artifacts" / "userland-tools-run1"
@@ -495,7 +502,7 @@ class UserlandToolsTest(unittest.TestCase):
             result = framework.verify_userland_output(fixture.root, out)
             self.assertTrue(result["ok"])
             names = [item["name"] for item in result["targets"]]
-            self.assertEqual(names, sorted(TOOL_SPECS))
+            self.assertTrue(set(TOOL_SPECS).issubset(names), msg=names)
             manifest_obj = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
             by_name = {t["name"]: t for t in manifest_obj["targets"]}
             for name, spec in TOOL_SPECS.items():

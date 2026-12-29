@@ -78,6 +78,7 @@ PIN_REF_RE = re.compile(r"^(pins/[A-Za-z0-9_.-]+\.toml)\s+\[([A-Za-z0-9_.-]+)\]$
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 OUTPUT_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 INSTALL_NAME_RE = re.compile(r"^(?:@rpath/|@executable_path/|@loader_path/|/)[A-Za-z0-9._+/-]+$")
+SIGN_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
 
 # Deterministic subprocess environment. Tool paths are always resolved
 # explicitly; PATH is fixed so a poisoned caller PATH cannot be consulted.
@@ -126,6 +127,7 @@ TARGET_KEYS = {
     "entitlements",
     "output",
     "install_name",
+    "sign_identifier",
 }
 CFLAGS_FORBIDDEN = {"-o", "-c", "-S", "-E", "-M", "-MM", "-MD", "-MMD", "-MF", "-MT", "-MQ", "-emit-llvm", "--output"}
 LDFLAGS_FORBIDDEN = {"-o", "-dylib", "-execute", "-arch", "-platform_version", "-syslibroot", "-install_name", "-e"}
@@ -847,6 +849,13 @@ def load_manifest(root: Path, manifest_path: Path) -> tuple[list[dict[str, Any]]
                 errors.append(f"{where}.install_name is required for dylib and must be a valid install name")
         elif "install_name" in raw:
             errors.append(f"{where}.install_name is only valid for dylib targets")
+        sign_identifier: str | None = None
+        if "sign_identifier" in raw:
+            value = raw.get("sign_identifier")
+            if not isinstance(value, str) or not SIGN_IDENTIFIER_RE.fullmatch(value):
+                errors.append(f"{where}.sign_identifier must be a safe signing identifier")
+            else:
+                sign_identifier = value
         if output is not None and isinstance(name, str):
             targets.append(
                 {
@@ -862,6 +871,7 @@ def load_manifest(root: Path, manifest_path: Path) -> tuple[list[dict[str, Any]]
                     "entitlements_obj": entitlements_obj,
                     "output": output,
                     "install_name": install_name if kind == "dylib" else None,
+                    "sign_identifier": sign_identifier,
                 }
             )
     if errors:
@@ -982,6 +992,21 @@ def parse_code_signature(
         raise UserlandBuildError(
             f"{where}: CodeDirectory flags 0x{flags:x} do not include adhoc (CS_ADHOC 0x2)"
         )
+    ident_offset = struct.unpack_from(">I", blob, cd_offset + 20)[0]
+    identifier: str | None = None
+    if ident_offset != 0:
+        if ident_offset >= cd_length:
+            raise UserlandBuildError(f"{where}: CodeDirectory identifier offset is outside the blob")
+        ident_start = cd_offset + ident_offset
+        ident_end = blob.find(b"\x00", ident_start, cd_offset + cd_length)
+        if ident_end < 0:
+            raise UserlandBuildError(f"{where}: CodeDirectory identifier is not NUL-terminated")
+        try:
+            identifier = blob[ident_start:ident_end].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise UserlandBuildError(f"{where}: CodeDirectory identifier is not valid UTF-8") from exc
+        if not identifier:
+            raise UserlandBuildError(f"{where}: CodeDirectory identifier is empty")
     ent_payload: bytes | None = None
     ent_slot = slots.get(CSSLOT_ENTITLEMENTS)
     if entitlements_obj is not None:
@@ -1005,6 +1030,7 @@ def parse_code_signature(
         "superblob_length": length,
         "code_directory_flags": flags,
         "adhoc": True,
+        "identifier": identifier,
         "embedded_entitlements_sha256": _sha256_bytes(ent_payload) if ent_payload is not None else None,
     }
 
@@ -1154,6 +1180,8 @@ def build_userland(
                 str(toolchain["tools"]["ldid"]["path"]),
                 *pins["signing_flags"],
             ]
+            if target["sign_identifier"] is not None:
+                ldid_cmd.append(f"-I{target['sign_identifier']}")
             if target["entitlements_abs"] is not None:
                 ldid_cmd.append(f"-S{target['entitlements_abs']}")
             else:
@@ -1176,6 +1204,13 @@ def build_userland(
                 raise UserlandBuildError(
                     f"{name}: ldid returned success but no valid LC_CODE_SIGNATURE is present"
                 )
+            if (
+                target["sign_identifier"] is not None
+                and signature["identifier"] != target["sign_identifier"]
+            ):
+                raise UserlandBuildError(
+                    f"{name}: ldid signature identifier does not match sign_identifier"
+                )
             manifest_targets.append(
                 {
                     "name": name,
@@ -1184,6 +1219,7 @@ def build_userland(
                     "size": len(signed_bytes),
                     "sha256": _sha256_bytes(signed_bytes),
                     "install_name": target["install_name"],
+                    "sign_identifier": target["sign_identifier"],
                     "macho": {
                         "cputype": signed_info["cputype"],
                         "cpusubtype": signed_info["cpusubtype"],
@@ -1402,6 +1438,16 @@ def verify_userland_output(root: Path, output: Path) -> dict[str, Any]:
         signature = parse_code_signature(data, f"{rel_output} (verify)", entitlements_obj=ent_obj)
         if signature is None:
             raise UserlandBuildError(f"{where}: missing LC_CODE_SIGNATURE")
+        if "sign_identifier" not in item:
+            raise UserlandBuildError(f"{where}: missing sign_identifier metadata")
+        sign_identifier = item.get("sign_identifier")
+        if sign_identifier is not None:
+            if not isinstance(sign_identifier, str) or not SIGN_IDENTIFIER_RE.fullmatch(sign_identifier):
+                raise UserlandBuildError(f"{where}: invalid manifest sign_identifier")
+            if signature["identifier"] != sign_identifier:
+                raise UserlandBuildError(
+                    f"{where}: code signature identifier does not match manifest sign_identifier"
+                )
         sig_cfg = item.get("signature")
         if not isinstance(sig_cfg, dict):
             raise UserlandBuildError(f"{where}: missing signature metadata")

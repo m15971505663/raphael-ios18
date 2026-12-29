@@ -18,7 +18,9 @@
 - 目标：iOS 18.7.8、arm64e、Darwin 64-bit little-endian Mach-O 用户态可执行
   文件（`MH_EXECUTE`）与 dylib（`MH_DYLIB`），`ldid -Cadhoc` 签名 + 可选
   entitlements；对应 T-M2-02（recovery 载荷）、T-M2-11（基础工具）、
-  T-M2-12（Safari/WebContent 修复）。
+  T-M2-12（Safari/WebContent 修复）。目标清单可选 `sign_identifier` 字段经
+  `ldid -I<id>` 固定 CodeDirectory identifier（构建后与 manifest/verify 校验
+  一致）；`sweetinject` 注入工具同样接受并校验 `-I` 标识。
 - pin（单一事实来源 `pins/tooling.toml [userland_toolchain]`）：
   `target_triple = "arm64e-apple-ios18.0"`、`target_arch = "arm64e"`、
   `min_os_version = "18.0"`、`signing_flags = ["-Cadhoc"]`、
@@ -114,7 +116,9 @@ iPhoneOS SDK/框架 stub）、Darling（GPL-3.0 且面向 macOS）、未知来�
    T-M2-16 真机阶段验证；本任务只验证真实 Mach-O 构建/签名/结构/确定性。
 5. **具体组件**：T-M2-02/11/12 的工具/recovery/Safari 源码与产物不在本任务
    范围；它们按本框架与 `userland.yml` 模式构建，不能复制旧仓产物/预编译
-   二进制。
+   二进制。T-M2-11 与 T-M2-12 已按本框架接入 `userland/targets.toml` 与
+   `userland.yml`（`userland-tools` / `userland-safari` artifact）；T-M2-02
+   recovery 载荷仍待实现。
 
 ## 5. T-M2-02 / T-M2-11 / T-M2-12 边界
 
@@ -123,3 +127,8 @@ iPhoneOS SDK/框架 stub）、Darling（GPL-3.0 且面向 macOS）、未知来�
   与后续组件，产物只上传为 artifact/写入 gitignored `artifacts/`，不入库。
 - 必须继续禁止：伪造 Mach-O/签名；提交 Apple SDK/头/二进制；引入旧仓产物；
   未验证就宣称真机可用；真机替换/运行（T-M2-13/T-M2-16 与用户确认）。
+- T-M2-12 交付：`userland/safari/` 清理重写 wrapper/NoJIT/injection 源码与
+  `tests/test_userland_safari.py`；`userland/targets.toml` 新增
+  `mobilesafari-wrapper`（`sign_identifier = "com.apple.mobilesafari"`）、
+  `sweet-nojit`、`sweetinject`；`userland.yml` 构建双跑/verify/diff 并上传
+  `userland-safari` artifact；Apple 原版二进制与原始 entitlements 不入库。

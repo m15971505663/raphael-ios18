@@ -135,6 +135,7 @@ if "-Cadhoc" not in args:
     print("fake ldid: missing -Cadhoc", file=sys.stderr)
     raise SystemExit(3)
 entitlements = None
+identifier = None
 rest = []
 for arg in args:
     if arg == "-Cadhoc":
@@ -143,6 +144,9 @@ for arg in args:
         continue
     if arg.startswith("-S") and len(arg) > 2:
         entitlements = arg[2:]
+        continue
+    if arg.startswith("-I") and len(arg) > 2:
+        identifier = arg[2:]
         continue
     rest.append(arg)
 if len(rest) != 1:
@@ -172,9 +176,12 @@ if MODE == "bad-range":
     open(path, "wb").write(new_header + old_cmds + new_cmd + trailing)
     raise SystemExit(0)
 cd_flags = 0 if MODE == "bad-flags" else 2
+ident_bytes = identifier.encode() + b"\x00" if identifier else b""
+cd_ident_offset = 44 if identifier else 0
 code_directory = struct.pack(
-    ">9I4BI", 0xFADE0C02, 44, 0x20400, cd_flags, 0, 0, 0, 0, 0, 32, 2, 0, 0, 0
-)
+    ">9I4BI", 0xFADE0C02, 44 + len(ident_bytes), 0x20400, cd_flags, 0,
+    cd_ident_offset, 0, 0, 0, 32, 2, 0, 0, 0
+) + ident_bytes
 slots = [(0, code_directory)]
 ent_payload = None
 if MODE == "extra-entitlements":

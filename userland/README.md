@@ -1,4 +1,4 @@
-# userland 构建框架（T-M2-10 / T-M2-19）
+# userland 构建框架（T-M2-10 / T-M2-19 / T-M2-12）
 
 本目录存放 iOS 18 / arm64e 用户态原生组件（HAL、插件、工具、dylib）的源码与
 统一宿主构建框架。**工具链 pin、构建框架、签名校验与主机测试已落地；用户已选择
@@ -6,9 +6,13 @@
 `.github/workflows/userland.yml` 上用合成样例验证真实 arm64e Mach-O
 可执行/dylib 的确定性构建、`ldid -Cadhoc` + entitlements 签名、Mach-O 校验与
 artifact 上传。T-M2-11 已实现五个基础工具源码/纯逻辑/host tests/entitlements
-与 `userland/targets.toml`（见 `userland/tools/README.md`），并通过同一
+与 `userland/targets.toml` 条目（见 `userland/tools/README.md`），并通过同一
 macOS CI workflow 构建/校验/上传 `userland-tools` artifact（实现完成待主控
-验收）；Safari/WebContent 修复与 recovery 载荷仍由 T-M2-12/T-M2-02 实现。
+验收）；T-M2-12 已实现 Safari 容器 URL wrapper、WebContent NoJIT dylib 与
+Mach-O 注入/签名工具源码/host tests/entitlements，并在 `userland/targets.toml`
+登记、由同一 CI 构建/校验/上传 `userland-safari` artifact（见
+`userland/safari/README.md`，实现完成待主控验收）；recovery 载荷仍由 T-M2-02
+实现。
 
 ## 当前状态（方案 B 已选）
 
@@ -50,8 +54,10 @@ python3 userland/build_framework.py build --root . --manifest <manifest.toml> \
 - 默认输出目录：gitignored `artifacts/userland/<version>/`；显式 `--output`
   若在仓库内必须位于 `artifacts/` 下（仓库外路径也允许），否则拒绝。
 - 默认目标清单：`userland/targets.toml`（T-M2-11 已加入 `fbsopen`、`sbswake`、
-  `sweettouch`、`sweetreboot`、`sweetdhcp` 五个 executable 目标；T-M2-12 继续
-  按实际组件添加）。
+  `sweettouch`、`sweetreboot`、`sweetdhcp` 五个 executable 目标；T-M2-12 已加入
+  `mobilesafari-wrapper` executable、`sweet-nojit` dylib、`sweetinject`
+  executable 三个目标；可选 `sign_identifier` 字段经 `ldid -I` 固定签名标识并在
+  manifest 校验 CodeDirectory identifier）。
 - 默认本机配置：`inputs/userland/toolchain.toml`（gitignored）；也可用
   `--toolchain-config`、CLI 参数或环境变量显式指定。仓库内工具/SDK/配置文件
   只允许位于 gitignored `inputs/` 下，否则拒绝（防止把未固定二进制或私有 SDK
@@ -213,6 +219,36 @@ Mach-O 64-bit arm64e (caps: PAC00)、`LC_CODE_SIGNATURE`/CodeDirectory flags
 `manifest.json` 9,056 B sha256 `bf7a57bfb621f2a7fed92d42e04c0b575082e18893783e6d09a8141c183b4061`；
 证据 `调试记录/2026-12-30-tm2-11-userland-tools/`。
 
+## T-M2-12 Safari/WebContent 修复（userland/safari + userland/targets.toml）
+
+源码、根因/机制说明、证据与未测项见 [`safari/README.md`](safari/README.md)。
+三目标全部从源码构建并 `ldid -Cadhoc` 签名：
+
+| 目标 | output | 签名/说明 |
+| --- | --- | --- |
+| `mobilesafari-wrapper` | `bin/MobileSafari.wrapper` | `ldid -Cadhoc -Icom.apple.mobilesafari -S...`；`NSFileManager` 三个容器 URL 方法 swizzle + `MobileSafariUIMain`，不 execve |
+| `sweet-nojit` | `lib/libSweetNoJIT.dylib` | install_name `/usr/lib/libSweetNoJIT.dylib`；constructor 设 `JSC_useJIT=0` / `JavaScriptCoreUseJIT=0` |
+| `sweetinject` | `bin/sweetinject` | `LC_LOAD_DYLIB` 注入/校验工具；绑定 `ldid -Cadhoc -I<id> -S<ents>`，原子写，失败不改输出 |
+
+- 根因证据以仓内 `userland/safari/README.md` 重新写清（旧工作区记录仅作线索，
+  不复制旧仓代码/脚本/二进制/dylib）；不提交 Apple 原版二进制或 Apple 原始
+  entitlements；CI 基准最小 plist 仅用于构建/签名验证，真机部署需用本机原始
+  entitlements 重签（T-M2-16）。
+- 入口：
+
+```sh
+./userland/safari/tests/run_tests.sh
+python3 -m unittest tests/test_userland_safari.py -v
+./tools/build userland --xcode-sdk \
+  --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+  --manifest userland/targets.toml --output artifacts/userland-tools-ci/run1
+./tools/build userland --verify artifacts/userland-tools-ci/run1
+```
+
+`.github/workflows/userland.yml` 同一双构建/verify/diff 流程上传
+`userland-safari` artifact（三产物 + manifest）；构建产物不入库，不在真机替换
+系统文件（归 T-M2-16）。
+
 ## 后续任务边界（方案 B 已解阻）
 
 - **T-M2-02**：按 `docs/adr/0009-recovery-payload-abi.md` 构建 recovery
@@ -221,6 +257,6 @@ Mach-O 64-bit arm64e (caps: PAC00)、`LC_CODE_SIGNATURE`/CodeDirectory flags
 - **T-M2-11**：已实现源码/纯逻辑/host tests/`userland/targets.toml`/
   entitlements，并通过本框架 + macOS CI 产出 `ldid -Cadhoc` 签名产物与
   manifest（实现完成待主控验收；见 `docs/STATUS.md`）。
-- **T-M2-12**：清理重写 wrapper/NoJIT dylib 源码、entitlements 与注入工具
-  host 逻辑；真实签名 dylib/注入走 macOS CI 构建，不含 Apple 原版二进制，
-  也不在真机替换（归 T-M2-13/T-M2-16）。
+- **T-M2-12**：已实现源码/纯逻辑/host tests/`sign_identifier` 支持与
+  `userland-safari` CI 构建签名校验（实现完成待主控验收；见
+  `docs/STATUS.md` 与 `safari/README.md`），真机替换/安装归 T-M2-16。

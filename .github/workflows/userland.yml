@@ -54,6 +54,9 @@ jobs:
       - name: Run userland tools host tests
         run: python3 -m unittest tests/test_userland_tools.py -v
 
+      - name: Run userland safari host tests
+        run: python3 -m unittest tests/test_userland_safari.py -v
+
       - name: Fetch and verify pinned ldid macOS binary
         run: |
           set -euo pipefail
@@ -150,6 +153,9 @@ jobs:
             artifacts/userland-tools-ci/run1/bin/sweettouch \
             artifacts/userland-tools-ci/run1/bin/sweetreboot \
             artifacts/userland-tools-ci/run1/bin/sweetdhcp \
+            artifacts/userland-tools-ci/run1/bin/MobileSafari.wrapper \
+            artifacts/userland-tools-ci/run1/lib/libSweetNoJIT.dylib \
+            artifacts/userland-tools-ci/run1/bin/sweetinject \
             artifacts/userland-tools-ci/run1/manifest.json
 
       - uses: "actions/upload-artifact@v4"
@@ -162,5 +168,16 @@ jobs:
             artifacts/userland-tools-ci/run1/bin/sweettouch
             artifacts/userland-tools-ci/run1/bin/sweetreboot
             artifacts/userland-tools-ci/run1/bin/sweetdhcp
+            artifacts/userland-tools-ci/run1/manifest.json
+          retention-days: 7
+
+      - uses: "actions/upload-artifact@v4"
+        if: success()
+        with:
+          name: userland-safari
+          path: |
+            artifacts/userland-tools-ci/run1/bin/MobileSafari.wrapper
+            artifacts/userland-tools-ci/run1/lib/libSweetNoJIT.dylib
+            artifacts/userland-tools-ci/run1/bin/sweetinject
             artifacts/userland-tools-ci/run1/manifest.json
           retention-days: 7

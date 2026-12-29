@@ -73,3 +73,40 @@ include_dirs = [
 ]
 entitlements = "userland/tools/entitlements/sweetdhcp.plist"
 output = "bin/sweetdhcp"
+
+# T-M2-12 Safari/WebContent fixes (clean-room sources; see userland/safari/README.md).
+[[target]]
+name = "mobilesafari-wrapper"
+kind = "executable"
+sources = [
+  "userland/safari/wrapper/src/safari_container_core.c",
+  "userland/safari/wrapper/src/safari_wrapper_main.c",
+]
+include_dirs = [
+  "userland/safari/wrapper/include",
+]
+entitlements = "userland/safari/entitlements/mobilesafari-wrapper.plist"
+sign_identifier = "com.apple.mobilesafari"
+output = "bin/MobileSafari.wrapper"
+
+[[target]]
+name = "sweet-nojit"
+kind = "dylib"
+sources = [
+  "userland/safari/nojit/src/sweet_nojit.c",
+]
+output = "lib/libSweetNoJIT.dylib"
+install_name = "/usr/lib/libSweetNoJIT.dylib"
+
+[[target]]
+name = "sweetinject"
+kind = "executable"
+sources = [
+  "userland/safari/inject/src/macho_inject_core.c",
+  "userland/safari/inject/src/sweetinject_main.c",
+]
+include_dirs = [
+  "userland/safari/inject/include",
+]
+entitlements = "userland/safari/entitlements/sweetinject.plist"
+output = "bin/sweetinject"
