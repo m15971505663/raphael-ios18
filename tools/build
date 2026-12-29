@@ -211,11 +211,21 @@ def run_boot(
     root: Path,
     profile: str,
     *,
+    target: str = "host",
     kernel: str | None,
     adt: str | None,
     stage0: str | None,
     uefi: str | None,
     darwin: str | None,
+    boot_chain: str | None = None,
+    boot_chain_meta: str | None = None,
+    image_base: int | None = None,
+    xnu_virt_base: int | None = None,
+    xnu_top_of_kernel_data: int | None = None,
+    xnu_entry_offset: int | None = None,
+    xnu_mem_size: int | None = None,
+    xnu_mem_size_actual: int | None = None,
+    xnu_boot_flags: int | None = None,
     output: Path | None,
     git_commit: str | None,
 ) -> int:
@@ -226,11 +236,21 @@ def run_boot(
         result = BOOT_INTEGRATE.build_boot(
             root,
             profile,
+            target=target,
             kernel=kernel,
             adt=adt,
             stage0=stage0,
             uefi=uefi,
             darwin=darwin,
+            boot_chain=boot_chain,
+            boot_chain_meta=boot_chain_meta,
+            image_base=image_base,
+            xnu_virt_base=xnu_virt_base,
+            xnu_top_of_kernel_data=xnu_top_of_kernel_data,
+            xnu_entry_offset=xnu_entry_offset,
+            xnu_mem_size=xnu_mem_size,
+            xnu_mem_size_actual=xnu_mem_size_actual,
+            xnu_boot_flags=xnu_boot_flags,
             output=output,
             git_commit=git_commit,
         )
@@ -453,9 +473,16 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     boot = sub.add_parser(
-        "boot", help="integrate boot chain + kernel + ADT + profile into boot v2"
+        "boot",
+        help="integrate boot chain + kernel + ADT + profile into host boot v2 or device boot v0",
     )
     boot.add_argument("--root", default=str(default_root))
+    boot.add_argument(
+        "--target",
+        choices=("host", "device"),
+        default="host",
+        help="host = existing v2/component-tar integration; device = real-device v0 flat image layout",
+    )
     boot.add_argument("--profile", required=True)
     boot.add_argument(
         "--kernel", default=None, help="kernel artifact (default: artifacts/kernel/kernel.macho)"
@@ -479,9 +506,31 @@ def main(argv: list[str] | None = None) -> int:
         help="DarwinLoader partial-linked object (default: artifacts/boot-darwin/raphael_darwin.o)",
     )
     boot.add_argument(
+        "--boot-chain",
+        default=None,
+        help="device target linked boot-chain binary (default: artifacts/boot-device/raphael_device_chain.bin)",
+    )
+    boot.add_argument(
+        "--boot-chain-meta",
+        default=None,
+        help="device target boot-chain metadata (default: artifacts/boot-device/raphael_device_chain.json)",
+    )
+    boot.add_argument("--image-base", type=lambda s: int(s, 0), default=None)
+    boot.add_argument("--xnu-virt-base", type=lambda s: int(s, 0), default=None)
+    boot.add_argument(
+        "--xnu-top-of-kernel-data", type=lambda s: int(s, 0), default=None
+    )
+    boot.add_argument("--xnu-entry-offset", type=lambda s: int(s, 0), default=None)
+    boot.add_argument("--xnu-mem-size", type=lambda s: int(s, 0), default=None)
+    boot.add_argument(
+        "--xnu-mem-size-actual", type=lambda s: int(s, 0), default=None
+    )
+    boot.add_argument("--xnu-boot-flags", type=lambda s: int(s, 0), default=None)
+    boot.add_argument(
         "--output",
         default=None,
-        help="output directory (default: <root>/artifacts/boot/<profile>)",
+        help="output directory (default: <root>/artifacts/boot/<profile> for host, "
+        "<root>/artifacts/boot-device/<profile> for device)",
     )
     boot.add_argument("--git-commit", default=None)
 
@@ -515,11 +564,21 @@ def main(argv: list[str] | None = None) -> int:
         return run_boot(
             root,
             args.profile,
+            target=args.target,
             kernel=args.kernel,
             adt=args.adt,
             stage0=args.stage0,
             uefi=args.uefi,
             darwin=args.darwin,
+            boot_chain=args.boot_chain,
+            boot_chain_meta=args.boot_chain_meta,
+            image_base=args.image_base,
+            xnu_virt_base=args.xnu_virt_base,
+            xnu_top_of_kernel_data=args.xnu_top_of_kernel_data,
+            xnu_entry_offset=args.xnu_entry_offset,
+            xnu_mem_size=args.xnu_mem_size,
+            xnu_mem_size_actual=args.xnu_mem_size_actual,
+            xnu_boot_flags=args.xnu_boot_flags,
             output=output,
             git_commit=args.git_commit,
         )

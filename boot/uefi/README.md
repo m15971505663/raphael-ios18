@@ -88,7 +88,10 @@ hard-coded board addresses and no timing/retry heuristics.
   - Physical memory-map discovery from the platform/ABL payload, hardware
     timer source, key polling backend and console output backend are supplied
     by later boot integration (`boot/stage0`/`boot/darwin`/platform) once their
-    sources are recorded.
+    sources are recorded. The T-M1-23 real-device chain (`boot/device`) uses
+    only `uefi_runtime_init` to take ownership of the validated stage0
+    memory map before menu/DarwinLoader; it does not enable block/FAT,
+    console, input or timer backends.
   - Display panel initialisation is out of scope (`docs/TASKS.md` T-M1-07
     non-goals); console output is callback-only.
   - No complete UEFI Shell, networking, load-image/OS-loader protocols, block

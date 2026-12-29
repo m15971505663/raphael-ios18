@@ -19,8 +19,12 @@ devices, displays, the kernel entry or device flash.
   and all lengths are checked before reading beyond the header.
 - `src/stage0_main.c`: freestanding C glue called by the asm entry; context
   storage lives in `.bss` (8-byte aligned) and stays live for the next stage.
-- `arch/aarch64/entry.S`: freestanding aarch64 entry, static 4 KiB stack,
-  failure halt loop and `raphael_stage0_arch_jump`.
+- `arch/aarch64/entry.S`: freestanding aarch64 entry and static 4 KiB stack
+  with failure halt loop.
+- `arch/aarch64/jump.S`: shared `raphael_stage0_arch_jump` next-stage branch
+  (`entry=x0, handoff=x1, request=x2`), split from `entry.S` in T-M1-23 so
+  the linked `boot/device` chain can reuse the exact next-stage ABI without
+  the stage0 ABL payload entry wrapper.
 - `arch/aarch64/linker.ld`: linked at LMA 0 as a relocatable-layout image
   (PC-relative `adrp`/`bl`; no absolute relocations; entry at offset 0). The
   packer/loader (T-M1-09) chooses the final load address and entry offset.
@@ -107,7 +111,7 @@ halts in a `wfe` loop instead of silently jumping):
 - offset 72: `raphael_boot_request_t request` (validated one-shot request);
 - offset 96: `next_entry` (validated next-stage entry address).
 
-Next-stage entry ABI after `br` (see `entry.S`):
+Next-stage entry ABI after `br` (see `arch/aarch64/jump.S`):
 
 - `x0 = const raphael_boot_handoff_t *handoff`
 - `x1 = const raphael_boot_request_t *request`
@@ -160,9 +164,13 @@ clang --target=aarch64-none-elf -std=c11 -Wall -Wextra -Werror -O2 \
 clang --target=aarch64-none-elf -fno-asynchronous-unwind-tables \
   -Iboot/stage0/include -c boot/stage0/arch/aarch64/entry.S \
   -o artifacts/boot-stage0/entry.o
+clang --target=aarch64-none-elf -fno-asynchronous-unwind-tables \
+  -Iboot/stage0/include -c boot/stage0/arch/aarch64/jump.S \
+  -o artifacts/boot-stage0/jump.o
 ld.lld -m aarch64elf --no-undefined --fatal-warnings \
   -T boot/stage0/arch/aarch64/linker.ld -e raphael_stage0_entry \
-  artifacts/boot-stage0/entry.o artifacts/boot-stage0/stage0.o \
+  artifacts/boot-stage0/entry.o artifacts/boot-stage0/jump.o \
+  artifacts/boot-stage0/stage0.o \
   artifacts/boot-stage0/stage0_main.o -o artifacts/boot-stage0/raphael_stage0.elf
 python3 boot/stage0/elf2bin.py artifacts/boot-stage0/raphael_stage0.elf \
   artifacts/boot-stage0/raphael_stage0.bin
@@ -183,9 +191,11 @@ priority probe; it is part of `./tools/check`.
 
 ## Not in this task
 
-- UEFI runtime/block/FAT/display/keys (T-M1-07), menu config execution
-  (T-M1-05), DarwinLoader/XNU jump/bootargs/ADT handoff (T-M1-08), boot image
-  packing/load address integration (T-M1-09).
+- UEFI runtime/memory map (T-M1-07) and the real-device boot/device linked
+  chain stage1 planner (T-M1-23) consume the stage0 output; block/FAT/display/
+  keys backends, menu config execution (T-M1-05), DarwinLoader/XNU
+  jump/bootargs/ADT handoff (T-M1-08/T-M1-18), and boot image packing/load
+  address integration live in their own directories.
 - Real device payload/hardware behavior and RAM boot evidence: T-M1-16.
 - Physical memory-map discovery is UEFI's responsibility; stage0 only
   validates the payload-delivered map and containment rules.

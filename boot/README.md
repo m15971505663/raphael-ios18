@@ -7,9 +7,12 @@ Self-developed boot chain for raphael-ios18 (ADR-0003, `docs/ARCHITECTURE.md`
 ## Data flow
 
 ```text
-ABL (stock boot image is Android boot v0; boot/pack supports v0/v2 and
-     boot/integrate.py packs v2 whose ABL acceptance is unverified until T-M1-16)
-  └─▶ boot/stage0
+ABL (stock boot image is Android boot v0; boot/pack supports v0/v2.  The
+     host T-M1-09 target packs v2 whose ABL acceptance is unverified until
+     T-M1-16; the T-M1-23 device target packs v0 with a gzip arm64 Image in
+     the kernel section, matching the stock observation)
+  └─▶ boot/stage0 (payload parser; host/device entry wrappers in
+        stage0/arch/aarch64/entry.S and shared jump.S)
         - ABL entry, payload bounds, one-shot boot request parsing
         - builds initial handoff block (raphael_boot_handoff_t)
         └─▶ boot/uefi (minimal runtime/memory map/block/FAT/console/keys)
@@ -24,6 +27,12 @@ ABL (stock boot image is Android boot v0; boot/pack supports v0/v2 and
                             of the handoff block, transfers control to XNU
                             └─▶ XNU kernel + kernel.adt + bootargs
 ```
+
+On a real device (`--target device`, T-M1-23) `boot/device/` links the real
+stage0 parser, minimal UEFI runtime memory map, `boot/menu`, `boot/darwin`
+XNU `boot_args` mapper and device glue into one arm64 `Image`; see
+`boot/device/README.md` for the flat image layout, ABL entry contract and
+required explicit memory-window parameters.
 
 `boot/adt` (Python host tool) generates `kernel.adt` from `board.toml` plus
 the local private D22AP template; `boot/pack` (Python host tool) packs and
@@ -62,13 +71,23 @@ T-M1-16). Neither runs on device.
   assembly and no silent fallback.
 - `boot/darwin/` owns deterministic bootargs assembly, memory handoff, ADT
   transfer, the XNU arm64 `boot_args` mapping and the XNU entry jump
-  (T-M1-08/T-M1-18).
+  (T-M1-08/T-M1-18). With the linked real-device chain (`boot/device`,
+  T-M1-23), the generated `menu_config.h`/`darwin_config.h` are compiled
+  directly into the arm64 `Image` and consumed by
+  `raphael_device_stage1_prepare` after the stage0 payload has been
+  validated.
 - `boot/adt/` and `boot/pack/` own host-side ADT generation and Android boot
   v0/v2 packaging/validation (T-M0-09/T-M0-10/T-M1-20).
 - `boot/integrate.py` owns T-M1-09 host-side boot-chain integration/packaging
-  and `boot-manifest.json` validation; it consumes prebuilt artifacts plus the
+  and T-M1-23 real-device boot v0 image integration (`--target device`) plus
+  `boot-manifest.json` validation; it consumes prebuilt artifacts plus the
   repository profile/subsystem/module truth and never writes into tracked
   repository paths.
+- `boot/device/` owns the real-device linked boot-chain executable, device
+  image layout/ABI, arm64 Image/device header/gzip codecs and stage1 planner
+  (`boot/device/README.md`); it embeds stage0 payload/ADT/kernel slices and
+  jumps to XNU `x0 = boot_args` through `boot/darwin` only after full
+  validation.
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into
@@ -220,10 +239,10 @@ profile/subsystem bootargs into a deterministic Android boot v2 image plus
   diagnostic args in `daily`, duplicate args, malformed manifests and module
   configuration errors fail before any output is created.
 - Page size comes from `board.toml [storage].sector_size`; the packed image is
-  rejected if it exceeds `[storage].boot_size_bytes`.  Boot v2 load addresses
-  are left 0 (unassigned) until ABL/RAM layout evidence lands in a later device
-  task; `boot/pack` still emits no AVB footer and no device bootability is
-  claimed here.
+  rejected if it exceeds `[storage].boot_size_bytes`.  The host target leaves
+  boot v2 load addresses 0 (unassigned) until ABL/RAM layout evidence lands in
+  a later device task; `boot/pack` still emits no AVB footer and no device
+  bootability is claimed here.
 - Output is atomic and deterministic: `<output>/boot-<device>-<profile>-<version>.img`
   and `<output>/boot-manifest.json` (commit, profile, board sha256, kernel and
   ADT size/sha256, component sizes/sha256/payload paths, canonical bootargs
@@ -282,3 +301,49 @@ python3 boot/stage0/payload.py generate \
   --request profile --profile daily --output artifacts/boot-stage0/payload.bin
 python3 -m unittest tests/test_boot_e2e.py -v
 ```
+
+## Real-device boot layout and ABL entry (T-M1-23)
+
+`boot/device/` turns the host placeholder layout into a deterministic
+real-device Android boot v0 image with a gzip-compressed arm64 Linux `Image`
+in the kernel section (text_offset `0x80000`, flags `0xa`, magic `ARMd`,
+matching the stock boot/recovery arm64 headers recorded in
+`evidence:2026-12-29-tm1-23-boot-layout` and the pinned arm64 boot protocol
+`Documentation/arch/arm64/booting.rst:75-86,135-140,160-176`). The flat image
+embeds the linked `boot/device` chain, generated stage0 payload, ADT slice and
+XNU kernel slice at page-aligned offsets, plus a 96-byte
+`raphael_device_image_header_t` at offset `0x40`. `boot/integrate.py`/
+`tools/build boot --target device` requires explicit `--image-base`,
+`--xnu-virt-base`, `--xnu-top-of-kernel-data` and `--xnu-entry-offset`
+(validated against `boards/raphael/board.toml [boot]/[memory]` and the linked
+chain metadata; no invented defaults) and writes `boot-<device>-<profile>-
+device-<version>.img` + `boot-manifest.json` with `target: "device"` and full
+layout/payload/ADT/kernel/memory-map cross-checks. The entry contract
+(arm64 Image header `code0` branch, `x0 = ABL FDT` ignored, DAIF masked, MMU
+off, non-secure EL2/EL1) and runtime flow are documented in
+`boot/device/README.md`.
+
+```sh
+./boot/device/run_tests.sh
+./boot/device/build.sh artifacts/boot-device --image-base 0x80080000
+./tools/build boot --target device --profile daily \
+  --kernel artifacts/kernel/kernel.macho \
+  --adt artifacts/adt/kernel.adt \
+  --boot-chain artifacts/boot-device/raphael_device_chain.bin \
+  --boot-chain-meta artifacts/boot-device/raphael_device_chain.json \
+  --image-base 0x80080000 \
+  --xnu-virt-base 0xfffffe0007000000 \
+  --xnu-top-of-kernel-data <page-aligned-top> \
+  --xnu-entry-offset <4-byte-aligned-entry-offset>
+python3 -m unittest tests/test_boot_device.py -v
+```
+
+`boot/stage0/arch/aarch64/jump.S` is split from `entry.S` so the linked
+device chain reuses `raphael_stage0_arch_jump` without the stage0 payload
+entry wrapper (`boot/stage0/build.sh` and `./boot/stage0/run_tests.sh` remain
+green and byte-deterministic). Host-only tests (`tests/test_boot_device.py`)
+cover layout/header/codec units, deterministic linked chain builds with no
+undefined symbols, C stage1 planner host tests and four source mutations,
+device-target synthetic fixture end-to-end double builds, manifest tampering
+and non-canonical gzip rejection; real ABL load base/entry state and AVB
+behavior remain T-M1-16 device-evidence items (no fastboot/flash executed).

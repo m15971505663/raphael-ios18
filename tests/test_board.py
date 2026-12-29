@@ -347,6 +347,57 @@ class BoardSchemaTest(unittest.TestCase):
         errors = self.validate(data)
         self.assertTrue(any("vbmeta_hash_algorithm must be one of" in e for e in errors))
 
+    def test_boot_device_layout_facts_require_types_sources_and_alignment(self) -> None:
+        fields = (
+            "dram_base",
+            "arm64_text_offset",
+            "arm64_image_flags",
+            "arm64_image_base_align",
+        )
+        for field in fields:
+            data = copy.deepcopy(self.data)
+            del data["boot"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(f"[boot].{field} must be a hex string" in e for e in errors),
+                (field, errors),
+            )
+            data = copy.deepcopy(self.data)
+            del data["boot"]["sources"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(f"[boot].sources missing source for {field}" in e for e in errors),
+                (field, errors),
+            )
+            data = copy.deepcopy(self.data)
+            data["boot"]["sources"][field] = "not-a-source"
+            errors = self.validate(data)
+            self.assertTrue(
+                any("invalid source reference format" in e for e in errors),
+                (field, errors),
+            )
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["arm64_image_base_align"] = "0x300000"
+        errors = self.validate(data)
+        self.assertTrue(
+            any("arm64_image_base_align must be a power of two" in e for e in errors)
+        )
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["arm64_text_offset"] = data["boot"]["arm64_image_base_align"]
+        errors = self.validate(data)
+        self.assertTrue(
+            any("arm64_text_offset must be smaller than arm64_image_base_align" in e for e in errors)
+        )
+
+        data = copy.deepcopy(self.data)
+        data["boot"]["dram_base"] = "0x80000001"
+        errors = self.validate(data)
+        self.assertTrue(
+            any("dram_base must be page-aligned" in e for e in errors)
+        )
+
     def test_boot_lba_range_must_match_storage_boot_size(self) -> None:
         data = copy.deepcopy(self.data)
         data["boot"]["partition_lba_end"] = data["boot"]["partition_lba_end"] - 1

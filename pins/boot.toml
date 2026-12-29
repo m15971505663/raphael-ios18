@@ -20,8 +20,13 @@ url = "https://github.com/devicetree-org/devicetree-specification/releases/tag/v
 
 [references.android-boot-image]
 title = "Android boot image header"
-version = "v2 (Android 10+)"
+version = "v0/v2 (AOSP boot_img_hdr; raphael stock observed v0)"
 url = "https://source.android.com/docs/core/architecture/bootloader/boot-image-header"
+
+[references.linux-arm64-boot]
+title = "Booting AArch64 Linux (Linux arm64 boot protocol)"
+version = "v6.12 pinned in pins/linux-reference.toml [mainline]"
+url = "https://raw.githubusercontent.com/torvalds/linux/adc218676eef25575469234709c2d87185ca223a/Documentation/arch/arm64/booting.rst"
 
 [apple.d22ap]
 logical_name = "apple-d22ap-adt-template"
@@ -71,4 +76,10 @@ test_baseline = "Host tests for ADT field generation, structure validation, and 
 name = "pack"
 owner = "boot/pack"
 external_source = false
-test_baseline = "Host tests for Android boot v2 headers, page alignment, section layout, and validation failures."
+test_baseline = "Host tests for Android boot v0/v2 headers, page alignment, section layout, board [boot] fact consumption, and validation failures."
+
+[[components]]
+name = "device"
+owner = "boot/device"
+external_source = false
+test_baseline = "Host tests for real-device boot image layout (Android boot v0 stock header facts, arm64 Image entry header/ABI, embedded flat boot-chain executable plus payload/ADT/kernel slices, page-aligned memory map, deterministic gzip/kernel image and manifest cross-checks), device runtime memory-map handoff/menu/DarwinLoader/XNU entry planning with failure/no-jump semantics, source mutations, and reproducible aarch64-none-elf linked image build."

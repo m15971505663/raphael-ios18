@@ -86,7 +86,7 @@ typedef struct raphael_stage0_context {
 
 /*
  * Next-stage jump callback. On device raphael_stage0_arch_jump is implemented
- * in arch/aarch64/entry.S and never returns; host tests use a recording
+ * in arch/aarch64/jump.S and never returns; host tests use a recording
  * callback to verify success/failure behavior.
  */
 typedef void (*raphael_stage0_jump_fn)(uint64_t entry,

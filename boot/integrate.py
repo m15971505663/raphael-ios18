@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Deterministic boot-chain integration and Android boot v2 packaging (T-M1-09).
+"""Deterministic boot-chain integration and Android boot image packaging.
 
-Inputs are prebuilt artifacts (kernel, generated ADT, stage0, UEFI and
-DarwinLoader objects) plus repository configuration truth (board.toml,
-profiles, subsystem manifests, menu policy, module enablement and VERSION).
-The tool validates every precondition, builds a deterministic boot-chain tar
-payload, packs an Android boot v2 image through boot/pack, and writes
-boot-manifest.json next to the image.  It never writes into tracked repository
-paths and never prints or embeds private input contents.
+Host target (T-M1-09): prebuilt artifacts (kernel, generated ADT, stage0,
+UEFI and DarwinLoader objects) plus repository configuration truth (board.toml,
+profiles, subsystem manifests, menu policy, module enablement and VERSION) are
+validated, packed into a deterministic boot-chain tar payload and an Android
+boot v2 image through boot/pack, with boot-manifest.json next to the image.
+
+Device target (T-M1-23, ``--target device``): a linked arm64 Image boot-chain
+binary (boot/device/build.py) plus kernel/ADT slices are laid out in the
+sourced physical memory map and packed as an Android boot v0 image (gzip arm64
+Image in the kernel section) with a device boot-manifest.json.  Explicit
+image-base/XNU window parameters are required until T-M1-16 RAM-boot evidence
+lands.
+
+It never writes into tracked repository paths and never prints or embeds
+private input contents.
 """
 from __future__ import annotations
 
@@ -21,6 +29,7 @@ import json
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -54,7 +63,16 @@ DEFAULT_INPUTS: dict[str, str] = {
     "stage0": "artifacts/boot-stage0/raphael_stage0.bin",
     "uefi": "artifacts/boot-uefi/raphael_uefi.o",
     "darwin": "artifacts/boot-darwin/raphael_darwin.o",
+    "boot_chain": "artifacts/boot-device/raphael_device_chain.bin",
+    "boot_chain_meta": "artifacts/boot-device/raphael_device_chain.json",
 }
+DEVICE_COMPONENTS = ("boot_chain", "menu_config", "darwin_config")
+DEVICE_RAMDISK = (
+    b"raphael-ios18 device boot image; boot chain payload is embedded in the "
+    b"kernel Image section\n"
+)
+DEVICE_TARGET = "device"
+HOST_TARGET = "host"
 TIME_POLICY = (
     "deterministic: no wall-clock timestamps; tar entries sorted with "
     "mtime=0, uid=gid=0; JSON keys sorted"
@@ -112,6 +130,9 @@ MODULE_CONTRACT = _load_module(
 )
 STAGE0_PAYLOAD = _load_module(
     "raphael_boot_integrate_stage0_payload", _HERE / "stage0" / "payload.py"
+)
+DEVICE_LAYOUT = _load_module(
+    "raphael_boot_integrate_device_layout", _HERE / "device" / "layout.py"
 )
 
 
@@ -411,6 +432,1187 @@ def _validate_hash_size(entry: object, where: str, errors: list[str]) -> None:
         errors.append(f"{where}.size must be a positive integer")
 
 
+def _hex_u64(value: object, where: str, errors: list[str]) -> int | None:
+    if not isinstance(value, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", value):
+        errors.append(f"{where} must be a 0x... hex string")
+        return None
+    number = int(value, 16)
+    if number < 0 or number > 0xFFFFFFFFFFFFFFFF:
+        errors.append(f"{where} must fit in 64 bits")
+        return None
+    return number
+
+
+def _validate_params_block(manifest: dict, errors: list[str]) -> None:
+    if manifest.get("schema_version") != SCHEMA_VERSION:
+        errors.append(f"schema_version must be integer {SCHEMA_VERSION}")
+    version = manifest.get("version")
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        errors.append("version must be a valid non-empty version string")
+    commit = manifest.get("commit")
+    if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+        errors.append("commit must be a 40-char lowercase hex git commit")
+    profile = manifest.get("profile")
+    if not isinstance(profile, str) or not PROFILE_NAME_RE.fullmatch(profile):
+        errors.append("profile must be a valid profile name")
+    board = manifest.get("board")
+    if not isinstance(board, dict):
+        errors.append("board must be an object")
+    else:
+        if board.get("path") != "boards/raphael/board.toml":
+            errors.append("board.path must be boards/raphael/board.toml")
+        if not isinstance(board.get("sha256"), str) or not SHA256_RE.fullmatch(
+            board.get("sha256", "")
+        ):
+            errors.append("board.sha256 must be a 64-char lowercase sha256")
+    _validate_hash_size(manifest.get("kernel"), "kernel", errors)
+    _validate_hash_size(manifest.get("adt"), "adt", errors)
+    build_env = manifest.get("build_environment")
+    if not isinstance(build_env, dict):
+        errors.append("build_environment must be an object")
+    else:
+        for key in ("tool", "project_version", "python", "platform"):
+            if not isinstance(build_env.get(key), str) or not build_env[key].strip():
+                errors.append(f"build_environment.{key} must be a non-empty string")
+    if not isinstance(manifest.get("time_policy"), str) or not manifest[
+        "time_policy"
+    ].strip():
+        errors.append("time_policy must be a non-empty string")
+
+
+def _validate_modules_block(manifest: dict, errors: list[str]) -> None:
+    modules = manifest.get("enabled_modules")
+    if not isinstance(modules, list):
+        errors.append("enabled_modules must be a list")
+        return
+    for index, module in enumerate(modules):
+        where = f"enabled_modules[{index}]"
+        if not isinstance(module, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        for key in ("name", "path", "subsystem", "module_json_sha256", "sha256"):
+            value = module.get(key)
+            if not isinstance(value, str) or not value:
+                errors.append(f"{where}.{key} must be a non-empty string")
+        for key in ("module_json_sha256", "sha256"):
+            value = module.get(key)
+            if isinstance(value, str) and not SHA256_RE.fullmatch(value):
+                errors.append(f"{where}.{key} must be a 64-char lowercase sha256")
+        sources = module.get("sources")
+        if not isinstance(sources, list):
+            errors.append(f"{where}.sources must be a list")
+        else:
+            for source_index, source in enumerate(sources):
+                src_where = f"{where}.sources[{source_index}]"
+                if not isinstance(source, dict):
+                    errors.append(f"{src_where} must be an object")
+                    continue
+                if not isinstance(source.get("file"), str) or not source["file"]:
+                    errors.append(f"{src_where}.file must be a non-empty string")
+                if not isinstance(source.get("sha256"), str) or not SHA256_RE.fullmatch(
+                    source["sha256"]
+                ):
+                    errors.append(
+                        f"{src_where}.sha256 must be a 64-char lowercase sha256"
+                    )
+                if type(source.get("size")) is not int or source["size"] <= 0:
+                    errors.append(f"{src_where}.size must be a positive integer")
+    if manifest.get("enabled_modules_sha256") != _sha256(
+        json.dumps(modules, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    ):
+        errors.append("enabled_modules_sha256 does not match enabled_modules")
+
+
+def _validate_device_boot_manifest(
+    manifest: dict, image_bytes: bytes | None
+) -> list[str]:
+    errors: list[str] = []
+    _validate_params_block(manifest, errors)
+    components = manifest.get("components")
+    if not isinstance(components, dict):
+        errors.append("components must be an object")
+    else:
+        if set(components) != set(DEVICE_COMPONENTS):
+            errors.append(
+                "device components must contain exactly: "
+                + ", ".join(DEVICE_COMPONENTS)
+            )
+        for role in DEVICE_COMPONENTS:
+            entry = components.get(role)
+            _validate_hash_size(entry, f"components.{role}", errors)
+            if isinstance(entry, dict) and set(entry) - {"size", "sha256"}:
+                errors.append(f"components.{role} has unknown field(s)")
+    bootargs = manifest.get("bootargs")
+    if not isinstance(bootargs, list) or not all(
+        isinstance(item, str) and item for item in bootargs
+    ):
+        errors.append("bootargs must be a list of non-empty strings")
+        bootargs = []
+    _validate_modules_block(manifest, errors)
+
+    device_image = manifest.get("device_image")
+    layout = None
+    if not isinstance(device_image, dict):
+        errors.append("device_image must be an object")
+    else:
+        if type(device_image.get("size")) is not int or device_image["size"] <= 0:
+            errors.append("device_image.size must be a positive integer")
+        if not isinstance(device_image.get("sha256"), str) or not SHA256_RE.fullmatch(
+            device_image.get("sha256", "")
+        ):
+            errors.append("device_image.sha256 must be a 64-char lowercase sha256")
+        if (
+            type(device_image.get("compressed_size")) is not int
+            or device_image["compressed_size"] <= 0
+        ):
+            errors.append("device_image.compressed_size must be a positive integer")
+        if not isinstance(
+            device_image.get("compressed_sha256"), str
+        ) or not SHA256_RE.fullmatch(device_image.get("compressed_sha256", "")):
+            errors.append(
+                "device_image.compressed_sha256 must be a 64-char lowercase sha256"
+            )
+        arm64 = device_image.get("arm64_header")
+        text_offset = None
+        if not isinstance(arm64, dict):
+            errors.append("device_image.arm64_header must be an object")
+        else:
+            text_offset = _hex_u64(
+                arm64.get("text_offset"), "device_image.arm64_header.text_offset", errors
+            )
+            _hex_u64(arm64.get("flags"), "device_image.arm64_header.flags", errors)
+            base_align = _hex_u64(
+                arm64.get("base_align"),
+                "device_image.arm64_header.base_align",
+                errors,
+            )
+            if base_align is not None and (
+                base_align == 0 or (base_align & (base_align - 1))
+            ):
+                errors.append(
+                    "device_image.arm64_header.base_align must be a power of two"
+                )
+            if arm64.get("magic") != f"0x{DEVICE_LAYOUT.ARM64_IMAGE_MAGIC:08x}":
+                errors.append(
+                    "device_image.arm64_header.magic must be "
+                    f"0x{DEVICE_LAYOUT.ARM64_IMAGE_MAGIC:08x}"
+                )
+            if arm64.get("image_size") != device_image.get("size"):
+                errors.append(
+                    "device_image.arm64_header.image_size must equal device_image.size"
+                )
+        layout = device_image.get("layout")
+        if not isinstance(layout, dict):
+            errors.append("device_image.layout must be an object")
+            layout = None
+        else:
+            image_load_base = _hex_u64(
+                layout.get("image_load_base"),
+                "device_image.layout.image_load_base",
+                errors,
+            )
+            layout_image_size = layout.get("image_size")
+            if layout_image_size != device_image.get("size"):
+                errors.append(
+                    "device_image.layout.image_size must equal device_image.size"
+                )
+            entry_offset = None
+            stage1_offset = None
+            payload_offset = None
+            payload_size = None
+            payload_adt_base = None
+            adt_offset = None
+            adt_region_size = None
+            kernel_offset = None
+            kernel_region_size = None
+            kernel_size_value = None
+            page_size = manifest.get("image", {}).get("page_size")
+            layout_entry_offset = _hex_u64(
+                layout.get("entry_offset"),
+                "device_image.layout.entry_offset",
+                errors,
+            )
+            layout_stage1_offset = _hex_u64(
+                layout.get("stage1_offset"),
+                "device_image.layout.stage1_offset",
+                errors,
+            )
+            stage1_entry = _hex_u64(
+                layout.get("stage1_entry"),
+                "device_image.layout.stage1_entry",
+                errors,
+            )
+            if layout.get("device_header_offset") != hex(
+                DEVICE_LAYOUT.DEVICE_HEADER_OFFSET
+            ):
+                errors.append(
+                    "device_image.layout.device_header_offset must be "
+                    f"{hex(DEVICE_LAYOUT.DEVICE_HEADER_OFFSET)}"
+                )
+            static_file_size = layout.get("static_file_size")
+            if type(static_file_size) is not int or static_file_size <= 0:
+                errors.append(
+                    "device_image.layout.static_file_size must be a positive integer"
+                )
+                static_file_size = None
+            static_span_end = _hex_u64(
+                layout.get("static_span_end_offset"),
+                "device_image.layout.static_span_end_offset",
+                errors,
+            )
+            image_size_placeholder = _hex_u64(
+                layout.get("image_size_placeholder"),
+                "device_image.layout.image_size_placeholder",
+                errors,
+            )
+            if (
+                static_file_size is not None
+                and static_file_size < DEVICE_LAYOUT.DEVICE_HEADER_OFFSET
+                + DEVICE_LAYOUT.DEVICE_HEADER_SIZE
+            ):
+                errors.append(
+                    "device_image.layout.static_file_size must hold the arm64 "
+                    "and device headers"
+                )
+            if (
+                static_file_size is not None
+                and static_span_end is not None
+                and static_span_end < static_file_size
+            ):
+                errors.append(
+                    "device_image.layout.static_span_end_offset must be >= "
+                    "static_file_size"
+                )
+            if type(page_size) is int and page_size > 0:
+                if (
+                    static_span_end is not None
+                    and image_size_placeholder is not None
+                    and image_size_placeholder
+                    != DEVICE_LAYOUT.align_up(static_span_end, page_size)
+                ):
+                    errors.append(
+                        "device_image.layout.image_size_placeholder must equal "
+                        "page-aligned static_span_end_offset"
+                    )
+                if (
+                    image_load_base is not None
+                    and (image_load_base & (page_size - 1)) != 0
+                ):
+                    errors.append(
+                        "device_image.layout.image_load_base must be page aligned"
+                    )
+            if (
+                layout_entry_offset is not None
+                and layout_entry_offset
+                < DEVICE_LAYOUT.DEVICE_HEADER_OFFSET + DEVICE_LAYOUT.DEVICE_HEADER_SIZE
+            ):
+                errors.append(
+                    "device_image.layout.entry_offset must be after the image headers"
+                )
+            if (
+                layout_stage1_offset is not None
+                and static_file_size is not None
+                and layout_stage1_offset >= static_file_size
+            ):
+                errors.append(
+                    "device_image.layout.stage1_offset must lie inside static_file_size"
+                )
+            if (
+                image_load_base is not None
+                and layout_stage1_offset is not None
+                and stage1_entry is not None
+                and stage1_entry != image_load_base + layout_stage1_offset
+            ):
+                errors.append(
+                    "device_image.layout.stage1_entry must equal image_load_base + "
+                    "stage1_offset"
+                )
+            config = layout.get("config")
+            if not isinstance(config, dict):
+                errors.append("device_image.layout.config must be an object")
+            else:
+                for key, role in (
+                    ("menu_config_sha256", "menu_config"),
+                    ("darwin_config_sha256", "darwin_config"),
+                ):
+                    value = config.get(key)
+                    if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+                        errors.append(
+                            f"device_image.layout.config.{key} must be a "
+                            "64-char lowercase sha256"
+                        )
+                    elif isinstance(components, dict) and isinstance(
+                        components.get(role), dict
+                    ):
+                        if components[role].get("sha256") != value:
+                            errors.append(
+                                f"components.{role}.sha256 must equal "
+                                f"device_image.layout.config.{key}"
+                            )
+            if isinstance(components, dict) and isinstance(
+                components.get("boot_chain"), dict
+            ):
+                if components["boot_chain"].get("size") != static_file_size:
+                    errors.append(
+                        "components.boot_chain.size must equal "
+                        "device_image.layout.static_file_size"
+                    )
+
+            payload = layout.get("payload")
+            payload_next_entry = None
+            if not isinstance(payload, dict):
+                errors.append("device_image.layout.payload must be an object")
+            else:
+                payload_offset = _hex_u64(
+                    payload.get("offset"),
+                    "device_image.layout.payload.offset",
+                    errors,
+                )
+                payload_size = payload.get("size")
+                if type(payload_size) is not int or payload_size <= 0:
+                    errors.append(
+                        "device_image.layout.payload.size must be a positive integer"
+                    )
+                    payload_size = None
+                if not isinstance(payload.get("sha256"), str) or not SHA256_RE.fullmatch(
+                    payload.get("sha256", "")
+                ):
+                    errors.append(
+                        "device_image.layout.payload.sha256 must be a 64-char lowercase sha256"
+                    )
+                payload_next_entry = _hex_u64(
+                    payload.get("next_entry"),
+                    "device_image.layout.payload.next_entry",
+                    errors,
+                )
+                payload_adt_base = _hex_u64(
+                    payload.get("adt_base"),
+                    "device_image.layout.payload.adt_base",
+                    errors,
+                )
+                if payload.get("adt_size") != manifest.get("adt", {}).get("size"):
+                    errors.append(
+                        "device_image.layout.payload.adt_size must equal adt.size"
+                    )
+                if stage1_entry is not None and payload_next_entry is not None:
+                    if payload_next_entry != stage1_entry:
+                        errors.append(
+                            "device_image.layout.payload.next_entry must equal "
+                            "stage1_entry"
+                        )
+            if (
+                payload_offset is not None
+                and image_size_placeholder is not None
+                and payload_offset != image_size_placeholder
+            ):
+                errors.append(
+                    "device_image.layout.payload.offset must equal "
+                    "image_size_placeholder"
+                )
+            if (
+                payload_offset is not None
+                and static_span_end is not None
+                and payload_offset < static_span_end
+            ):
+                errors.append(
+                    "device_image.layout.payload.offset precedes the static span end"
+                )
+
+            adt_layout = layout.get("adt")
+            adt_base = None
+            adt_region_end = None
+            if not isinstance(adt_layout, dict):
+                errors.append("device_image.layout.adt must be an object")
+            else:
+                adt_base = _hex_u64(
+                    adt_layout.get("base"), "device_image.layout.adt.base", errors
+                )
+                adt_offset = _hex_u64(
+                    adt_layout.get("offset"), "device_image.layout.adt.offset", errors
+                )
+                if type(adt_layout.get("size")) is not int or adt_layout["size"] <= 0:
+                    errors.append(
+                        "device_image.layout.adt.size must be a positive integer"
+                    )
+                elif adt_layout.get("size") != manifest.get("adt", {}).get("size"):
+                    errors.append("device_image.layout.adt.size must equal adt.size")
+                if (
+                    type(adt_layout.get("region_size")) is int
+                    and adt_layout["region_size"] > 0
+                ):
+                    adt_region_size = adt_layout["region_size"]
+                else:
+                    errors.append(
+                        "device_image.layout.adt.region_size must be a positive integer"
+                    )
+                adt_region_end = _hex_u64(
+                    adt_layout.get("region_end"),
+                    "device_image.layout.adt.region_end",
+                    errors,
+                )
+                if adt_layout.get("sha256") != manifest.get("adt", {}).get("sha256"):
+                    errors.append(
+                        "device_image.layout.adt.sha256 must equal adt.sha256"
+                    )
+                if adt_base is not None and payload_adt_base is not None and (
+                    adt_base != payload_adt_base
+                ):
+                    errors.append(
+                        "device_image.layout.adt.base must equal payload.adt_base"
+                    )
+                if (
+                    adt_base is not None
+                    and image_load_base is not None
+                    and adt_offset is not None
+                    and adt_offset != adt_base - image_load_base
+                ):
+                    errors.append(
+                        "device_image.layout.adt.offset must equal adt.base - "
+                        "image_load_base"
+                    )
+                if (
+                    adt_base is not None
+                    and adt_region_size is not None
+                    and adt_region_end is not None
+                    and adt_region_end != adt_base + adt_region_size
+                ):
+                    errors.append(
+                        "device_image.layout.adt.region_end must equal base + region_size"
+                    )
+                if type(page_size) is int and page_size > 0:
+                    if adt_offset is not None and (adt_offset & (page_size - 1)) != 0:
+                        errors.append(
+                            "device_image.layout.adt.offset must be page aligned"
+                        )
+                    if (
+                        payload_offset is not None
+                        and payload_size is not None
+                        and adt_offset is not None
+                        and adt_offset
+                        != DEVICE_LAYOUT.align_up(
+                            payload_offset + payload_size, page_size
+                        )
+                    ):
+                        errors.append(
+                            "device_image.layout.adt.offset must follow page-aligned payload"
+                        )
+            if (
+                type(page_size) is int
+                and page_size > 0
+                and adt_base is not None
+                and (adt_base & (page_size - 1)) != 0
+            ):
+                errors.append("device_image.layout.adt.base must be page aligned")
+
+            kernel_layout = layout.get("kernel")
+            kernel_base = None
+            kernel_region_end = None
+            kernel_entry = None
+            if not isinstance(kernel_layout, dict):
+                errors.append("device_image.layout.kernel must be an object")
+            else:
+                kernel_base = _hex_u64(
+                    kernel_layout.get("base"),
+                    "device_image.layout.kernel.base",
+                    errors,
+                )
+                kernel_offset = _hex_u64(
+                    kernel_layout.get("offset"),
+                    "device_image.layout.kernel.offset",
+                    errors,
+                )
+                kernel_size_value = kernel_layout.get("size")
+                if type(kernel_size_value) is not int or kernel_size_value <= 0:
+                    errors.append(
+                        "device_image.layout.kernel.size must be a positive integer"
+                    )
+                    kernel_size_value = None
+                elif kernel_size_value != manifest.get("kernel", {}).get("size"):
+                    errors.append(
+                        "device_image.layout.kernel.size must equal kernel.size"
+                    )
+                if (
+                    type(kernel_layout.get("region_size")) is int
+                    and kernel_layout["region_size"] > 0
+                ):
+                    kernel_region_size = kernel_layout["region_size"]
+                else:
+                    errors.append(
+                        "device_image.layout.kernel.region_size must be a positive integer"
+                    )
+                kernel_region_end = _hex_u64(
+                    kernel_layout.get("region_end"),
+                    "device_image.layout.kernel.region_end",
+                    errors,
+                )
+                kernel_entry = _hex_u64(
+                    kernel_layout.get("entry"),
+                    "device_image.layout.kernel.entry",
+                    errors,
+                )
+                entry_offset = _hex_u64(
+                    kernel_layout.get("entry_offset"),
+                    "device_image.layout.kernel.entry_offset",
+                    errors,
+                )
+                if kernel_layout.get("sha256") != manifest.get("kernel", {}).get("sha256"):
+                    errors.append(
+                        "device_image.layout.kernel.sha256 must equal kernel.sha256"
+                    )
+                if (
+                    kernel_base is not None
+                    and image_load_base is not None
+                    and kernel_offset is not None
+                    and kernel_offset != kernel_base - image_load_base
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.offset must equal kernel.base - "
+                        "image_load_base"
+                    )
+                if (
+                    kernel_base is not None
+                    and kernel_region_size is not None
+                    and kernel_region_end is not None
+                    and kernel_region_end != kernel_base + kernel_region_size
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.region_end must equal base + region_size"
+                    )
+                if (
+                    kernel_base is not None
+                    and kernel_entry is not None
+                    and entry_offset is not None
+                    and kernel_entry != kernel_base + entry_offset
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.entry must equal base + entry_offset"
+                    )
+                if (
+                    kernel_base is not None
+                    and kernel_entry is not None
+                    and kernel_size_value is not None
+                    and not (
+                        kernel_base
+                        <= kernel_entry
+                        < kernel_base + kernel_size_value
+                    )
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.entry must lie inside the kernel slice"
+                    )
+                if kernel_entry is not None and (kernel_entry & 3):
+                    errors.append(
+                        "device_image.layout.kernel.entry must be 4-byte aligned"
+                    )
+                if (
+                    kernel_size_value is not None
+                    and entry_offset is not None
+                    and entry_offset >= kernel_size_value
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.entry_offset must lie inside "
+                        "the kernel slice"
+                    )
+                if (
+                    type(page_size) is int
+                    and page_size > 0
+                    and kernel_offset is not None
+                    and (kernel_offset & (page_size - 1)) != 0
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.offset must be page aligned"
+                    )
+                if (
+                    type(page_size) is int
+                    and page_size > 0
+                    and adt_offset is not None
+                    and adt_region_size is not None
+                    and kernel_offset is not None
+                    and kernel_offset
+                    != DEVICE_LAYOUT.align_up(adt_offset + adt_region_size, page_size)
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.offset must follow page-aligned ADT region"
+                    )
+                if (
+                    kernel_region_size is not None
+                    and kernel_offset is not None
+                    and layout_image_size is not None
+                    and layout_image_size != kernel_offset + kernel_region_size
+                ):
+                    errors.append(
+                        "device_image.layout.image_size must equal kernel.offset + "
+                        "kernel.region_size"
+                    )
+                if (
+                    kernel_size_value is not None
+                    and kernel_region_size is not None
+                    and kernel_size_value > kernel_region_size
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.size exceeds region_size"
+                    )
+
+            xnu = layout.get("xnu")
+            xnu_values: dict[str, int | None] = {}
+            if not isinstance(xnu, dict):
+                errors.append("device_image.layout.xnu must be an object")
+            else:
+                for key in (
+                    "virt_base",
+                    "phys_base",
+                    "mem_size",
+                    "mem_size_actual",
+                    "top_of_kernel_data",
+                    "boot_flags",
+                ):
+                    xnu_values[key] = _hex_u64(
+                        xnu.get(key), f"device_image.layout.xnu.{key}", errors
+                    )
+                if xnu_values["virt_base"] is not None and xnu_values["virt_base"] == 0:
+                    errors.append("device_image.layout.xnu.virt_base must be > 0")
+                if xnu_values["phys_base"] is not None and xnu_values["phys_base"] == 0:
+                    errors.append("device_image.layout.xnu.phys_base must be > 0")
+                if xnu_values["mem_size"] is not None and xnu_values["mem_size"] == 0:
+                    errors.append("device_image.layout.xnu.mem_size must be > 0")
+                if (
+                    xnu_values["mem_size_actual"] is not None
+                    and xnu_values["mem_size_actual"] != 0
+                    and xnu_values["mem_size"] is not None
+                    and xnu_values["mem_size_actual"] < xnu_values["mem_size"]
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.mem_size_actual must be 0 or >= mem_size"
+                    )
+                if (
+                    xnu_values["phys_base"] is not None
+                    and xnu_values["mem_size"] is not None
+                    and xnu_values["phys_base"] + xnu_values["mem_size"]
+                    > 0xFFFFFFFFFFFFFFFF
+                ):
+                    errors.append(
+                        "device_image.layout.xnu phys_base + mem_size overflows 64 bits"
+                    )
+                if (
+                    xnu_values["virt_base"] is not None
+                    and xnu_values["mem_size"] is not None
+                    and xnu_values["virt_base"] + xnu_values["mem_size"]
+                    > 0xFFFFFFFFFFFFFFFF
+                ):
+                    errors.append(
+                        "device_image.layout.xnu virt_base + mem_size overflows 64 bits"
+                    )
+                if (
+                    type(page_size) is int
+                    and page_size > 0
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and (xnu_values["top_of_kernel_data"] & (page_size - 1)) != 0
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.top_of_kernel_data must be page aligned"
+                    )
+                if (
+                    xnu_values["phys_base"] is not None
+                    and xnu_values["mem_size"] is not None
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and not (
+                        xnu_values["phys_base"]
+                        <= xnu_values["top_of_kernel_data"]
+                        <= xnu_values["phys_base"] + xnu_values["mem_size"]
+                    )
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.top_of_kernel_data out of physical window"
+                    )
+                if (
+                    kernel_region_end is not None
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and xnu_values["top_of_kernel_data"] < kernel_region_end
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.top_of_kernel_data must be >= kernel region end"
+                    )
+                if (
+                    image_load_base is not None
+                    and type(layout_image_size) is int
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and image_load_base + layout_image_size
+                    > xnu_values["top_of_kernel_data"]
+                ):
+                    errors.append(
+                        "device_image.layout image exceeds xnu.top_of_kernel_data"
+                    )
+                if (
+                    adt_region_end is not None
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and adt_region_end > xnu_values["top_of_kernel_data"]
+                ):
+                    errors.append(
+                        "device_image.layout ADT region exceeds xnu.top_of_kernel_data"
+                    )
+                if (
+                    kernel_entry is not None
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and kernel_entry >= xnu_values["top_of_kernel_data"]
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.top_of_kernel_data must be above kernel entry"
+                    )
+                if (
+                    image_load_base is not None
+                    and payload_adt_base is not None
+                    and adt_base is not None
+                    and xnu_values["phys_base"] is not None
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and adt_base < xnu_values["phys_base"]
+                ):
+                    errors.append("device_image.layout.adt.base is below xnu.phys_base")
+
+            memory_map = layout.get("memory_map")
+            if not isinstance(memory_map, list) or not memory_map:
+                errors.append("device_image.layout.memory_map must be a non-empty list")
+            else:
+                regions: list[tuple[int, int, int]] = []
+                for index, region in enumerate(memory_map):
+                    where = f"device_image.layout.memory_map[{index}]"
+                    if not isinstance(region, dict):
+                        errors.append(f"{where} must be an object")
+                        continue
+                    base = _hex_u64(region.get("base"), f"{where}.base", errors)
+                    size = _hex_u64(region.get("size"), f"{where}.size", errors)
+                    kind = region.get("kind")
+                    if type(kind) is not int or not 0 <= kind <= 4:
+                        errors.append(f"{where}.kind must be in 0..4")
+                        continue
+                    if base is None or size is None or size == 0:
+                        if size == 0:
+                            errors.append(f"{where}.size must be > 0")
+                        continue
+                    regions.append((base, size, kind))
+                if len(regions) != len(memory_map):
+                    pass
+                else:
+                    previous_end = 0
+                    page_size = manifest.get("image", {}).get("page_size")
+                    for index, (base, size, kind) in enumerate(regions):
+                        if index > 0 and base < previous_end:
+                            errors.append(
+                                f"device_image.layout.memory_map[{index}] overlaps"
+                            )
+                        previous_end = base + size
+                        if (
+                            type(page_size) is int
+                            and page_size > 0
+                            and ((base & (page_size - 1)) or (size & (page_size - 1)))
+                        ):
+                            errors.append(
+                                f"device_image.layout.memory_map[{index}] must be page aligned"
+                            )
+                    if adt_base is not None and adt_region_end is not None:
+                        if not any(
+                            kind == 4 and base <= adt_base and adt_region_end <= base + size
+                            for base, size, kind in regions
+                        ):
+                            errors.append(
+                                "device_image.layout.memory_map missing ADT region for ADT"
+                            )
+                    if (
+                        kernel_base is not None
+                        and kernel_region_end is not None
+                        and kernel_entry is not None
+                    ):
+                        if not any(
+                            kind == 3
+                            and base <= kernel_base
+                            and kernel_region_end <= base + size
+                            and base <= kernel_entry < base + size
+                            for base, size, kind in regions
+                        ):
+                            errors.append(
+                                "device_image.layout.memory_map missing KERNEL region"
+                            )
+                    if (
+                        image_load_base is not None
+                        and stage1_entry is not None
+                        and not any(
+                            kind in (1, 2)
+                            and base <= image_load_base
+                            and base <= stage1_entry < base + size
+                            for base, size, kind in regions
+                        )
+                    ):
+                        errors.append(
+                            "device_image.layout.memory_map missing BOOTLOADER region for stage1"
+                        )
+                    if (
+                        image_load_base is not None
+                        and payload_offset is not None
+                        and payload_size is not None
+                        and not any(
+                            kind in (1, 2)
+                            and base <= image_load_base + payload_offset
+                            and image_load_base + payload_offset + payload_size
+                            <= base + size
+                            for base, size, kind in regions
+                        )
+                    ):
+                        errors.append(
+                            "device_image.layout.memory_map missing region for payload"
+                        )
+                    if (
+                        image_load_base is not None
+                        and type(layout.get("image_size")) is int
+                        and xnu_values.get("phys_base") is not None
+                        and xnu_values.get("mem_size") is not None
+                    ):
+                        if image_load_base < xnu_values["phys_base"]:
+                            errors.append(
+                                "device_image.layout.image_load_base is below xnu.phys_base"
+                            )
+                        if (
+                            image_load_base + layout["image_size"]
+                            > xnu_values["phys_base"] + xnu_values["mem_size"]
+                        ):
+                            errors.append(
+                                "device_image.layout image exceeds XNU physical window"
+                            )
+                    if (
+                        image_load_base is not None
+                        and text_offset is not None
+                        and isinstance(arm64, dict)
+                    ):
+                        base_align = _hex_u64(
+                            arm64.get("base_align"),
+                            "device_image.arm64_header.base_align",
+                            [],
+                        )
+                        if base_align and (
+                            (image_load_base - text_offset) < 0
+                            or (image_load_base - text_offset) % base_align
+                        ):
+                            errors.append(
+                                "device_image.layout.image_load_base - text_offset "
+                                "must be aligned to base_align"
+                            )
+                    all_layout_values = (
+                        image_load_base,
+                        layout_image_size,
+                        adt_base,
+                        adt_region_size,
+                        kernel_base,
+                        kernel_region_size,
+                        xnu_values["phys_base"],
+                        xnu_values["mem_size"],
+                    )
+                    if all(
+                        isinstance(value, int) for value in all_layout_values
+                    ):
+                        expected_regions: list[tuple[int, int, int]] = []
+                        phys_base = xnu_values["phys_base"]
+                        phys_end = phys_base + xnu_values["mem_size"]
+                        image_base = image_load_base
+                        image_end = image_base + layout_image_size
+                        assert adt_base is not None
+                        assert adt_region_size is not None
+                        assert kernel_base is not None
+                        assert kernel_region_size is not None
+                        assert image_base is not None
+                        assert layout_image_size is not None
+                        if image_base > phys_base:
+                            expected_regions.append(
+                                (phys_base, image_base - phys_base, 0)
+                            )
+                        expected_regions.append(
+                            (image_base, adt_base - image_base, 2)
+                        )
+                        expected_regions.append(
+                            (adt_base, kernel_base - adt_base, 4)
+                        )
+                        expected_regions.append(
+                            (kernel_base, kernel_region_size, 3)
+                        )
+                        if phys_end > kernel_base + kernel_region_size:
+                            expected_regions.append(
+                                (
+                                    kernel_base + kernel_region_size,
+                                    phys_end - (kernel_base + kernel_region_size),
+                                    0,
+                                )
+                            )
+                        if regions != expected_regions:
+                            errors.append(
+                                "device_image.layout.memory_map does not match "
+                                "the deterministic layout regions"
+                            )
+                        if image_end != kernel_base + kernel_region_size:
+                            errors.append(
+                                "device_image.layout image end does not equal "
+                                "kernel region end"
+                            )
+
+    image = manifest.get("image")
+    if not isinstance(image, dict):
+        errors.append("image must be an object")
+    else:
+        file_name = image.get("file")
+        if not isinstance(file_name, str) or not IMAGE_NAME_RE.fullmatch(file_name):
+            errors.append("image.file must be a safe .img filename")
+        if not isinstance(image.get("sha256"), str) or not SHA256_RE.fullmatch(
+            image.get("sha256", "")
+        ):
+            errors.append("image.sha256 must be a 64-char lowercase sha256")
+        if type(image.get("size")) is not int or image["size"] <= 0:
+            errors.append("image.size must be a positive integer")
+        if image.get("boot_header_version") != 0:
+            errors.append("image.boot_header_version must be 0 for device target")
+        page_size = image.get("page_size")
+        if type(page_size) is not int or page_size <= 0 or (page_size & (page_size - 1)):
+            errors.append("image.page_size must be a positive power of two")
+        boot_id = image.get("boot_id_sha1")
+        if not isinstance(boot_id, str) or not re.fullmatch(r"[0-9a-f]{40}", boot_id):
+            errors.append("image.boot_id_sha1 must be a 40-char lowercase sha1")
+        cmdline = image.get("cmdline")
+        if not isinstance(cmdline, str):
+            errors.append("image.cmdline must be a string")
+        elif cmdline != " ".join(bootargs):
+            errors.append("image.cmdline must equal the space-joined bootargs list")
+        if image.get("extra_cmdline") != "":
+            errors.append("image.extra_cmdline must be empty")
+        addresses = image.get("addresses")
+        parsed_addresses: dict[str, int | None] = {}
+        if not isinstance(addresses, dict):
+            errors.append("image.addresses must be an object")
+        else:
+            if set(addresses) != {"kernel", "ramdisk", "second", "tags"}:
+                errors.append(
+                    "image.addresses must contain exactly kernel, ramdisk, second, tags"
+                )
+            for key in ("kernel", "ramdisk", "second", "tags"):
+                parsed_addresses[key] = _hex_u64(
+                    addresses.get(key), f"image.addresses.{key}", errors
+                )
+        sections = image.get("sections")
+        if not isinstance(sections, dict):
+            errors.append("image.sections must be an object")
+        else:
+            if set(sections) != {"kernel", "ramdisk"}:
+                errors.append("image.sections must contain exactly kernel, ramdisk")
+            for name in ("kernel", "ramdisk"):
+                section = sections.get(name)
+                _validate_hash_size(section, f"image.sections.{name}", errors)
+                if isinstance(section, dict) and type(section.get("offset")) is not int:
+                    errors.append(f"image.sections.{name}.offset must be an integer")
+            if (
+                isinstance(sections.get("kernel"), dict)
+                and isinstance(device_image, dict)
+                and sections["kernel"].get("size") != device_image.get("compressed_size")
+            ):
+                errors.append(
+                    "image.sections.kernel.size must equal device_image.compressed_size"
+                )
+            if (
+                isinstance(sections.get("kernel"), dict)
+                and isinstance(device_image, dict)
+                and sections["kernel"].get("sha256") != device_image.get("compressed_sha256")
+            ):
+                errors.append(
+                    "image.sections.kernel.sha256 must equal device_image.compressed_sha256"
+                )
+
+    if errors or image_bytes is None:
+        return errors
+    if not isinstance(image, dict) or not isinstance(device_image, dict) or not isinstance(layout, dict):
+        return errors
+    try:
+        parsed = BOOTIMG.validate_boot_image(image_bytes)
+    except BOOTIMG.BootPackError as exc:
+        errors.append(f"boot image validation failed: {exc}")
+        return errors
+    if parsed.header_version != 0:
+        errors.append("device image must use Android boot header v0")
+    if len(image_bytes) != image.get("size"):
+        errors.append("image.size does not match boot image bytes")
+    if _sha256(image_bytes) != image.get("sha256"):
+        errors.append("image.sha256 does not match boot image bytes")
+    if parsed.id.hex() != image.get("boot_id_sha1"):
+        errors.append("image.boot_id_sha1 does not match boot image id")
+    if parsed.page_size != image.get("page_size"):
+        errors.append("image page size mismatch")
+    expected_addresses = {
+        "kernel": parsed.kernel_addr,
+        "ramdisk": parsed.ramdisk_addr,
+        "second": parsed.second_addr,
+        "tags": parsed.tags_addr,
+    }
+    for key, value in expected_addresses.items():
+        described = (image.get("addresses") or {}).get(key)
+        if described != hex(value):
+            errors.append(f"image.addresses.{key} does not match boot header")
+    if parsed.cmdline != image.get("cmdline") or parsed.extra_cmdline != "":
+        errors.append("image cmdline does not match manifest")
+    parsed_summary = parsed.summary()
+    for section_name in ("kernel", "ramdisk"):
+        described_offset = (image.get("sections") or {}).get(section_name, {}).get(
+            "offset"
+        )
+        if described_offset != parsed_summary["sections"][section_name]["offset"]:
+            errors.append(
+                f"image.sections.{section_name}.offset does not match boot header"
+            )
+    if parsed.second or parsed.recovery_dtbo or parsed.dtb:
+        errors.append("device v0 boot image must not carry second/dtbo/dtb sections")
+    if len(parsed.ramdisk) != (image.get("sections", {}).get("ramdisk", {}).get("size")):
+        errors.append("ramdisk section does not match manifest size")
+    if _sha256(parsed.ramdisk) != (
+        image.get("sections", {}).get("ramdisk", {}).get("sha256")
+    ):
+        errors.append("ramdisk section does not match manifest hash")
+    if parsed.ramdisk != DEVICE_RAMDISK:
+        errors.append("device ramdisk marker does not match expected deterministic bytes")
+    if _sha256(parsed.kernel) != device_image.get("compressed_sha256"):
+        errors.append("device_image.compressed_sha256 does not match kernel section")
+    if len(parsed.kernel) != device_image.get("compressed_size"):
+        errors.append("device_image.compressed_size does not match kernel section")
+    try:
+        flat = DEVICE_LAYOUT.deterministic_gunzip(parsed.kernel)
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        errors.append(f"device kernel section is not a valid deterministic gzip: {exc}")
+        return errors
+    if len(flat) != device_image.get("size"):
+        errors.append("device_image.size does not match uncompressed flat image")
+    if _sha256(flat) != device_image.get("sha256"):
+        errors.append("device_image.sha256 does not match uncompressed flat image")
+    if DEVICE_LAYOUT.deterministic_gzip(flat) != parsed.kernel:
+        errors.append(
+            "device kernel section is not a canonical deterministic gzip stream"
+        )
+    try:
+        arm64_parsed = DEVICE_LAYOUT.parse_arm64_header(flat)
+        target_offset = DEVICE_LAYOUT.branch_target_offset(arm64_parsed.code0)
+        header_parsed = DEVICE_LAYOUT.parse_device_header(
+            flat[DEVICE_LAYOUT.DEVICE_HEADER_OFFSET:
+                 DEVICE_LAYOUT.DEVICE_HEADER_OFFSET + DEVICE_LAYOUT.DEVICE_HEADER_SIZE]
+        )
+    except (DEVICE_LAYOUT.DeviceLayoutError, IndexError) as exc:
+        errors.append(f"device flat image header parse failed: {exc}")
+        return errors
+    arm64 = device_image.get("arm64_header", {})
+    if arm64_parsed.text_offset != int(arm64.get("text_offset", "0x0"), 16):
+        errors.append("arm64 header text_offset mismatch")
+    if arm64_parsed.flags != int(arm64.get("flags", "0x0"), 16):
+        errors.append("arm64 header flags mismatch")
+    if arm64_parsed.image_size != device_image.get("size"):
+        errors.append("arm64 header image_size mismatch")
+    if target_offset != int(layout.get("entry_offset", "0x0"), 16):
+        errors.append("arm64 header code0 branch does not target entry_offset")
+
+    def lhex(key: str, where: str) -> int | None:
+        return _hex_u64(layout.get(key), where, [])
+
+    payload = layout["payload"]
+    adt_layout = layout["adt"]
+    kernel_layout = layout["kernel"]
+    xnu_layout = layout["xnu"]
+    if header_parsed.image_load_base != lhex(
+        "image_load_base", "layout.image_load_base"
+    ):
+        errors.append("device header image_load_base mismatch")
+    if header_parsed.image_size != device_image.get("size"):
+        errors.append("device header image_size mismatch")
+    if f"0x{header_parsed.payload_offset:x}" != payload.get("offset"):
+        errors.append("device header payload_offset mismatch")
+    if header_parsed.payload_size != payload.get("size"):
+        errors.append("device header payload_size mismatch")
+    if f"0x{header_parsed.kernel_entry:x}" != kernel_layout.get("entry"):
+        errors.append("device header kernel_entry mismatch")
+    for key, field in (
+        ("virt_base", "xnu_virt_base"),
+        ("phys_base", "xnu_phys_base"),
+        ("mem_size", "xnu_mem_size"),
+        ("mem_size_actual", "xnu_mem_size_actual"),
+        ("top_of_kernel_data", "xnu_top_of_kernel_data"),
+        ("boot_flags", "xnu_boot_flags"),
+    ):
+        if f"0x{getattr(header_parsed, field):x}" != xnu_layout.get(key):
+            errors.append(f"device header {field} mismatch")
+    try:
+        payload_offset = int(payload["offset"], 16)
+        payload_size = payload["size"]
+        payload_bytes = flat[payload_offset:payload_offset + payload_size]
+    except (KeyError, TypeError, ValueError):
+        payload_bytes = b""
+    if len(payload_bytes) != payload.get("size") or _sha256(payload_bytes) != payload.get("sha256"):
+        errors.append("embedded stage0 payload slice/hash mismatch")
+    else:
+        try:
+            parsed_payload = STAGE0_PAYLOAD.parse_payload(payload_bytes)
+        except STAGE0_PAYLOAD.PayloadError as exc:
+            errors.append(f"embedded stage0 payload is invalid: {exc}")
+        else:
+            if parsed_payload.request_kind != STAGE0_PAYLOAD.REQUEST_PROFILE:
+                errors.append("embedded stage0 payload must carry a PROFILE request")
+            elif parsed_payload.request_profile != manifest.get("profile"):
+                errors.append("embedded stage0 payload profile mismatch")
+            if parsed_payload.adt_size != manifest.get("adt", {}).get("size"):
+                errors.append("embedded stage0 payload adt_size mismatch")
+            if f"0x{parsed_payload.next_entry:x}" != layout.get("stage1_entry"):
+                errors.append("embedded stage0 payload next_entry mismatch")
+            if f"0x{parsed_payload.adt_base:x}" != adt_layout.get("base"):
+                errors.append("embedded stage0 payload adt_base mismatch")
+            expected_regions = [
+                (
+                    int(region.get("base", "0x0"), 16),
+                    int(region.get("size", "0x0"), 16),
+                    region.get("kind"),
+                )
+                for region in layout.get("memory_map", [])
+                if isinstance(region, dict)
+            ]
+            actual_regions = [
+                (region.base, region.size, region.kind)
+                for region in parsed_payload.regions
+            ]
+            if actual_regions != expected_regions:
+                errors.append("embedded stage0 payload regions do not match memory_map")
+
+    # Verify embedded ADT/kernel slices and reconstruct original chain hash.
+    try:
+        image_base = int(layout["image_load_base"], 16)
+        adt_base = int(adt_layout["base"], 16)
+        adt_size = adt_layout["size"]
+        adt_slice = flat[adt_base - image_base: adt_base - image_base + adt_size]
+        if len(adt_slice) != adt_size or _sha256(adt_slice) != manifest.get("adt", {}).get("sha256"):
+            errors.append("embedded ADT slice/hash mismatch")
+        kernel_base = int(kernel_layout["base"], 16)
+        kernel_size = kernel_layout["size"]
+        kernel_slice = flat[kernel_base - image_base: kernel_base - image_base + kernel_size]
+        if len(kernel_slice) != kernel_size or _sha256(kernel_slice) != manifest.get("kernel", {}).get("sha256"):
+            errors.append("embedded kernel slice/hash mismatch")
+    except (KeyError, TypeError, ValueError, IndexError):
+        errors.append("device layout slice bounds are invalid")
+
+    try:
+        static_file_size = layout["static_file_size"]
+        placeholder = int(layout["image_size_placeholder"], 16)
+        if type(static_file_size) is int and 0 < static_file_size <= len(flat):
+            reconstructed = bytearray(flat[:static_file_size])
+            if len(reconstructed) >= 0x40 + DEVICE_LAYOUT.DEVICE_HEADER_SIZE:
+                struct.pack_into("<Q", reconstructed, 16, placeholder)
+                reconstructed[
+                    DEVICE_LAYOUT.DEVICE_HEADER_OFFSET:
+                    DEVICE_LAYOUT.DEVICE_HEADER_OFFSET + DEVICE_LAYOUT.DEVICE_HEADER_SIZE
+                ] = b"\0" * DEVICE_LAYOUT.DEVICE_HEADER_SIZE
+                if _sha256(reconstructed) != (components or {}).get("boot_chain", {}).get("sha256"):
+                    errors.append("components.boot_chain.sha256 does not match reconstructed chain")
+            else:
+                errors.append("device image is too small to hold the chain header")
+    except (KeyError, TypeError, ValueError, struct.error):
+        errors.append("device chain reconstruction fields are invalid")
+    return errors
+
+
 def validate_boot_manifest(
     manifest: object, image_bytes: bytes | None = None
 ) -> list[str]:
@@ -418,6 +1620,11 @@ def validate_boot_manifest(
     errors: list[str] = []
     if not isinstance(manifest, dict):
         return ["boot manifest must be a JSON object"]
+    target = manifest.get("target")
+    if target == DEVICE_TARGET:
+        return _validate_device_boot_manifest(manifest, image_bytes)
+    if target not in (None, HOST_TARGET):
+        return [f"unknown boot manifest target: {target!r}"]
     if manifest.get("schema_version") != SCHEMA_VERSION:
         errors.append(f"schema_version must be integer {SCHEMA_VERSION}")
     version = manifest.get("version")
@@ -641,7 +1848,593 @@ def validate_boot_manifest(
     return errors
 
 
+def _device_int_arg(value: object, flag: str, *, required: bool) -> int | None:
+    if value is None:
+        if required:
+            raise BootBuildError(f"device target requires {flag}")
+        return None
+    if type(value) is int:
+        number = value
+    elif isinstance(value, str):
+        try:
+            number = int(value, 0)
+        except ValueError as exc:
+            raise BootBuildError(f"invalid integer for {flag}: {value!r}") from exc
+    else:
+        raise BootBuildError(f"{flag} must be an integer")
+    if number < 0 or number > 0xFFFFFFFFFFFFFFFF:
+        raise BootBuildError(f"{flag} must fit in an unsigned 64-bit integer")
+    return number
+
+
+def _read_json_input(root: Path, value: str | None, role: str) -> dict:
+    path, raw = _read_input(root, value, role)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise BootBuildError(f"invalid JSON input {role} {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BootBuildError(f"input {role} must be a JSON object")
+    return data
+
+
+def _build_device_boot(
+    root: Path,
+    profile: str,
+    *,
+    kernel: str | None = None,
+    adt: str | None = None,
+    boot_chain: str | None = None,
+    boot_chain_meta: str | None = None,
+    image_base: object = None,
+    xnu_virt_base: object = None,
+    xnu_top_of_kernel_data: object = None,
+    xnu_entry_offset: object = None,
+    xnu_mem_size: object = None,
+    xnu_mem_size_actual: object = None,
+    xnu_boot_flags: object = None,
+    output: Path | str | None = None,
+    git_commit: str | None = None,
+) -> BootBuildResult:
+    version = _load_version(root)
+    commit = _resolve_commit(root, git_commit)
+    board = _load_board(root)
+
+    out_value = (
+        output if output is not None else root / "artifacts" / "boot-device" / profile
+    )
+    out_dir = Path(out_value)
+    if not out_dir.is_absolute():
+        out_dir = root / out_dir
+    out_dir = out_dir.resolve()
+    _check_output_path(root, out_dir)
+
+    try:
+        facts = DEVICE_LAYOUT.parse_board_boot_facts(board.data)
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        raise BootBuildError(f"device board facts invalid: {exc}") from exc
+
+    image_base_int = _device_int_arg(image_base, "--image-base", required=True)
+    xnu_virt_base_int = _device_int_arg(
+        xnu_virt_base, "--xnu-virt-base", required=True
+    )
+    xnu_top_int = _device_int_arg(
+        xnu_top_of_kernel_data, "--xnu-top-of-kernel-data", required=True
+    )
+    xnu_entry_offset_int = _device_int_arg(
+        xnu_entry_offset, "--xnu-entry-offset", required=True
+    )
+    assert image_base_int is not None
+    assert xnu_virt_base_int is not None
+    assert xnu_top_int is not None
+    assert xnu_entry_offset_int is not None
+    mem_size_arg = _device_int_arg(xnu_mem_size, "--xnu-mem-size", required=False)
+    mem_size_int = facts.xnu_owned_size if mem_size_arg is None else mem_size_arg
+    if mem_size_int <= 0:
+        raise BootBuildError("--xnu-mem-size must be > 0")
+    mem_size_actual_arg = _device_int_arg(
+        xnu_mem_size_actual, "--xnu-mem-size-actual", required=False
+    )
+    mem_size_actual_int = 0 if mem_size_actual_arg is None else mem_size_actual_arg
+    boot_flags_arg = _device_int_arg(xnu_boot_flags, "--xnu-boot-flags", required=False)
+    boot_flags_int = 0 if boot_flags_arg is None else boot_flags_arg
+
+    _, kernel_bytes = _read_input(root, kernel, "kernel")
+    _, adt_bytes = _read_input(root, adt, "adt")
+    _, chain_bytes = _read_input(root, boot_chain, "boot_chain")
+    meta = _read_json_input(root, boot_chain_meta, "boot_chain_meta")
+    _validate_adt_input(adt_bytes, board)
+    bootargs, menu_header, darwin_header = _resolve_profile_config(root, profile)
+    enabled_modules, enabled_modules_sha256 = _load_enabled_modules(root, profile)
+
+    if meta.get("schema_version") != 1 or meta.get("target") != "device":
+        raise BootBuildError("boot chain metadata schema/target mismatch")
+    if meta.get("tool") != "boot/device/build.py":
+        raise BootBuildError("boot chain metadata tool mismatch")
+    meta_board = meta.get("board")
+    if not isinstance(meta_board, dict) or meta_board.get("path") != (
+        "boards/raphael/board.toml"
+    ) or meta_board.get("sha256") != board.sha256:
+        raise BootBuildError("boot chain metadata board hash mismatch")
+    try:
+        meta_image_base = DEVICE_LAYOUT.parse_hex_int(
+            meta.get("image_load_base"), "metadata.image_load_base"
+        )
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        raise BootBuildError(str(exc)) from exc
+    if meta_image_base != image_base_int:
+        raise BootBuildError(
+            "boot chain metadata image_load_base does not match --image-base"
+        )
+    meta_chain = meta.get("chain")
+    if not isinstance(meta_chain, dict) or meta_chain.get("size") != len(
+        chain_bytes
+    ) or meta_chain.get("sha256") != _sha256(chain_bytes):
+        raise BootBuildError("boot chain file does not match metadata hash/size")
+    meta_symbols = meta.get("symbols")
+    if not isinstance(meta_symbols, dict):
+        raise BootBuildError("boot chain metadata missing symbols")
+    try:
+        entry_offset = DEVICE_LAYOUT.parse_hex_int(
+            meta_symbols.get("entry_offset"), "symbols.entry_offset"
+        )
+        stage1_offset = DEVICE_LAYOUT.parse_hex_int(
+            meta_symbols.get("stage1_offset"), "symbols.stage1_offset"
+        )
+        header_offset = DEVICE_LAYOUT.parse_hex_int(
+            meta_symbols.get("device_header_offset"),
+            "symbols.device_header_offset",
+        )
+        span_end_offset = DEVICE_LAYOUT.parse_hex_int(
+            meta_symbols.get("static_span_end_offset"),
+            "symbols.static_span_end_offset",
+        )
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        raise BootBuildError(str(exc)) from exc
+    if header_offset != DEVICE_LAYOUT.DEVICE_HEADER_OFFSET:
+        raise BootBuildError("boot chain metadata device_header_offset mismatch")
+    if meta_symbols.get("static_file_size") != len(chain_bytes):
+        raise BootBuildError("boot chain metadata static_file_size mismatch")
+    if span_end_offset < len(chain_bytes):
+        raise BootBuildError("boot chain static_span_end_offset precedes chain file")
+    meta_arm64 = meta.get("arm64_header")
+    if not isinstance(meta_arm64, dict):
+        raise BootBuildError("boot chain metadata missing arm64_header")
+    try:
+        meta_text_offset = DEVICE_LAYOUT.parse_hex_int(
+            meta_arm64.get("text_offset"), "arm64_header.text_offset"
+        )
+        meta_flags = DEVICE_LAYOUT.parse_hex_int(
+            meta_arm64.get("flags"), "arm64_header.flags"
+        )
+        meta_base_align = DEVICE_LAYOUT.parse_hex_int(
+            meta_arm64.get("base_align"), "arm64_header.base_align"
+        )
+        meta_placeholder = DEVICE_LAYOUT.parse_hex_int(
+            meta_arm64.get("image_size_placeholder"),
+            "arm64_header.image_size_placeholder",
+        )
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        raise BootBuildError(str(exc)) from exc
+    if (
+        meta_text_offset != facts.arm64_text_offset
+        or meta_flags != facts.arm64_image_flags
+        or meta_base_align != facts.arm64_image_base_align
+    ):
+        raise BootBuildError("boot chain metadata arm64 facts mismatch board.toml")
+    expected_placeholder = DEVICE_LAYOUT.align_up(span_end_offset, facts.page_size)
+    if meta_placeholder != expected_placeholder:
+        raise BootBuildError(
+            "boot chain metadata image_size_placeholder mismatch "
+            "(expected page-aligned span end)"
+        )
+    try:
+        chain_arm64 = DEVICE_LAYOUT.parse_arm64_header(chain_bytes)
+        chain_entry_offset = DEVICE_LAYOUT.branch_target_offset(chain_arm64.code0)
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        raise BootBuildError(f"boot chain arm64 header invalid: {exc}") from exc
+    if (
+        chain_arm64.text_offset != facts.arm64_text_offset
+        or chain_arm64.flags != facts.arm64_image_flags
+        or chain_arm64.image_size != meta_placeholder
+        or chain_entry_offset != entry_offset
+    ):
+        raise BootBuildError("boot chain arm64 header does not match metadata/board")
+    if len(chain_bytes) < DEVICE_LAYOUT.DEVICE_HEADER_OFFSET + DEVICE_LAYOUT.DEVICE_HEADER_SIZE:
+        raise BootBuildError("boot chain image is truncated")
+    header_slot = chain_bytes[
+        DEVICE_LAYOUT.DEVICE_HEADER_OFFSET:
+        DEVICE_LAYOUT.DEVICE_HEADER_OFFSET + DEVICE_LAYOUT.DEVICE_HEADER_SIZE
+    ]
+    if any(header_slot):
+        raise BootBuildError("boot chain device header slot must be zero placeholder")
+    meta_config = meta.get("config")
+    if not isinstance(meta_config, dict):
+        raise BootBuildError("boot chain metadata missing config")
+    if meta_config.get("menu_config_sha256") != _sha256(
+        menu_header
+    ) or meta_config.get("darwin_config_sha256") != _sha256(
+        darwin_header
+    ):
+        raise BootBuildError("boot chain metadata config hashes do not match repo config")
+
+    # The stage0 payload size depends on the memory-region count, which in
+    # turn depends on the final layout; converge deterministically.
+    payload_guess = STAGE0_PAYLOAD.HEADER_SIZE + STAGE0_PAYLOAD.REGION_SIZE * 5
+    plan = None
+    payload_bytes = None
+    seen_guesses: set[int] = set()
+    for _ in range(6):
+        try:
+            plan = DEVICE_LAYOUT.plan_layout(
+                facts,
+                chain_size=len(chain_bytes),
+                chain_span_end=span_end_offset,
+                payload_size=payload_guess,
+                adt_size=len(adt_bytes),
+                kernel_size=len(kernel_bytes),
+                image_base=image_base_int,
+                entry_offset=entry_offset,
+                stage1_offset=stage1_offset,
+                xnu_virt_base=xnu_virt_base_int,
+                xnu_top_of_kernel_data=xnu_top_int,
+                xnu_mem_size=mem_size_int,
+                xnu_mem_size_actual=mem_size_actual_int,
+                xnu_boot_flags=boot_flags_int,
+                xnu_entry_offset=xnu_entry_offset_int,
+            )
+            payload_bytes = STAGE0_PAYLOAD.build_payload(
+                regions=[
+                    STAGE0_PAYLOAD.MemoryRegion(r.base, r.size, r.kind, 0)
+                    for r in plan.regions
+                ],
+                next_entry=plan.stage1_entry,
+                adt_base=plan.adt_base,
+                adt_size=len(adt_bytes),
+                request_kind="profile",
+                profile=profile,
+            )
+        except (
+            DEVICE_LAYOUT.DeviceLayoutError,
+            STAGE0_PAYLOAD.PayloadError,
+        ) as exc:
+            raise BootBuildError(f"device layout failed: {exc}") from exc
+        if len(payload_bytes) == payload_guess:
+            break
+        if payload_guess in seen_guesses:
+            raise BootBuildError("device layout payload size did not converge")
+        seen_guesses.add(payload_guess)
+        payload_guess = len(payload_bytes)
+    else:
+        raise BootBuildError("device layout payload size did not converge")
+    assert plan is not None and payload_bytes is not None
+    if plan.payload_offset != meta_placeholder:
+        raise BootBuildError(
+            "device layout payload offset does not match boot chain "
+            "image_size_placeholder"
+        )
+    try:
+        parsed_payload = STAGE0_PAYLOAD.parse_payload(payload_bytes)
+    except STAGE0_PAYLOAD.PayloadError as exc:
+        raise BootBuildError(f"device stage0 payload self-check failed: {exc}") from exc
+    if (
+        parsed_payload.request_kind != STAGE0_PAYLOAD.REQUEST_PROFILE
+        or parsed_payload.request_profile != profile
+        or parsed_payload.adt_size != len(adt_bytes)
+        or parsed_payload.next_entry != plan.stage1_entry
+        or parsed_payload.adt_base != plan.adt_base
+        or tuple(
+            (r.base, r.size, r.kind) for r in parsed_payload.regions
+        )
+        != tuple((r.base, r.size, r.kind) for r in plan.regions)
+    ):
+        raise BootBuildError("device stage0 payload failed layout self-check")
+
+    if (
+        len(chain_bytes) > plan.payload_offset
+        or plan.payload_offset + len(payload_bytes) > plan.adt_offset
+        or len(adt_bytes) > plan.adt_region_size
+        or len(kernel_bytes) > plan.kernel_region_size
+    ):
+        raise BootBuildError("device flat image slices overlap")
+    flat = bytearray(plan.image_size)
+    flat[0:len(chain_bytes)] = chain_bytes
+    flat[plan.payload_offset:plan.payload_offset + len(payload_bytes)] = payload_bytes
+    flat[plan.adt_offset:plan.adt_offset + len(adt_bytes)] = adt_bytes
+    flat[plan.kernel_offset:plan.kernel_offset + len(kernel_bytes)] = kernel_bytes
+    try:
+        flat[0:DEVICE_LAYOUT.ARM64_HEADER_SIZE] = DEVICE_LAYOUT.build_arm64_header(
+            entry_offset=plan.entry_offset,
+            text_offset=facts.arm64_text_offset,
+            flags=facts.arm64_image_flags,
+            image_size=plan.image_size,
+        )
+        device_header = DEVICE_LAYOUT.DeviceHeader(
+            image_load_base=plan.image_load_base,
+            image_size=plan.image_size,
+            payload_offset=plan.payload_offset,
+            payload_size=len(payload_bytes),
+            kernel_entry=plan.kernel_entry,
+            xnu_virt_base=plan.xnu_virt_base,
+            xnu_phys_base=plan.xnu_phys_base,
+            xnu_mem_size=plan.xnu_mem_size,
+            xnu_mem_size_actual=plan.xnu_mem_size_actual,
+            xnu_top_of_kernel_data=plan.xnu_top_of_kernel_data,
+            xnu_boot_flags=plan.xnu_boot_flags,
+        )
+        flat[
+            DEVICE_LAYOUT.DEVICE_HEADER_OFFSET:
+            DEVICE_LAYOUT.DEVICE_HEADER_OFFSET + DEVICE_LAYOUT.DEVICE_HEADER_SIZE
+        ] = DEVICE_LAYOUT.pack_device_header(device_header)
+        compressed_kernel = DEVICE_LAYOUT.deterministic_gzip(bytes(flat))
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        raise BootBuildError(f"device flat image build failed: {exc}") from exc
+
+    cmdline = " ".join(bootargs)
+    image_name = f"boot-{board.device}-{profile}-device-{version}.img"
+    try:
+        image_bytes = BOOTIMG.pack_boot_image(
+            kernel=compressed_kernel,
+            ramdisk=DEVICE_RAMDISK,
+            header_version=0,
+            base=0,
+            kernel_offset=facts.kernel_addr,
+            ramdisk_offset=facts.ramdisk_addr,
+            tags_offset=facts.tags_addr,
+            page_size=facts.page_size,
+            name=board.device,
+            cmdline=cmdline,
+            extra_cmdline="",
+            max_size=board.boot_size_bytes,
+        )
+        parsed_image = BOOTIMG.validate_boot_image(
+            image_bytes, max_size=board.boot_size_bytes
+        )
+    except BOOTIMG.BootPackError as exc:
+        raise BootBuildError(f"boot image packing failed: {exc}") from exc
+    if parsed_image.header_version != 0:
+        raise BootBuildError("device boot image header is not v0")
+    image_summary = parsed_image.summary()
+    sections = image_summary["sections"]
+
+    layout_manifest = {
+        "image_load_base": hex(plan.image_load_base),
+        "image_size": plan.image_size,
+        "entry_offset": hex(plan.entry_offset),
+        "stage1_offset": hex(plan.stage1_offset),
+        "stage1_entry": hex(plan.stage1_entry),
+        "device_header_offset": hex(DEVICE_LAYOUT.DEVICE_HEADER_OFFSET),
+        "static_file_size": len(chain_bytes),
+        "static_span_end_offset": hex(span_end_offset),
+        "image_size_placeholder": hex(meta_placeholder),
+        "config": {
+            "menu_config_sha256": _sha256(menu_header),
+            "darwin_config_sha256": _sha256(darwin_header),
+        },
+        "payload": {
+            "offset": hex(plan.payload_offset),
+            "size": len(payload_bytes),
+            "sha256": _sha256(payload_bytes),
+            "next_entry": hex(plan.stage1_entry),
+            "adt_base": hex(plan.adt_base),
+            "adt_size": len(adt_bytes),
+        },
+        "adt": {
+            "base": hex(plan.adt_base),
+            "offset": hex(plan.adt_offset),
+            "size": len(adt_bytes),
+            "region_size": plan.adt_region_size,
+            "region_end": hex(plan.adt_base + plan.adt_region_size),
+            "sha256": _sha256(adt_bytes),
+        },
+        "kernel": {
+            "base": hex(plan.kernel_base),
+            "offset": hex(plan.kernel_offset),
+            "size": len(kernel_bytes),
+            "region_size": plan.kernel_region_size,
+            "region_end": hex(plan.kernel_base + plan.kernel_region_size),
+            "entry": hex(plan.kernel_entry),
+            "entry_offset": hex(plan.kernel_entry_offset),
+            "sha256": _sha256(kernel_bytes),
+        },
+        "xnu": {
+            "virt_base": hex(plan.xnu_virt_base),
+            "phys_base": hex(plan.xnu_phys_base),
+            "mem_size": hex(plan.xnu_mem_size),
+            "mem_size_actual": hex(plan.xnu_mem_size_actual),
+            "top_of_kernel_data": hex(plan.xnu_top_of_kernel_data),
+            "boot_flags": hex(plan.xnu_boot_flags),
+        },
+        "memory_map": [
+            {"base": hex(region.base), "size": hex(region.size), "kind": region.kind}
+            for region in plan.regions
+        ],
+    }
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "target": DEVICE_TARGET,
+        "version": version,
+        "commit": commit,
+        "profile": profile,
+        "board": {
+            "path": "boards/raphael/board.toml",
+            "sha256": board.sha256,
+        },
+        "kernel": {"size": len(kernel_bytes), "sha256": _sha256(kernel_bytes)},
+        "adt": {
+            "size": len(adt_bytes),
+            "sha256": _sha256(adt_bytes),
+        },
+        "components": {
+            "boot_chain": {
+                "size": len(chain_bytes),
+                "sha256": _sha256(chain_bytes),
+            },
+            "menu_config": {
+                "size": len(menu_header),
+                "sha256": _sha256(menu_header),
+            },
+            "darwin_config": {
+                "size": len(darwin_header),
+                "sha256": _sha256(darwin_header),
+            },
+        },
+        "bootargs": bootargs,
+        "enabled_modules": enabled_modules,
+        "enabled_modules_sha256": enabled_modules_sha256,
+        "device_image": {
+            "size": len(flat),
+            "sha256": _sha256(bytes(flat)),
+            "compressed_size": len(compressed_kernel),
+            "compressed_sha256": _sha256(compressed_kernel),
+            "arm64_header": {
+                "text_offset": hex(facts.arm64_text_offset),
+                "flags": hex(facts.arm64_image_flags),
+                "base_align": hex(facts.arm64_image_base_align),
+                "image_size": plan.image_size,
+                "magic": f"0x{DEVICE_LAYOUT.ARM64_IMAGE_MAGIC:08x}",
+            },
+            "layout": layout_manifest,
+        },
+        "image": {
+            "file": image_name,
+            "size": len(image_bytes),
+            "sha256": _sha256(image_bytes),
+            "boot_header_version": parsed_image.header_version,
+            "page_size": parsed_image.page_size,
+            "boot_id_sha1": parsed_image.id.hex(),
+            "cmdline": cmdline,
+            "extra_cmdline": "",
+            "addresses": image_summary["addresses"],
+            "sections": {
+                "kernel": {
+                    "offset": sections["kernel"]["offset"],
+                    "size": len(compressed_kernel),
+                    "sha256": _sha256(compressed_kernel),
+                },
+                "ramdisk": {
+                    "offset": sections["ramdisk"]["offset"],
+                    "size": len(DEVICE_RAMDISK),
+                    "sha256": _sha256(DEVICE_RAMDISK),
+                },
+            },
+        },
+        "build_environment": {
+            "tool": "tools/build boot --target device",
+            "project_version": version,
+            "python": platform.python_version(),
+            "platform": f"{platform.system().lower()}-{platform.machine()}",
+        },
+        "time_policy": TIME_POLICY + "; deterministic gzip header (mtime=0, fixed OS byte)",
+    }
+    manifest_bytes = (
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+    errors = validate_boot_manifest(manifest, image_bytes)
+    if errors:
+        raise BootBuildError(
+            "generated device boot manifest failed validation: " + "; ".join(errors)
+        )
+
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.", dir=str(out_dir.parent)))
+    try:
+        (tmp_dir / image_name).write_bytes(image_bytes)
+        (tmp_dir / MANIFEST_NAME).write_bytes(manifest_bytes)
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+        tmp_dir.rename(out_dir)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    return BootBuildResult(
+        output_dir=out_dir,
+        image_path=out_dir / image_name,
+        manifest_path=out_dir / MANIFEST_NAME,
+        manifest=manifest,
+        manifest_sha256=_sha256(manifest_bytes),
+    )
+
+
 def build_boot(
+    root: Path,
+    profile: str,
+    *,
+    target: str = HOST_TARGET,
+    kernel: str | None = None,
+    adt: str | None = None,
+    stage0: str | None = None,
+    uefi: str | None = None,
+    darwin: str | None = None,
+    boot_chain: str | None = None,
+    boot_chain_meta: str | None = None,
+    image_base: object = None,
+    xnu_virt_base: object = None,
+    xnu_top_of_kernel_data: object = None,
+    xnu_entry_offset: object = None,
+    xnu_mem_size: object = None,
+    xnu_mem_size_actual: object = None,
+    xnu_boot_flags: object = None,
+    output: Path | str | None = None,
+    git_commit: str | None = None,
+) -> BootBuildResult:
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise BootBuildError(f"repository root is not a directory: {root}")
+    if target == DEVICE_TARGET:
+        if any(item is not None for item in (stage0, uefi, darwin)):
+            raise BootBuildError(
+                "--stage0/--uefi/--darwin are not used by --target device "
+                "(use --boot-chain)"
+            )
+        return _build_device_boot(
+            root,
+            profile,
+            kernel=kernel,
+            adt=adt,
+            boot_chain=boot_chain,
+            boot_chain_meta=boot_chain_meta,
+            image_base=image_base,
+            xnu_virt_base=xnu_virt_base,
+            xnu_top_of_kernel_data=xnu_top_of_kernel_data,
+            xnu_entry_offset=xnu_entry_offset,
+            xnu_mem_size=xnu_mem_size,
+            xnu_mem_size_actual=xnu_mem_size_actual,
+            xnu_boot_flags=xnu_boot_flags,
+            output=output,
+            git_commit=git_commit,
+        )
+    if target != HOST_TARGET:
+        raise BootBuildError(f"unknown boot target {target!r}")
+    if any(
+        item is not None
+        for item in (
+            boot_chain,
+            boot_chain_meta,
+            image_base,
+            xnu_virt_base,
+            xnu_top_of_kernel_data,
+            xnu_entry_offset,
+            xnu_mem_size,
+            xnu_mem_size_actual,
+            xnu_boot_flags,
+        )
+    ):
+        raise BootBuildError("device-only options require --target device")
+    return _build_host_boot(
+        root,
+        profile,
+        kernel=kernel,
+        adt=adt,
+        stage0=stage0,
+        uefi=uefi,
+        darwin=darwin,
+        output=output,
+        git_commit=git_commit,
+    )
+
+
+def _build_host_boot(
     root: Path,
     profile: str,
     *,
@@ -830,12 +2623,26 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--root", default=str(_default_root()))
+    parser.add_argument("--target", choices=(HOST_TARGET, DEVICE_TARGET), default=HOST_TARGET)
     parser.add_argument("--profile", required=True)
     parser.add_argument("--kernel", default=None)
     parser.add_argument("--adt", default=None)
     parser.add_argument("--stage0", default=None)
     parser.add_argument("--uefi", default=None)
     parser.add_argument("--darwin", default=None)
+    parser.add_argument("--boot-chain", default=None)
+    parser.add_argument("--boot-chain-meta", default=None)
+    parser.add_argument("--image-base", type=lambda s: int(s, 0), default=None)
+    parser.add_argument("--xnu-virt-base", type=lambda s: int(s, 0), default=None)
+    parser.add_argument(
+        "--xnu-top-of-kernel-data", type=lambda s: int(s, 0), default=None
+    )
+    parser.add_argument("--xnu-entry-offset", type=lambda s: int(s, 0), default=None)
+    parser.add_argument("--xnu-mem-size", type=lambda s: int(s, 0), default=None)
+    parser.add_argument(
+        "--xnu-mem-size-actual", type=lambda s: int(s, 0), default=None
+    )
+    parser.add_argument("--xnu-boot-flags", type=lambda s: int(s, 0), default=None)
     parser.add_argument("--output", default=None)
     parser.add_argument("--git-commit", default=None)
     args = parser.parse_args(argv)
@@ -843,11 +2650,21 @@ def main(argv: list[str] | None = None) -> int:
         result = build_boot(
             Path(args.root),
             args.profile,
+            target=args.target,
             kernel=args.kernel,
             adt=args.adt,
             stage0=args.stage0,
             uefi=args.uefi,
             darwin=args.darwin,
+            boot_chain=args.boot_chain,
+            boot_chain_meta=args.boot_chain_meta,
+            image_base=args.image_base,
+            xnu_virt_base=args.xnu_virt_base,
+            xnu_top_of_kernel_data=args.xnu_top_of_kernel_data,
+            xnu_entry_offset=args.xnu_entry_offset,
+            xnu_mem_size=args.xnu_mem_size,
+            xnu_mem_size_actual=args.xnu_mem_size_actual,
+            xnu_boot_flags=args.xnu_boot_flags,
             output=args.output,
             git_commit=args.git_commit,
         )
@@ -855,6 +2672,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"boot build: FAIL: {exc}", file=sys.stderr)
         return 1
     print(f"==> boot {args.profile} -> {result.output_dir}")
+    if result.manifest.get("target"):
+        print(f"target: {result.manifest['target']}")
     print(
         f"image: {result.image_path.name} "
         f"({result.manifest['image']['size']} bytes, "

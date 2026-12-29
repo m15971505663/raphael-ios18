@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * aarch64 freestanding entry and next-stage jump for boot/stage0 (T-M1-06).
+ * aarch64 freestanding entry for boot/stage0 (T-M1-06).
  *
  * Entry ABI (from ABL integration, T-M1-09):
  *   x0 = payload base (8-byte aligned)
@@ -8,9 +8,8 @@
  * Sets up the minimal static stack, calls raphael_stage0_main, and halts in
  * wfe if it returns (validation failed; never jumps silently).
  *
- * Next-stage jump ABI:
- *   raphael_stage0_arch_jump(entry=x0, handoff=x1, request=x2)
- *   -> branch to entry with x0=handoff, x1=request (never returns).
+ * Next-stage jump ABI lives in arch/aarch64/jump.S and is shared with the
+ * linked device boot-chain image (T-M1-23).
  */
 #include "stage0_arch_defs.h"
 
@@ -31,17 +30,6 @@ raphael_stage0_entry:
     wfe
     b .Lstage0_halt
     .size raphael_stage0_entry, . - raphael_stage0_entry
-
-    .section .text.jump, "ax", %progbits
-    .balign 4
-    .globl raphael_stage0_arch_jump
-    .type raphael_stage0_arch_jump, %function
-raphael_stage0_arch_jump:
-    mov x3, x0
-    mov x0, x1
-    mov x1, x2
-    br x3
-    .size raphael_stage0_arch_jump, . - raphael_stage0_arch_jump
 
     .section .bss.stack, "aw", %nobits
     .balign RAPHAEL_STAGE0_STACK_ALIGN

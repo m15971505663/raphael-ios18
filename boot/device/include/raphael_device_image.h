@@ -1,0 +1,148 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/*
+ * Real-device boot image ABI and stage1 runtime contract (T-M1-23).
+ *
+ * The Android boot v0 kernel section contains a deterministic gzip stream
+ * whose payload is an arm64 Linux Image (64-byte header, pinned Linux arm64
+ * boot protocol Documentation/arch/arm64/booting.rst:75-86,135-140) followed
+ * by the linked boot-chain executable and its embedded stage0 payload, ADT
+ * and XNU kernel slices.  The image header (raphael_device_image_header_t)
+ * lives at file offset 64 (0x40), immediately after the arm64 Image header.
+ *
+ * ABL entry contract (Linux arm64 boot protocol booting.rst:160-176):
+ *   - ABL enters through the arm64 Image header at image start (code0
+ *     branch -> raphael_device_entry);
+ *   - x0 = physical address of the bootloader FDT, x1 = x2 = x3 = 0;
+ *   - MMU off, DAIF masked, non-secure EL2/EL1.
+ * The self-developed chain does not consume the ABL FDT: its Apple ADT and
+ * stage0 payload are embedded in the image, and the device entry locates the
+ * payload from the runtime image base instead of trusting ABL argument
+ * registers.
+ *
+ * Memory-map handoff: stage0 validates the embedded payload (real DRAM map,
+ * ADT/next_entry/one-shot PROFILE request) and jumps to raphael_device_stage1
+ * with x0 = handoff, x1 = request.  Stage1 initializes the minimal UEFI
+ * runtime memory map from the handoff, runs boot/menu selection, maps the
+ * handoff into XNU arm64 boot_args via boot/darwin and transfers control
+ * through the XNU entry ABI (x0 = boot_args).
+ *
+ * This header mirrors only the POD ABI/layout; no board addresses, timing
+ * constants or hardware access live here.  Image load base and XNU window
+ * parameters are supplied by boot/integrate.py as explicit build parameters
+ * until T-M1-16 device evidence lands.
+ */
+#ifndef RAPHAEL_DEVICE_IMAGE_H
+#define RAPHAEL_DEVICE_IMAGE_H
+
+#include <stdint.h>
+
+#include "boot_menu.h"
+#include "raphael_boot_contract.h"
+#include "uefi_runtime.h"
+#include "xnu_boot_args.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* "RDEV" stored little-endian (bytes 0x52 0x44 0x45 0x56). */
+#define RAPHAEL_DEVICE_IMAGE_MAGIC 0x56454452u
+#define RAPHAEL_DEVICE_IMAGE_VERSION 1u
+#define RAPHAEL_DEVICE_ARM64_HEADER_SIZE 64u
+#define RAPHAEL_DEVICE_IMAGE_HEADER_OFFSET RAPHAEL_DEVICE_ARM64_HEADER_SIZE
+#define RAPHAEL_DEVICE_ARM64_IMAGE_MAGIC 0x644d5241u /* "ARM\x64" LE */
+
+/*
+ * Fixed device boot image header (96 bytes, 8-byte aligned).  Offsets and
+ * sizes are absolute/relative as named; Python mirror: boot/device/layout.py.
+ */
+typedef struct raphael_device_image_header {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t header_size;
+    uint64_t image_load_base;
+    uint64_t image_size;
+    uint64_t payload_offset;
+    uint64_t payload_size;
+    uint64_t kernel_entry;
+    uint64_t xnu_virt_base;
+    uint64_t xnu_phys_base;
+    uint64_t xnu_mem_size;
+    uint64_t xnu_mem_size_actual;
+    uint64_t xnu_top_of_kernel_data;
+    uint64_t xnu_boot_flags;
+} raphael_device_image_header_t;
+
+RAPHAEL_BOOT_STATIC_ASSERT(sizeof(raphael_device_image_header_t) == 96u &&
+                               RAPHAEL_BOOT_ALIGNOF(raphael_device_image_header_t) == 8u,
+                           "device image header ABI layout changed");
+RAPHAEL_BOOT_STATIC_ASSERT(
+    offsetof(raphael_device_image_header_t, magic) == 0u &&
+        offsetof(raphael_device_image_header_t, version) == 4u &&
+        offsetof(raphael_device_image_header_t, header_size) == 6u &&
+        offsetof(raphael_device_image_header_t, image_load_base) == 8u &&
+        offsetof(raphael_device_image_header_t, image_size) == 16u &&
+        offsetof(raphael_device_image_header_t, payload_offset) == 24u &&
+        offsetof(raphael_device_image_header_t, payload_size) == 32u &&
+        offsetof(raphael_device_image_header_t, kernel_entry) == 40u &&
+        offsetof(raphael_device_image_header_t, xnu_virt_base) == 48u &&
+        offsetof(raphael_device_image_header_t, xnu_phys_base) == 56u &&
+        offsetof(raphael_device_image_header_t, xnu_mem_size) == 64u &&
+        offsetof(raphael_device_image_header_t, xnu_mem_size_actual) == 72u &&
+        offsetof(raphael_device_image_header_t, xnu_top_of_kernel_data) == 80u &&
+        offsetof(raphael_device_image_header_t, xnu_boot_flags) == 88u,
+    "device image header field offsets changed");
+
+/*
+ * Stage1 observable state kept live across the XNU jump.  The accepted
+ * handoff/request pointers from stage0 stay caller-owned; stage1 copies
+ * validated results here only on success.
+ */
+typedef struct raphael_device_stage1_state {
+    uefi_runtime_t runtime;
+    raphael_boot_menu_selection_t selection;
+    raphael_darwin_xnu_prepared_t xnu_prepared;
+    char bootargs_buffer[RAPHAEL_XNU_BOOT_LINE_LENGTH];
+} raphael_device_stage1_state_t;
+
+/*
+ * Validate the device image header fields and that runtime_base (the actual
+ * address where the image is executing) equals header->image_load_base.
+ * On failure returns INVALID_ARGUMENT/INVALID_CONFIG/BAD_ALIGNMENT.
+ */
+raphael_boot_result_t
+raphael_device_validate_header(const raphael_device_image_header_t *header,
+                               uint64_t runtime_base);
+
+/*
+ * Stage1 preparation: validate the stage0 handoff/request, initialize the
+ * UEFI runtime memory map from the handoff, run boot/menu selection,
+ * validate the memory map/ADT/kernel entry through boot/darwin and fill the
+ * XNU arm64 boot_args mapping.  On any failure *out_state is left untouched.
+ */
+raphael_boot_result_t
+raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
+                              const raphael_boot_handoff_t *handoff,
+                              const raphael_boot_request_t *request,
+                              const raphael_boot_menu_config_t *menu_config,
+                              const raphael_boot_config_t *boot_config,
+                              raphael_device_stage1_state_t *out_state);
+
+/*
+ * Prepare and invoke jump(kernel_entry, &boot_args) exactly once on success.
+ * On any failure *prepared_storage is untouched and jump is not invoked.
+ */
+raphael_boot_result_t
+raphael_device_stage1_enter(const raphael_device_image_header_t *header,
+                            const raphael_boot_handoff_t *handoff,
+                            const raphael_boot_request_t *request,
+                            const raphael_boot_menu_config_t *menu_config,
+                            const raphael_boot_config_t *boot_config,
+                            raphael_device_stage1_state_t *prepared_storage,
+                            raphael_darwin_xnu_jump_fn jump);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RAPHAEL_DEVICE_IMAGE_H */

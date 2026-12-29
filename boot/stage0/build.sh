@@ -73,11 +73,15 @@ fi
 "$cc_bin" --target=aarch64-none-elf -fno-asynchronous-unwind-tables \
     -I"$root/boot/stage0/include" \
     -c "$root/boot/stage0/arch/aarch64/entry.S" -o "$out_dir/entry.o"
+"$cc_bin" --target=aarch64-none-elf -fno-asynchronous-unwind-tables \
+    -I"$root/boot/stage0/include" \
+    -c "$root/boot/stage0/arch/aarch64/jump.S" -o "$out_dir/jump.o"
 
 "$ld_bin" -m aarch64elf --no-undefined --fatal-warnings \
     -T "$root/boot/stage0/arch/aarch64/linker.ld" \
     -e raphael_stage0_entry \
-    "$out_dir/entry.o" "$out_dir/stage0.o" "$out_dir/stage0_main.o" \
+    "$out_dir/entry.o" "$out_dir/jump.o" "$out_dir/stage0.o" \
+    "$out_dir/stage0_main.o" \
     -o "$out_dir/raphael_stage0.elf"
 
 # Pure Python ELF loadable-section extraction avoids objcopy entirely: Ubuntu
@@ -105,6 +109,6 @@ fi
 
 if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$out_dir/stage0.o" "$out_dir/stage0_main.o" \
-        "$out_dir/entry.o" "$out_dir/raphael_stage0.elf" \
+        "$out_dir/entry.o" "$out_dir/jump.o" "$out_dir/raphael_stage0.elf" \
         "$out_dir/raphael_stage0.bin"
 fi

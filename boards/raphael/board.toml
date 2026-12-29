@@ -113,6 +113,19 @@ ramdisk_addr = "0x0"
 second_addr = "0x0"
 tags_addr = "0x100"
 dtb_addr = "0x0"
+# Real-device boot-chain image layout facts (T-M1-23). The linked device boot
+# chain is packaged as a deterministic gzip-compressed arm64 Linux Image
+# (64-byte header) inside the boot v0 kernel section; stock boot/recovery
+# kernels expose text_offset 0x80000 and flags 0xa (4 KiB page, physical
+# placement within 48-bit) with magic ARMd. The ARM64 Image must sit
+# text_offset bytes from a 2 MiB aligned base in usable RAM (pinned
+# booting.rst:135-140); DRAM starts at 0x80000000 per sm8150.dtsi
+# memory@80000000. The actual ABL-chosen load base and entry state are still
+# pending T-M1-16 RAM-boot verification.
+dram_base = "0x80000000"
+arm64_text_offset = "0x80000"
+arm64_image_flags = "0xa"
+arm64_image_base_align = "0x200000"
 partition_lba_start = 81920
 partition_lba_end = 114687
 # Stock boot partition has no AVB footer; standalone vbmeta (sde10,
@@ -131,6 +144,10 @@ ramdisk_addr = "evidence:2026-12-29-boot-layout"
 second_addr = "evidence:2026-12-29-boot-layout"
 tags_addr = "evidence:2026-12-29-boot-layout"
 dtb_addr = "evidence:2026-12-29-boot-layout"
+dram_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:616-619"
+arm64_text_offset = "evidence:2026-12-29-tm1-23-boot-layout"
+arm64_image_flags = "evidence:2026-12-29-tm1-23-boot-layout"
+arm64_image_base_align = "linux:mainline:Documentation/arch/arm64/booting.rst:135-140"
 partition_lba_start = "evidence:2026-12-29-boot-layout"
 partition_lba_end = "evidence:2026-12-29-boot-layout"
 avb_footer_present = "evidence:2026-12-29-boot-layout"

@@ -48,7 +48,7 @@ REQUIRED_FILES = (
 BOARD_REL = "boards/raphael/board.toml"
 HEX_STRING_RE = re.compile(r"^0x[0-9A-Fa-f]+$")
 LINUX_SOURCE_RE = re.compile(
-    r"^linux:(mainline|raphael-dts):([A-Za-z0-9_./-]+\.(?:dts|dtsi|c|h)):"
+    r"^linux:(mainline|raphael-dts):([A-Za-z0-9_./-]+\.(?:dts|dtsi|c|h|rst)):"
     r"([1-9][0-9]*)(?:-([1-9][0-9]*))?$"
 )
 APPLE_SOURCE_RE = re.compile(r"^apple:([a-z0-9][a-z0-9-]*):(/[A-Za-z0-9_./-]+)$")
@@ -116,6 +116,10 @@ BOOT_HEX_FIELDS = (
     "second_addr",
     "tags_addr",
     "dtb_addr",
+    "dram_base",
+    "arm64_text_offset",
+    "arm64_image_flags",
+    "arm64_image_base_align",
     "vbmeta_partition_size",
 )
 BOOT_INT_FIELDS = (
@@ -1249,6 +1253,31 @@ def _validate_boot_section(
     for field in BOOT_BOOL_FIELDS:
         if type(boot.get(field)) is not bool:
             errors.append(f"{rel}.{field} must be a boolean, got {boot.get(field)!r}")
+
+    base_align = boot.get("arm64_image_base_align")
+    if _is_nonempty_str(base_align) and HEX_STRING_RE.fullmatch(str(base_align)):
+        align_value = int(str(base_align), 16)
+        if align_value <= 0 or (align_value & (align_value - 1)) != 0:
+            errors.append(f"{rel}.arm64_image_base_align must be a power of two")
+        text_offset = boot.get("arm64_text_offset")
+        if (
+            align_value > 0
+            and _is_nonempty_str(text_offset)
+            and HEX_STRING_RE.fullmatch(str(text_offset))
+            and int(str(text_offset), 16) >= align_value
+        ):
+            errors.append(
+                f"{rel}.arm64_text_offset must be smaller than arm64_image_base_align"
+            )
+    dram_base = boot.get("dram_base")
+    if (
+        _is_int(page_size)
+        and page_size > 0
+        and _is_nonempty_str(dram_base)
+        and HEX_STRING_RE.fullmatch(str(dram_base))
+        and (int(str(dram_base), 16) & (page_size - 1)) != 0
+    ):
+        errors.append(f"{rel}.dram_base must be page-aligned to page_size")
 
     start = boot.get("partition_lba_start")
     end = boot.get("partition_lba_end")
