@@ -1,7 +1,7 @@
 # 任务看板（TASKS）
 
 > 更新时间：2026-12-29
-> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 解除阻塞待用户确认后执行 RAM 启动冒烟**
+> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 待设备上线且用户确认后执行 RAM 启动冒烟；M2 主机侧任务卡已拆分并开始串行执行（M1 Gate 完成前不宣称进入 M2 Gate）**
 > 架构依据：[`ARCHITECTURE.md`](ARCHITECTURE.md) 第 10 节；高层状态：[`STATUS.md`](STATUS.md)
 
 本文件是主控会话与执行会话之间的任务队列。高层进展仍写入 `docs/STATUS.md` / `docs/SUBSYSTEMS.md`，本文件只维护任务拆分、依赖、验收和派发状态。
@@ -296,7 +296,7 @@
 | T-M1-24 | XNU 内核启动适配与 `platform`/`clock`/`cpu` 真机后端胶水 | done | T-M1-10～12, T-M1-18, T-M1-23 | 最小 XNU 启动/链接 hook、`boot_args` 消费、SPMI/GCC/RPMh/PSCI 真机后端胶水 + CI 链接（已验收 `f68e6b5`，kernel CI run `52438770108`） |
 | T-M1-25 | XNU UFS/HFS+ 只读根卷内核胶水 | done | T-M1-13, T-M1-24 | UFSHCI/QMP PHY 只读块路径与 XNU HFS+ 只读挂载绑定 + host tests/CI（已验收 `e6273b4`，kernel CI run `52456949721`） |
 | T-M1-26 | XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志 | done | T-M1-14, T-M1-24 | HS PHY/事件/TRB/EP0/IOKit/DMA、运行时 MAC 注入、UDP 5140 日志通道 + host tests/CI（已验收 `cb8d22f`，kernel CI run `52469188788`） |
-| T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 6 节 |
+| T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | done | 设备连接 | 只读设备基线（已验收 `bf254e9`）；见第 7 节 |
 
 ### M1 Gate 追踪（ARCHITECTURE 第 10 节）
 
@@ -546,7 +546,7 @@
 
 ### T-M1-15 — M1 最小 recovery 诊断载荷（init/网络/SSH）
 
-- **状态**：blocked（延期至 M2；用户 2026-12-28 决策：SSH/recovery 用户态载荷移至 M2，不阻塞 M1 Gate）
+- **状态**：blocked（延期至 M2；用户 2026-12-28 决策：SSH/recovery 用户态载荷移至 M2，不阻塞 M1 Gate；M2 由 `T-M2-01` → `T-M2-02` 接续）
 - **阻塞事实**：
   - recovery 载荷目标运行 ABI 与启动注入路径未定义：当前 `boot/integrate.py` 的 ramdisk 是引导组件 tar，`T-M1-13` 只提供可移植只读根卷与 `mount_hfsplus_root` 回调契约，XNU 侧 rootfs/ramdisk 挂载、`init` 执行与签名/AMFI 路径尚未落地（原规划归 M2）。
   - 若目标为 iOS/Darwin 用户态 sshd：需 macOS/iOS SDK、libSystem/dyld/arm64e 签名链路与对应 CI，现有 `pins/tooling.toml`/`pins/xnu.toml` 无此工具链；若改走 Linux initramfs 需新增 Linux 内核/启动路径与 ADR，偏离当前 XNU/iOS 主架构。
@@ -746,7 +746,7 @@
 ### T-M1-待决/风险登记
 
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证。
-- **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 需重新拆卡定义 recovery 载荷 ABI（XNU/Darwin userland 或 Linux initramfs）与 sshd 构建链。
+- **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 已拆分为 `T-M2-01`（ABI/payload 契约与 ADR）→ `T-M2-02`（原 T-M1-15 最小诊断载荷实现），见第 6 节。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；当前各驱动为可移植核心+backend 回调，真机仍缺 XNU 侧平台/时钟/RPMh/SPMI/CPU PSCI/UFS/HFS+ 挂载/USB DWC3 事件与 IOKit 胶水、boot chain 真机集成（payload/加载地址/AVB）以及 XNU boot_args/入口适配；主控需在派发 `T-M1-16` 前拆出对应真机胶水任务。
 - **真机胶水任务线与进度（2026-12-29）**：`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，受控 RAM-only `ram-boot`，mock 测试，未执行真机）；`T-M1-22` 已验收（`57cfdae`，host 合成后端串接 platform/clock/CPU/UFS/USB 初始化序列）；主控已拆分真机胶水线：`T-M1-23` 已验收（`dae4ac0`，真机引导镜像布局与 ABL→引导链入口集成）→ `T-M1-24` 已验收（`f68e6b5`，kernel CI run `52438770108` 成功；仓库 2026-12-29 改公开后标准 runner 免费，历史 billing 阻塞解除）→ `T-M1-25` 已验收（`e6273b4`，kernel CI run `52456949721` 成功，UFS/HFS+ 只读挂载胶水）→ `T-M1-26` 已验收（`cb8d22f`，kernel CI run `52469188788` 成功，USB DWC3/CDC-ECM + UDP 5140 日志胶水）；四张真机胶水任务已全部验收，下一步 `T-M1-16` RAM 启动冒烟与 M1 Gate 待用户明确确认后执行；`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
 - **DEVELOPMENT 内核配置**：M0 的 hello CI 使用 `RELEASE`（`DEVELOPMENT` 的 UBSan verifier 问题未解）；后续任务不得静默切换，若需要 `DEVELOPMENT` 必须单独任务/证据。
@@ -755,7 +755,281 @@
 
 ---
 
-## 6. 待条件任务（不占 M0 首批执行位）
+## 6. M2 总看板
+
+> 阶段目标（ARCHITECTURE 第 10 节）：**M2 存储/显示/触控/I/O 基础**——UFS/HFS+ 读写与根卷挂载；PMIC 电量计/充电输入；display DSI/MDP + 上电/背光/亮度；touch GT9886 + 按键；`image/build_rootfs.py` 产出可启动 rootfs；最小 recovery 诊断载荷（原 `T-M1-15`）；CPU 合成下 SpringBoard/Settings；runtime overlay 最小集（容器权限/early job/工具）。
+> **设备离线期间的执行边界（2026-12-29 主控约定）**：手机当前无法连接电脑，`T-M1-16` 保持 `todo`；先串行执行不依赖真机的 M2 主机侧任务（可移植核心、主机测试、CI 构建链接、工具/文档/构建链）。任何需要真机取证的硬件事实只可引用 pinned Linux/DTS/规格书/既有证据，未取证项登记 `docs/STATUS.md`，不得声称真机验证通过；真机验证统一留 `T-M2-16`（并等待 `T-M1-16` 与用户确认）。M1 Gate 未完成前不得宣称 M2 Gate 通过。
+> 默认串行：一次只派一个执行会话；每个任务完成后主控检查 `git log`/`git diff`、验收命令与证据，再更新本看板状态。
+
+| ID | 任务 | 状态 | 依赖 | 主要交付 |
+| --- | --- | --- | --- | --- |
+| T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | todo | T-M1-13, T-M1-14, T-M1-23（主机侧） | 目标 ABI/payload 格式/init 注入/网络与 SSH 构建链决策 ADR + 契约文档，解阻原 T-M1-15 |
+| T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01 | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
+| T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | todo | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试 |
+| T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | todo | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试 + 本地 smoke |
+| T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | todo | T-M1-25 | 可移植读写/flush/durability 核心 + XNU HFS+ 读写挂载绑定 + host tests + kernel CI；写路径白名单/错误传播 |
+| T-M2-06 | `display` 可移植核心与板级事实 | todo | T-M1-02, T-M1-11 | DSI/MDP 配置、面板时序/命令数据驱动、亮度 DCS/scanout 校验核心 + `board.toml` 来源化事实 + host tests + CI 链接 |
+| T-M2-07 | `touch` GT9886 可移植核心与板级事实 | todo | T-M1-02, T-M1-10 | `drivers/protocol/touch-core`（版本块/事件帧/坐标/触摸点状态/784 B 配置校验）+ `board.toml` 引脚/总线/时钟事实 + fixtures + host tests + 胶水接口 |
+| T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | todo | T-M1-10 | SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml` 来源化事实 + host tests；不臆造充电曲线 |
+| T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | todo | T-M1-12 | 按 pinned Linux/DTS 来源实现 OPP/域映射与 DVFS 可移植核心 + host tests；不硬填频率表 |
+| T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | todo | T-M0-02 | 固定 arm64e/iOS 用户态工具与 dylib 构建所需开源工具链/头文件/签名流程（无合规工具链则阻塞报告），确定性 host 构建 + tests |
+| T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
+| T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
+| T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | todo | T-M2-03 | 声明式 overlay 条目与源码（service-policy/plist-edit/symlink/file-replace/firmware-stage）+ 构建/verify 测试；禁止手机手工改动 |
+| T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
+| T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | todo | T-M1-04, T-M1-21 | mock/dry-run 子命令、证据汇总/状态矩阵生成、release manifest 骨架 + host tests；不执行真机写操作 |
+| T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
+
+### M2 Gate 追踪（ARCHITECTURE 第 10 节）
+
+- [ ] UFS/HFS+ 读写与根卷挂载（T-M2-05，真机证据归 T-M2-16）
+- [ ] PMIC 电量计/充电输入（T-M2-08，真机证据归 T-M2-16）
+- [ ] display DSI/MDP + 上电/背光/亮度（T-M2-06，真机证据归 T-M2-16）
+- [ ] touch GT9886 + 按键（T-M2-07，真机证据归 T-M2-16）
+- [ ] `image/build_rootfs.py` 产出可启动 rootfs（T-M2-04）
+- [ ] 最小 recovery 诊断载荷 init/网络/SSH（T-M1-15 → T-M2-01/02）
+- [ ] CPU 合成下 SpringBoard/Settings（T-M2-14 + T-M2-16）
+- [ ] runtime overlay 最小集（容器权限/early job/工具，T-M2-03/10/11/12/13）
+- [ ] 普通重启进入主屏/锁屏、触控/按键可用、Settings 可打开、SSH/截图/摄像头证据归档、rootfs 校验通过、回退演练（T-M2-16，需用户确认）
+- [ ] **前置**：M1 Gate（T-M1-16 RAM 冒烟）完成
+
+---
+
+## 7. M2 任务卡
+
+### T-M2-01 — Recovery 诊断载荷 ABI、payload 契约与 ADR
+
+- **状态**：todo
+- **派发/执行约定**：仅主机侧，**不得**修改 `docs/TASKS.md` 状态；不得把旧仓代码/补丁/脚本/rootfs 覆盖/镜像作为输入；不得依赖真机。
+- **依赖**：T-M1-13, T-M1-14, T-M1-23（主机侧证据与模块已验收）；设备离线不阻塞。
+- **目标**：为原 `T-M1-15` 给出可执行、可测试的 recovery 诊断载荷目标 ABI、镜像/载荷格式、注入与启动路径、网络与 SSH 构建链约定，形成 ADR 与契约文档，消除当前 blocked 根因。
+- **范围**：
+  - 研读并引用仓库内已验收契约/模块（`boot/`、`drivers/soc/sm8150/ufs|usb`、`kernel/subsystems/storage|usb`、`docs/ARCHITECTURE.md` 6.2/8、`docs/adr/`）与 pinned XNU/工具链来源；对至少两个候选路径（如 XNU/Darwin 用户态最小载荷 vs 独立 Linux initramfs 等）逐项评估可行性、签名/entitlements、构建工具链、启动注入点、与自研引导链/ADT 兼容性、安全边界与工作量。
+  - 产出 ADR（如 `docs/adr/0009-recovery-payload-abi.md`，编号按仓库现状）与必要的契约文档/头文件草案（可放 `boot/common/include/` 或 `boot/recovery/README.md`，不写实现代码），明确：目标 ABI 与二进制格式、payload 装载/交接路径、init/启动入口、USB ECM 网络配置（192.168.7.2/24、默认路由/DNS 最小配置）、日志/SSH 通道、公钥/私钥输入仅本机 gitignored 约定、sshd 上游来源/pin/许可/构建方式、失败与回退语义、未决项与验证分层。
+  - 如证据表明当前无法在无新上游/工具链 pin 下决策，明确写出阻塞项与所需用户/后续任务决策，不臆造。
+  - 同步更新 `docs/STATUS.md` 的 M1-15 阻塞记录/M2 进展（不改 `docs/TASKS.md`）；新增可测试的静态/契约校验（如测试校验 ADR 引用来源与契约一致性、禁止私有内容）如适用。
+- **非目标**：不实现载荷构建代码/shell/sshd 集成（T-M2-02）；不改 `boot/` 已验收实现；不接触设备/不写闪存；不改变 M1 Gate 范围。
+- **验收**：
+  - `./tools/check` 全绿；新增/修改文档与契约经 `tools/check` 敏感内容/引用校验通过；无私有/旧仓内容入库。
+  - ADR 列出选项比较、明确决策/推荐与所有来源（pinned 文件+行号或仓库路径）；契约足以让 T-M2-02 直接实现；`docs/STATUS.md` 已更新。
+- **证据**：验收后由主控回填 commit、`./tools/check` 输出、ADR/契约路径。
+
+### T-M2-02 — Recovery 最小诊断载荷构建（原 T-M1-15）
+
+- **状态**：todo
+- **依赖**：T-M2-01
+- **目标**：按 `T-M2-01` ADR/契约实现最小 recovery 诊断载荷的确定性构建与 manifest（init、USB ECM 网络 192.168.7.2/24、SSH server、日志通道），主机可测试，真机验证留 `T-M2-16`。
+- **范围**：
+  - 在 `image/`（或 ADR 指定目录）新增最小载荷构建：配置/脚本/源码与上游 sshd pin（如需新 pin 更新 `pins/*.toml` 并核验 commit/hash/许可/`Origin`；禁止来源不明预编译二进制/旧仓脚本）。
+  - 用户公钥/身份仅从 gitignored 本机输入读取，不写仓库/日志；构建输出到 gitignored 产物目录，确定性 manifest（哈希/尺寸/配置摘要，不含私有值）。
+  - host tests 覆盖构建确定性、配置/脚本校验、坏 pin/缺私钥失败、敏感内容扫描；不依赖私有输入/网络/真机。
+- **非目标**：不构建完整 iOS base rootfs/launchd/SpringBoard（T-M2-04/T-M2-14）；不做 overlay 安装/回滚（T-M2-03）；不写手机闪存。
+- **验收**：
+  - `./tools/check` 全绿；host tests 通过；产物可重复且无私有文件/密钥入库；本机可构建时记录产物 sha256（产物不入库）；未测真机行为登记 STATUS；不改 `docs/TASKS.md`。
+- **证据**：验收后由主控回填 commit、测试输出、产物哈希/证据路径。
+
+### T-M2-03 — `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务）
+
+- **状态**：todo
+- **依赖**：T-M0-07
+- **目标**：把 M0 最小 runtime 骨架扩展为 `docs/ARCHITECTURE.md` 6.2 规定的完整声明式覆盖层引擎：构建确定性、覆盖后 manifest、设备侧事务化 install/verify/rollback（可 mock 主机测试）。
+- **范围**：
+  - 扩展 `runtime/overlay.toml` schema/`runtime/build.py`：实现 `service-policy`、`plist-edit`、`firmware-stage`（依据 `boards/raphael/firmware.toml`/本机 `firmware.lock.toml` 规则校验，不泄露配置值）等 kind；`file-replace` 补充签名/entitlements 校验（`ldid -Cadhoc` 必有/可选，按已有输入/工具能力与来源）、`source_refs` 等字段；目标唯一、路径穿越/未声明固件组/未知 kind 严格拒绝。
+  - 构建确定性：固定 tar 元数据，双次构建字节一致；manifest 记录版本/输入哈希/条目/签名与权限信息，不包含私有值；支持真实条目与空清单。
+  - 实现设备侧事务协议（可经注入 transport，默认不连接真机/不硬编码私有路径）：只读预检 → 写前备份 `/private/var/tmp/raphael-overlay-backup/<ver>/` → 临时文件 → `rm` 目标 → 写入 → 回读 sha256 校验 → 全成功写 `applied.json`；任一步失败按备份逆序自动回滚；`verify` 核对 sha256/mode/owner/symlink/固件哈希/launchd 服务状态，输出 `checked/errors/ok` JSON；`rollback` 按清单恢复并保留日志。
+  - 新增/扩展主机测试（合成 fixture + 内存/临时目录 mock transport），覆盖每个 kind 正负例、事务失败各阶段回滚、确定性、注入/命令安全（不拼 shell、不落密钥）、缺输入失败；测试必须能失败（mutation/负例）。
+  - 更新 `runtime/README.md`/`tools/build runtime` 帮助与 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`（如适用）；不改 `docs/TASKS.md`。
+- **非目标**：不填充真实 overlay 内容条目（T-M2-13）；不执行真机 install/verify/rollback（留 T-M2-16）；不引入旧仓脚本/rootfs 覆盖。
+- **验收**：
+  - `./tools/check` 全绿；`tools/build runtime` 双构建字节一致；新增 host tests 覆盖构建/安装/校验/回滚与全部失败路径；无私有内容入库。
+- **证据**：验收后由主控回填 commit、测试输出、双构建哈希。
+
+### T-M2-04 — `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像）
+
+- **状态**：todo
+- **依赖**：T-M0-03, T-M0-04, ADR-0006
+- **目标**：实现 rootfs 底包构建的主机可测最小链路：按 `board.toml` 分区/大小约束布局，IPSW→rootfs 基础镜像 + manifest；构建在一次性 Linux VM/容器内完成（ADR-0006），宿主不依赖 sudo/loop。
+- **范围**：
+  - 新增 `image/` 下 `layout.py`（分区/几何/稀疏 HFS+ 布局计算与校验，消费 `board.toml [storage]` 及后续来源化事实，不复制常量）与 `build_rootfs.py`（IPSW 输入路径/指纹校验、解包/组装编排、VM/容器驱动接口、`--dry-run`、manifest：IPSW 指纹/大小/布局/输入哈希/工具版本/输出 sha256；产物仅 gitignored `artifacts/`/私有路径，不进仓库）。
+  - 明确并文档化当前工具链能力（本机/CI Ubuntu runner 的 Docker/KVM/qemu/mkfs/fsck.hfsplus 等）与不可用时的明确失败；不虚构 Apple 私有格式支持，不复制 Apple 私有文件入仓。
+  - 主机测试（合成 fixture，不依赖私有输入/网络）：布局计算、非法几何/分区/大小失败、manifest 校验、缓存/确定性、VM/容器封装调用命令构造与错误传播；如本机可用，可做一次真实 IPSW rootfs 构建 smoke 并归档脱敏证据（大产物不入库）；测试必须能失败。
+  - 新增 `tools/build rootfs` 子命令（dry-run/smoke 可用）与 CI `host.yml` 可运行部分；更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不实现运行时 overlay（T-M2-03/13）；不实现用户态启动/launchd（T-M2-14）；不向手机写入/刷机；不提交 IPSW/rootfs 镜像。
+- **验收**：
+  - `./tools/check` 全绿；host tests 通过且负例能失败；`tools/build rootfs --dry-run` 可运行；若本机完成 smoke，记录产物哈希/大小/manifest 证据路径且不入库；无私有内容入库。
+- **证据**：验收后由主控回填 commit、测试输出、smoke 证据路径与哈希。
+
+### T-M2-05 — `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水
+
+- **状态**：todo
+- **依赖**：T-M1-25
+- **目标**：在既有只读 UFS/HFS+ 基础上实现可移植读写/flush/durability 核心与 XNU 只读之外的读写挂载绑定（写入范围仅 `userdata` 根分区白名单），host 可测、kernel CI 可链接，真机验证留 `T-M2-16`。
+- **范围**：
+  - 在 `drivers/soc/sm8150/ufs` 保持已验收只读 API 不回归的前提下增加写/trim 禁止或白名单写/flush/durability 可移植核心（`WRITE(10)`/缓存 flush/错误传播/只读锁升级为显式写解锁仅对 root 分区与来源化白名单），新增来源需写入 `board.toml` 或 pinned Linux/XNU 引用（不臆造寄存器/时序）。
+  - 在 XNU 侧把内置 Apple OSS HFS+ 从只读绑定扩展为读写挂载（或最小可写路径）并提供 flush/durability hook；所有树内改动经 `tools/xnu-tree` 提交式补丁 + `.license`/`series`/verify；不改写 HFS+ 语义。
+  - 新增/扩展 host 合成后端测试与 mutation（写入边界/只读分区拒绝/跨分区拒绝/flush 失败传播/durability 顺序/挂载失败回滚），kernel CI 成功且 manifest 含新 marker/补丁；更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`/`kernel/subsystems/storage/manifest.toml`/模块 README。
+- **非目标**：不做 journal/文件系统修复/写任意外部 GPT 分区；不做 rootfs 构建（T-M2-04）；不做用户态启动（T-M2-14）；不接触真机/不写闪存。
+- **验收**：
+  - `./tools/check` 全绿、`./tools/build drivers` 通过、`tools/xnu-tree verify` 可复现、kernel CI 成功且 manifest 校验通过；新增 host/mutation 测试能失败；来源完整、无私有内容；不改 `docs/TASKS.md`。
+- **证据**：验收后由主控回填 commit、CI run、kernel/补丁/树哈希、测试输出与证据路径。
+
+### T-M2-06 — `display` 可移植核心与板级事实
+
+- **状态**：todo
+- **依赖**：T-M1-02, T-M1-11
+- **目标**：为 M2 display 阶段落可主机测试的 DSI/MDP/面板数据驱动核心与来源化板级事实；内核胶水可留后续或按既有模块模式提供薄接口，所有未取证硬件数字明确登记，不臆造。
+- **范围**：
+  - `drivers/protocol/`（如 `display-panel` 或按架构命名）或 `drivers/board/raphael/panel` 可移植 C11 模块：面板初始化/上电/断电/亮度 DCS 0x51/睡眠 0x11/0x29/0x28/0x10 命令序列数据模型与校验、时序/延迟校验、scanout 配置（分辨率/格式/行对齐/刷新模式）校验；纯逻辑、无 MMIO/libc/锁。
+  - 按 pinned mainline panel/DSI/MDP 来源与现有 `board.toml [display]` 补全/来源化 M2 所需事实（面板 ID/时序/命令负载若未取证则保留待取证，不硬填）；同步 pins 校验与 `tools/check` schema。
+  - `module.json` + host tests + mutation（错误命令/长度/时序/分辨率/亮度上限必须被拒），纳入 `boards/raphael/modules.toml`、`kernel/subsystems/display/manifest.toml`（新建）与 kernel CI（不要求真机点亮）；文档 `README`、`docs/STATUS.md`/`SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不实现真机 DSI/MDP MMIO 内核胶水/背光驱动（可由后续胶水任务）；不依赖真机；不改 GPU。
+- **验收**：
+  - `./tools/check` 全绿、`./tools/build drivers` 通过、kernel CI 成功且 manifest 含新模块/测试；来源完整、无私有内容；新增测试能失败。
+- **证据**：验收后由主控回填 commit、CI run、测试输出与证据路径。
+
+### T-M2-07 — `touch` GT9886 可移植核心与板级事实
+
+- **状态**：todo
+- **依赖**：T-M1-02, T-M1-10
+- **目标**：实现 GT9886 协议/配置解析的可移植核心（`drivers/protocol/touch-core`）、来源化板级事实与测试夹具，为 M2 触控胶水提供稳定逻辑层。
+- **范围**：
+  - 按 pinned Linux goodix（GT9886/`goodix,gt9889`）驱动与 `board.toml [touch]` 来源实现：版本块/配置块解析（含 784 B 配置校验/校验和规则按驱动来源）、触摸事件帧（状态/坐标/触摸点/按键映射）、坐标缩放/边界校验；纯逻辑无 I2C/MMIO。
+  - 补全 `board.toml [touch]` 缺失的引脚/I2C/时钟/复位/中断时序事实（仅 pinned 来源，未知登记待取证）；同步 `pins/linux-reference.toml` 路径校验与 `tools/check`。
+  - `module.json`、合成帧/配置 fixtures（不含私有固件内容）、host tests + mutation（坐标越界/坏长度/坏校验/错误触摸点必须拒绝）；纳入 `boards/raphael/modules.toml`、`kernel/subsystems/touch/manifest.toml`（新建）与 kernel CI；更新文档，不改 `docs/TASKS.md`。
+- **非目标**：不实现 I2C/HID 硬件胶水（后续）；不提交私有 GT9886 配置固件文件；不接触设备。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源与待取证项完整；测试能失败；无私有内容入库。
+- **证据**：验收后由主控回填 commit、CI run、测试输出与证据路径。
+
+### T-M2-08 — `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心
+
+- **状态**：todo
+- **依赖**：T-M1-10
+- **目标**：为 M2 充电输入/电量计实现有来源的可移植核心与板级事实，不臆造充电曲线/未取证阈值；为后续真机胶水提供接口。
+- **范围**：
+  - 扩展 `drivers/soc/sm8150/platform`（或新增子模块，保持已验收接口不回归）：SMB5 USBIN/ICL/充电状态读取/最小策略、FG gen4 读取与单位换算（按 pinned mainline/DTS/规格书来源）；纯逻辑、寄存器/位域全部来自 `board.toml [power]` 并逐项来源。
+  - 补全 `board.toml [power]` 所需电量计/充电字段（仅已核验来源；充电曲线/温控阈值等未取证项不硬填），`tools/check` schema/来源校验。
+  - host tests + mutation（错误寄存器/位域/边界/未授权写拒绝/错误传播），kernel CI 通过；更新 `kernel/subsystems/platform/manifest.toml`、`docs/STATUS.md`/`SUBSYSTEMS.md`、模块 README；不改 `docs/TASKS.md`。
+- **非目标**：不做完整充电策略/温控/待机（M4）；不实现真机 PMIC 胶水（后续）；不接触设备。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源完整；host/mutation 测试能失败。
+- **证据**：验收后由主控回填 commit、CI run、测试输出与证据路径。
+
+### T-M2-09 — `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP）
+
+- **状态**：todo
+- **依赖**：T-M1-12
+- **目标**：补齐 M1 遗留的最小 cpufreq/DVFS 可移植核心：按 pinned Linux `qcom,cpufreq-hw`/OSM/DTS 来源实现频域/OPP/硬件 DVFS 寄存器映射与频率切换校验，不硬填频率表；host 可测、CI 可链接。
+- **范围**：
+  - 来源核验（pinned `linux-reference` 新增/核验 cpufreq-hw/OSM 相关文件与 dtsi 行号；所有数字写入 `board.toml [cpu]` 带来源，若 DTS/pinned 无法确认则登记待取证不臆造）。
+  - 在 `drivers/soc/sm8150/cpu` 扩展（保持既有 PSCI/拓扑 API 不回归）：频域/OPP 表解析/选频、硬件 DVFS 寄存器读写封装/错误传播/无效频率拒绝；不实现 thermal/governor 策略。
+  - host tests + mutation（频率越界/表项错误/寄存器错误传播/域映射错误必须失败），纳入 manifest/CI/README；更新 `docs/STATUS.md`/`SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不做 thermal/能效/governor/真机频率验证；不改已验收 PSCI API；不接触设备。
+- **验收**：
+  - `./tools/check`、`./tools/build drivers`、kernel CI 成功；来源与待取证项完整；测试能失败。
+- **证据**：验收后由主控回填 commit、CI run、测试输出与证据路径。
+
+### T-M2-10 — Userland 构建工具链 pin 与宿主构建框架
+
+- **状态**：todo
+- **依赖**：T-M0-02
+- **目标**：为 M2 用户态工具/dylib 建立可复现、可溯源的构建工具链与宿主构建框架（不依赖来源不明预编译二进制，不复制旧仓产物）。
+- **范围**：
+  - 调查并固定构建所需工具链/头文件/链接器/签名链（如 Apple 开源头文件/开源 clang/ld64/lld/ldid 等可用来源；SDK/框架头等私有输入仅本机 gitignored 约定，或给出合规替代/阻塞报告）；更新 `pins/tooling.toml`/`pins/*.toml` 并核验 URL/commit/hash/许可/`Origin`。
+  - 新增 `userland/` 构建框架（如 Makefile/脚本/统一 `tools/build userland` 或子命令骨架）：确定性输出到 gitignored `artifacts/`，`ldid -Cadhoc` 与 entitlements 流程可测试（mock/合成输入），不需要真机。
+  - host tests 覆盖 pin 完整性、缺工具链/缺输入明确失败、构建封装参数/确定性/签名步骤；文档 `docs/STATUS.md` 记录已固定/阻塞项；不改 `docs/TASKS.md`。
+- **非目标**：不实现具体工具/Safari 修复（T-M2-11/12）；不提交 Apple 私有 SDK/头文件；不接触设备。
+- **验收**：
+  - `./tools/check` 全绿；host tests 通过；所有新来源经核验并记录；如无法获取合规工具链则明确阻塞证据与后续选项，不假装构建通过。
+- **证据**：验收后由主控回填 commit、pin 核验摘要、测试输出。
+
+### T-M2-11 — Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp）
+
+- **状态**：todo
+- **依赖**：T-M2-10
+- **目标**：以新仓干净重写方式实现 M2/M3 所需基础用户态工具源码与可复现构建/签名；行为契约来源写清，不复制旧仓代码/二进制。
+- **范围**：
+  - `userland/tools/` 下实现最小工具集（按新证据/契约确定每个工具目标与 Apple/内核接口：`fbsopen`、`sbswake`、`sweettouch`、`sweetreboot`、`sweetdhcp` 或按架构命名；若某工具依赖未取证私有 API 则先写契约/证据并拆分，不臆造）。
+  - 工具源码/头/README/构建脚本/entitlements/`ldid -Cadhoc` 流程；所有输入/输出与错误语义可 host 测试（mock syscall/ABI）；不把密钥/私有路径写入代码；输出仅 gitignored 产物。
+  - host tests 覆盖参数校验/错误路径/协议编码（touch 事件、DHCP 报文、reboot 类型映射等可纯逻辑部分）+ mutation 必须失败；更新 `docs/STATUS.md`/`SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不在真机安装/运行（留 T-M2-13/16）；不实现 Safari 修复（T-M2-12）；不复制旧仓脚本/二进制。
+- **验收**：
+  - `./tools/check` 全绿、构建成功且双次产物字节一致/签名校验通过（在工具链可得时）；无私有内容入库。
+- **证据**：验收后由主控回填 commit、测试输出、产物哈希。
+
+### T-M2-12 — Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名）
+
+- **状态**：todo
+- **依赖**：T-M2-10
+- **目标**：以新仓源码重建并确定性构建 Safari 容器 URL wrapper、WebContent NoJIT dylib 与注入/签名工具链，纳入后续 overlay；不复制旧仓二进制/脚本。
+- **范围**：
+  - 按根因与证据（如容器 URL 缺失导致 nil；无 PAC JIT `retab` SIGILL；execve 改变 audit token 不可用等旧仓结论仅作待复核线索，需新证据/机制说明）编写清理后的最小源码、entitlements、注入工具与构建代码，输出确定性产物/签名校验 manifest。
+  - 支持宿主模拟/静态测试（Mach-O 注入/LC_LOAD_DYLIB 构造、entitlements 解析、`ldid -Cadhoc` 标志、签名验证等可测部分）；不包含 Apple 原版二进制；产物仅 gitignored。
+  - host tests + mutation（漏注入/错签名/未设 JIT=0/错误 entitlements 必须被拒）；更新 `docs/STATUS.md`/`SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不在真机替换系统文件（归 T-M2-13/16 且需用户确认）；不引入来源不明预编译 dylib。
+- **验收**：
+  - `./tools/check` 全绿；host tests 通过；构建确定性/签名校验按工具链可用性验证并记录；无私有内容入库。
+- **证据**：验收后由主控回填 commit、测试输出、产物哈希。
+
+### T-M2-13 — `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging）
+
+- **状态**：todo
+- **依赖**：T-M2-03
+- **目标**：按 `docs/ARCHITECTURE.md` 6.2 初始清单落地声明式 overlay 最小集与其源码（不依赖旧仓内容），经 T-M2-03 引擎确定性构建/verify。
+- **范围**：
+  - `runtime/overlay.toml` 与 `runtime/src/` 完整声明（至少：launchd 服务 enable/disable 的 `service-policy`/`plist-edit` 策略、时区 `symlink`、`file-replace` earlyfix 脚本（rowalign/容器权限修复/健康标记，幂等轻量，不常驻大进程）、固件 `firmware-stage` 分组规则引用 `boards/raphael/firmware.toml`（不写私有路径/值）等；具体集合按已有证据与架构 6.2，不臆造服务清单/plist key）。
+  - earlyfix/辅助脚本可主机模拟测试：幂等、权限修复、错误路径、日志轻量；`tools/build runtime` 双构建一致并能通过 verify（mock 传输）；覆盖层条目目标唯一、不写仓库外路径、不泄漏私有值。
+  - 更新 `runtime/README.md`、`docs/STATUS.md`/`SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不执行真机安装/verify/rollback（T-M2-16，需确认）；不包含来源不明二进制；不改用户态工具源码（T-M2-11/12）。
+- **验收**：
+  - `./tools/check` 全绿、`tools/build runtime` 双构建字节一致、新增 host tests 通过且负例能失败；无私有内容入库。
+- **证据**：验收后由主控回填 commit、测试输出、runtime manifest/tar 哈希。
+
+### T-M2-14 — XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记）
+
+- **状态**：todo
+- **依赖**：T-M2-04, T-M2-05
+- **目标**：在 host/CI 层验证 XNU 从 `userdata` 读写挂载到最小用户态启动路径的衔接：root 挂载后启动 `/sbin/launchd`（或经证据确认的入口）与 firstboot/健康标记逻辑；真机行为留 `T-M2-16`。
+- **范围**：
+  - 在 XNU 树外/树内按最小机制实现根卷读写挂载、用户态入口启动（基于 pinned XNU/Darwin 源码证据；任何树内改动经 `tools/xnu-tree` 导出/verify/license），以及 `image/firstboot/` 或 runtime earlyfix 的健康标记/首次启动目录初始化最小逻辑；不新增未登记 boot-arg。
+  - 与 T-M2-04 rootfs manifest/布局契约、T-M2-03/13 overlay 契约对齐；host 合成测试覆盖启动顺序、挂载失败/用户态缺失/健康标记失败等错误路径与 mutation；kernel CI 成功并含新补丁/marker。
+  - 更新 `docs/STATUS.md`/`SUBSYSTEMS.md`/相关 manifest/README；不改 `docs/TASKS.md`。
+- **非目标**：不实现 SpringBoard/图形合成/UI（后续）；不实现 GPU；不接触设备/不写闪存。
+- **验收**：
+  - `./tools/check`、`tools/xnu-tree verify`、kernel CI 成功；host/mutation 测试能失败；来源完整无私有内容。
+- **证据**：验收后由主控回填 commit、CI run、补丁/树哈希、测试输出。
+
+### T-M2-15 — `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架）
+
+- **状态**：todo
+- **依赖**：T-M1-04, T-M1-21
+- **目标**：为设备恢复后的 L5/L6 与发布流程准备主机可测工具骨架；本任务不执行任何真机操作。
+- **范围**：
+  - `tools/device` 扩展（mock/dry-run 优先）：`overlay install|verify|rollback --via ssh` 对接 T-M2-03 事务引擎（默认明确未执行/需真机），`shot`/`reboot`/`smoke` 的受控实现或 dry-run/mock 测试；继续遵守禁止 `oem lock`/`fetch`、getvar 不接管道、写操作确认与恢复提示；未实现能力明确非零。
+  - 新增/扩展 `tools/evidence`：从 `调试记录/<date>-<topic>/evidence.json`/release manifest 汇总生成 `status/` 状态矩阵与 `docs/SUBSYSTEMS.md` 校验（或输出机器可读 JSON），不手工堆日志；`tools/build` 增加 `runtime`/`rootfs`/`release` 等子命令骨架与 manifest 校验（按已有工具能力，不假装未实现命令）。
+  - host tests 用 mock ssh/transport/fixture 覆盖新子命令/失败路径/脱敏/无写守卫/证据汇总确定性；文档 `docs/HOST-SETUP.md`/`docs/STATUS.md`/`SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不连接真机/不写闪存/不执行持久刷入；不替代 T-M2-16 真机验收。
+- **验收**：
+  - `./tools/check` 全绿；新增 mock tests 通过且能捕获回退/缺确认/管道化/私有泄漏等缺陷；无私有内容入库。
+- **证据**：验收后由主控回填 commit、测试输出。
+
+### T-M2-16 — M2 真机 RAM/持久验证与 Gate 证据
+
+- **状态**：todo（需设备恢复在线、T-M1-16 完成、且用户明确确认；写闪存前必须有回退镜像/备份引用/发布 manifest 与用户确认）
+- **依赖**：T-M2-01～15, T-M1-16, 设备恢复 + 用户确认
+- **目标**：在真机上按单变量协议验证 M2 功能并归档 M2 Gate 证据：主屏/锁屏（CPU 合成）、触控/按键、Settings、SSH/截图/摄像头、rootfs 校验、回退演练、UFS/HFS+ 读写/挂载与 PMIC 电量计/充电输入等。
+- **范围**：
+  - 先 `tools/device preflight` + 只读基线（当前 boot/回退镜像/备份引用）；RAM 启动优先，任何持久写入前按 `docs/ARCHITECTURE.md` 7.3/L6 逐项确认并记录回退。
+  - 一次只变一个变量，预先写假设/预期判决/回退镜像/停止条件；失败按救砖流程；证据归档 `调试记录/<YYYY-MM-DD>-m2-ram-smoke/`（脱敏命令、精简日志、截图/摄像头、`evidence.json`）。
+  - 更新 `docs/STATUS.md`/`SUBSYSTEMS.md`；不改 `docs/TASKS.md` 状态。
+- **非目标**：不做 M3 GPU/Wi-Fi/蓝牙/Safari 完整验收；不无确认写闪存；不连续盲刷。
+- **验收**：
+  - M2 Gate 各项有对应日志/截图/摄像头/`evidence.json` 证据；回退演练可执行；无 panic/崩溃循环；记录镜像/内核/ADT/bootargs/runtime/rootfs 哈希与 CI run ID。
+- **证据**：待设备恢复并完成后由主控回填。
+
+---
+
+## 7. 待条件任务（不占 M0 首批执行位）
 
 ### T-M1-PRE-01 — 设备只读基线与 `device.lock.toml` 补全
 
