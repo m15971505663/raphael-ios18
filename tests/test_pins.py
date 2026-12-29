@@ -285,6 +285,51 @@ def _validate_gpu_userland(data: dict, errors: list[str]) -> None:
 
 def _validate_tooling(data: dict, errors: list[str]) -> None:
     where = "pins/tooling.toml"
+    rootfs = _require_table(data, "rootfs_toolchain", where, errors)
+    if rootfs:
+        for key in (
+            "name", "tag", "base_image", "dockerfile", "init_script",
+            "kernel_version", "kernel_package_version", "kernel_source",
+            "kernel_license", "apfs_fuse_source", "apfs_fuse_license",
+            "lzfse_source", "lzfse_license", "lzfse_python_url",
+            "lzfse_python_license", "ldid_url", "ldid_license", "verified_with",
+            "host_test_requirements", "host_test_licenses",
+        ):
+            _require_str(rootfs, key, f"{where} [rootfs_toolchain]", errors)
+        _require_commit(rootfs, "apfs_fuse_commit", f"{where} [rootfs_toolchain]", errors)
+        _require_commit(rootfs, "lzfse_commit", f"{where} [rootfs_toolchain]", errors)
+        for key in (
+            "apfs_fuse_sha256", "lzfse_sha256", "lzfse_python_sha256",
+            "ldid_sha256", "host_test_requirements_sha256",
+        ):
+            _require_sha256(rootfs, key, f"{where} [rootfs_toolchain]", errors)
+        for key in ("apfs_fuse_archive_url", "lzfse_archive_url"):
+            _require_str(rootfs, key, f"{where} [rootfs_toolchain]", errors)
+        if not isinstance(rootfs.get("apfs_fuse_commit"), str) or rootfs["apfs_fuse_commit"] not in str(rootfs.get("apfs_fuse_archive_url", "")):
+            errors.append(f"{where} [rootfs_toolchain]: apfs_fuse_archive_url must reference pinned commit")
+        if not isinstance(rootfs.get("lzfse_commit"), str) or rootfs["lzfse_commit"] not in str(rootfs.get("lzfse_archive_url", "")):
+            errors.append(f"{where} [rootfs_toolchain]: lzfse_archive_url must reference pinned commit")
+        for key in ("guest_memory_mib", "guest_scratch_bytes"):
+            value = rootfs.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                errors.append(f"{where} [rootfs_toolchain]: {key} must be a positive integer")
+        packages = rootfs.get("packages")
+        if not isinstance(packages, dict) or not packages:
+            errors.append(f"{where} [rootfs_toolchain.packages]: must be a non-empty table")
+        else:
+            for key, value in packages.items():
+                if not isinstance(value, str) or not value.strip():
+                    errors.append(f"{where} [rootfs_toolchain.packages].{key}: must be a non-empty version string")
+        host_packages = rootfs.get("host_test_packages")
+        if not isinstance(host_packages, list) or not host_packages or not all(isinstance(item, str) and item.strip() for item in host_packages):
+            errors.append(f"{where} [rootfs_toolchain]: host_test_packages must be a non-empty string list")
+        builder = rootfs.get("builder_packages")
+        if not isinstance(builder, dict) or not builder:
+            errors.append(f"{where} [rootfs_toolchain.builder_packages]: must be a non-empty table")
+        else:
+            for key, value in builder.items():
+                if not isinstance(value, str) or not value.strip():
+                    errors.append(f"{where} [rootfs_toolchain.builder_packages].{key}: must be a non-empty version string")
     ldid = _require_table(data, "ldid", where, errors)
     for key in ("version", "url", "tag", "release_url", "asset", "platform"):
         _require_str(ldid, key, f"{where} [ldid]", errors)

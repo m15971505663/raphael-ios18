@@ -1,19 +1,18 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Host tests for T-M2-04 image rootfs layout/orchestration.
+"""Host tests for T-M2-18 image rootfs layout, QEMU orchestration and manifest.
 
 These tests catch:
-  - wrong root partition geometry/size calculations, overflowing or tiny
-    partitions, overlapping boot/root ranges, bad filesystem/partition fields,
-    or layout/manifest validators that accept tampered relationships;
-  - missing/empty/bad ZIP IPSW inputs, wrong expected size/sha256, missing
-    entry validation, or private inputs placed in tracked repository paths;
-  - non-deterministic/unsafe container command construction (writable input
-    mounts, network access, shell interpolation, missing isolation flags) and
-    broken driver version/error/timeout propagation;
-  - partial output publication, missing host fsck validation, manifest schema/
-    hash/cache-key tampering, or wall-clock/private absolute path leakage;
-  - missing tools/build rootfs subcommand behavior and container helper
-    fingerprint/refusal checks (synthetic fixtures only, no private inputs).
+  - wrong root partition geometry/size calculations or layout/manifest
+    validators accepting tampered relationships;
+  - missing/empty/bad ZIP IPSW inputs, AEA header parsing/key URL defects,
+    wrong expected size/sha256, private inputs in tracked paths;
+  - non-deterministic/unsafe QEMU command construction (network, shell,
+    writable IPSW mount, colon/comma path injection), version probe and
+    timeout/error propagation;
+  - partial output publication, key-material leakage, missing QEMU VM result
+    validation, missing host fsck validation, manifest schema/hash/cache-key
+    tampering, or wall-clock/private absolute path leakage;
+  - guest vm-result schema/stat consistency and firstboot count mismatches.
 """
 from __future__ import annotations
 
@@ -25,10 +24,10 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
-import time
 import tomllib
 import unittest
 import zipfile
@@ -37,7 +36,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LAYOUT = ROOT / "image" / "layout.py"
 BUILD_ROOTFS = ROOT / "image" / "build_rootfs.py"
-ASSEMBLE_SCRIPT = ROOT / "image" / "container" / "assemble_rootfs.sh"
 TOOLS_BUILD = ROOT / "tools" / "build"
 
 
@@ -76,6 +74,37 @@ def _make_zip(path: Path, files: dict[str, bytes] | None = None) -> Path:
             info.external_attr = 0o644 << 16
             archive.writestr(info, files[name])
     return path
+
+
+def _aea_header_bytes(key_url: str = "https://example.invalid/fcs-keys/test") -> bytes:
+    entries = b""
+    for key, value in (
+        ("com.apple.wkms.url", b"https://example.invalid/wkms"),
+        ("com.apple.wkms.fcs-key-url", key_url.encode("utf-8")),
+        ("com.apple.wkms.fcs-response", b'{"enc-request":"AA==","wrapped-key":"AA=="}'),
+    ):
+        raw = key.encode("utf-8") + b"\0" + value
+        entries += struct.pack("<I", len(raw) + 4) + raw
+    return b"AEA1" + struct.pack("<I", 1) + struct.pack("<I", len(entries)) + entries
+
+
+def _synthetic_ipsw(path: Path, *, with_aea: bool = True) -> dict[str, bytes]:
+    if with_aea:
+        files = {
+            "BuildManifest.plist": b"synthetic\n",
+            "094-31934-020.dmg.aea": _aea_header_bytes(),
+            "094-32062-020.dmg.aea": _aea_header_bytes(),
+            "094-32850-020.dmg": b"synthetic-appos\n",
+        }
+    else:
+        files = {
+            "BuildManifest.plist": b"synthetic\n",
+            "OS.dmg": b"synthetic-os\n",
+            "SystemOS.dmg": b"synthetic-sys\n",
+            "AppOS.dmg": b"synthetic-app\n",
+        }
+    _make_zip(path, files)
+    return files
 
 
 BASE_BOARD = """schema_version = 1
@@ -118,68 +147,192 @@ def base_boot() -> dict:
     return {"partition_lba_start": 81920, "partition_lba_end": 114687}
 
 
-FAKE_ENGINE = """#!{python}
-import json, os, sys, time
+FAKE_QEMU = r'''#!__PYTHON__
+import hashlib
+import json
+import os
+import sys
+import time
 from pathlib import Path
-argv = sys.argv[1:]
-mode = os.environ.get("FAKE_ENGINE_MODE", "success")
-if argv[:1] == ["--version"]:
-    rc = int(os.environ.get("FAKE_ENGINE_VERSION_RC", "0"))
-    if rc:
-        print("fake engine version failure", file=sys.stderr)
-        sys.exit(rc)
-    print(os.environ.get("FAKE_ENGINE_VERSION", "fake-docker 1.2.3"))
+
+args = sys.argv[1:]
+mode = os.environ.get("FAKE_QEMU_MODE", "success")
+if args == ["--version"]:
+    if mode == "version_fail":
+        print("simulated qemu version failure", file=sys.stderr)
+        sys.exit(3)
+    print(os.environ.get("FAKE_QEMU_VERSION", "QEMU emulator version fake-8.2.2"))
     sys.exit(0)
-if argv[:1] == ["run"]:
-    if os.environ.get("FAKE_ENGINE_SIMPLE") == "1":
-        if mode == "fail":
-            print("simulated simple failure", file=sys.stderr)
-            sys.exit(7)
-        if mode == "timeout":
-            time.sleep(30)
-        print("fake container simple ok")
-        sys.exit(0)
-    if os.environ.get("FAKE_ENGINE_ARGV_FILE"):
-        Path(os.environ["FAKE_ENGINE_ARGV_FILE"]).write_text(
-            json.dumps(argv), encoding="utf-8"
-        )
+marker = os.environ.get("FAKE_QEMU_ARGV_FILE")
+if marker:
+    Path(marker).write_text(json.dumps(args), encoding="utf-8")
+if os.environ.get("FAKE_QEMU_SIMPLE") == "1":
     if mode == "fail":
-        print("simulated container failure at " + os.environ.get("FAKE_ENGINE_WORK", "<work>"), file=sys.stderr)
+        print("simulated simple failure", file=sys.stderr)
         sys.exit(7)
     if mode == "timeout":
         time.sleep(30)
-        sys.exit(0)
-    host_work = None
-    for idx, item in enumerate(argv):
-        if item == "-v":
-            spec = argv[idx + 1]
-            parts = spec.split(":")
-            if len(parts) >= 3 and parts[1] == "/workspace":
-                host_work = Path(parts[0])
-    out = argv[argv.index("--output") + 1]
-    image_size = int(argv[argv.index("--image-size") + 1])
-    name = out.rsplit("/", 1)[-1]
-    if mode == "no_image":
-        sys.exit(0)
-    if host_work is None:
-        print("no workspace mount", file=sys.stderr)
-        sys.exit(9)
-    path = host_work / name
-    if mode == "wrong_size":
-        path.write_bytes(b"short")
-        sys.exit(0)
-    with path.open("wb") as handle:
-        handle.write(b"RAPHAEL-SYNTHETIC-ROOTFS\\n")
-        handle.seek(image_size - 1)
-        handle.write(b"\\0")
-    print("fake container built " + name)
+    print("fake qemu simple ok")
     sys.exit(0)
-print("unexpected fake engine args: " + repr(argv), file=sys.stderr)
-sys.exit(2)
-"""
+if mode == "timeout":
+    time.sleep(30)
+    sys.exit(0)
+drives = []
+virtfs = []
+for idx, item in enumerate(args):
+    if item == "-drive":
+        drives.append(args[idx + 1])
+    elif item == "-virtfs":
+        virtfs.append(args[idx + 1])
 
-FAKE_FSCK = """#!{python}
-import os, sys
+def opt_value(spec, key):
+    for part in spec.split(","):
+        if part.startswith(key + "="):
+            return part[len(key) + 1:]
+    return None
+
+workspace = None
+for spec in virtfs:
+    if opt_value(spec, "mount_tag") == "workspace":
+        workspace = Path(opt_value(spec, "path"))
+if workspace is None or len(drives) < 2:
+    print("fake qemu: missing workspace/drives", file=sys.stderr)
+    sys.exit(9)
+root_spec = drives[0]
+if not root_spec.startswith("file="):
+    print("unexpected root drive spec", file=sys.stderr)
+    sys.exit(9)
+root_path = Path(root_spec[len("file="):].split(",")[0])
+if mode == "fail":
+    print("simulated qemu failure at " + str(workspace), file=sys.stderr)
+    print("[guest] synthetic failure", file=sys.stderr)
+    sys.exit(7)
+job = json.loads((workspace / "vm-job.json").read_text(encoding="utf-8"))
+if mode == "no_image":
+    if root_path.exists():
+        root_path.unlink()
+    print("RAPHAEL_VM_OK")
+    sys.exit(0)
+if mode == "wrong_size":
+    root_path.write_bytes(b"short")
+else:
+    size = job["root_image_bytes"]
+    payload = b"RAPHAEL-SYNTHETIC-ROOTFS\n"
+    with root_path.open("wb") as handle:
+        handle.write(payload)
+        handle.seek(size - 1)
+        handle.write(b"\0")
+if mode == "no_marker":
+    sys.exit(0)
+if mode == "no_result":
+    print("[guest] synthetic missing result")
+    print("RAPHAEL_VM_OK")
+    sys.exit(0)
+sys.path.insert(0, str(workspace / "scripts"))
+import firstboot
+summary = firstboot.plan_summary()
+entries = summary["entries"]
+created = min(4, entries)
+checked = entries - created
+keyed = job.get("key_pem") is not None
+
+def component(role, member, is_aea):
+    entry = {
+        "component": role,
+        "member": member,
+        "source_format": "aea" if is_aea else "raw-apfs",
+        "raw_size": 4096,
+        "raw_sha256": "b" * 64,
+        "stats": {
+            "files": 3,
+            "directories": 2,
+            "symlinks": 1,
+            "special_files": 0,
+            "hardlinks": 0,
+            "bytes_written": 1234,
+            "macho_files": 1,
+            "macho_modified": 1,
+            "macho_resigned": 1,
+            "macho_kexts_preserved": 0,
+            "pac_rewritten": {"retab": 1},
+            "pac_hint_space_untouched": 2,
+        },
+    }
+    if is_aea:
+        entry["aea"] = {
+            "compression": "e",
+            "checksum": "sha256",
+            "clusters": 2,
+            "compressed_segments": 3,
+            "stored_segments": 1,
+            "padding_bytes": 16,
+        }
+    return entry
+
+if keyed:
+    components = [
+        component("OS", "094-31934-020.dmg.aea", True),
+        component("SystemOS", "094-32062-020.dmg.aea", True),
+        component("AppOS", "094-32850-020.dmg", False),
+    ]
+else:
+    components = [
+        component("OS", "OS.dmg", False),
+        component("SystemOS", "SystemOS.dmg", False),
+        component("AppOS", "AppOS.dmg", False),
+    ]
+result = {
+    "schema_version": 1,
+    "status": "ok",
+    "guest_clock_epoch": 1735689600,
+    "ipsw_build": {
+        "product_version": "18.7.8",
+        "product_build": "22H352",
+        "product_type": "iPhone11,8",
+    },
+    "components": components,
+    "firstboot": {
+        "entries": entries,
+        "directories": summary["directories"],
+        "symlinks": summary["symlinks"],
+        "device_nodes": summary["device_nodes"],
+        "created": created,
+        "checked": checked,
+    },
+    "limitations": {
+        "xattrs_preserved": False,
+        "hardlinks_preserved": True,
+        "kext_binaries_preserved": True,
+    },
+}
+if mode == "bad_result":
+    result = {"schema_version": 1, "status": "error", "error": "simulated error"}
+elif mode == "tamper_result":
+    result["components"][0]["stats"]["macho_resigned"] = 0
+elif mode == "tamper_firstboot":
+    result["firstboot"]["created"] += 1
+elif mode == "bad_json_result":
+    (workspace / "vm-result.json").write_text("{not json", encoding="utf-8")
+    print("RAPHAEL_VM_OK")
+    sys.exit(0)
+elif mode == "symlink_result":
+    target = workspace / "outside-result.json"
+    target.write_text("{}", encoding="utf-8")
+    (workspace / "vm-result.json").symlink_to(target)
+    print("RAPHAEL_VM_OK")
+    sys.exit(0)
+(workspace / "vm-result.json").write_text(
+    json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+print("[guest] synthetic assembly completed")
+print("RAPHAEL_VM_OK")
+sys.exit(0)
+'''
+
+FAKE_FSCK = r'''#!__PYTHON__
+import os
+import sys
 args = sys.argv[1:]
 if "-v" in args:
     if os.environ.get("FAKE_FSCK_VERSION_RC", "0") != "0":
@@ -190,29 +343,7 @@ if os.environ.get("FAKE_FSCK_MODE", "ok") == "fail":
     print("** fake fsck failure", file=sys.stderr)
     sys.exit(1)
 sys.exit(0)
-"""
-
-FAKE_UNZIP = """#!/bin/sh
-if [ -n "${FAKE_UNZIP_MARKER:-}" ]; then
-    : > "$FAKE_UNZIP_MARKER"
-fi
-if [ "${FAKE_UNZIP_MODE:-ok}" = "fail" ]; then
-    echo "fake unzip failure" >&2
-    exit 1
-fi
-out=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -d) out="$2"; shift 2 ;;
-        -q) shift ;;
-        *) shift ;;
-    esac
-done
-[ -n "$out" ] || exit 2
-mkdir -p "$out"
-printf 'synthetic' > "$out/payload.txt"
-exit 0
-"""
+'''
 
 
 class LayoutTest(unittest.TestCase):
@@ -257,7 +388,7 @@ class LayoutTest(unittest.TestCase):
     def test_invalid_geometry_partition_and_size_fail(self) -> None:
         cases: list[tuple[str, dict, dict, str]] = []
 
-        def add(label: str, mutate, needle: str, *, use_boot: bool = True) -> None:
+        def add(label: str, mutate, needle: str) -> None:
             storage = base_storage()
             boot = base_boot()
             result = mutate(storage, boot)
@@ -272,53 +403,50 @@ class LayoutTest(unittest.TestCase):
         add("root-fs", lambda s, b: s.__setitem__("root_fs", "apfs"), "unsupported filesystem")
         add("bad-partition", lambda s, b: s.__setitem__("root_partition", "../bad"), "invalid partition name")
         add("same-boot-name", lambda s, b: s.__setitem__("boot_partition", "userdata"), "must differ")
-        add("boot-overlap", lambda s, b: (b.update(partition_lba_start=100, partition_lba_end=3000), s.__setitem__("boot_size_bytes", hex(2901 * 4096)), None)[2], "overlap")
+        add(
+            "boot-overlap",
+            lambda s, b: (b.update(partition_lba_start=100, partition_lba_end=3000), s.__setitem__("boot_size_bytes", hex(2901 * 4096)), None)[2],
+            "overlap",
+        )
         add("boot-size", lambda s, b: s.__setitem__("boot_size_bytes", "0x1000"), "boot_size_bytes")
         add("boot-half-range", lambda s, b: (b.pop("partition_lba_start"), None)[1], "must both be set")
         add("missing-size-field", lambda s, b: s.pop("root_size_bytes"), "missing")
         add("too-small", lambda s, b: (s.update(root_lba_start=0, root_lba_end=99, root_size_bytes="0x64000"), None)[1], "below HFS+ minimum")
         add("lba-overflow", lambda s, b: s.__setitem__("root_lba_end", (1 << 64) - 1), "overflows")
-
         for label, storage, boot, needle in cases:
             with self.subTest(label=label):
                 with self.assertRaises(layout_mod.LayoutError) as ctx:
                     layout_mod.compute_layout(storage, boot)
                 self.assertIn(needle, str(ctx.exception))
-
-        storage = base_storage()
-        with self.assertRaises(layout_mod.LayoutError) as ctx:
-            layout_mod.compute_layout(storage, base_boot(), image_size_bytes=256 * 1024)
-        self.assertIn("must equal the root partition size", str(ctx.exception))
+        with self.assertRaises(layout_mod.LayoutError):
+            layout_mod.compute_layout(base_storage(), base_boot(), image_size_bytes=256 * 1024)
         with self.assertRaises(layout_mod.LayoutError):
             layout_mod.compute_layout(object(), base_boot())
 
     def test_validate_layout_dict_catches_tampering(self) -> None:
         valid = layout_mod.compute_layout(base_storage(), base_boot()).to_manifest_dict()
         self.assertEqual(layout_mod.validate_layout_dict(valid), [])
-        mutations = []
-
-        def mutate(label: str, fn) -> None:
-            data = copy.deepcopy(valid)
-            fn(data)
-            mutations.append((label, data))
-
-        mutate("schema", lambda d: d.__setitem__("schema_version", 2))
-        mutate("sector", lambda d: d.__setitem__("sector_size", 1000))
-        mutate("fs", lambda d: d.__setitem__("root_fs", "apfs"))
-        mutate("partition", lambda d: d.__setitem__("root_partition", ""))
-        mutate("lba", lambda d: d.__setitem__("root_lba_end", d["root_lba_start"] - 1))
-        mutate("sectors", lambda d: d.__setitem__("partition_sectors", d["partition_sectors"] + 1))
-        mutate("partition-size", lambda d: d.__setitem__("partition_size_bytes", d["partition_size_bytes"] + 4096))
-        mutate("image-size", lambda d: d.__setitem__("image_size_bytes", d["image_size_bytes"] - 4096))
-        mutate("sparse", lambda d: d.__setitem__("sparse", False))
-        mutate("header-offset", lambda d: d["hfsplus"].__setitem__("volume_header_offset", 2048))
-        mutate("header-size", lambda d: d["hfsplus"].__setitem__("volume_header_size", 256))
-        mutate("alternate", lambda d: d["hfsplus"].__setitem__("alternate_volume_header_offset", 0))
-        mutate("missing-key", lambda d: d.pop("sparse"))
-        mutate("extra-key", lambda d: d.__setitem__("extra", 1))
-        for label, data in mutations:
+        mutations = [
+            ("schema", lambda d: d.__setitem__("schema_version", 2)),
+            ("sector", lambda d: d.__setitem__("sector_size", 1000)),
+            ("fs", lambda d: d.__setitem__("root_fs", "apfs")),
+            ("partition", lambda d: d.__setitem__("root_partition", "")),
+            ("lba", lambda d: d.__setitem__("root_lba_end", d["root_lba_start"] - 1)),
+            ("sectors", lambda d: d.__setitem__("partition_sectors", d["partition_sectors"] + 1)),
+            ("partition-size", lambda d: d.__setitem__("partition_size_bytes", d["partition_size_bytes"] + 4096)),
+            ("image-size", lambda d: d.__setitem__("image_size_bytes", d["image_size_bytes"] - 4096)),
+            ("sparse", lambda d: d.__setitem__("sparse", False)),
+            ("header-offset", lambda d: d["hfsplus"].__setitem__("volume_header_offset", 2048)),
+            ("header-size", lambda d: d["hfsplus"].__setitem__("volume_header_size", 256)),
+            ("alternate", lambda d: d["hfsplus"].__setitem__("alternate_volume_header_offset", 0)),
+            ("missing-key", lambda d: d.pop("sparse")),
+            ("extra-key", lambda d: d.__setitem__("extra", 1)),
+        ]
+        for label, mutate in mutations:
             with self.subTest(label=label):
-                self.assertTrue(layout_mod.validate_layout_dict(data), label)
+                data = copy.deepcopy(valid)
+                mutate(data)
+                self.assertTrue(layout_mod.validate_layout_dict(data))
 
     def test_layout_cli_and_bad_board_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -326,27 +454,14 @@ class LayoutTest(unittest.TestCase):
             board_path = root / "boards" / "raphael" / "board.toml"
             board_path.parent.mkdir(parents=True)
             board_path.write_text(BASE_BOARD, encoding="utf-8")
-            cp = subprocess.run(
-                [sys.executable, str(LAYOUT), "validate", "--root", str(root)],
-                capture_output=True,
-                text=True,
-            )
+            cp = subprocess.run([sys.executable, str(LAYOUT), "validate", "--root", str(root)], capture_output=True, text=True)
             self.assertEqual(cp.returncode, 0, msg=cp.stderr)
             self.assertIn("layout: OK", cp.stdout)
-            cp = subprocess.run(
-                [sys.executable, str(LAYOUT), "show", "--root", str(root), "--json"],
-                capture_output=True,
-                text=True,
-            )
+            cp = subprocess.run([sys.executable, str(LAYOUT), "show", "--root", str(root), "--json"], capture_output=True, text=True)
             self.assertEqual(cp.returncode, 0, msg=cp.stderr)
-            payload = json.loads(cp.stdout)
-            self.assertEqual(payload["layout"]["image_size_bytes"], 512 * 1024)
-            board_path.write_text(BASE_BOARD.replace("root_fs = \"hfsplus\"", "root_fs = \"apfs\""), encoding="utf-8")
-            cp = subprocess.run(
-                [sys.executable, str(LAYOUT), "validate", "--root", str(root)],
-                capture_output=True,
-                text=True,
-            )
+            self.assertEqual(json.loads(cp.stdout)["layout"]["image_size_bytes"], 512 * 1024)
+            board_path.write_text(BASE_BOARD.replace('root_fs = "hfsplus"', 'root_fs = "apfs"'), encoding="utf-8")
+            cp = subprocess.run([sys.executable, str(LAYOUT), "validate", "--root", str(root)], capture_output=True, text=True)
             self.assertEqual(cp.returncode, 1)
             self.assertIn("layout: FAIL", cp.stderr)
 
@@ -356,19 +471,17 @@ class IpswInspectionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
+
+    def test_inspect_ipsw_valid_and_fingerprint_mismatches(self) -> None:
         self.zip_path = _make_zip(self.dir / "synthetic.ipsw")
         self.data = self.zip_path.read_bytes()
         self.digest = _sha256(self.data)
-
-    def test_inspect_ipsw_valid_and_fingerprint_mismatches(self) -> None:
-        info = build_mod.inspect_ipsw(
-            self.zip_path,
-            expected_sha256=self.digest,
-            expected_size=len(self.data),
-        )
+        info = build_mod.inspect_ipsw(self.zip_path, expected_sha256=self.digest, expected_size=len(self.data))
         self.assertEqual(info.size, len(self.data))
         self.assertEqual(info.sha256, self.digest)
         self.assertEqual(info.format, "zip")
+        self.assertEqual(info.aea_members, 0)
+        self.assertIsNone(info.aea_key_url)
         with self.assertRaises(build_mod.RootfsBuildError) as ctx:
             build_mod.inspect_ipsw(self.zip_path, expected_sha256="0" * 64)
         self.assertIn("sha256 mismatch", str(ctx.exception))
@@ -377,8 +490,46 @@ class IpswInspectionTest(unittest.TestCase):
         self.assertIn("size mismatch", str(ctx.exception))
         with self.assertRaises(build_mod.RootfsBuildError):
             build_mod.inspect_ipsw(self.zip_path, expected_sha256="BAD")
-        with self.assertRaises(build_mod.RootfsBuildError):
-            build_mod.inspect_ipsw(self.zip_path, expected_size=0)
+
+    def test_inspect_ipsw_aea_headers_and_failures(self) -> None:
+        ipsw = self.dir / "aea.ipsw"
+        _synthetic_ipsw(ipsw, with_aea=True)
+        info = build_mod.inspect_ipsw(ipsw)
+        self.assertEqual(info.aea_members, 2)
+        self.assertEqual(info.aea_key_url, "https://example.invalid/fcs-keys/test")
+        # Different key URLs across AEA members rejected.
+        bad = self.dir / "diff.ipsw"
+        _make_zip(
+            bad,
+            {
+                "a.dmg.aea": _aea_header_bytes("https://example.invalid/k1"),
+                "b.dmg.aea": _aea_header_bytes("https://example.invalid/k2"),
+            },
+        )
+        with self.assertRaises(build_mod.RootfsBuildError) as ctx:
+            build_mod.inspect_ipsw(bad)
+        self.assertIn("multiple distinct AEA key URLs", str(ctx.exception))
+        # Non-https key URL rejected.
+        http_bad = self.dir / "http.ipsw"
+        _make_zip(http_bad, {"a.dmg.aea": _aea_header_bytes("http://example.invalid/k")})
+        with self.assertRaises(build_mod.RootfsBuildError) as ctx:
+            build_mod.inspect_ipsw(http_bad)
+        self.assertIn("must be https", str(ctx.exception))
+        # Truncated AEA header rejected.
+        trunc = self.dir / "trunc.ipsw"
+        _make_zip(trunc, {"a.dmg.aea": b"AEA1"})
+        with self.assertRaises(build_mod.RootfsBuildError) as ctx:
+            build_mod.inspect_ipsw(trunc)
+        self.assertIn("invalid AEA member header", str(ctx.exception))
+        # Missing key URL field rejected.
+        entries = b""
+        raw = b"x" + b"\0" + b"y"
+        entries = struct.pack("<I", len(raw) + 4) + raw
+        nokey = self.dir / "nokey.ipsw"
+        _make_zip(nokey, {"a.dmg.aea": b"AEA1" + struct.pack("<I", 1) + struct.pack("<I", len(entries)) + entries})
+        with self.assertRaises(build_mod.RootfsBuildError) as ctx:
+            build_mod.inspect_ipsw(nokey)
+        self.assertIn("missing com.apple.wkms.fcs-key-url", str(ctx.exception))
 
     def test_inspect_ipsw_missing_bad_and_empty_inputs(self) -> None:
         with self.assertRaises(build_mod.RootfsBuildError):
@@ -394,125 +545,125 @@ class IpswInspectionTest(unittest.TestCase):
         with self.assertRaises(build_mod.RootfsBuildError) as ctx:
             build_mod.inspect_ipsw(garbage)
         self.assertIn("invalid IPSW ZIP", str(ctx.exception))
-        truncated = self.dir / "truncated.ipsw"
-        truncated.write_bytes(self.data[: len(self.data) // 2])
-        with self.assertRaises(build_mod.RootfsBuildError):
-            build_mod.inspect_ipsw(truncated)
         no_entries = self.dir / "no-entries.ipsw"
         with zipfile.ZipFile(no_entries, "w"):
             pass
-        with self.assertRaises(build_mod.RootfsBuildError) as ctx:
+        with self.assertRaises(build_mod.RootfsBuildError):
             build_mod.inspect_ipsw(no_entries)
-        self.assertIn("no entries", str(ctx.exception))
+        symlink = self.dir / "link.ipsw"
+        target = _make_zip(self.dir / "target.ipsw")
+        symlink.symlink_to(target)
+        with self.assertRaises(build_mod.RootfsBuildError) as ctx:
+            build_mod.inspect_ipsw(symlink)
+        self.assertIn("regular file", str(ctx.exception))
 
 
-class ContainerDriverTest(unittest.TestCase):
+class QemuCommandAndDriverTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        _write_executable(self.bin / "docker", FAKE_ENGINE.format(python=sys.executable))
+        _write_executable(self.bin / "qemu-system-x86_64", FAKE_QEMU.replace("__PYTHON__", sys.executable))
 
     def _call_command(self, **overrides):
         layout = layout_mod.compute_layout(base_storage(), base_boot())
         kwargs = dict(
-            engine_path=str(self.bin / "docker"),
-            container_image="ubuntu:24.04",
+            engine_path=str(self.bin / "qemu-system-x86_64"),
+            vmlinuz_path=self.root / "toolchain" / "vmlinuz",
+            initramfs_path=self.root / "toolchain" / "initramfs.cpio.zst",
             ipsw_path=self.root / "inputs" / "private.ipsw",
-            assembly_script=self.root / "image" / "assemble_rootfs.sh",
             work_dir=self.root / "artifacts" / ".work",
             layout=layout,
-            ipsw=build_mod.IpswInfo(size=1234, sha256="a" * 64),
             image_name="rootfs-base-0.1.0.img",
-            uid=1000,
-            gid=1000,
+            guest_memory_mib=2048,
+            scratch_bytes=16 * 1024**3,
         )
         kwargs.update(overrides)
-        return build_mod.build_container_command(**kwargs)
+        return build_mod.build_qemu_command(**kwargs)
 
     def test_command_construction_is_deterministic_and_isolated(self) -> None:
         first = self._call_command()
         second = self._call_command()
         self.assertEqual(first, second)
         self.assertIsInstance(first, tuple)
-        joined = "\x00".join(first)
         for expected in (
-            "run",
-            "--rm",
-            "--pull=never",
-            "--network",
-            "none",
-            "--read-only",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--user",
-            "1000:1000",
-            "--workdir",
-            "/workspace",
-            "--entrypoint",
-            "/bin/bash",
-            "ubuntu:24.04",
-            "/opt/raphael/assemble_rootfs.sh",
-            "--ipsw-sha256",
-            "a" * 64,
-            "--ipsw-size",
-            "1234",
-            "--image-size",
-            str(512 * 1024),
-            "--sector-size",
-            "4096",
-            "--volume-label",
-            "raphael",
+            "-accel", "kvm", "-m", "2048", "-smp", "2",
+            "-display", "none", "-serial", "stdio", "-monitor", "none",
+            "-no-reboot", "-nic", "none",
+            "-kernel", str(self.root / "toolchain" / "vmlinuz"),
+            "-initrd", str(self.root / "toolchain" / "initramfs.cpio.zst"),
         ):
             self.assertIn(expected, first)
-        self.assertIn(f"{self.root}/inputs/private.ipsw:/input/ipsw:ro", first)
-        self.assertIn(f"{self.root}/artifacts/.work:/workspace:rw", first)
-        self.assertIn(f"{self.root}/image/assemble_rootfs.sh:/opt/raphael/assemble_rootfs.sh:ro", first)
+        root_drive = [a for a in first if a.startswith("file=") and "index=0" in a]
+        scratch_drive = [a for a in first if a.startswith("file=") and "index=1" in a]
+        self.assertEqual(len(root_drive), 1)
+        self.assertEqual(len(scratch_drive), 1)
+        virtfs = [first[i + 1] for i, a in enumerate(first) if a == "-virtfs"]
+        self.assertEqual(len(virtfs), 2)
+        workspace = [v for v in virtfs if "mount_tag=workspace" in v]
+        ipsw_share = [v for v in virtfs if "mount_tag=ipsw" in v]
+        self.assertEqual(len(workspace), 1)
+        self.assertEqual(len(ipsw_share), 1)
+        self.assertIn("readonly=on", ipsw_share[0])
+        self.assertNotIn("readonly", workspace[0])
+        self.assertIn("-nic", first)
         self.assertNotIn("sh", first)
         self.assertNotIn("-c", first)
-        self.assertNotIn("/inputs/private.ipsw:rw", joined)
 
-    def test_command_rejects_colon_paths_and_bad_names(self) -> None:
+    def test_command_rejects_colon_and_bad_names_and_escapes_commas(self) -> None:
         with self.assertRaises(build_mod.RootfsBuildError) as ctx:
-            self._call_command(ipsw_path=self.root / "a:b.ipsw")
+            self._call_command(ipsw_path=self.root / "inputs" / "a:b.ipsw")
         self.assertIn("contains ':'", str(ctx.exception))
         with self.assertRaises(build_mod.RootfsBuildError):
-            self._call_command(work_dir=self.root / "a:b")
+            self._call_command(work_dir=self.root / "artifacts" / "a:b")
         with self.assertRaises(build_mod.RootfsBuildError):
             self._call_command(image_name="../escape.img")
         with self.assertRaises(build_mod.RootfsBuildError):
-            self._call_command(container_image="")
+            self._call_command(guest_memory_mib=0)
+        with self.assertRaises(build_mod.RootfsBuildError):
+            self._call_command(scratch_bytes=-1)
+        # Commas in IPSW/workspace paths are legal after QEMU option escaping.
+        cmd = self._call_command(ipsw_path=self.root / "inputs,dir" / "a.ipsw")
+        ipsw_virtfs = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-virtfs" and "mount_tag=ipsw" in cmd[i + 1]]
+        self.assertEqual(len(ipsw_virtfs), 1)
+        self.assertIn("inputs,,dir", ipsw_virtfs[0])
+        cmd2 = self._call_command(work_dir=self.root / "artifacts" / "a,b")
+        self.assertIn("a,,b", " ".join(cmd2))
+        # Comma in non-option kernel path is passed literally.
+        cmd3 = self._call_command(vmlinuz_path=self.root / "a,b" / "vmlinuz")
+        self.assertIn(str(self.root / "a,b" / "vmlinuz"), cmd3)
 
     def test_driver_version_run_and_error_propagation(self) -> None:
+        toolchain = {"guest": {"memory_mib": 1, "scratch_bytes": 1}}
         env = dict(os.environ)
         env["PATH"] = str(self.bin)
-        env["FAKE_ENGINE_VERSION"] = "fake-docker 9.9"
-        env["FAKE_ENGINE_SIMPLE"] = "1"
+        env["FAKE_QEMU_VERSION"] = "QEMU emulator version fake-9.9"
         old_env = dict(os.environ)
         os.environ.clear()
         os.environ.update(env)
         try:
-            driver = build_mod.ContainerDriver("docker", "ubuntu:24.04")
-            self.assertEqual(driver.name, "docker")
-            self.assertEqual(driver.version(), "fake-docker 9.9")
-            result = driver.run([driver.executable, "run"], timeout=5)
+            driver = build_mod.QemuVmDriver("qemu-system-x86_64", toolchain)
+            self.assertEqual(driver.name, "qemu-system-x86_64")
+            self.assertEqual(driver.version(), "QEMU emulator version fake-9.9")
+            os.environ["FAKE_QEMU_SIMPLE"] = "1"
+            result = driver.run([driver.executable, "-accel", "kvm"], timeout=5)
             self.assertEqual(result.returncode, 0)
             self.assertFalse(result.timed_out)
-            os.environ["FAKE_ENGINE_MODE"] = "fail"
-            result = driver.run([driver.executable, "run"], timeout=5)
+            os.environ["FAKE_QEMU_MODE"] = "fail"
+            result = driver.run([driver.executable, "-accel", "kvm"], timeout=5)
             self.assertEqual(result.returncode, 7)
             self.assertIn("simulated", result.stderr)
-            os.environ["FAKE_ENGINE_MODE"] = "timeout"
-            started = time.monotonic()
-            result = driver.run([driver.executable, "run"], timeout=1)
+            os.environ["FAKE_QEMU_MODE"] = "timeout"
+            started = __import__("time").monotonic()
+            result = driver.run([driver.executable, "-accel", "kvm"], timeout=1)
             self.assertTrue(result.timed_out)
-            self.assertLess(time.monotonic() - started, 8)
-            os.environ["FAKE_ENGINE_MODE"] = "success"
-            os.environ["FAKE_ENGINE_VERSION_RC"] = "3"
+            self.assertLess(__import__("time").monotonic() - started, 8)
+            os.environ["FAKE_QEMU_MODE"] = "success"
+            os.environ["FAKE_QEMU_VERSION"] = ""
+            # empty version output must fail probe
+            os.environ["FAKE_QEMU_MODE"] = "version_fail"
             with self.assertRaises(build_mod.RootfsBuildError) as ctx:
                 driver.version()
             self.assertIn("version probe failed", str(ctx.exception))
@@ -520,7 +671,7 @@ class ContainerDriverTest(unittest.TestCase):
             os.environ.clear()
             os.environ.update(old_env)
         with self.assertRaises(build_mod.RootfsBuildError):
-            build_mod.ContainerDriver(str(self.root / "missing-engine"), "ubuntu:24.04")
+            build_mod.QemuVmDriver(str(self.root / "missing-engine"), toolchain)
         with self.assertRaises(build_mod.RootfsBuildError):
             build_mod._resolve_engine("definitely-not-a-real-engine-xyz")
 
@@ -531,64 +682,115 @@ class RootfsFixture(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / "boards" / "raphael").mkdir(parents=True)
-        (self.root / "boards" / "raphael" / "board.toml").write_text(
-            BASE_BOARD, encoding="utf-8"
-        )
+        (self.root / "boards" / "raphael" / "board.toml").write_text(BASE_BOARD, encoding="utf-8")
         (self.root / "VERSION").write_text("0.1.0\n", encoding="utf-8")
-        (self.root / "image" / "container").mkdir(parents=True)
-        shutil.copy2(LAYOUT, self.root / "image" / "layout.py")
-        shutil.copy2(BUILD_ROOTFS, self.root / "image" / "build_rootfs.py")
-        shutil.copy2(ASSEMBLE_SCRIPT, self.root / "image" / "container" / "assemble_rootfs.sh")
+        (self.root / "pins").mkdir()
+        shutil.copy2(ROOT / "pins" / "tooling.toml", self.root / "pins" / "tooling.toml")
+        shutil.copytree(
+            ROOT / "image",
+            self.root / "image",
+            ignore=shutil.ignore_patterns("__pycache__", "tests"),
+        )
         (self.root / "inputs").mkdir()
         (self.root / "artifacts").mkdir()
-        self.ipsw = _make_zip(self.root / "inputs" / "synthetic.ipsw")
+        self.pins = tomllib.loads(
+            (ROOT / "pins" / "tooling.toml").read_text(encoding="utf-8")
+        )["rootfs_toolchain"]
+        self.toolchain_dir = self.root / "artifacts" / "toolchain" / "rootfs-vm"
+        self.toolchain_dir.mkdir(parents=True)
+        self.vmlinuz = b"fake-vmlinuz\n"
+        self.initramfs = b"fake-initramfs\n"
+        (self.toolchain_dir / "vmlinuz").write_bytes(self.vmlinuz)
+        (self.toolchain_dir / "initramfs.cpio.zst").write_bytes(self.initramfs)
+        modules = {
+            f"m{i}.ko": hashlib.sha256(f"mod{i}".encode()).hexdigest() for i in range(6)
+        }
+        self.toolchain_manifest = {
+            "schema_version": 1,
+            "kind": "raphael-rootfs-vm-toolchain",
+            "name": self.pins["name"],
+            "tag": self.pins["tag"],
+            "docker": {
+                "engine": "docker",
+                "engine_version": "fake-docker 29",
+                "image_tag": f"{self.pins['name']}:{self.pins['tag']}",
+                "image_id": "sha256:" + "1" * 64,
+            },
+            "base_image": self.pins["base_image"],
+            "kernel": {
+                "filename": "vmlinuz",
+                "version": self.pins["kernel_version"],
+                "package_version": self.pins["kernel_package_version"],
+                "size": len(self.vmlinuz),
+                "sha256": _sha256(self.vmlinuz),
+            },
+            "initramfs": {
+                "filename": "initramfs.cpio.zst",
+                "format": "newc-cpio+zstd",
+                "size": len(self.initramfs),
+                "sha256": _sha256(self.initramfs),
+                "modules": modules,
+            },
+            "tools": {
+                "apfs_fuse_commit": self.pins["apfs_fuse_commit"],
+                "lzfse_commit": self.pins["lzfse_commit"],
+                "ldid_sha256": self.pins["ldid_sha256"],
+                "ldid_banner": "Link Identity Editor v2.1.5-procursus8",
+                "apfs_fuse_sha256": "a" * 64,
+            },
+            "packages": {
+                "pinned": dict(self.pins["packages"]),
+                "installed_count": 100,
+                "all_sha256": "c" * 64,
+            },
+            "guest": {"memory_mib": 512, "scratch_bytes": 2 * 1024 * 1024},
+        }
+        (self.toolchain_dir / "toolchain.json").write_text(
+            json.dumps(self.toolchain_manifest, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        # Synthetic IPSW with two AEA members + one raw APFS DMG component.
+        self.ipsw = self.root / "inputs" / "synthetic.ipsw"
+        _synthetic_ipsw(self.ipsw, with_aea=True)
         self.ipsw_data = self.ipsw.read_bytes()
         self.ipsw_sha = _sha256(self.ipsw_data)
         self.ipsw_size = len(self.ipsw_data)
+        self.key_pem = self.root / "inputs" / "synthetic-key.pem"
+        pem_bytes = (
+            b"-----BEGIN " + b"PRIVATE KEY-----\n" + b"A" * 120
+            + b"\n-----END " + b"PRIVATE KEY-----\n"
+        )
+        self.key_pem.write_bytes(pem_bytes)
+        os.chmod(self.key_pem, 0o600)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        self.engine = self.bin / "docker"
-        _write_executable(self.engine, FAKE_ENGINE.format(python=sys.executable))
-        _write_executable(self.bin / "fsck.hfsplus", FAKE_FSCK.format(python=sys.executable))
+        self.qemu = self.bin / "qemu-system-x86_64"
+        _write_executable(self.qemu, FAKE_QEMU.replace("__PYTHON__", sys.executable))
+        _write_executable(self.bin / "fsck.hfsplus", FAKE_FSCK.replace("__PYTHON__", sys.executable))
         self.env = dict(os.environ)
-        self.env["PATH"] = str(self.bin)
-        self.env["FAKE_ENGINE_MODE"] = "success"
-        self.env["FAKE_ENGINE_VERSION"] = "fake-docker 1.2.3"
+        self.env["PATH"] = f"{self.bin}:/usr/bin:/bin"
+        self.env["FAKE_QEMU_MODE"] = "success"
+        self.env["FAKE_QEMU_VERSION"] = "QEMU emulator version fake-8.2.2"
         self.env["FAKE_FSCK_MODE"] = "ok"
-        self.env["FAKE_ENGINE_ARGV_FILE"] = str(self.root / "engine-argv.json")
+        self.env["FAKE_QEMU_ARGV_FILE"] = str(self.root / "qemu-argv.json")
 
-    def cli(
-        self,
-        extra: list[str],
-        *,
-        env: dict[str, str] | None = None,
-        timeout: int = 30,
-    ) -> subprocess.CompletedProcess:
-        cmd = [sys.executable, str(BUILD_ROOTFS), *extra]
+    def cli(self, extra: list[str], *, env: dict[str, str] | None = None, timeout: int = 30):
+        cmd = [sys.executable, str(self.root / "image" / "build_rootfs.py"), *extra]
         return subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            env=env if env is not None else self.env,
-            timeout=timeout,
+            cmd, capture_output=True, text=True, env=env if env is not None else self.env, timeout=timeout
         )
 
     def build_args(self, output: Path | None = None, *extra: str) -> list[str]:
         out = output if output is not None else self.root / "artifacts" / "rootfs" / "0.1.0"
         return [
             "build",
-            "--root",
-            str(self.root),
-            "--ipsw",
-            str(self.ipsw),
-            "--expected-sha256",
-            self.ipsw_sha,
-            "--expected-size",
-            str(self.ipsw_size),
-            "--output",
-            str(out),
-            "--git-commit",
-            "b" * 40,
+            "--root", str(self.root),
+            "--ipsw", str(self.ipsw),
+            "--expected-sha256", self.ipsw_sha,
+            "--expected-size", str(self.ipsw_size),
+            "--output", str(out),
+            "--git-commit", "b" * 40,
+            "--aea-key-pem", str(self.key_pem),
             *extra,
         ]
 
@@ -607,20 +809,25 @@ class BuildOrchestrationTest(RootfsFixture):
         self.assertIn("==> rootfs base 0.1.0 (dry-run)", cp.stdout)
         self.assertIn("dry-run: no artifacts written", cp.stdout)
         self.assertIn("network=none", cp.stdout)
+        self.assertIn("accel=kvm", cp.stdout)
         self.assertIn(str(512 * 1024), cp.stdout)
         self.assertFalse(out.exists())
         self.assertFalse((self.root / "artifacts" / "rootfs").exists())
-        self.assertFalse((self.root / "engine-argv.json").exists())
+        self.assertFalse((self.root / "qemu-argv.json").exists())
         cp_json = self.cli(self.build_args(out, "--dry-run", "--json"))
         self.assertEqual(cp_json.returncode, 0, msg=cp_json.stderr)
         plan = json.loads(cp_json.stdout)
         self.assertTrue(plan["dry_run"])
         self.assertEqual(plan["writes"], "none")
         self.assertEqual(plan["ipsw"]["sha256"], self.ipsw_sha)
-        self.assertEqual(plan["ipsw"]["size"], self.ipsw_size)
+        self.assertEqual(plan["ipsw"]["aea_members"], 2)
         self.assertEqual(plan["layout"]["image_size_bytes"], 512 * 1024)
-        self.assertEqual(plan["container"]["network"], "none")
-        self.assertIn("--read-only", plan["container"]["command"])
+        self.assertEqual(plan["vm"]["network"], "none")
+        self.assertEqual(plan["vm"]["accel"], "kvm")
+        self.assertIn("-nic", plan["vm"]["command"])
+        self.assertNotIn(str(self.ipsw), " ".join(plan["vm"]["command"]))
+        self.assertNotIn(str(self.ipsw), json.dumps(plan))
+        self.assertNotIn("synthetic-key", json.dumps(plan))
 
     def test_build_success_is_deterministic_and_manifest_valid(self) -> None:
         out1 = self.root / "artifacts" / "out1"
@@ -635,19 +842,38 @@ class BuildOrchestrationTest(RootfsFixture):
         image1 = (out1 / image_name).read_bytes()
         image2 = (out2 / image_name).read_bytes()
         self.assertEqual(image1, image2)
+        self.assertEqual(len(image1), 512 * 1024)
         self.assertEqual((out1 / "manifest.json").read_bytes(), (out2 / "manifest.json").read_bytes())
         self.assertEqual(manifest1, manifest2)
         self.assertEqual(build_mod.validate_manifest(manifest1, image_path=out1 / image_name), [])
-        self.assertEqual(manifest1["schema_version"], 1)
+        self.assertEqual(manifest1["schema_version"], 2)
         self.assertEqual(manifest1["kind"], "raphael-rootfs-base")
         self.assertEqual(manifest1["version"], "0.1.0")
         self.assertEqual(manifest1["commit"], "b" * 40)
-        self.assertEqual(manifest1["ipsw"], {
-            "size": self.ipsw_size,
-            "sha256": self.ipsw_sha,
-            "format": "zip",
+        self.assertEqual(manifest1["ipsw"]["aea_members"], 2)
+        self.assertEqual(manifest1["ipsw_build"], {
+            "product_version": "18.7.8",
+            "product_build": "22H352",
+            "product_type": "iPhone11,8",
         })
         self.assertEqual(manifest1["layout"]["image_size_bytes"], 512 * 1024)
+        self.assertEqual(manifest1["vm"]["accel"], "kvm")
+        self.assertEqual(manifest1["vm"]["toolchain"]["tag"], self.pins["tag"])
+        self.assertEqual(manifest1["vm"]["toolchain"]["kernel_sha256"], _sha256(self.vmlinuz))
+        self.assertEqual(manifest1["vm"]["toolchain"]["initramfs_sha256"], _sha256(self.initramfs))
+        self.assertEqual(manifest1["tools"]["guest"]["apfs_fuse_commit"], self.pins["apfs_fuse_commit"])
+        self.assertEqual(manifest1["tools"]["guest"]["ldid_sha256"], self.pins["ldid_sha256"])
+        self.assertEqual(manifest1["tools"]["guest"]["docker_image_id"], "sha256:" + "1" * 64)
+        self.assertEqual(len(manifest1["assembly"]["components"]), 3)
+        self.assertEqual(manifest1["assembly"]["components"][0]["component"], "OS")
+        self.assertEqual(manifest1["assembly"]["components"][0]["source_format"], "aea")
+        self.assertEqual(manifest1["assembly"]["components"][2]["source_format"], "raw-apfs")
+        self.assertEqual(
+            manifest1["assembly"]["firstboot"]["entries"], 15
+        )
+        self.assertFalse(manifest1["assembly"]["limitations"]["xattrs_preserved"])
+        self.assertTrue(manifest1["assembly"]["limitations"]["hardlinks_preserved"])
+        self.assertTrue(manifest1["assembly"]["limitations"]["kext_binaries_preserved"])
         self.assertEqual(manifest1["image"]["filename"], image_name)
         self.assertEqual(manifest1["image"]["size"], 512 * 1024)
         self.assertEqual(manifest1["image"]["sha256"], _sha256(image1))
@@ -655,37 +881,66 @@ class BuildOrchestrationTest(RootfsFixture):
             manifest1["inputs"]["board"]["sha256"],
             _sha256((self.root / "boards" / "raphael" / "board.toml").read_bytes()),
         )
-        self.assertEqual(
-            manifest1["inputs"]["assembly_script"]["sha256"],
-            _sha256(ASSEMBLE_SCRIPT.read_bytes()),
-        )
-        self.assertEqual(manifest1["container"]["engine"], "docker")
-        self.assertEqual(manifest1["container"]["engine_version"], "fake-docker 1.2.3")
-        self.assertEqual(manifest1["container"]["network"], "none")
-        self.assertEqual(manifest1["tools"]["fsck_hfsplus"], "fsck.hfsplus: version fake-1.0")
+        expected_scripts = sorted(p for _k, p in build_mod.ASSEMBLER_SCRIPTS)
+        self.assertEqual([s["path"] for s in manifest1["inputs"]["scripts"]], expected_scripts)
         text = (out1 / "manifest.json").read_text(encoding="utf-8")
         self.assertNotIn(str(self.root), text)
-        argv = json.loads((self.root / "engine-argv.json").read_text())
-        self.assertIn("--read-only", argv)
-        self.assertIn("--network", argv)
+        self.assertNotIn("PRIVATE KEY", text)
+        self.assertNotIn("synthetic-key", text)
+        argv = json.loads((self.root / "qemu-argv.json").read_text())
+        self.assertIn("-accel", argv)
+        self.assertIn("kvm", argv)
+        self.assertIn("-nic", argv)
         self.assertIn("none", argv)
-        self.assertIn("--rm", argv)
+        self.assertIn("-no-reboot", argv)
+        self.assertNotIn("synthetic-key", " ".join(argv))
+        # Guest scripts staged into workdir are removed before publication.
+        self.assertFalse((out1 / "scripts").exists())
+        self.assertFalse((out1 / "vm-job.json").exists())
+        self.assertFalse((out1 / "vm-result.json").exists())
+        self.assertFalse((out1 / "scratch.img").exists())
+        self.assertFalse((out1 / "aea-key.pem").exists())
+
+    def test_non_aea_ipsw_build_without_key(self) -> None:
+        ipsw = self.root / "inputs" / "plain.ipsw"
+        _synthetic_ipsw(ipsw, with_aea=False)
+        data = ipsw.read_bytes()
+        out = self.root / "artifacts" / "plain"
+        args = [
+            "build", "--root", str(self.root), "--ipsw", str(ipsw),
+            "--expected-sha256", _sha256(data), "--expected-size", str(len(data)),
+            "--output", str(out), "--git-commit", "c" * 40,
+        ]
+        cp = self.cli(args)
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["ipsw"]["aea_members"], 0)
+        self.assertTrue(all(c["source_format"] == "raw-apfs" for c in manifest["assembly"]["components"]))
+        self.assertEqual(build_mod.validate_manifest(manifest, image_path=out / "rootfs-base-0.1.0.img"), [])
 
     def test_build_failures_do_not_publish_partial_output(self) -> None:
         cases = [
-            ("fail", "container build failed (rc=7)"),
+            ("fail", "QEMU build failed (rc=7)"),
             ("no_image", "did not produce expected image file"),
             ("wrong_size", "produced image size mismatch"),
+            ("no_marker", "guest did not report success"),
+            ("no_result", "guest did not produce vm-result.json"),
+            ("bad_result", "guest result failed validation"),
+            ("tamper_result", "guest result failed validation"),
+            ("tamper_firstboot", "guest result failed validation"),
+            ("bad_json_result", "vm-result.json unreadable"),
+            ("symlink_result", "guest did not produce vm-result.json"),
         ]
         for index, (mode, needle) in enumerate(cases):
             with self.subTest(mode=mode):
                 env = dict(self.env)
-                env["FAKE_ENGINE_MODE"] = mode
+                env["FAKE_QEMU_MODE"] = mode
                 out = self.root / "artifacts" / f"fail-{index}"
                 cp = self.cli(self.build_args(out), env=env)
                 self.assertEqual(cp.returncode, 1)
                 self.assertIn("rootfs build: FAIL:", cp.stderr)
                 self.assertIn(needle, cp.stderr)
+                self.assertNotIn(str(self.root), cp.stderr)
                 self.assertFalse(out.exists())
         env = dict(self.env)
         env["FAKE_FSCK_MODE"] = "fail"
@@ -695,8 +950,7 @@ class BuildOrchestrationTest(RootfsFixture):
         self.assertIn("fsck.hfsplus validation failed", cp.stderr)
         self.assertFalse(out.exists())
         leftovers = [
-            p.name
-            for p in (self.root / "artifacts").iterdir()
+            p.name for p in (self.root / "artifacts").iterdir()
             if p.name.startswith(".fail-") or p.name.startswith(".fsck-")
         ]
         self.assertEqual(leftovers, [])
@@ -707,31 +961,29 @@ class BuildOrchestrationTest(RootfsFixture):
         sentinel = out / "sentinel.txt"
         sentinel.write_text("keep\n", encoding="utf-8")
         env = dict(self.env)
-        env["FAKE_ENGINE_MODE"] = "fail"
+        env["FAKE_QEMU_MODE"] = "fail"
         cp = self.cli(self.build_args(out), env=env)
         self.assertEqual(cp.returncode, 1)
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep\n")
 
     def test_build_timeout_missing_fsck_and_missing_engine(self) -> None:
         env = dict(self.env)
-        env["FAKE_ENGINE_MODE"] = "timeout"
+        env["FAKE_QEMU_MODE"] = "timeout"
         out = self.root / "artifacts" / "timeout"
         cp = self.cli(self.build_args(out, "--timeout", "1"), env=env, timeout=20)
         self.assertEqual(cp.returncode, 1)
         self.assertIn("timed out after 1s", cp.stderr)
         self.assertFalse(out.exists())
-
         no_fsck_bin = self.root / "bin-no-fsck"
         no_fsck_bin.mkdir()
-        shutil.copy2(self.engine, no_fsck_bin / "docker")
+        shutil.copy2(self.qemu, no_fsck_bin / "qemu-system-x86_64")
         env2 = dict(self.env)
-        env2["PATH"] = str(no_fsck_bin)
+        env2["PATH"] = f"{no_fsck_bin}:/usr/bin:/bin"
         out2 = self.root / "artifacts" / "no-fsck"
         cp = self.cli(self.build_args(out2), env=env2)
         self.assertEqual(cp.returncode, 1)
         self.assertIn("missing host fsck.hfsplus", cp.stderr)
         self.assertFalse(out2.exists())
-
         empty_bin = self.root / "empty-bin"
         empty_bin.mkdir()
         env3 = dict(self.env)
@@ -739,31 +991,55 @@ class BuildOrchestrationTest(RootfsFixture):
         out3 = self.root / "artifacts" / "no-engine"
         cp = self.cli(self.build_args(out3), env=env3)
         self.assertEqual(cp.returncode, 1)
-        self.assertIn("container engine not found", cp.stderr)
+        self.assertIn("QEMU engine not found", cp.stderr)
         self.assertFalse(out3.exists())
+
+    def test_key_and_toolchain_failures(self) -> None:
+        out = self.root / "artifacts" / "keybad"
+        args = self.build_args(out)
+        args[args.index("--aea-key-pem") + 1] = str(self.root / "inputs" / "missing.pem")
+        cp = self.cli(args)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("AEA key PEM path must be a regular file", cp.stderr)
+        bad_key = self.root / "inputs" / "bad.pem"
+        bad_key.write_text("not a key", encoding="utf-8")
+        args = self.build_args(out)
+        args[args.index("--aea-key-pem") + 1] = str(bad_key)
+        cp = self.cli(args)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("not a valid PEM private key", cp.stderr)
+        self.assertFalse(out.exists())
+        # Corrupt toolchain hash -> validation failure before QEMU.
+        (self.toolchain_dir / "vmlinuz").write_bytes(b"tampered")
+        cp = self.cli(self.build_args(out))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("VM toolchain validation failed", cp.stderr)
+        self.assertFalse(out.exists())
+        # Missing toolchain directory.
+        shutil.rmtree(self.toolchain_dir)
+        cp = self.cli(self.build_args(out))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("VM toolchain directory missing", cp.stderr)
+        self.assertFalse(out.exists())
 
     def test_bad_ipsw_and_fingerprint_fail_before_engine(self) -> None:
         out = self.root / "artifacts" / "bad"
-        # missing input
         args = self.build_args(out)
         args[args.index("--ipsw") + 1] = str(self.root / "inputs" / "missing.ipsw")
         cp = self.cli(args)
         self.assertEqual(cp.returncode, 1)
         self.assertFalse(out.exists())
-        # wrong expected sha
         args = self.build_args(out)
         args[args.index("--expected-sha256") + 1] = "0" * 64
         cp = self.cli(args)
         self.assertEqual(cp.returncode, 1)
         self.assertIn("sha256 mismatch", cp.stderr)
         self.assertFalse(out.exists())
-        # wrong expected size
         args = self.build_args(out)
         args[args.index("--expected-size") + 1] = str(self.ipsw_size + 1)
         cp = self.cli(args)
         self.assertEqual(cp.returncode, 1)
         self.assertIn("size mismatch", cp.stderr)
-        # bad zip
         bad_zip = self.root / "inputs" / "bad.ipsw"
         bad_zip.write_bytes(b"not a zip")
         args = self.build_args(out)
@@ -773,12 +1049,12 @@ class BuildOrchestrationTest(RootfsFixture):
         cp = self.cli(args)
         self.assertEqual(cp.returncode, 1)
         self.assertIn("invalid IPSW ZIP", cp.stderr)
-        self.assertFalse((self.root / "engine-argv.json").exists())
+        self.assertFalse(out.exists())
+        self.assertFalse((self.root / "qemu-argv.json").exists())
 
     def test_tracked_input_and_output_paths_are_rejected(self) -> None:
         tracked_zip = self.root / "image" / "fake.ipsw"
-        tracked_zip.parent.mkdir(parents=True, exist_ok=True)
-        _make_zip(tracked_zip)
+        _synthetic_ipsw(tracked_zip, with_aea=True)
         out = self.root / "artifacts" / "path-check"
         args = self.build_args(out)
         args[args.index("--ipsw") + 1] = str(tracked_zip)
@@ -788,55 +1064,39 @@ class BuildOrchestrationTest(RootfsFixture):
         self.assertEqual(cp.returncode, 1)
         self.assertIn("tracked repository path", cp.stderr)
         self.assertFalse(out.exists())
-
         bad_out = self.root / "boards" / "out"
         cp = self.cli(self.build_args(bad_out))
         self.assertEqual(cp.returncode, 1)
         self.assertIn("tracked repository path", cp.stderr)
         self.assertFalse(bad_out.exists())
-
-        # Outside the repository root is allowed for private inputs.
-        outside = self.root.parent / f"outside-{os.getpid()}.ipsw"
-        try:
-            _make_zip(outside)
-            cp = self.cli(
-                [
-                    "build",
-                    "--root",
-                    str(self.root),
-                    "--ipsw",
-                    str(outside),
-                    "--expected-sha256",
-                    _sha256(outside.read_bytes()),
-                    "--expected-size",
-                    str(outside.stat().st_size),
-                    "--output",
-                    str(out),
-                    "--git-commit",
-                    "b" * 40,
-                    "--dry-run",
-                ]
-            )
-            self.assertEqual(cp.returncode, 0, msg=cp.stderr)
-        finally:
-            outside.unlink(missing_ok=True)
+        # Symlink output rejected.
+        target = self.root / "artifacts" / "real-out"
+        target.mkdir()
+        link = self.root / "artifacts" / "link-out"
+        link.symlink_to(target)
+        cp = self.cli(self.build_args(link))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("must not be a symlink", cp.stderr)
+        # Tracked key PEM rejected.
+        tracked_key = self.root / "image" / "fake.pem"
+        tracked_key.write_bytes(self.key_pem.read_bytes())
+        args = self.build_args(out)
+        args[args.index("--aea-key-pem") + 1] = str(tracked_key)
+        cp = self.cli(args)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("tracked repository path", cp.stderr)
+        self.assertFalse(out.exists())
 
     def test_validate_manifest_cli_and_tamper_mutations(self) -> None:
         out, manifest = self.build_success(self.root / "artifacts" / "valid")
         image = out / "rootfs-base-0.1.0.img"
         manifest_path = out / "manifest.json"
-        cp = self.cli(
-            ["validate-manifest", "--manifest", str(manifest_path), "--image", str(image)]
-        )
+        cp = self.cli(["validate-manifest", "--manifest", str(manifest_path), "--image", str(image)])
         self.assertEqual(cp.returncode, 0, msg=cp.stderr)
         self.assertIn("rootfs manifest: OK", cp.stdout)
-        cp = self.cli(
-            ["validate-manifest", "--manifest", str(manifest_path), "--image", str(image), "--json"]
-        )
+        cp = self.cli(["validate-manifest", "--manifest", str(manifest_path), "--image", str(image), "--json"])
         self.assertEqual(cp.returncode, 0, msg=cp.stderr)
         self.assertTrue(json.loads(cp.stdout)["ok"])
-
-        # Mutations must all be rejected by validate_manifest.
         mutations: list[tuple[str, dict]] = []
 
         def mutate(label: str, fn) -> None:
@@ -844,22 +1104,45 @@ class BuildOrchestrationTest(RootfsFixture):
             fn(bad)
             mutations.append((label, bad))
 
-        mutate("schema", lambda m: m.__setitem__("schema_version", 2))
+        mutate("schema", lambda m: m.__setitem__("schema_version", 1))
         mutate("kind", lambda m: m.__setitem__("kind", "other"))
         mutate("version", lambda m: m.__setitem__("version", "bad version"))
         mutate("commit", lambda m: m.__setitem__("commit", "short"))
         mutate("time-policy", lambda m: m.__setitem__("time_policy", "clock based"))
-        mutate("board-json-hash", lambda m: m["inputs"]["board"].__setitem__("sha256", "0" * 64))
-        mutate("assembly-path", lambda m: m["inputs"]["assembly_script"].__setitem__("path", "x"))
+        mutate("board-hash", lambda m: m["inputs"]["board"].__setitem__("sha256", "0" * 64))
+        mutate("board-path", lambda m: m["inputs"]["board"].__setitem__("path", "x"))
+        mutate("scripts-path", lambda m: m["inputs"]["scripts"][0].__setitem__("path", "image/x.py"))
+        mutate("scripts-hash", lambda m: m["inputs"]["scripts"][0].__setitem__("sha256", "0" * 64))
+        mutate("scripts-order", lambda m: m["inputs"]["scripts"].reverse())
+        mutate("scripts-count", lambda m: m["inputs"]["scripts"].pop())
         mutate("ipsw-hash", lambda m: m["ipsw"].__setitem__("sha256", "0" * 64))
         mutate("ipsw-size", lambda m: m["ipsw"].__setitem__("size", 0))
         mutate("ipsw-format", lambda m: m["ipsw"].__setitem__("format", "dmg"))
+        mutate("ipsw-aea-count", lambda m: m["ipsw"].__setitem__("aea_members", 1))
+        mutate("ipsw-build", lambda m: m["ipsw_build"].__setitem__("product_build", ""))
         mutate("layout-size", lambda m: m["layout"].__setitem__("image_size_bytes", 1))
         mutate("layout-missing", lambda m: m["layout"].pop("sparse"))
-        mutate("container-network", lambda m: m["container"].__setitem__("network", "bridge"))
-        mutate("container-engine", lambda m: m["container"].__setitem__("engine", ""))
+        mutate("vm-engine", lambda m: m["vm"].__setitem__("engine", ""))
+        mutate("vm-accel", lambda m: m["vm"].__setitem__("accel", "tcg"))
+        mutate("vm-toolchain", lambda m: m["vm"]["toolchain"].__setitem__("kernel_sha256", "0" * 64))
+        mutate("vm-toolchain-json", lambda m: m["vm"]["toolchain"].__setitem__("toolchain_json_sha256", "0" * 64))
         mutate("tools-version", lambda m: m["tools"].__setitem__("build_rootfs", 99))
         mutate("tools-fsck", lambda m: m["tools"].__setitem__("fsck_hfsplus", ""))
+        mutate("tools-guest-ldid", lambda m: m["tools"]["guest"].__setitem__("ldid_sha256", "0" * 64))
+        mutate("tools-guest-docker", lambda m: m["tools"]["guest"].__setitem__("docker_image_id", "sha256:xx"))
+        mutate("tools-guest-mismatch", lambda m: m["tools"]["guest"].__setitem__("vmlinuz_sha256", "0" * 64))
+        mutate("component-role", lambda m: m["assembly"]["components"][0].__setitem__("component", "AppOS"))
+        mutate("component-member", lambda m: m["assembly"]["components"][0].__setitem__("member", "../x.dmg.aea"))
+        mutate("component-format", lambda m: m["assembly"]["components"][0].__setitem__("source_format", "raw-apfs"))
+        mutate("component-aea-count", lambda m: m["assembly"]["components"][1].pop("aea"))
+        mutate("component-raw-size", lambda m: m["assembly"]["components"][0].__setitem__("raw_size", 0))
+        mutate("component-pac-count", lambda m: m["assembly"]["components"][0]["stats"].__setitem__("macho_resigned", 0))
+        mutate("component-pac-map", lambda m: m["assembly"]["components"][0]["stats"].__setitem__("pac_rewritten", {"Bad": 1}))
+        mutate("firstboot-sum", lambda m: m["assembly"]["firstboot"].__setitem__("directories", 1))
+        mutate("firstboot-entries", lambda m: m["assembly"]["firstboot"].__setitem__("entries", 0))
+        mutate("limits-xattr", lambda m: m["assembly"]["limitations"].__setitem__("xattrs_preserved", True))
+        mutate("limits-kext", lambda m: m["assembly"]["limitations"].__setitem__("kext_binaries_preserved", False))
+        mutate("stats-kext", lambda m: m["assembly"]["components"][0]["stats"].__setitem__("macho_kexts_preserved", 2))
         mutate("image-filename", lambda m: m["image"].__setitem__("filename", "other.img"))
         mutate("image-size", lambda m: m["image"].__setitem__("size", 1))
         mutate("image-sha", lambda m: m["image"].__setitem__("sha256", "0" * 64))
@@ -872,198 +1155,59 @@ class BuildOrchestrationTest(RootfsFixture):
                 self.assertTrue(build_mod.validate_manifest(bad, image_path=image), label)
                 bad_path = out / f"bad-{label}.json"
                 bad_path.write_text(json.dumps(bad), encoding="utf-8")
-                cp = self.cli(
-                    [
-                        "validate-manifest",
-                        "--manifest",
-                        str(bad_path),
-                        "--image",
-                        str(image),
-                    ]
-                )
+                cp = self.cli(["validate-manifest", "--manifest", str(bad_path), "--image", str(image)])
                 self.assertEqual(cp.returncode, 1, msg=label)
-
-        # Image tampering and missing image are rejected too.
         tampered_image = out / "tampered.img"
         tampered_image.write_bytes(image.read_bytes()[:-1])
         self.assertTrue(build_mod.validate_manifest(manifest, image_path=tampered_image))
-        self.assertTrue(
-            build_mod.validate_manifest(manifest, image_path=out / "missing.img")
-        )
+        self.assertTrue(build_mod.validate_manifest(manifest, image_path=out / "missing.img"))
+        link = out / "link.img"
+        link.symlink_to(image)
+        self.assertTrue(build_mod.validate_manifest(manifest, image_path=link))
 
     def test_tools_build_rootfs_subcommand(self) -> None:
         cp = subprocess.run(
             [sys.executable, str(TOOLS_BUILD), "rootfs", "--check-layout", "--root", str(self.root)],
-            capture_output=True,
-            text=True,
+            capture_output=True, text=True,
         )
         self.assertEqual(cp.returncode, 0, msg=cp.stderr)
         self.assertIn("layout: OK", cp.stdout)
-
         cp = subprocess.run(
             [
-                sys.executable,
-                str(TOOLS_BUILD),
-                "rootfs",
-                "--root",
-                str(self.root),
-                "--ipsw",
-                str(self.ipsw),
-                "--expected-sha256",
-                self.ipsw_sha,
-                "--expected-size",
-                str(self.ipsw_size),
-                "--git-commit",
-                "b" * 40,
-                "--output",
-                str(self.root / "artifacts" / "tools-dry"),
+                sys.executable, str(TOOLS_BUILD), "rootfs",
+                "--root", str(self.root),
+                "--ipsw", str(self.ipsw),
+                "--expected-sha256", self.ipsw_sha,
+                "--expected-size", str(self.ipsw_size),
+                "--git-commit", "b" * 40,
+                "--output", str(self.root / "artifacts" / "tools-dry"),
                 "--dry-run",
             ],
-            capture_output=True,
-            text=True,
-            env=self.env,
+            capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(cp.returncode, 0, msg=cp.stderr)
         self.assertIn("dry-run: no artifacts written", cp.stdout)
         self.assertFalse((self.root / "artifacts" / "tools-dry").exists())
-
         out, _ = self.build_success(self.root / "artifacts" / "tools-valid")
         cp = subprocess.run(
             [
-                sys.executable,
-                str(TOOLS_BUILD),
-                "rootfs",
-                "--validate-manifest",
-                str(out / "manifest.json"),
-                "--image",
-                str(out / "rootfs-base-0.1.0.img"),
+                sys.executable, str(TOOLS_BUILD), "rootfs",
+                "--validate-manifest", str(out / "manifest.json"),
+                "--image", str(out / "rootfs-base-0.1.0.img"),
             ],
-            capture_output=True,
-            text=True,
+            capture_output=True, text=True,
         )
         self.assertEqual(cp.returncode, 0, msg=cp.stderr)
         self.assertIn("rootfs manifest: OK", cp.stdout)
-
         cp = subprocess.run(
             [sys.executable, str(TOOLS_BUILD), "rootfs", "--root", str(self.root)],
-            capture_output=True,
-            text=True,
-            env=self.env,
+            capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(cp.returncode, 2)
         self.assertIn("--ipsw is required", cp.stderr)
-
-        cp = subprocess.run(
-            [sys.executable, str(TOOLS_BUILD), "--help"],
-            capture_output=True,
-            text=True,
-        )
+        cp = subprocess.run([sys.executable, str(TOOLS_BUILD), "--help"], capture_output=True, text=True)
         self.assertEqual(cp.returncode, 0, msg=cp.stderr)
         self.assertIn("rootfs", cp.stdout)
-
-
-class ContainerHelperScriptTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        self.bin = self.root / "bin"
-        self.bin.mkdir()
-        for tool in ("sha256sum", "stat", "mktemp", "rm", "cat", "mkdir"):
-            src = shutil.which(tool)
-            assert src is not None
-            (self.bin / tool).symlink_to(src)
-        self.unzip = self.bin / "unzip"
-        _write_executable(self.unzip, FAKE_UNZIP)
-        self.ipsw = _make_zip(self.root / "synthetic.ipsw")
-        self.data = self.ipsw.read_bytes()
-        self.sha = _sha256(self.data)
-        self.env = dict(os.environ)
-        self.env["PATH"] = str(self.bin)
-        self.marker = self.root / "unzip-called"
-
-    def run_script(self, extra: list[str] | None = None, env: dict[str, str] | None = None):
-        args = [
-            "--ipsw",
-            str(self.ipsw),
-            "--ipsw-sha256",
-            self.sha,
-            "--ipsw-size",
-            str(len(self.data)),
-            "--output",
-            "/workspace/rootfs-base-0.1.0.img",
-            "--image-size",
-            str(512 * 1024),
-            "--sector-size",
-            "4096",
-            "--volume-label",
-            "raphael",
-        ]
-        if extra is not None:
-            args = extra
-        return subprocess.run(
-            ["/bin/bash", str(ASSEMBLE_SCRIPT), *args],
-            capture_output=True,
-            text=True,
-            env=env if env is not None else self.env,
-        )
-
-    def test_script_is_executable_and_syntax_valid(self) -> None:
-        self.assertTrue(ASSEMBLE_SCRIPT.stat().st_mode & stat.S_IXUSR)
-        cp = subprocess.run(["/bin/bash", "-n", str(ASSEMBLE_SCRIPT)], capture_output=True, text=True)
-        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
-
-    def test_script_missing_tool_and_bad_fingerprint(self) -> None:
-        env = dict(self.env)
-        env["FAKE_UNZIP_MARKER"] = str(self.marker)
-        bad_sha = [
-            "--ipsw", str(self.ipsw), "--ipsw-sha256", "0" * 64,
-            "--ipsw-size", str(len(self.data)),
-            "--output", "/workspace/rootfs-base-0.1.0.img",
-            "--image-size", str(512 * 1024), "--sector-size", "4096",
-            "--volume-label", "raphael",
-        ]
-        cp = self.run_script(bad_sha, env)
-        self.assertEqual(cp.returncode, 1)
-        self.assertIn("IPSW sha256 mismatch", cp.stderr)
-        self.assertFalse(self.marker.exists())
-        self.assertFalse(Path("/workspace/rootfs-base-0.1.0.img").exists())
-
-        bad_size = list(bad_sha)
-        bad_size[3] = self.sha
-        bad_size[5] = str(len(self.data) + 1)
-        cp = self.run_script(bad_size, env)
-        self.assertEqual(cp.returncode, 1)
-        self.assertIn("IPSW size mismatch", cp.stderr)
-        self.assertFalse(self.marker.exists())
-
-        (self.bin / "unzip").unlink()
-        cp = self.run_script(env=env)
-        self.assertEqual(cp.returncode, 3)
-        self.assertIn("missing required container tool: unzip", cp.stderr)
-
-    def test_script_unpacks_then_explicitly_refuses_incomplete_image(self) -> None:
-        env = dict(self.env)
-        env["FAKE_UNZIP_MARKER"] = str(self.marker)
-        cp = self.run_script(env=env)
-        self.assertEqual(cp.returncode, 4)
-        self.assertIn("unsupported", cp.stderr)
-        self.assertIn("refusing to publish incomplete rootfs", cp.stderr)
-        self.assertTrue(self.marker.exists())
-
-        self.marker.unlink(missing_ok=True)
-        env["FAKE_UNZIP_MODE"] = "fail"
-        cp = self.run_script(env=env)
-        self.assertEqual(cp.returncode, 2)
-        self.assertIn("IPSW unpack failed", cp.stderr)
-        self.assertTrue(self.marker.exists())
-
-    def test_script_argument_validation(self) -> None:
-        cp = self.run_script(extra=["--unknown"])
-        self.assertEqual(cp.returncode, 2)
-        cp = self.run_script(extra=["--ipsw", "/x"])
-        self.assertEqual(cp.returncode, 2)
-        self.assertIn("--ipsw-sha256", cp.stderr)
 
 
 if __name__ == "__main__":

@@ -35,28 +35,50 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 
 > `ldid` 版本/pin 应写入 `pins/tooling.toml`（M0 待办），发布记录记录 SHA256。
 
-## 3. Rootfs 构建环境策略（T-M2-04）
+## 3. Rootfs 构建环境策略（T-M2-04 + T-M2-18）
 
-- **不在宿主直接 loop mount/写 HFS+，不要求 sudo**。
-- 采用**一次性的 Ubuntu 24.04 VM/容器**（QEMU/KVM 或项目内 Docker 容器）完成：
-  - IPSW 解包/去 PAC/组装 rootfs；
-  - 在镜像内使用内核 HFS+ 驱动或 `hfsprogs`；
-  - 产物通过 bind/9p/卷共享写出到 `artifacts/`。
-- 已验证：Docker 容器可运行；QEMU KVM 可启动（`/dev/kvm` 读写正常）；宿主 `mkfs.hfsplus`/`fsck.hfsplus` 可用于快速校验（`fsck.hfsplus -v` = `version 540.1.linux3`；`mkfs.hfsplus` 实测最小卷 512 KiB；均可直接操作常规文件，无需 loop）。
-- `image/layout.py` + `image/build_rootfs.py` + `image/container/assemble_rootfs.sh` 已落地（详见 `image/README.md`）：
-  - `./tools/build rootfs --check-layout`：纯布局校验（无私有输入/容器，CI `host.yml` 运行）；
-  - `./tools/build rootfs --dry-run --ipsw <private.ipsw> [--expected-sha256 ... --expected-size ...]`：校验板级布局、IPSW 指纹与 ZIP 容器、Docker 引擎版本与宿主 `fsck.hfsplus`，输出计划命令，不写文件；
-  - 实际构建经确定性一次性容器 argv（`--rm --pull=never --network none --read-only --cap-drop ALL --no-new-privileges --user uid:gid`，IPSW/helper 只读挂载、workspace 唯一可写）并在宿主做大小/哈希/`fsck.hfsplus -n` 校验后原子发布到 gitignored `artifacts/rootfs/<ver>/`；
-  - 当前默认 `ubuntu:24.04` 镜像无 `unzip`/`hfsprogs`，helper 会在缺工具时明确失败；完整组装所需的 Apple DMG/APFS 提取、arm64e PAC 适配与 HFS+ 载荷注入尚未实现，helper 在指纹校验与 ZIP 解包后以 exit 4 显式拒绝发布不完整镜像（不虚构 Apple 私有格式支持，不用宿主 sudo/loop 绕过）；
-  - 本机已做真实私有 IPSW `--dry-run` 与合成该容器失败传播 smoke（见 `调试记录/2026-12-29-tm2-04-rootfs/`）；完整 8.68 GB 构建未执行，留待后续组装实现/VM 工具链。
-- CI `rootfs.yml` 仍待 `image/` 私有输入/容器流程接入；`host.yml` 只运行 `--check-layout` 与主机测试（无特权/无私有输入）。
+- **不在宿主直接 loop mount/写 HFS+，不要求 sudo**；正式组装在**一次性 QEMU/KVM
+  Linux VM**（`image/vm/`，initramfs 工具链）内完成（ADR-0006）。
+- 已验证：宿主 QEMU 8.2.2 + `/dev/kvm` 可由 `tools/build rootfs` 调用；宿主
+  `fsck.hfsplus -n`（`540.1.linux3`）用于输出校验；Docker 29.1.3 仅用于**一次**
+  构建/导出 pinned 工具链镜像（后以文件方式使用 vmlinuz/initramfs，rootfs 构建本身
+  不访问网络）。
+- pinned VM 工具链（`pins/tooling.toml [rootfs_toolchain]`，来源/许可见
+  `image/README.md`）：Ubuntu 24.04 base digest + 精确 apt 包版本、`unzip`、
+  `hfsprogs`、`e2fsprogs`、`python3-cryptography`、`lzfse`、`ldid v2.1.5-procursus8`、
+  `apfs-fuse`（source commit + lzfse submodule 校验构建）与 Ubuntu
+  `6.8.0-155-generic` 内核/模块。准备/校验：
+  ```sh
+  python3 image/vm/build_toolchain.py build --output artifacts/toolchain/rootfs-vm
+  python3 image/vm/build_toolchain.py validate --toolchain artifacts/toolchain/rootfs-vm
+  # 或 ./tools/build rootfs --prepare-toolchain
+  ```
+  产物在 gitignored `artifacts/toolchain/rootfs-vm/{vmlinuz,initramfs.cpio.zst,toolchain.json}`；
+  镜像构建需网络一次（GitHub 下载可用 `https_proxy` 环境变量，脚本仅通过 curl 使用，
+  apt 直连），rootfs 构建阶段 QEMU `-nic none` 无网络。
+- 命令（详见 `image/README.md`）：
+  - `./tools/build rootfs --check-layout`：纯布局校验（无私有输入/VM，CI `host.yml` 运行）；
+  - `./tools/build rootfs --dry-run --ipsw <private.ipsw> [--expected-sha256 ... --expected-size ...]`：
+    校验布局、IPSW 指纹/AEA 头、工具链哈希、QEMU 版本与宿主 `fsck.hfsplus`，输出
+    计划（不写文件、不联网、不取 key）；
+  - `./tools/build rootfs --ipsw <private.ipsw> --output artifacts/rootfs/<ver> [--aea-key-pem ...]`：
+    宿主创建临时工作区→QEMU/KVM VM 内 AEA 解密、APFS 提取、PAC 重写+ldid 重签、
+    HFS+ 载荷注入/firstboot→宿主校验 guest 结果/镜像大小/sha256/`fsck.hfsplus -n`→原子
+    发布仅 `rootfs-base-<ver>.img` + `manifest.json`（schema v2）；失败清理临时
+    key/scratch/脚本，不发布半成品；
+  - `./tools/build rootfs --validate-manifest <manifest> --image <img>` 校验 manifest v2。
+- 主机测试依赖：`.github/workflows/host.yml` 先运行
+  `python3 -m pip install --require-hashes --no-deps -r image/requirements-host-tests.txt`
+  （cryptography/cffi/pycparser/lzfse pinned wheel/sdist hashes），再运行 `./tools/check`。
+- 真实本机 smoke（私有 IPSW）脱敏记录见 `调试记录/2026-12-29-tm2-18-rootfs/`；
+  未接入 `rootfs.yml` 私有 CI（T-M2-18 只做本地受控 VM 流程）。
 
 ## 4. CI（GitHub Actions）
 
 - 仓库：`m15971505663/raphael-ios18`（私有）。
 - Actions：已启用；默认 `GITHUB_TOKEN` 权限 `read`。
 - Workflows：
-  - `host.yml`：Ubuntu 24.04，push/PR 运行 `./tools/check`（静态检查 + 325 项主机测试）与 `./tools/build drivers`、`./tools/build runtime` 骨架构建。
+  - `host.yml`：Ubuntu 24.04，push/PR 安装 pinned host test Python 依赖后运行 `./tools/check`（静态检查 + 主机测试）、`./tools/build drivers`、`./tools/build runtime` 骨架构建与 `rootfs --check-layout`。
   - macOS 工具链探测（临时 `macos-probe`，run 52214468734；已记录后移除 workflow）：`macos-15-intel` 可用，runner image `macos-15` 20261215.0925.1 → **macOS 15.8.3 (24H241)**、**Xcode 16.4 (16F6)**、Apple clang 17.0.0、Python 3.14.7、15 GiB RAM / 4 vCPU、根卷可用约 104 GiB。`kernel.yml` 固定使用 `macos-15-intel`；xnu-11215.81.4 构建按 pins/xnu.toml 选用 runner 上的 **Xcode 16.2 (16C5032a)** 作为 era-matched 工具链（RELEASE VMAPPLE，run 52243104410 成功；DEVELOPMENT 的 UBSan verifier 需后续单独处理）。
   - `kernel.yml`（T-M0-08 / T-M1-02）：push 修改 pins/xnu、kernel/patches、kernel/module_contract.py、kernel/ci_modules.py、kernel/manifest.py、kernel/subsystems/**、drivers/**、boards/raphael/modules.toml、boards/profiles/**、tools/build 或 workflow 时触发，也可手动 `workflow_dispatch`；运行 driver 主机测试、按 `modules.toml` + `module.json` 通用编译/链接启用模块，产出 `kernel-macho` artifact（`kernel.macho` + `kernel-manifest.json`）。
   - `rootfs.yml` / `release.yml`：待 `image/`、`release` 工具落地后接入；Apple 文件/私有固件只放本地或私有 runner 缓存/secret，不入 artifact 公开分发。

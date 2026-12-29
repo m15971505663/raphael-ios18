@@ -141,7 +141,7 @@ class ReleaseToolTest(unittest.TestCase):
         (rootfs_dir / "manifest.json").write_text(
             json.dumps(
                 {
-                    "schema_version": 1,
+                    "schema_version": 2,
                     "kind": "raphael-rootfs-base",
                     "version": "0.1.0",
                     "commit": COMMIT,
@@ -244,7 +244,7 @@ class ReleaseToolTest(unittest.TestCase):
         self._write_artifacts()
 
         rootfs = self.root / "artifacts/rootfs/0.1.0/manifest.json"
-        rootfs.write_text(json.dumps({"schema_version": 2, "kind": "x", "version": "0.1.0"}), encoding="utf-8")
+        rootfs.write_text(json.dumps({"schema_version": 3, "kind": "x", "version": "0.1.0"}), encoding="utf-8")
         cp = self._plan("--profile", "daily")
         self.assertEqual(cp.returncode, 1)
         self.assertIn("rootfs manifest: invalid schema_version/kind", cp.stderr)

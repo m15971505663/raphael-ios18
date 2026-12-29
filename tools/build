@@ -9,8 +9,8 @@ Commands:
               an explicit injected transport (never connects by default)
   drivers     compile and run declared driver module host tests
   boot        integrate boot-chain artifacts + kernel + ADT + profile into boot v2
-  rootfs      plan/build sparse HFS+ rootfs base via one-shot Linux container
-              (--dry-run/--check-layout/--validate-manifest)
+  rootfs      plan/build sparse HFS+ rootfs base via one-shot QEMU/KVM VM
+              (--prepare-toolchain/--dry-run/--check-layout/--validate-manifest)
   userland    validate the arm64e/iOS toolchain pins/config (--check) or build
               deterministic Mach-O targets from userland target manifests
   release     release manifest validation (--validate-manifest) and dry-run
@@ -282,6 +282,7 @@ def run_rootfs(root: Path, args: argparse.Namespace) -> int:
     image_dir = root / "image"
     layout_tool = image_dir / "layout.py"
     builder = image_dir / "build_rootfs.py"
+    toolchain_builder = image_dir / "vm" / "build_toolchain.py"
     if args.check_layout:
         if not layout_tool.is_file():
             print(f"build rootfs: missing {layout_tool}", file=sys.stderr)
@@ -313,10 +314,19 @@ def run_rootfs(root: Path, args: argparse.Namespace) -> int:
             cmd.append("--json")
         cp = subprocess.run(cmd)
         return cp.returncode
+    if args.prepare_toolchain:
+        if not toolchain_builder.is_file():
+            print(f"build rootfs: missing {toolchain_builder}", file=sys.stderr)
+            return 2
+        cmd = [sys.executable, str(toolchain_builder), "build", "--root", str(root)]
+        if args.vm_toolchain is not None:
+            cmd += ["--output", args.vm_toolchain]
+        cp = subprocess.run(cmd)
+        return cp.returncode
     if not args.ipsw:
         print(
             "build rootfs: --ipsw is required for build/dry-run "
-            "(or use --check-layout / --validate-manifest)",
+            "(or use --prepare-toolchain / --check-layout / --validate-manifest)",
             file=sys.stderr,
         )
         return 2
@@ -333,10 +343,12 @@ def run_rootfs(root: Path, args: argparse.Namespace) -> int:
         cmd += ["--output", args.output]
     if args.git_commit is not None:
         cmd += ["--git-commit", args.git_commit]
-    if args.container_engine is not None:
-        cmd += ["--container-engine", args.container_engine]
-    if args.container_image is not None:
-        cmd += ["--container-image", args.container_image]
+    if args.qemu_engine is not None:
+        cmd += ["--qemu-engine", args.qemu_engine]
+    if args.vm_toolchain is not None:
+        cmd += ["--vm-toolchain", args.vm_toolchain]
+    if args.aea_key_pem is not None:
+        cmd += ["--aea-key-pem", args.aea_key_pem]
     if args.timeout is not None:
         cmd += ["--timeout", str(args.timeout)]
     if args.dry_run:
@@ -761,14 +773,16 @@ def main(argv: list[str] | None = None) -> int:
 
     rootfs = sub.add_parser(
         "rootfs",
-        help="plan/build sparse HFS+ rootfs base via one-shot Linux container (ADR-0006)",
+        help="plan/build sparse HFS+ rootfs base via one-shot QEMU/KVM VM (ADR-0006)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Plan or build the sparse HFS+ rootfs base from a private IPSW.\n"
-            "  --dry-run            validate layout/input/container plan; write nothing\n"
+            "  --prepare-toolchain  build the pinned QEMU toolchain/initramfs (network)\n"
+            "  --dry-run            validate layout/input/VM plan; write nothing\n"
             "  --check-layout       validate boards/raphael/board.toml [storage] only\n"
             "  --validate-manifest  validate manifest.json (and optional --image)\n"
-            "Build requires a private IPSW under gitignored inputs/ (or outside the repo);\n"
+            "Build requires a private IPSW under gitignored inputs/ (or outside the repo),\n"
+            "a prepared VM toolchain (artifacts/toolchain/rootfs-vm) and QEMU/KVM;\n"
             "outputs only go to gitignored artifacts/ or an explicit gitignored output dir."
         ),
     )
@@ -780,8 +794,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     rootfs.add_argument("--output", default=None)
     rootfs.add_argument("--git-commit", default=None)
-    rootfs.add_argument("--container-engine", default=None)
-    rootfs.add_argument("--container-image", default=None)
+    rootfs.add_argument("--qemu-engine", default=None)
+    rootfs.add_argument(
+        "--vm-toolchain",
+        default=None,
+        help="prepared VM toolchain directory (or --prepare-toolchain output)",
+    )
+    rootfs.add_argument(
+        "--aea-key-pem",
+        default=None,
+        help="optional local PEM for AEA WKMS key (default: fetch from IPSW header URL)",
+    )
+    rootfs.add_argument(
+        "--prepare-toolchain",
+        action="store_true",
+        help="build the pinned QEMU/KVM toolchain image/initramfs and exit",
+    )
     rootfs.add_argument(
         "--timeout", type=lambda s: int(s, 0), default=None
     )

@@ -392,7 +392,7 @@ def _check_rootfs_manifest(data: object, version: str, errors: list[str]) -> dic
     if not isinstance(data, dict):
         errors.append("rootfs manifest: must be a JSON object")
         return None
-    if data.get("schema_version") != 1 or data.get("kind") != "raphael-rootfs-base":
+    if data.get("schema_version") != 2 or data.get("kind") != "raphael-rootfs-base":
         errors.append("rootfs manifest: invalid schema_version/kind")
         return None
     manifest_version = data.get("version")

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Pinned host-test Python dependencies for T-M2-18 AEA/LZFSE host tests.
+# Verified with `pip download --only-binary=:all:` on 2026-12-29.
+cryptography==41.0.7 \
+    --hash=sha256:43f2552a2378b44869fe8827aa19e69512e3245a219104438692385b0ee119d1
+cffi==2.1.1 \
+    --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+pycparser==3.12 \
+    --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+lzfse==0.4.2.post1 \
+    --hash=sha256:5d89c201a9551f56f7bfbffbd27f30dca1b76d7ec38b07b7ae159dfcaeb001c9
