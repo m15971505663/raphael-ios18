@@ -780,7 +780,7 @@
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05, T-M2-18 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | todo | T-M1-04, T-M1-21 | mock/dry-run 子命令、证据汇总/状态矩阵生成、release manifest 骨架 + host tests；不执行真机写操作 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
-| T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | todo | T-M1-26 | 把 DWC3/ECM 原始帧与 XNU BSD `ifnet`/dlil 连接为 `ue0`，支持 IPv4/默认路由/DNS 与 socket/SSH 路径；host 测试 + kernel CI；真机验证留 T-M2-16 |
+| T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | done | T-M1-26 | `sm8150_usb_ifnet` 可移植核心 + XNU `ue0` ifnet/dlil 胶水，UDP 5140 sink 共存；host tests + kernel CI 通过（已验收 `728b73f`）；真机验证留 T-M2-16 |
 | T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | todo | T-M2-04, ADR-0006, T-M2-10（按需） | 准备带 unzip/hfsprogs 的受控容器镜像/VM；实现 Apple root filesystem 的 DMG/APFS 提取、arm64e PAC 适配与 HFS+ 载荷注入，输出校验通过的可启动稀疏根镜像 + manifest；host tests + 本地 smoke |
 
 ### M2 Gate 追踪（ARCHITECTURE 第 10 节）
@@ -945,7 +945,7 @@
 - **非目标**：不实现具体工具/Safari 修复（T-M2-11/12）；不提交 Apple 私有 SDK/头文件；不接触设备。
 - **验收**：
   - `./tools/check` 全绿；host tests 通过；所有新来源经核验并记录；如无法获取合规工具链则明确阻塞证据与后续选项，不假装构建通过。
-- **证据**：commit `9301123`；`./tools/check` 580 项全绿；`userland/build_framework.py`（显式工具链/SDK 配置、确定性 clang/ld64.lld 构建、`ldid -Cadhoc` 签名与 Mach-O/`LC_CODE_SIGNATURE` 校验、manifest、原子输出）、`tools/build userland`、`userland/README.md`、`userland/TOOLCHAIN.md`（阻塞报告与 A/B/C 方案）、`pins/tooling.toml [userland_toolchain]`、`pins/gpu-userland.toml` LLVM 19.1.0 源码 pin 核验、`tests/test_userland_toolchain.py` 14 项 + `tests/test_pins.py` 扩展；未测/遗留：真实 arm64e/iOS Mach-O/dylib/Dropbear 构建被 iPhoneOS SDK/libSystem.tbd/框架 stub 阻塞（需用户决策）、AMFI/entitlements/PAC 真机验证留 T-M2-16、未实现 T-M2-02/11/12 具体源码；kernel CI 自动触发 run `52511065412`（待回填，host run `52511065439`）。
+- **证据**：commit `9301123`；`./tools/check` 580 项全绿；`userland/build_framework.py`（显式工具链/SDK 配置、确定性 clang/ld64.lld 构建、`ldid -Cadhoc` 签名与 Mach-O/`LC_CODE_SIGNATURE` 校验、manifest、原子输出）、`tools/build userland`、`userland/README.md`、`userland/TOOLCHAIN.md`（阻塞报告与 A/B/C 方案）、`pins/tooling.toml [userland_toolchain]`、`pins/gpu-userland.toml` LLVM 19.1.0 源码 pin 核验、`tests/test_userland_toolchain.py` 14 项 + `tests/test_pins.py` 扩展；未测/遗留：真实 arm64e/iOS Mach-O/dylib/Dropbear 构建被 iPhoneOS SDK/libSystem.tbd/框架 stub 阻塞（需用户决策）、AMFI/entitlements/PAC 真机验证留 T-M2-16、未实现 T-M2-02/11/12 具体源码；kernel CI run `52511065412` 成功（host CI `52511065439` 成功）。
 
 ### T-M2-11 — Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp）
 
@@ -1033,7 +1033,7 @@
 
 ### T-M2-17 — USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置）
 
-- **状态**：todo
+- **状态**：done（验收 commit `728b73f`，验证回填 `7bea9a7`；`./tools/check` 587 项全绿、`./tools/build drivers` 12 模块 22/22；kernel CI run `52516472585` 成功、host CI `52516472615` 成功，`kernel.macho` 14,005,720 B sha256 `9163d40b…`、12 模块 marker 全命中；`xnu-tree verify` 5 patches 未回归；真机 `ue0`/IPv4/SSH 路径留 T-M2-16）
 - **依赖**：T-M1-26
 - **目标**：按 `docs/adr/0009-recovery-payload-abi.md` 补齐 XNU 侧 USB CDC-ECM `ue0` 的 BSD `ifnet`/dlil 接入，使 IPv4/默认路由/DNS 与用户态 socket（Dropbear SSH）可用；host 可测、kernel CI 可链接，真机验证留 T-M2-16。
 - **范围**：
@@ -1043,7 +1043,7 @@
 - **非目标**：不实现 SSH server/用户态载荷（T-M2-02）；不做 Wi-Fi/USB host/mass storage/USB3；不接触真机/不写闪存；不改已验收 T-M1-26 可移植 API（如需变更先停下报告主控）。
 - **验收**：
   - `./tools/check` 全绿、`./tools/build drivers` 通过、`tools/xnu-tree verify` 可复现、kernel CI 成功且 manifest 校验通过；host/mutation 测试能失败；无私有内容入库。
-- **证据**：验收后由主控回填 commit、CI run、补丁/树哈希、测试输出。
+- **证据**：commit `728b73f`（回填 `7bea9a7`）；`./tools/check` 587 项全绿；`./tools/build drivers` 12 模块 22/22（新增 `sm8150_usb_ifnet_host`）；kernel CI run `52516472585` 成功（`kernel.macho` 14,005,720 B sha256 `9163d40b…`、`kernel-manifest.json` validate OK、12 模块 marker 全命中、5 patches `08d7dda1…`）；新增 `drivers/soc/sm8150/usb` `sm8150_usb_ifnet` 可移植核心 + `sm8150_usb_ifnet_xnu.c` XNU `ue0` ifnet/dlil 胶水、UDP 5140 sink 共存、12 个 source mutation 与 glue 测试、`pins/xnu.toml [usb_ifnet]` 30 行号引用；证据 `调试记录/2026-12-29-tm2-17-usb-ifnet/`；未测/遗留：真机枚举后 IPv4/DHCP/默认路由/DNS/ARP/socket/SSH 路径、`IFF_RUNNING` USB 连接事件、`SIOCSIFLLADDR`/multicast filter 编程、用户态 init/overlay/launchd/T-M2-02 payload（T-M2-16 及后续）。
 
 ### T-M2-18 — `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs）
 
