@@ -180,6 +180,72 @@ class FirstbootTest(unittest.TestCase):
                 chmod=lambda *_: None,
             )
 
+    def test_verify_boot_prerequisites_launchd_and_tmp_dir(self) -> None:
+        (self.root / "sbin").mkdir(mode=0o755)
+        launchd = self.root / "sbin" / "launchd"
+        launchd.write_bytes(b"#!/bin/sh\n")
+        launchd.chmod(0o755)
+        (self.root / "private/var/tmp").mkdir(parents=True, mode=0o1777)
+        (self.root / "private/var/tmp").chmod(0o1777)
+        summary = firstboot.verify_boot_prerequisites(self.root)
+        self.assertEqual(summary["boot_entry"], "sbin/launchd")
+        self.assertEqual(summary["resolved"], "sbin/launchd")
+        self.assertEqual(summary["tmp_mode"], "1777")
+        self.assertIn("boot_info.init_program_source", summary["source"])
+        self.assertEqual(summary, firstboot.verify_boot_prerequisites(self.root))
+
+        # Symlink chain resolving inside the root is accepted (absolute and
+        # relative targets are resolved relative to the mounted root).
+        (self.root / "usr/libexec").mkdir(parents=True)
+        real = self.root / "usr/libexec/launchd"
+        real.write_bytes(b"#!/bin/sh\n")
+        real.chmod(0o755)
+        launchd.unlink()
+        launchd.symlink_to("../usr/libexec/launchd")
+        self.assertEqual(
+            firstboot.verify_boot_prerequisites(self.root)["resolved"],
+            "usr/libexec/launchd",
+        )
+        launchd.unlink()
+        launchd.symlink_to("/usr/libexec/launchd")
+        self.assertEqual(
+            firstboot.verify_boot_prerequisites(self.root)["resolved"],
+            "usr/libexec/launchd",
+        )
+
+        # Missing/non-regular/non-executable/escaping launchd entries fail.
+        launchd.unlink()
+        with self.assertRaises(firstboot.FirstbootError):
+            firstboot.verify_boot_prerequisites(self.root)
+        launchd.mkdir()
+        with self.assertRaisesRegex(firstboot.FirstbootError, "not a regular file"):
+            firstboot.verify_boot_prerequisites(self.root)
+        launchd.rmdir()
+        launchd.write_bytes(b"#!/bin/sh\n")
+        launchd.chmod(0o644)
+        with self.assertRaisesRegex(firstboot.FirstbootError, "not executable"):
+            firstboot.verify_boot_prerequisites(self.root)
+        launchd.unlink()
+        launchd.symlink_to("../../../etc/passwd")
+        with self.assertRaises(firstboot.FirstbootError):
+            firstboot.verify_boot_prerequisites(self.root)
+        launchd.unlink()
+        launchd.symlink_to("/sbin/launchd")
+        with self.assertRaisesRegex(firstboot.FirstbootError, "too many symlinks"):
+            firstboot.verify_boot_prerequisites(self.root)
+        launchd.unlink()
+        launchd.write_bytes(b"#!/bin/sh\n")
+        launchd.chmod(0o755)
+        # Marker directory missing or wrong mode fails.
+        (self.root / "private/var/tmp").chmod(0o1775)
+        with self.assertRaisesRegex(firstboot.FirstbootError, "unexpected marker directory mode"):
+            firstboot.verify_boot_prerequisites(self.root)
+        (self.root / "private/var/tmp").rmdir()
+        with self.assertRaisesRegex(firstboot.FirstbootError, "missing marker directory"):
+            firstboot.verify_boot_prerequisites(self.root)
+        with self.assertRaises(firstboot.FirstbootError):
+            firstboot.verify_boot_prerequisites(self.root / "missing-root")
+
     def test_cli_plan_and_apply_error_paths(self) -> None:
         import subprocess
 

@@ -129,6 +129,11 @@ volume. It has three layers:
      1392-1397`), syncs through `hfs_sync`/`hfs_fsync`
      (`core/hfs_vfsops.c:2399-2520`, `core/hfs_vnops.c:3095-3245`) and issues
      `DKIOCSYNCHRONIZE` via `hfs_flush` (`core/hfs_vfsutils.c:3483-3545`).
+     T-M2-14 consumes this read-write root in the host-tested XNU
+     `bsd_init`→`bsdinit_task`→`load_init_program`→`/sbin/launchd` path;
+     boot metadata in `/chosen` is exposed read-only by `core/0006` so the
+     userland earlyfix job can record boot version/kernel sha in the health
+     marker (real-device execution remains T-M2-16).
 
 ## Hardware sources
 

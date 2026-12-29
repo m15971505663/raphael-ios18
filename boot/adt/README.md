@@ -17,6 +17,11 @@ Minimal Apple Device Tree (ADT) generator/validator for M0 (`T-M0-10`).
 
 Applied identity fields: root `model`, `target-type`, `target-sub-type`,
 `compatible`; `/product/product-name`; `/chosen/crypto-hash-method`.
+`adtlib.set_chosen_properties(data, properties)` is a deterministic helper
+used by `boot/integrate.py` (T-M2-14) to stamp additional NUL-terminated
+string properties under `/chosen` (`raphael-boot-version`,
+`raphael-kernel-sha256`); it rejects malformed input, missing `/chosen` or
+invalid keys/values and never mutates the caller's input bytes.
 Optional runtime MAC injection (`generate --usb-mac-from-lock [--device-lock
 <path>]`, T-M1-26): reads the gitignored private device lock at runtime
 (`[private_note].usb_mac` falling back to `wifi_mac`, plus

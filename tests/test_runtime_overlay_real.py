@@ -667,15 +667,40 @@ def _make_earlyfix_fixture(
     sysctl_log = root / "sysctl.log"
     find_log = root / "find.log"
     chown_log = root / "chown.log"
+    mv_log = root / "mv.log"
+    real_mv = shutil.which("mv")
+    assert real_mv is not None
     py = sys.executable
     _write_exec(
         bindir / "sysctl",
         f"#!{py}\n"
         "import os, sys\n"
-        "open(os.environ['FAKE_SYSCTL_LOG'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-        "rc = int(os.environ.get('FAKE_SYSCTL_RC', '0'))\n"
-        "print('kern.sweet_surf_rowalign: 0 -> 2')\n"
-        "raise SystemExit(rc)\n",
+        "args = sys.argv[1:]\n"
+        "open(os.environ['FAKE_SYSCTL_LOG'], 'a').write(' '.join(args) + '\\n')\n"
+        "if args[:1] == ['-n']:\n"
+        "    if os.environ.get('FAKE_BOOTINFO_FAIL') == '1':\n"
+        "        raise SystemExit(1)\n"
+        "    if args[1:] == ['kern.raphael_boot_version']:\n"
+        "        print(os.environ.get('FAKE_BOOT_VERSION', '0.1.0'))\n"
+        "        raise SystemExit(0)\n"
+        "    if args[1:] == ['kern.raphael_kernel_sha256']:\n"
+        "        print(os.environ.get('FAKE_KERNEL_SHA', 'a' * 64))\n"
+        "        raise SystemExit(0)\n"
+        "    raise SystemExit(1)\n"
+        "if args[:1] == ['-w']:\n"
+        "    rc = int(os.environ.get('FAKE_SYSCTL_RC', '0'))\n"
+        "    print('kern.sweet_surf_rowalign: 0 -> 2')\n"
+        "    raise SystemExit(rc)\n"
+        "raise SystemExit(2)\n",
+    )
+    _write_exec(
+        bindir / "mv",
+        f"#!{py}\n"
+        "import os, sys\n"
+        "open(os.environ['FAKE_MV_LOG'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "if os.environ.get('FAKE_MV_FAIL') == '1':\n"
+        "    raise SystemExit(1)\n"
+        "os.execv(os.environ.get('FAKE_REAL_MV', %r), ['mv'] + sys.argv[1:])\n" % real_mv,
     )
     _write_exec(
         bindir / "find",
@@ -737,6 +762,7 @@ class EarlyfixScriptTest(unittest.TestCase):
                 "FAKE_FIND_LOG": str(self.find_log),
                 "FAKE_CHOWN_LOG": str(self.chown_log),
                 "FAKE_SYSCTL_LOG": str(self.sysctl_log),
+                "FAKE_MV_LOG": str(self.root / "mv.log"),
             }
         )
         env.update(extra)
@@ -773,16 +799,27 @@ class EarlyfixScriptTest(unittest.TestCase):
         fields = dict(line.split("=", 1) for line in marker.splitlines())
         self.assertEqual(fields["status"], "ok")
         self.assertEqual(fields["rowalign"], "ok")
+        self.assertEqual(fields["bootinfo"], "ok")
+        self.assertEqual(fields["boot_version"], "0.1.0")
+        self.assertEqual(fields["kernel_sha"], "a" * 64)
         self.assertEqual(fields["repaired"], "2")
         self.assertEqual(fields["failed"], "0")
         self.assertRegex(fields["time"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertRegex(fields["epoch"], r"^\d+$")
         self.assertTrue(fields["kernel"])
         log_path = self.root / "private/var/tmp/raphael-earlyfix.log"
         self.assertLess(log_path.stat().st_size, 4096)
+        log_text = log_path.read_text(encoding="utf-8")
         self.assertIn(
-            "raphael-earlyfix: status=ok repaired=2 failed=0 rowalign=ok",
-            log_path.read_text(encoding="utf-8"),
+            "raphael-earlyfix: status=ok repaired=2 failed=0 rowalign=ok bootinfo=ok",
+            log_text,
         )
+        self.assertIn(f"boot_version=0.1.0", log_text)
+        self.assertIn(f"kernel_sha={'a' * 64}", log_text)
+        sysctl_calls = self.sysctl_log.read_text(encoding="utf-8").splitlines()
+        self.assertIn("-w kern.sweet_surf_rowalign=2", sysctl_calls)
+        self.assertIn("-n kern.raphael_boot_version", sysctl_calls)
+        self.assertIn("-n kern.raphael_kernel_sha256", sysctl_calls)
 
         # Second run is idempotent: no new chown, repaired=0, bounded log.
         self.chown_log.write_text("", encoding="utf-8")
@@ -823,8 +860,52 @@ class EarlyfixScriptTest(unittest.TestCase):
         fields2 = dict(line.split("=", 1) for line in marker2.splitlines())
         self.assertEqual(fields2["status"], "degraded")
         self.assertEqual(fields2["rowalign"], "error")
+        self.assertEqual(fields2["bootinfo"], "ok")
         log2 = (self.root / "private/var/tmp/raphael-earlyfix.log").read_text(encoding="utf-8")
         self.assertIn("warning: sysctl kern.sweet_surf_rowalign=2 failed", log2)
+
+        # Boot metadata sysctl failure/invalid values are visible and still
+        # write the marker (degraded, bootinfo=error, unknown fields).
+        for env, expected in (
+            ({"FAKE_BOOTINFO_FAIL": "1"}, ("unknown", "unknown")),
+            ({"FAKE_BOOT_VERSION": "../bad"}, ("unknown", "a" * 64)),
+            ({"FAKE_KERNEL_SHA": "NOTHEX"}, ("0.1.0", "unknown")),
+            ({"FAKE_BOOT_VERSION": "x" * 64}, ("unknown", "a" * 64)),
+        ):
+            cp_meta = self._run_script(**env)
+            self.assertEqual(cp_meta.returncode, 1, msg=str(env))
+            marker_meta = (self.root / "private/var/tmp/raphael-boot-healthy").read_text(
+                encoding="utf-8"
+            )
+            fields_meta = dict(line.split("=", 1) for line in marker_meta.splitlines())
+            self.assertEqual(fields_meta["status"], "degraded")
+            self.assertEqual(fields_meta["rowalign"], "ok")
+            self.assertEqual(fields_meta["bootinfo"], "error")
+            self.assertEqual(
+                (fields_meta["boot_version"], fields_meta["kernel_sha"]), expected
+            )
+            log_meta = (self.root / "private/var/tmp/raphael-earlyfix.log").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn(
+                "warning: boot metadata unavailable or invalid", log_meta
+            )
+
+        # Marker atomic replace failure is visible, non-zero, and leaves the
+        # previous marker untouched while removing no unrelated state.
+        good_marker = (
+            self.root / "private/var/tmp/raphael-boot-healthy"
+        ).read_bytes()
+        cp_mv = self._run_script(FAKE_MV_FAIL="1")
+        self.assertEqual(cp_mv.returncode, 1)
+        self.assertEqual(
+            (self.root / "private/var/tmp/raphael-boot-healthy").read_bytes(),
+            good_marker,
+        )
+        log_mv = (self.root / "private/var/tmp/raphael-earlyfix.log").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("failed to write health marker", log_mv)
 
         # Relative fixture root rejected without touching anything.
         cp3 = subprocess.run(

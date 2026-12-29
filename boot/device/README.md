@@ -90,7 +90,7 @@ offset 0x40  96 B   raphael_device_image_header_t (patched by boot/integrate.py)
             ...     linked boot chain (entry/text/rodata/data) up to static_file_size
                     [.bss + 32 KiB .stack live in the reserved span, NOLOAD]
 align_page          stage0 payload (72 B header + 24 B * region_count)
-align_page          ADT slice (raw generated ADT bytes)
+align_page          ADT slice (validated ADT with /chosen boot metadata stamped by boot/integrate.py)
 align_page          XNU kernel slice (raw kernel artifact bytes)
 ```
 

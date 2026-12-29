@@ -14,7 +14,7 @@ host_tests = [
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M2-05: host tests and kernel CI cover whitelisted UFS write/flush/durability and XNU HFS+ read-write root binding; T-M2-16: collect real-device read/write/flush/root mount evidence"
+next_action = "T-M2-05: host tests and kernel CI cover whitelisted UFS write/flush/durability and XNU HFS+ read-write root binding; T-M2-14: root read-write mount feeds the host-tested launchd/firstboot/health-marker path; T-M2-16: collect real-device read/write/flush/root mount evidence"
 limits = [
   "Default write lock remains closed (READ_ONLY=1): writes require the explicit root unlock, only the userdata root partition matching board.toml [storage].write_whitelist is writable, and boot/unknown/non-whitelisted partitions are rejected before any backend call; WRITE(10) and SYNCHRONIZE CACHE(10) errors propagate without retry; no trim/UNMAP, journal creation/replay, filesystem repair, recovery journal or external GPT partition write is implemented",
   "Root filesystem is reused from XNU's existing HFS+ implementation via the built-in RAPHAEL_HFS binding (Apple OSS hfs-677.81.4 staged by kernel/setup from pins/xnu.toml [hfs], never copied into this repository); no custom filesystem parser is added; T-M2-05 mounts the single userdata root read-write via the minimal root-flag hook and serves bdevsw B_WRITE/DKIOCSYNCHRONIZE/DKIOCISWRITABLE, while T-M1-25 read-only portable API/behavior remains intact",

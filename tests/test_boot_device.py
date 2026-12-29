@@ -571,6 +571,9 @@ class DeviceFixture(unittest.TestCase):
         self.kernel_bytes = b"DEVICE-KERNEL-FIXTURE-" + bytes(range(256)) * 9
         self.assertGreater(len(self.kernel_bytes), XNU_ENTRY_OFFSET)
         self.adt_bytes = synthetic_adt()
+        self.boot_adt_bytes = integrate.inject_boot_metadata(
+            self.adt_bytes, "0.1.0", _sha256(self.kernel_bytes)
+        )
         self.paths = {
             "kernel": self.inputs / "kernel.macho",
             "adt": self.inputs / "kernel.adt",
@@ -1062,8 +1065,8 @@ class BootDeviceIntegrateTest(DeviceFixture):
         self.assertEqual(
             manifest["kernel"]["sha256"], _sha256(self.kernel_bytes)
         )
-        self.assertEqual(manifest["adt"]["size"], len(self.adt_bytes))
-        self.assertEqual(manifest["adt"]["sha256"], _sha256(self.adt_bytes))
+        self.assertEqual(manifest["adt"]["size"], len(self.boot_adt_bytes))
+        self.assertEqual(manifest["adt"]["sha256"], _sha256(self.boot_adt_bytes))
         self.assertEqual(
             manifest["components"]["boot_chain"],
             {
@@ -1117,7 +1120,7 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 self.meta["symbols"]["static_span_end_offset"], 16
             ),
             payload_size=manifest["device_image"]["layout"]["payload"]["size"],
-            adt_size=len(self.adt_bytes),
+            adt_size=len(self.boot_adt_bytes),
             kernel_size=len(self.kernel_bytes),
             image_base=IMAGE_BASE,
             entry_offset=entry_offset,
@@ -1237,7 +1240,7 @@ class BootDeviceIntegrateTest(DeviceFixture):
             parsed_payload.request_kind, integrate.STAGE0_PAYLOAD.REQUEST_PROFILE
         )
         self.assertEqual(parsed_payload.request_profile, "daily")
-        self.assertEqual(parsed_payload.adt_size, len(self.adt_bytes))
+        self.assertEqual(parsed_payload.adt_size, len(self.boot_adt_bytes))
         self.assertEqual(parsed_payload.next_entry, plan.stage1_entry)
         self.assertEqual(parsed_payload.adt_base, plan.adt_base)
         self.assertEqual(
@@ -1248,8 +1251,8 @@ class BootDeviceIntegrateTest(DeviceFixture):
             [(r.base, r.size, r.kind) for r in plan.regions],
         )
         self.assertEqual(
-            flat[plan.adt_offset:plan.adt_offset + len(self.adt_bytes)],
-            self.adt_bytes,
+            flat[plan.adt_offset:plan.adt_offset + len(self.boot_adt_bytes)],
+            self.boot_adt_bytes,
         )
         self.assertEqual(
             flat[plan.kernel_offset:plan.kernel_offset + len(self.kernel_bytes)],

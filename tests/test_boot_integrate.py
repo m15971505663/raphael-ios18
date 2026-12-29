@@ -177,6 +177,9 @@ class BootIntegrateFixture(unittest.TestCase):
         self.uefi_bytes = b"UEFI-FIXTURE-" + b"\x02" * 96
         self.darwin_bytes = b"DARWIN-FIXTURE-" + b"\x03" * 128
         self.adt_bytes = synthetic_adt()
+        self.boot_adt_bytes = integrate.inject_boot_metadata(
+            self.adt_bytes, "0.1.0", hashlib.sha256(self.kernel_bytes).hexdigest()
+        )
         self.paths = {
             "kernel": self.inputs / "kernel.macho",
             "adt": self.inputs / "kernel.adt",
@@ -323,8 +326,8 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
         self.assertEqual(
             manifest["adt"],
             {
-                "size": len(self.adt_bytes),
-                "sha256": hashlib.sha256(self.adt_bytes).hexdigest(),
+                "size": len(self.boot_adt_bytes),
+                "sha256": hashlib.sha256(self.boot_adt_bytes).hexdigest(),
             },
         )
         self.assertEqual(
@@ -411,7 +414,7 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
         self.assertEqual(parsed.header_version, 2)
         self.assertEqual(parsed.page_size, 4096)
         self.assertEqual(parsed.kernel, self.kernel_bytes)
-        self.assertEqual(parsed.dtb, self.adt_bytes)
+        self.assertEqual(parsed.dtb, self.boot_adt_bytes)
         self.assertEqual(parsed.cmdline, manifest["image"]["cmdline"])
         self.assertEqual(parsed.extra_cmdline, "")
         self.assertEqual(parsed.id.hex(), manifest["image"]["boot_id_sha1"])
@@ -470,7 +473,7 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
                 integrate.STAGE0_PAYLOAD.REQUEST_PROFILE,
             )
             self.assertEqual(parsed_payload.request_profile, "daily")
-            self.assertEqual(parsed_payload.adt_size, len(self.adt_bytes))
+            self.assertEqual(parsed_payload.adt_size, len(self.boot_adt_bytes))
             self.assertEqual(len(parsed_payload.regions), 4)
             darwin_header = tar.extractfile("boot/config/darwin_config.h").read()
             self.assertIn(b"raphael_boot_mode=quiet mode", darwin_header)

@@ -83,11 +83,16 @@ NV 输入就绪后单独立项），缺请求组条目时构建明确失败。
   -gid 0 -print` 查找 containermanagerd 误建条目，逐个 `chown 501:501` +
   `chmod u+rwX,go-rwx`；不改其它 owner；不递归改写非匹配项；幂等（第二次
   运行 `repaired=0`）。
+- 读取 XNU 只读 sysctl `kern.raphael_boot_version` /
+  `kern.raphael_kernel_sha256`（core/0006 在 PE_init_iokit 前从 `/chosen`
+  读取 `boot/integrate.py` 注入的 `raphael-boot-version`/`raphael-kernel-sha256`）；
+  缺失/失败/格式非法时保留 `unknown` 默认值、将 `bootinfo=error`/`status=degraded`
+  记录 warning 并以非零退出（失败可见，不吞错）。
 - 日志 `/private/var/tmp/raphael-earlyfix.log` 每次运行截断重写（有界），
-  健康标记 `/private/var/tmp/raphael-boot-healthy` 原子重写，记录
-  `status/time/epoch/kernel/rowalign/repaired/failed`。boot 版本/kernel sha
-  字段待 T-M2-14 用户态启动/发布元数据接入后补充；当前由 `device smoke`
-  结合 kernel/overlay manifest 校验。
+  健康标记 `/private/var/tmp/raphael-boot-healthy` 原子重写（临时文件 + `mv`，
+  失败清理临时文件并保留旧标记、非零退出），记录
+  `status/boot_version/kernel_sha/time/epoch/kernel/rowalign/bootinfo/repaired/failed`；
+  重复启动幂等覆盖写入不追加。
 - `RAPHAEL_EARLYFIX_ROOT` 仅作主机测试 fixture 根（必须绝对路径）；设备
   启动时未设置，根为 `/`。脚本不写任何私有值。
 
@@ -95,7 +100,9 @@ NV 输入就绪后单独立项），缺请求组条目时构建明确失败。
 内容与键存在性、earlyfix 在 iOS 18 用户态的实际执行（`find`/`sysctl`/
 `chown` 可用性）、`org.raphael.earlyfix` 在真实 launchd 缓存生效、以及
 `BTServer` 偏好 plist（基础 rootfs 中可能不存在，`plist-edit` 不创建缺失
-目标）均留待 T-M2-14/T-M2-16 真机验证；未执行任何真机安装/写操作。
+目标）均留待 T-M2-16 真机验证；T-M2-14 只完成 host/CI 侧的 root 读写挂载→
+`/sbin/launchd` 入口证据/firstboot/健康标记衔接与 mutation 测试；未执行任何
+真机安装/写操作。
 
 ## 设备侧事务（默认不连接真机）
 

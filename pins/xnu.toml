@@ -94,6 +94,15 @@ entry_impl_source = "osfmk/arm/arm_init.c:353-357,368-369,382; osfmk/conf/files.
 field_semantics_source = "osfmk/arm64/arm_vm_init.c:1513-1538,1599-1601,1863-1864,1879,1881,1899,1976; pexpert/arm/pe_init.c:412-424; pexpert/arm/pe_bootargs.c:7-12; bsd/kern/bsd_init.c:1222-1226"
 sptm_note = "osfmk/arm64/sptm/start_sptm.s:54-90 uses an x0 sentinel and x1 boot_args under CONFIG_SPTM; target config_pmap_ppl path uses osfmk/arm64/start.s"
 
+[boot_info]
+# T-M2-14 XNU-side boot/userland path anchors verified against [xnu].commit
+# (d4514f0bc1d3f944c22d92e68b646ac3fb40d452); line numbers refer to that commit.
+chosen_loading_source = "bsd/kern/kern_mib.c:696-736"
+startup_order_source = "osfmk/kern/startup.c:691-708"
+sysctl_handler_source = "bsd/sys/sysctl.h:200-202,295"
+bsdinit_task_source = "bsd/kern/bsd_init.c:1074-1100"
+init_program_source = "bsd/kern/kern_exec.c:7170-7177,7210-7266"
+
 [usb]
 # T-M1-26 XNU-side USB glue anchors verified against [xnu].commit
 # (d4514f0bc1d3f944c22d92e68b646ac3fb40d452); line numbers refer to that commit.

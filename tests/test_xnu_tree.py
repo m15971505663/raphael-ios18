@@ -585,6 +585,7 @@ class XnuTreeTest(unittest.TestCase):
             "core/0003-bind-read-only-ufs-root-to-hfs-mount.patch",
             "core/0004-start-usb-glue-after-root-mount.patch",
             "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
+            "core/0006-expose-boot-metadata-from-chosen-for-health-marker.patch",
         ]
         self.assertEqual(
             (patches / "series").read_text(encoding="utf-8"),

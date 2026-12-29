@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Wed, 30 Dec 2026 00:38:53 +0800
+Subject: [PATCH] core: expose boot metadata from chosen for health marker
+
+Load /chosen raphael-boot-version and raphael-kernel-sha256 in the existing sysctl_devicetree startup handler before PE_init_iokit() and expose read-only kern.raphael_boot_version / kern.raphael_kernel_sha256 sysctls for the T-M2-14 userland health marker. Missing/invalid properties leave ENOENT so failure is visible; no boot-arg is added.
+
+diff --git a/bsd/kern/kern_mib.c b/bsd/kern/kern_mib.c
+index 292e7823408443a429f10e1014b66617a25485be..11c494d0a614f2d4148e48e8a39e730c95eb57ec 100644
+--- a/bsd/kern/kern_mib.c
++++ b/bsd/kern/kern_mib.c
+@@ -693,6 +693,64 @@ sysctl_unblock_osenvironment(void)
+ 	thread_wakeup((event_t) &osenvironment_initialized);
+ }
+ 
++#if RAPHAEL_HFS
++/*
++ * raphael-ios18: boot metadata stamped into /chosen by the boot image
++ * builder (boot/integrate.py) is loaded before PE_init_iokit() and exported
++ * read-only for the early userland health marker (T-M2-14). Invalid or
++ * missing properties leave the sysctls returning ENOENT so the marker can
++ * report degraded metadata explicitly.
++ */
++#define RAPHAEL_BOOT_VERSION_SIZE       64u
++#define RAPHAEL_KERNEL_SHA256_SIZE      65u
++static char raphael_boot_version[RAPHAEL_BOOT_VERSION_SIZE];
++static char raphael_kernel_sha256[RAPHAEL_KERNEL_SHA256_SIZE];
++static boolean_t raphael_boot_version_valid;
++static boolean_t raphael_kernel_sha256_valid;
++
++static boolean_t
++raphael_boot_version_string_valid(const void *value, unsigned int size)
++{
++	const char *s = (const char *)value;
++	unsigned int i;
++
++	if (s == NULL || size < 2u || size > RAPHAEL_BOOT_VERSION_SIZE ||
++	    s[size - 1u] != '\0') {
++		return FALSE;
++	}
++	for (i = 0u; i + 1u < size; i++) {
++		char c = s[i];
++		if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++		    (c >= '0' && c <= '9') || c == '.' || c == '_' ||
++		    c == '+' || c == '-') {
++			continue;
++		}
++		return FALSE;
++	}
++	return TRUE;
++}
++
++static boolean_t
++raphael_kernel_sha256_string_valid(const void *value, unsigned int size)
++{
++	const char *s = (const char *)value;
++	unsigned int i;
++
++	if (s == NULL || size != RAPHAEL_KERNEL_SHA256_SIZE ||
++	    s[size - 1u] != '\0') {
++		return FALSE;
++	}
++	for (i = 0u; i + 1u < size; i++) {
++		char c = s[i];
++		if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
++			continue;
++		}
++		return FALSE;
++	}
++	return TRUE;
++}
++#endif /* RAPHAEL_HFS */
++
+ /*
+  * Create sysctl entries coming from device tree.
+  *
+@@ -717,6 +775,22 @@ sysctl_load_devicetree_entries(void)
+ 		sysctl_set_osenvironment(size, value);
+ 	}
+ 
++#if RAPHAEL_HFS
++	/* load raphael boot version and kernel sha256 (T-M2-14) */
++	if (kSuccess == SecureDTGetProperty(chosen, "raphael-boot-version", (void const **) &value, &size)) {
++		if (raphael_boot_version_string_valid(value, size)) {
++			memcpy(raphael_boot_version, value, size);
++			raphael_boot_version_valid = TRUE;
++		}
++	}
++	if (kSuccess == SecureDTGetProperty(chosen, "raphael-kernel-sha256", (void const **) &value, &size)) {
++		if (raphael_kernel_sha256_string_valid(value, size)) {
++			memcpy(raphael_kernel_sha256, value, size);
++			raphael_kernel_sha256_valid = TRUE;
++		}
++	}
++#endif /* RAPHAEL_HFS */
++
+ 	/* load ephemeral_storage */
+ 	if (kSuccess == SecureDTGetProperty(chosen, "ephemeral-storage", (void const **) &value, &size)) {
+ 		if (size == sizeof(uint32_t)) {
+@@ -735,6 +809,37 @@ sysctl_load_devicetree_entries(void)
+ }
+ STARTUP(SYSCTL, STARTUP_RANK_MIDDLE, sysctl_load_devicetree_entries);
+ 
++#if RAPHAEL_HFS
++static int
++sysctl_raphael_boot_version SYSCTL_HANDLER_ARGS
++{
++	if (!raphael_boot_version_valid) {
++		return ENOENT;
++	}
++	return sysctl_io_string(req, raphael_boot_version,
++	    sizeof(raphael_boot_version), 0, NULL);
++}
++
++static int
++sysctl_raphael_kernel_sha256 SYSCTL_HANDLER_ARGS
++{
++	if (!raphael_kernel_sha256_valid) {
++		return ENOENT;
++	}
++	return sysctl_io_string(req, raphael_kernel_sha256,
++	    sizeof(raphael_kernel_sha256), 0, NULL);
++}
++
++SYSCTL_PROC(_kern, OID_AUTO, raphael_boot_version,
++    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED,
++    NULL, 0, sysctl_raphael_boot_version, "A",
++    "raphael boot image version from /chosen");
++SYSCTL_PROC(_kern, OID_AUTO, raphael_kernel_sha256,
++    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED,
++    NULL, 0, sysctl_raphael_kernel_sha256, "A",
++    "raphael kernel sha256 from /chosen");
++#endif /* RAPHAEL_HFS */
++
+ static int
+ sysctl_osenvironment
+ (__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)

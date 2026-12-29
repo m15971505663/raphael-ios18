@@ -389,6 +389,8 @@ class GuestAssemblePipelineTest(unittest.TestCase):
                 bom = _make_macho_with_retab()
                 (src / "sbin" / "testbin").write_bytes(bom)
                 os.chmod(src / "sbin" / "testbin", 0o755)
+                (src / "sbin" / "launchd").write_bytes(b"#!/bin/sh\n")
+                os.chmod(src / "sbin" / "launchd", 0o755)
                 (src / "System" / "Library" / "Extensions" / "Test.kext").mkdir(parents=True)
                 kext = _make_macho_with_retab(filetype=11)
                 (src / "System" / "Library" / "Extensions" / "Test.kext" / "Test").write_bytes(kext)
@@ -541,6 +543,15 @@ class GuestAssemblePipelineTest(unittest.TestCase):
             with self.assertRaises(guest.GuestAssemblyError) as ctx:
                 guest.assemble(self.job_path, self.workspace)
         self.assertIn("simulated apfs mount failure", str(ctx.exception))
+        flat = [" ".join(cmd) for cmd in self.commands]
+        self.assertEqual(sum(1 for cmd in self.commands if cmd[0] == guest.UMOUNT), 2)
+
+    def test_guest_pipeline_missing_launchd_entry_fails_and_unmounts(self) -> None:
+        (self.base / "apfs-OS" / "root" / "sbin" / "launchd").unlink()
+        with self.patched():
+            with self.assertRaises(guest.firstboot.FirstbootError) as ctx:
+                guest.assemble(self.job_path, self.workspace)
+        self.assertIn("missing boot entry", str(ctx.exception))
         flat = [" ".join(cmd) for cmd in self.commands]
         self.assertEqual(sum(1 for cmd in self.commands if cmd[0] == guest.UMOUNT), 2)
 

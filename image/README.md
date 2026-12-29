@@ -168,8 +168,14 @@ T-M2-18 的 QEMU/KVM 工具链取代并移除；不再保留未实现的占位�
 - 改写后的二进制使用 `ldid -Cadhoc` 重签，原 entitlements XML 保留；原平台二进制
   标志/AMFI/代码签名强制策略与 CSPR 行为未在真机验证；PAC 重写后的用户态行为在
   真机 M2 启动阶段验证。
-- 首启只做最小目录/设备节点/symlink 初始化；launchd/earlyfix/健康标记/容器权限修复
-  归 `runtime/`（T-M2-13）与用户态启动（T-M2-14）。
+- 首启做最小目录/设备节点/symlink 初始化，并校验 pinned XNU
+  `bsdinit_task()`→`load_init_program()` 的 `/sbin/launchd` 入口可执行
+  （`image/firstboot.py:verify_boot_prerequisites`，root 内解析 symlink）与
+  `/private/var/tmp` 1777 健康标记目录；缺失/非可执行/越界 symlink/权限不符在
+  镜像组装阶段明确失败，不会发布缺入口的 rootfs（T-M2-14，host 测试覆盖）。
+  launchd 真正执行、earlyfix/健康标记/容器权限修复归 `runtime/`（T-M2-13）与
+  T-M2-16 真机验证；health marker 的 boot_version/kernel_sha 来源为
+  `boot/integrate.py` 写入 `/chosen` 的属性与 XNU core/0006 只读 sysctl。
 - 真实镜像未在真机挂载验证；`rootfs.yml` 私有 CI 流程仍未接入。
 - 真实 sparse 镜像（2026-12-29 本机 smoke，Apple iOS 18.7.8 iPhone11,8 22H352）：
   虚拟大小 503,224,184,832 B（468.66 GiB），实际占用 36,238,424 × 512 B

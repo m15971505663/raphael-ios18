@@ -29,6 +29,7 @@ Device node numbers are XNU devfs definitions, pinned XNU source
 from __future__ import annotations
 
 import argparse
+import collections
 import errno
 import os
 import stat
@@ -41,6 +42,14 @@ UID_ROOT = 0
 GID_WHEEL = 0
 UID_MOBILE = 501
 GID_MOBILE = 501
+# The pinned RELEASE XNU init_programs[] entry is /sbin/launchd
+# (bsd/kern/kern_exec.c:7170-7177,7210-7266 in pinned xnu-11215.81.4;
+#  registered in pins/xnu.toml [boot_info].init_program_source).
+BOOT_ENTRY_PATH = "sbin/launchd"
+BOOT_ENTRY_SOURCE = "pins/xnu.toml:boot_info.init_program_source"
+TMP_DIR_PATH = "private/var/tmp"
+TMP_DIR_MODE = 0o1777
+MAX_SYMLINKS = 40
 
 
 @dataclass(frozen=True)
@@ -172,6 +181,88 @@ def validate_entries(entries: tuple[FirstbootEntry, ...] | list[FirstbootEntry])
         elif entry.major is not None or entry.minor is not None:
             errors.append(f"{where}: major/minor only valid for char device")
     return errors
+
+
+def _resolve_in_root(root: Path, rel: str) -> tuple[Path, str]:
+    """Resolve a root-relative path (following symlinks) confined to root."""
+    if not _safe_relative(rel):
+        raise FirstbootError(f"unsafe root-relative path: {rel!r}")
+    pending = collections.deque(Path(rel).parts)
+    resolved: list[str] = []
+    links = 0
+    while pending:
+        part = pending.popleft()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not resolved:
+                raise FirstbootError(f"path escapes rootfs: {rel}")
+            resolved.pop()
+            continue
+        candidate = root.joinpath(*resolved, part)
+        try:
+            existing = os.lstat(candidate)
+        except FileNotFoundError as exc:
+            raise FirstbootError(f"missing boot entry: {rel}") from exc
+        if stat.S_ISLNK(existing.st_mode):
+            links += 1
+            if links > MAX_SYMLINKS:
+                raise FirstbootError(f"too many symlinks resolving {rel}")
+            try:
+                target = os.readlink(candidate)
+            except OSError as exc:
+                raise FirstbootError(f"cannot read symlink for {rel}") from exc
+            target_parts = list(Path(target).parts)
+            if target.startswith("/"):
+                resolved = []
+                target_parts = [p for p in target_parts if p not in ("", "/")]
+            pending.extendleft(reversed(target_parts))
+            continue
+        resolved.append(part)
+    if not resolved:
+        raise FirstbootError(f"invalid boot entry: {rel}")
+    final = root.joinpath(*resolved)
+    try:
+        final_stat = os.stat(final)
+    except FileNotFoundError as exc:
+        raise FirstbootError(f"missing boot entry: {rel}") from exc
+    if not stat.S_ISREG(final_stat.st_mode):
+        raise FirstbootError(f"boot entry is not a regular file: {rel}")
+    if (final_stat.st_mode & 0o111) == 0:
+        raise FirstbootError(f"boot entry is not executable: {rel}")
+    return final, "/".join(resolved)
+
+
+def verify_boot_prerequisites(root: Path) -> dict:
+    """Validate the minimal launchd entry and marker directory after firstboot.
+
+    Pinned XNU bsdinit_task() calls load_init_program(), which tries
+    /sbin/launchd first and panics on exec failure (bsd/kern/bsd_init.c:
+    1074-1100, bsd/kern/kern_exec.c:7170-7177,7210-7266). The earlyfix job
+    writes /private/var/tmp/raphael-boot-healthy, so the 1777 tmp directory
+    must also be present.
+    """
+    root = Path(root)
+    if not root.is_dir():
+        raise FirstbootError(f"rootfs mount is not a directory: {root.name or '<root>'}")
+    resolved_path, resolved_rel = _resolve_in_root(root, BOOT_ENTRY_PATH)
+    tmp_dir = root / TMP_DIR_PATH
+    try:
+        tmp_stat = os.stat(tmp_dir)
+    except FileNotFoundError as exc:
+        raise FirstbootError(f"missing marker directory: {TMP_DIR_PATH}") from exc
+    if not stat.S_ISDIR(tmp_stat.st_mode):
+        raise FirstbootError(f"marker directory is not a directory: {TMP_DIR_PATH}")
+    if stat.S_IMODE(tmp_stat.st_mode) != TMP_DIR_MODE:
+        raise FirstbootError(f"unexpected marker directory mode: {TMP_DIR_PATH}")
+    return {
+        "boot_entry": BOOT_ENTRY_PATH,
+        "resolved": resolved_rel,
+        "resolved_path": str(resolved_path),
+        "tmp_dir": TMP_DIR_PATH,
+        "tmp_mode": f"{TMP_DIR_MODE:04o}",
+        "source": BOOT_ENTRY_SOURCE,
+    }
 
 
 def plan_summary() -> dict:

@@ -296,6 +296,36 @@ def _set_or_add_prop(node: Node, key: str, value: bytes) -> bool:
     return True
 
 
+def set_chosen_properties(data: bytes, properties: dict[str, str]) -> bytes:
+    """Deterministically set NUL-terminated string properties under /chosen.
+
+    Used by boot/integrate.py to stamp boot version/kernel sha256 metadata
+    into the embedded ADT without touching the input artifact or any other
+    /chosen properties. Missing/empty malformed input fails closed.
+    """
+    if not isinstance(data, (bytes, bytearray)):
+        raise AdtError("ADT input must be bytes")
+    if not isinstance(properties, dict) or not properties:
+        raise AdtError("/chosen properties must be a non-empty mapping")
+    root = parse_adt(bytes(data))
+    _product, chosen = validate_required_structure(root)
+    for key in sorted(properties):
+        value = properties[key]
+        if (
+            not isinstance(key, str)
+            or not key
+            or "\0" in key
+            or len(key.encode("utf-8")) >= KEY_SIZE
+        ):
+            raise AdtError(f"invalid /chosen property key: {key!r}")
+        if not isinstance(value, str) or not value or "\0" in value:
+            raise AdtError(f"invalid /chosen property value for {key!r}")
+        _set_or_add_prop(chosen, key, _string_value(value))
+    output = serialize_adt(root)
+    parse_adt(output)
+    return output
+
+
 def _validate_runtime_mac(value: bytes, label: str) -> bytes:
     if not isinstance(value, (bytes, bytearray)) or len(value) != 6:
         raise AdtError(f"{label} must be exactly 6 bytes")

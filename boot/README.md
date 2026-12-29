@@ -231,7 +231,14 @@ profile/subsystem bootargs into a deterministic Android boot v2 image plus
   `<root>/artifacts/boot/<profile>/`; `--root`, input paths, `--output` and
   `--git-commit` are available for reproducible fixture/smoke builds.
 - Image mapping: `kernel` section = kernel artifact; `dtb` section = generated
-  ADT (validated against `boards/raphael/board.toml`); `ramdisk` section =
+  ADT (validated against `boards/raphael/board.toml`; before embedding,
+  `boot/integrate.py` stamps NUL-terminated string properties
+  `/chosen/raphael-boot-version` = project `VERSION` and
+  `/chosen/raphael-kernel-sha256` = SHA-256 of the kernel artifact through
+  `boot/adt/adtlib.set_chosen_properties`, so the manifest/image hash covers
+  the stamped ADT and XNU core/0006 can expose them read-only as
+  `kern.raphael_boot_version`/`kern.raphael_kernel_sha256` for the T-M2-14
+  health marker; no boot-arg is added); `ramdisk` section =
   deterministic USTAR tar payload containing `boot/stage0/raphael_stage0.bin`,
   generated `boot/stage0/raphael_stage0_payload.bin` (T-M1-17 stage0 payload
   with a `PROFILE` one-shot request for the selected profile),

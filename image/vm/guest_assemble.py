@@ -674,6 +674,8 @@ def assemble(job_path: Path, workspace: Path) -> dict:
         firstboot_summary = firstboot.apply_firstboot(root_mount)
         if not firstboot_summary.get("ok"):
             raise GuestAssemblyError("firstboot application did not report ok")
+        firstboot.verify_boot_prerequisites(root_mount)
+        _log("verified /sbin/launchd entry and marker directory")
 
         _log("syncing and unmounting rootfs")
         _sync()

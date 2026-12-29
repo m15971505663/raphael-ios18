@@ -46,6 +46,8 @@ PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 DEVICE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 IMAGE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*\.img$")
 MANIFEST_NAME = "boot-manifest.json"
+BOOT_VERSION_PROPERTY = "raphael-boot-version"
+KERNEL_SHA256_PROPERTY = "raphael-kernel-sha256"
 
 # Canonical payload layout inside the ramdisk tar.  The file names are
 # logical roles: they never include caller paths so output stays deterministic.
@@ -289,6 +291,24 @@ def _validate_adt_input(adt_bytes: bytes, board: BoardInfo) -> dict:
         return ADTLIB.validate_adt(adt_bytes, board.data)
     except ADTLIB.AdtError as exc:
         raise BootBuildError(f"ADT validation failed: {exc}") from exc
+
+
+def inject_boot_metadata(adt_bytes: bytes, version: str, kernel_sha256: str) -> bytes:
+    """Stamp boot version/kernel sha256 into /chosen for the userland marker."""
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        raise BootBuildError(f"invalid boot metadata version: {version!r}")
+    if not isinstance(kernel_sha256, str) or not SHA256_RE.fullmatch(kernel_sha256):
+        raise BootBuildError("invalid boot metadata kernel sha256")
+    try:
+        return ADTLIB.set_chosen_properties(
+            adt_bytes,
+            {
+                BOOT_VERSION_PROPERTY: version,
+                KERNEL_SHA256_PROPERTY: kernel_sha256,
+            },
+        )
+    except ADTLIB.AdtError as exc:
+        raise BootBuildError(f"boot metadata injection failed: {exc}") from exc
 
 
 def _resolve_profile_config(
@@ -1944,6 +1964,7 @@ def _build_device_boot(
     _, chain_bytes = _read_input(root, boot_chain, "boot_chain")
     meta = _read_json_input(root, boot_chain_meta, "boot_chain_meta")
     _validate_adt_input(adt_bytes, board)
+    adt_bytes = inject_boot_metadata(adt_bytes, version, _sha256(kernel_bytes))
     bootargs, menu_header, darwin_header = _resolve_profile_config(root, profile)
     enabled_modules, enabled_modules_sha256 = _load_enabled_modules(root, profile)
 
@@ -2467,6 +2488,7 @@ def _build_host_boot(
     _, darwin_bytes = _read_input(root, darwin, "darwin")
 
     _validate_adt_input(adt_bytes, board)
+    adt_bytes = inject_boot_metadata(adt_bytes, version, _sha256(kernel_bytes))
     bootargs, menu_header, darwin_header = _resolve_profile_config(root, profile)
     enabled_modules, enabled_modules_sha256 = _load_enabled_modules(root, profile)
     try:
