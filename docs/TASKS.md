@@ -765,7 +765,7 @@
 | --- | --- | --- | --- | --- |
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | done | T-M1-13, T-M1-14, T-M1-23（主机侧） | 目标 ABI/payload 格式/init 注入/网络与 SSH 构建链决策 ADR + 契约文档，解阻原 T-M1-15（已验收 `877f6a4`） |
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01, T-M2-10（ADR-0009 工具链前置） | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
-| T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | todo | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试 |
+| T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | done | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试（已验收 `5b15e97`） |
 | T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | todo | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试 + 本地 smoke |
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | todo | T-M1-25 | 可移植读写/flush/durability 核心 + XNU HFS+ 读写挂载绑定 + host tests + kernel CI；写路径白名单/错误传播 |
 | T-M2-06 | `display` 可移植核心与板级事实 | todo | T-M1-02, T-M1-11 | DSI/MDP 配置、面板时序/命令数据驱动、亮度 DCS/scanout 校验核心 + `board.toml` 来源化事实 + host tests + CI 链接 |
@@ -832,7 +832,7 @@
 
 ### T-M2-03 — `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务）
 
-- **状态**：todo
+- **状态**：done（验收 commit `5b15e97`；`./tools/check` 424 项全绿；新增 `tests/test_runtime_overlay.py` 15 项 + `tests/test_runtime_transaction.py` 12 项；`./tools/build drivers` 9 模块 17/17；空 overlay 双构建字节一致 manifest sha256 `c82f7363…`、runtime.tar sha256 `4dbc37fb…`）
 - **依赖**：T-M0-07
 - **目标**：把 M0 最小 runtime 骨架扩展为 `docs/ARCHITECTURE.md` 6.2 规定的完整声明式覆盖层引擎：构建确定性、覆盖后 manifest、设备侧事务化 install/verify/rollback（可 mock 主机测试）。
 - **范围**：
@@ -844,7 +844,7 @@
 - **非目标**：不填充真实 overlay 内容条目（T-M2-13）；不执行真机 install/verify/rollback（留 T-M2-16）；不引入旧仓脚本/rootfs 覆盖。
 - **验收**：
   - `./tools/check` 全绿；`tools/build runtime` 双构建字节一致；新增 host tests 覆盖构建/安装/校验/回滚与全部失败路径；无私有内容入库。
-- **证据**：验收后由主控回填 commit、测试输出、双构建哈希。
+- **证据**：commit `5b15e97`；`./tools/check` 424 项全绿；`runtime/build.py`（五 kind、Mach-O `ldid -Cadhoc`/entitlements 校验、确定性 manifest/payload/tar）、`runtime/transaction.py`（可注入 transport、备份/临时/rm/回读/`applied.json`/失败逆序回滚、verify JSON、rollback）、`boards/raphael/firmware.toml` 公开组规则、`runtime/README.md`、合成固件/故障注入/mutation 测试；未测/遗留：真实 overlay 内容（T-M2-13）、真机 SSH transport 与 launchd 服务状态（T-M2-16）、真实 ldid 对真实 Mach-O 的签名仅 synthetic fixture、同版本重复安装按预检拒绝。
 
 ### T-M2-04 — `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像）
 
