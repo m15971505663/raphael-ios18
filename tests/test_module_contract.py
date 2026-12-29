@@ -124,6 +124,7 @@ class ModuleContractTest(unittest.TestCase):
                 "common/hello",
                 "protocol/display-panel",
                 "protocol/touch-core",
+                "soc/sm8150/charger-fg",
                 "soc/sm8150/ufs",
                 "soc/sm8150/usb",
             ],
@@ -135,6 +136,8 @@ class ModuleContractTest(unittest.TestCase):
         self.assertEqual(by_path["protocol/display-panel"].data["subsystem"], "display")
         self.assertEqual(by_path["protocol/touch-core"].data["name"], "touch_core")
         self.assertEqual(by_path["protocol/touch-core"].data["subsystem"], "touch")
+        self.assertEqual(by_path["soc/sm8150/charger-fg"].data["name"], "sm8150_charger_fg")
+        self.assertEqual(by_path["soc/sm8150/charger-fg"].data["subsystem"], "platform")
         self.assertEqual(
             by_path["soc/sm8150/clock-rpmh"].data["name"], "sm8150_clock_rpmh"
         )

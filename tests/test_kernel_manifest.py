@@ -364,6 +364,7 @@ class KernelManifestTest(unittest.TestCase):
                     "common/hello",
                     "protocol/display-panel",
                     "protocol/touch-core",
+                    "soc/sm8150/charger-fg",
                     "soc/sm8150/ufs",
                     "soc/sm8150/usb",
                 ],

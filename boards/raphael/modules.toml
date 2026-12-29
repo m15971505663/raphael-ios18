@@ -2,6 +2,6 @@
 schema_version = 1
 
 [profiles]
-daily = ["common/hello", "common/kernel-log", "protocol/display-panel", "protocol/power-policy", "protocol/touch-core", "soc/sm8150/clock-rpmh", "soc/sm8150/cpu", "soc/sm8150/platform", "soc/sm8150/ufs", "soc/sm8150/usb", "board/raphael/bringup"]
-debug = ["common/hello", "common/kernel-log", "protocol/display-panel", "protocol/power-policy", "protocol/touch-core", "soc/sm8150/clock-rpmh", "soc/sm8150/cpu", "soc/sm8150/platform", "soc/sm8150/ufs", "soc/sm8150/usb", "board/raphael/bringup"]
-recovery = ["common/hello", "common/kernel-log", "protocol/display-panel", "protocol/power-policy", "protocol/touch-core", "soc/sm8150/clock-rpmh", "soc/sm8150/cpu", "soc/sm8150/platform", "soc/sm8150/ufs", "soc/sm8150/usb", "board/raphael/bringup"]
+daily = ["common/hello", "common/kernel-log", "protocol/display-panel", "protocol/power-policy", "protocol/touch-core", "soc/sm8150/charger-fg", "soc/sm8150/clock-rpmh", "soc/sm8150/cpu", "soc/sm8150/platform", "soc/sm8150/ufs", "soc/sm8150/usb", "board/raphael/bringup"]
+debug = ["common/hello", "common/kernel-log", "protocol/display-panel", "protocol/power-policy", "protocol/touch-core", "soc/sm8150/charger-fg", "soc/sm8150/clock-rpmh", "soc/sm8150/cpu", "soc/sm8150/platform", "soc/sm8150/ufs", "soc/sm8150/usb", "board/raphael/bringup"]
+recovery = ["common/hello", "common/kernel-log", "protocol/display-panel", "protocol/power-policy", "protocol/touch-core", "soc/sm8150/charger-fg", "soc/sm8150/clock-rpmh", "soc/sm8150/cpu", "soc/sm8150/platform", "soc/sm8150/ufs", "soc/sm8150/usb", "board/raphael/bringup"]

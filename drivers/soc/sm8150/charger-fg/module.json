@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "sm8150_charger_fg",
+  "subsystem": "platform",
+  "description": "Portable PM8150B SMB5 charger (USBIN/ICL/charge status, minimal input policy, whitelisted control writes) and FG gen4 fuel-gauge (status, MSOC/VBATT/IBATT reads, unit conversion) core for SM8150/raphael.",
+  "sources": [
+    "src/sm8150_charger_fg.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [],
+  "exports": [
+    "include/sm8150_charger_fg.h",
+    "include/sm8150_charger_fg_facts.h"
+  ],
+  "link_check": {
+    "symbol": "sm8150_charger_read_status",
+    "marker": "raphael-ios18-sm8150-charger-fg-module"
+  },
+  "tests": [
+    {
+      "name": "sm8150_charger_fg_host",
+      "sources": [
+        "tests/test_charger_fg.c",
+        "src/sm8150_charger_fg.c"
+      ]
+    }
+  ]
+}

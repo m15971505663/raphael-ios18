@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import importlib.machinery
 import importlib.util
+import shutil
 import tempfile
 import tomllib
 import unittest
@@ -419,6 +420,135 @@ class BoardSchemaTest(unittest.TestCase):
             ),
             errors,
         )
+
+    def test_power_charger_fg_missing_fields_fail(self) -> None:
+        for field in check.POWER_CHARGER_FG_HEX_FIELDS:
+            data = copy.deepcopy(self.data)
+            del data["power"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(
+                    f"[power].{field} must be a hex string (0x...)" in e
+                    for e in errors
+                ),
+                (field, errors),
+            )
+        for field in check.POWER_CHARGER_FG_INT_FIELDS:
+            data = copy.deepcopy(self.data)
+            del data["power"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(
+                    f"[power].{field} must be a non-negative integer" in e
+                    for e in errors
+                ),
+                (field, errors),
+            )
+
+    def test_power_charger_fg_missing_sources_fail(self) -> None:
+        for field in (
+            check.POWER_CHARGER_FG_HEX_FIELDS + check.POWER_CHARGER_FG_INT_FIELDS
+        ):
+            data = copy.deepcopy(self.data)
+            del data["power"]["sources"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(
+                    f"[power.sources] missing source for {field}" in e
+                    for e in errors
+                ),
+                (field, errors),
+            )
+
+    def test_power_charger_fg_bounds_and_relations_fail(self) -> None:
+        cases = (
+            ("smb5_chgr_base", "0x1001", "must be 0x100-aligned"),
+            ("smb5_usbin_base", "0x10000", "out of SPMI 16-bit range"),
+            ("smb5_int_rt_sts_offset", "0x100", "smaller than block size 0x100"),
+            ("fg_batt_info_base", "0x4101", "must be 0x100-aligned"),
+            ("fg_gen4_wdog_exp_bit", 8, "out of 0..7 range"),
+            ("smb5_batt_charger_status_mask", "0x0f", "low-bit field mask"),
+            ("smb5_apsd_result_mask", "0x3f", "outside smb5_apsd_result_mask"),
+            ("smb5_apsd_sdp_bit", "0x03", "single-bit mask"),
+            ("smb5_apsd_ocp_bit", "0x01", "duplicates another APSD result bit"),
+            ("smb5_icl_step_ua", 0, "smb5_icl_step_ua must be > 0"),
+            ("smb5_icl_min_ua", 6000000, "must not exceed smb5_icl_max_ua"),
+            ("smb5_icl_max_ua", 5000001, "must align to smb5_icl_min_ua"),
+            ("usb_icl_ua", 5000001, "must not exceed smb5_icl_max_ua"),
+            ("usb_icl_ua", 2800001, "must align to smb5_icl_step_ua"),
+            ("smb5_dcp_ua", 1600001, "must be a representable ICL"),
+            ("fg_shadow_read_max_tries", 0, "must be > 0"),
+            ("fg_vbatt_uv_denr", 0, "must be > 0"),
+            ("fg_ibatt_ua_numr", 0, "must be > 0"),
+            ("fg_batt_temp_sign_index", 16, "out of 0..15 range"),
+            ("fg_full_capacity_pct", 2, "must be in 3..100"),
+            ("fg_full_soc_raw", 256, "must be in 3..255"),
+            ("fg_monotonic_soc_cp_offset", "0x0b", "must be fg_monotonic_soc_offset + 1"),
+        )
+        for field, value, expected in cases:
+            with self.subTest(field=field, value=value):
+                data = copy.deepcopy(self.data)
+                data["power"][field] = value
+                errors = self.validate(data)
+                self.assertTrue(any(expected in e for e in errors), (field, errors))
+
+        data = copy.deepcopy(self.data)
+        data["power"]["smb5_chgr_base"] = 0x1000
+        errors = self.validate(data)
+        self.assertTrue(
+            any("[power].smb5_chgr_base must be a hex string" in e for e in errors),
+            errors,
+        )
+        data = copy.deepcopy(self.data)
+        data["power"]["smb5_icl_step_ua"] = "50000"
+        errors = self.validate(data)
+        self.assertTrue(
+            any("[power].smb5_icl_step_ua must be a non-negative integer" in e for e in errors),
+            errors,
+        )
+        data = copy.deepcopy(self.data)
+        data["power"]["smb5_icl_min_ua"] = 6000000
+        data["power"]["smb5_icl_max_ua"] = 5000000
+        errors = self.validate(data)
+        self.assertTrue(any("must not exceed smb5_icl_max_ua" in e for e in errors), errors)
+
+    def test_power_charger_fg_bad_sources_fail(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["power"]["sources"]["fg_ibatt_ua_numr"] = (
+            "linux:raphael-dts:drivers/power/supply/qcom/not-pinned.h:1"
+        )
+        errors = self.validate(data)
+        self.assertTrue(
+            any("Linux path not listed in pins/linux-reference.toml" in e for e in errors),
+            errors,
+        )
+        data = copy.deepcopy(self.data)
+        data["power"]["sources"]["smb5_icl_step_ua"] = "not-a-source"
+        errors = self.validate(data)
+        self.assertTrue(
+            any("invalid source reference format" in e for e in errors), errors
+        )
+
+    def test_unpinned_charger_fg_source_fails_on_temp_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "boards" / "raphael").mkdir(parents=True)
+            shutil.copy2(self.board_path, root / "boards" / "raphael" / "board.toml")
+            shutil.copytree(ROOT / "pins", root / "pins")
+            pins_path = root / "pins" / "linux-reference.toml"
+            pins_text = pins_path.read_text(encoding="utf-8")
+            needle = '  "drivers/power/supply/qcom/fg-util.c",\n'
+            self.assertIn(needle, pins_text)
+            pins_path.write_text(pins_text.replace(needle, "", 1), encoding="utf-8")
+            errors = check.validate_board(root)
+            self.assertTrue(
+                any(
+                    "[power.sources].fg_ibatt_ua_numr" in err
+                    and "Linux path not listed in pins/linux-reference.toml" in err
+                    for err in errors
+                ),
+                errors,
+            )
 
     def test_boot_missing_field_fails(self) -> None:
         cases = (

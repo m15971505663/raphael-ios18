@@ -344,6 +344,93 @@ usb_icl_ua = 2800000
 usb_in_voltage_adc = "ADC_USB_IN_V_16"
 usb_in_current_adc = "ADC_USB_IN_I"
 fuel_gauge_compatible = "qcom,fg-gen4"
+smb5_chgr_base = "0x1000"
+smb5_dcdc_base = "0x1100"
+smb5_usbin_base = "0x1300"
+smb5_int_rt_sts_offset = "0x10"
+smb5_batt_charger_status_1_offset = "0x06"
+smb5_batt_charger_status_mask = "0x07"
+smb5_charging_enable_cmd_offset = "0x42"
+smb5_icl_max_status_offset = "0x06"
+smb5_aicl_icl_status_offset = "0x08"
+smb5_power_path_status_offset = "0x0b"
+smb5_apsd_status_offset = "0x07"
+smb5_apsd_result_offset = "0x08"
+smb5_apsd_result_mask = "0x7f"
+smb5_apsd_qc3_bit = "0x40"
+smb5_apsd_qc2_bit = "0x20"
+smb5_apsd_float_bit = "0x10"
+smb5_apsd_dcp_bit = "0x08"
+smb5_apsd_cdp_bit = "0x04"
+smb5_apsd_ocp_bit = "0x02"
+smb5_apsd_sdp_bit = "0x01"
+smb5_usbin_cmd_il_offset = "0x40"
+smb5_usbin_current_limit_cfg_offset = "0x70"
+fg_batt_soc_base = "0x4000"
+fg_batt_info_base = "0x4100"
+fg_rradc_base = "0x4200"
+fg_mem_if_base = "0x4300"
+fg_batt_soc_int_rt_sts_offset = "0x10"
+fg_monotonic_soc_offset = "0x09"
+fg_monotonic_soc_cp_offset = "0x0a"
+fg_batt_temp_sts_offset = "0x06"
+fg_sys_batt_offset = "0x07"
+fg_fg_sts_offset = "0x09"
+fg_int_rt_sts_offset = "0x10"
+fg_rradc_int_rt_sts_offset = "0x10"
+fg_vbatt_lsb_offset = "0xa0"
+fg_ibatt_lsb_offset = "0xa2"
+fg_vbatt_cp_lsb_offset = "0xa6"
+fg_ibatt_cp_lsb_offset = "0xa8"
+smb5_charging_enable_cmd_bit = 0
+smb5_power_path_usbin_suspend_bit = 6
+smb5_power_path_use_usbin_bit = 4
+smb5_power_path_use_dcin_bit = 3
+smb5_power_path_valid_input_bit = 0
+smb5_apsd_qc_charger_bit = 1
+smb5_apsd_dtc_done_bit = 0
+smb5_usbin_plugin_rt_sts_bit = 4
+smb5_usbin_suspend_bit = 0
+smb5_icl_min_ua = 0
+smb5_icl_max_ua = 5000000
+smb5_icl_step_ua = 50000
+smb5_sdp_100ma_ua = 100000
+smb5_sdp_ua = 500000
+smb5_cdp_ua = 1500000
+smb5_hvdcp2_ua = 1500000
+smb5_dcp_ua = 1600000
+smb5_hvdcp_ua = 2800000
+fg_soc_ready_bit = 1
+fg_msoc_empty_bit = 5
+fg_batt_temp_too_hot_bit = 7
+fg_batt_temp_hot_bit = 6
+fg_batt_temp_cold_bit = 5
+fg_batt_temp_too_cold_bit = 4
+fg_batt_temp_delta_bit = 1
+fg_batt_temp_avail_bit = 0
+fg_batt_rem_latch_bit = 4
+fg_batt_missing_hw_bit = 2
+fg_batt_missing_alg_bit = 1
+fg_batt_missing_cmp_bit = 0
+fg_wd_reset_bit = 7
+fg_crg_trm_bit = 0
+fg_gen4_bt_attn_bit = 5
+fg_gen4_wdog_exp_bit = 4
+fg_gen4_esr_delta_bit = 3
+fg_gen4_esr_pulse_pre_bit = 2
+fg_gen4_vbt_prd_delta_bit = 1
+fg_gen4_vbt_low_bit = 0
+fg_rradc_bt_miss_bit = 0
+fg_shadow_read_max_tries = 5
+fg_vbatt_uv_numr = 122070
+fg_vbatt_uv_denr = 1000
+fg_ibatt_ua_numr = 488281
+fg_ibatt_ua_denr = 1000
+fg_full_capacity_pct = 100
+fg_full_soc_raw = 255
+fg_batt_temp_sign_index = 9
+fg_batt_temp_deci_numr = 100
+fg_batt_temp_deci_denr = 40
 
 [power.sources]
 spmi_controller = "spec:docs/ARCHITECTURE.md#fixture"
@@ -395,6 +482,93 @@ usb_icl_ua = "spec:docs/ARCHITECTURE.md#fixture"
 usb_in_voltage_adc = "spec:docs/ARCHITECTURE.md#fixture"
 usb_in_current_adc = "spec:docs/ARCHITECTURE.md#fixture"
 fuel_gauge_compatible = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_chgr_base = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_dcdc_base = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_usbin_base = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_int_rt_sts_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_batt_charger_status_1_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_batt_charger_status_mask = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_charging_enable_cmd_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_icl_max_status_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_aicl_icl_status_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_power_path_status_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_status_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_result_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_result_mask = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_qc3_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_qc2_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_float_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_dcp_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_cdp_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_ocp_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_sdp_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_usbin_cmd_il_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_usbin_current_limit_cfg_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_soc_base = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_info_base = "spec:docs/ARCHITECTURE.md#fixture"
+fg_rradc_base = "spec:docs/ARCHITECTURE.md#fixture"
+fg_mem_if_base = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_soc_int_rt_sts_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_monotonic_soc_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_monotonic_soc_cp_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_sts_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_sys_batt_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_fg_sts_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_int_rt_sts_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_rradc_int_rt_sts_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_vbatt_lsb_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_ibatt_lsb_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_vbatt_cp_lsb_offset = "spec:docs/ARCHITECTURE.md#fixture"
+fg_ibatt_cp_lsb_offset = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_charging_enable_cmd_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_power_path_usbin_suspend_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_power_path_use_usbin_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_power_path_use_dcin_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_power_path_valid_input_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_qc_charger_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_apsd_dtc_done_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_usbin_plugin_rt_sts_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_usbin_suspend_bit = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_icl_min_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_icl_max_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_icl_step_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_sdp_100ma_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_sdp_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_cdp_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_hvdcp2_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_dcp_ua = "spec:docs/ARCHITECTURE.md#fixture"
+smb5_hvdcp_ua = "spec:docs/ARCHITECTURE.md#fixture"
+fg_soc_ready_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_msoc_empty_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_too_hot_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_hot_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_cold_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_too_cold_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_delta_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_avail_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_rem_latch_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_missing_hw_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_missing_alg_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_missing_cmp_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_wd_reset_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_crg_trm_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_gen4_bt_attn_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_gen4_wdog_exp_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_gen4_esr_delta_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_gen4_esr_pulse_pre_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_gen4_vbt_prd_delta_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_gen4_vbt_low_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_rradc_bt_miss_bit = "spec:docs/ARCHITECTURE.md#fixture"
+fg_shadow_read_max_tries = "spec:docs/ARCHITECTURE.md#fixture"
+fg_vbatt_uv_numr = "spec:docs/ARCHITECTURE.md#fixture"
+fg_vbatt_uv_denr = "spec:docs/ARCHITECTURE.md#fixture"
+fg_ibatt_ua_numr = "spec:docs/ARCHITECTURE.md#fixture"
+fg_ibatt_ua_denr = "spec:docs/ARCHITECTURE.md#fixture"
+fg_full_capacity_pct = "spec:docs/ARCHITECTURE.md#fixture"
+fg_full_soc_raw = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_sign_index = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_deci_numr = "spec:docs/ARCHITECTURE.md#fixture"
+fg_batt_temp_deci_denr = "spec:docs/ARCHITECTURE.md#fixture"
 
 [keys]
 power_source = "pm8150_pon_kpdpwr"
@@ -628,6 +802,34 @@ owner = "root:wheel"
             errors = check.run_checks(root)
             self.assertTrue(
                 any("[touch.sources] missing source for reset_assert_us" in e for e in errors),
+                errors,
+            )
+
+    def test_bad_power_charger_fg_fixture_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_repo(root)
+            board = root / "boards" / "raphael" / "board.toml"
+            text = board.read_text(encoding="utf-8")
+            self.assertIn("fg_ibatt_ua_numr = 488281\n", text)
+            board.write_text(
+                text.replace("fg_ibatt_ua_numr = 488281\n", "", 1),
+                encoding="utf-8",
+            )
+            errors = check.run_checks(root)
+            self.assertTrue(
+                any("[power].fg_ibatt_ua_numr must be a non-negative integer" in e for e in errors),
+                errors,
+            )
+
+            board.write_text(self.BOARD_FIXTURE, encoding="utf-8")
+            text = board.read_text(encoding="utf-8")
+            source_line = 'fg_ibatt_ua_numr = "spec:docs/ARCHITECTURE.md#fixture"\n'
+            self.assertIn(source_line, text)
+            board.write_text(text.replace(source_line, "", 1), encoding="utf-8")
+            errors = check.run_checks(root)
+            self.assertTrue(
+                any("[power.sources] missing source for fg_ibatt_ua_numr" in e for e in errors),
                 errors,
             )
 

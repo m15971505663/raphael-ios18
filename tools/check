@@ -293,6 +293,97 @@ USB_GLUE_INT_FIELDS = (
     "gdsc_enable_delay_us",
 )
 USB_GLUE_SCALAR_FIELDS = USB_GLUE_HEX_FIELDS + USB_GLUE_INT_FIELDS
+POWER_CHARGER_FG_HEX_FIELDS = (
+    "smb5_chgr_base",
+    "smb5_dcdc_base",
+    "smb5_usbin_base",
+    "smb5_int_rt_sts_offset",
+    "smb5_batt_charger_status_1_offset",
+    "smb5_batt_charger_status_mask",
+    "smb5_charging_enable_cmd_offset",
+    "smb5_icl_max_status_offset",
+    "smb5_aicl_icl_status_offset",
+    "smb5_power_path_status_offset",
+    "smb5_apsd_status_offset",
+    "smb5_apsd_result_offset",
+    "smb5_apsd_result_mask",
+    "smb5_apsd_qc3_bit",
+    "smb5_apsd_qc2_bit",
+    "smb5_apsd_float_bit",
+    "smb5_apsd_dcp_bit",
+    "smb5_apsd_cdp_bit",
+    "smb5_apsd_ocp_bit",
+    "smb5_apsd_sdp_bit",
+    "smb5_usbin_cmd_il_offset",
+    "smb5_usbin_current_limit_cfg_offset",
+    "fg_batt_soc_base",
+    "fg_batt_info_base",
+    "fg_rradc_base",
+    "fg_mem_if_base",
+    "fg_batt_soc_int_rt_sts_offset",
+    "fg_monotonic_soc_offset",
+    "fg_monotonic_soc_cp_offset",
+    "fg_batt_temp_sts_offset",
+    "fg_sys_batt_offset",
+    "fg_fg_sts_offset",
+    "fg_int_rt_sts_offset",
+    "fg_rradc_int_rt_sts_offset",
+    "fg_vbatt_lsb_offset",
+    "fg_ibatt_lsb_offset",
+    "fg_vbatt_cp_lsb_offset",
+    "fg_ibatt_cp_lsb_offset",
+)
+POWER_CHARGER_FG_INT_FIELDS = (
+    "smb5_charging_enable_cmd_bit",
+    "smb5_power_path_usbin_suspend_bit",
+    "smb5_power_path_use_usbin_bit",
+    "smb5_power_path_use_dcin_bit",
+    "smb5_power_path_valid_input_bit",
+    "smb5_apsd_qc_charger_bit",
+    "smb5_apsd_dtc_done_bit",
+    "smb5_usbin_plugin_rt_sts_bit",
+    "smb5_usbin_suspend_bit",
+    "smb5_icl_min_ua",
+    "smb5_icl_max_ua",
+    "smb5_icl_step_ua",
+    "smb5_sdp_100ma_ua",
+    "smb5_sdp_ua",
+    "smb5_cdp_ua",
+    "smb5_hvdcp2_ua",
+    "smb5_dcp_ua",
+    "smb5_hvdcp_ua",
+    "fg_soc_ready_bit",
+    "fg_msoc_empty_bit",
+    "fg_batt_temp_too_hot_bit",
+    "fg_batt_temp_hot_bit",
+    "fg_batt_temp_cold_bit",
+    "fg_batt_temp_too_cold_bit",
+    "fg_batt_temp_delta_bit",
+    "fg_batt_temp_avail_bit",
+    "fg_batt_rem_latch_bit",
+    "fg_batt_missing_hw_bit",
+    "fg_batt_missing_alg_bit",
+    "fg_batt_missing_cmp_bit",
+    "fg_wd_reset_bit",
+    "fg_crg_trm_bit",
+    "fg_gen4_bt_attn_bit",
+    "fg_gen4_wdog_exp_bit",
+    "fg_gen4_esr_delta_bit",
+    "fg_gen4_esr_pulse_pre_bit",
+    "fg_gen4_vbt_prd_delta_bit",
+    "fg_gen4_vbt_low_bit",
+    "fg_rradc_bt_miss_bit",
+    "fg_shadow_read_max_tries",
+    "fg_vbatt_uv_numr",
+    "fg_vbatt_uv_denr",
+    "fg_ibatt_ua_numr",
+    "fg_ibatt_ua_denr",
+    "fg_full_capacity_pct",
+    "fg_full_soc_raw",
+    "fg_batt_temp_sign_index",
+    "fg_batt_temp_deci_numr",
+    "fg_batt_temp_deci_denr",
+)
 BOARD_STRING_FIELDS = {
     "project": ("name", "device", "soc"),
     "adt": (
@@ -742,6 +833,15 @@ BOARD_REQUIRED_SOURCES = {
         "firmware_group",
     ),
 }
+BOARD_INT_FIELDS["power"] = BOARD_INT_FIELDS["power"] + POWER_CHARGER_FG_INT_FIELDS
+BOARD_HEX_STRING_FIELDS["power"] = (
+    BOARD_HEX_STRING_FIELDS["power"] + POWER_CHARGER_FG_HEX_FIELDS
+)
+BOARD_REQUIRED_SOURCES["power"] = (
+    BOARD_REQUIRED_SOURCES["power"]
+    + POWER_CHARGER_FG_INT_FIELDS
+    + POWER_CHARGER_FG_HEX_FIELDS
+)
 
 PROFILE_NAMES = ("daily", "debug", "recovery")
 PROFILES_DIR = "boards/profiles"
@@ -942,6 +1042,193 @@ def check_board_source_ref(root: Path, ref: object, where: str) -> list[str]:
     if EVIDENCE_SOURCE_RE.fullmatch(ref):
         return []
     return [f"{where}: invalid source reference format: {ref!r}"]
+
+
+def _validate_power_charger_fg(power: dict, errors: list[str]) -> None:
+    """Validate T-M2-08 SMB5/FG gen4 facts and derived address ranges."""
+    rel = f"{BOARD_REL}: [power]"
+
+    def hex_value(field: str) -> int | None:
+        raw = power.get(field)
+        if _is_nonempty_str(raw) and HEX_STRING_RE.fullmatch(str(raw)):
+            return int(str(raw), 16)
+        return None
+
+    def check_block(base_field: str, offset_fields: tuple[str, ...]) -> None:
+        base = hex_value(base_field)
+        if base is None:
+            return
+        if base <= 0 or base > 0xFFFF:
+            errors.append(f"{rel}.{base_field} out of SPMI 16-bit range")
+        elif (base & 0xFF) != 0:
+            errors.append(f"{rel}.{base_field} must be 0x100-aligned")
+        for field in offset_fields:
+            offset = hex_value(field)
+            if offset is None:
+                continue
+            if offset >= 0x100:
+                errors.append(f"{rel}.{field} must be smaller than block size 0x100")
+            elif base <= 0xFFFF and base + offset > 0xFFFF:
+                errors.append(f"{rel}.{base_field}+{field} exceeds 16-bit SPMI range")
+
+    check_block(
+        "smb5_chgr_base",
+        ("smb5_batt_charger_status_1_offset", "smb5_charging_enable_cmd_offset"),
+    )
+    check_block(
+        "smb5_dcdc_base",
+        (
+            "smb5_icl_max_status_offset",
+            "smb5_aicl_icl_status_offset",
+            "smb5_power_path_status_offset",
+        ),
+    )
+    check_block(
+        "smb5_usbin_base",
+        (
+            "smb5_int_rt_sts_offset",
+            "smb5_apsd_status_offset",
+            "smb5_apsd_result_offset",
+            "smb5_usbin_cmd_il_offset",
+            "smb5_usbin_current_limit_cfg_offset",
+        ),
+    )
+    check_block(
+        "fg_batt_soc_base",
+        (
+            "fg_batt_soc_int_rt_sts_offset",
+            "fg_monotonic_soc_offset",
+            "fg_monotonic_soc_cp_offset",
+        ),
+    )
+    check_block(
+        "fg_batt_info_base",
+        (
+            "fg_batt_temp_sts_offset",
+            "fg_sys_batt_offset",
+            "fg_fg_sts_offset",
+            "fg_int_rt_sts_offset",
+            "fg_vbatt_lsb_offset",
+            "fg_ibatt_lsb_offset",
+            "fg_vbatt_cp_lsb_offset",
+            "fg_ibatt_cp_lsb_offset",
+        ),
+    )
+    check_block("fg_rradc_base", ("fg_rradc_int_rt_sts_offset",))
+    check_block("fg_mem_if_base", ())
+
+    for field in POWER_CHARGER_FG_INT_FIELDS:
+        if field.endswith("_bit"):
+            bit = power.get(field)
+            if _is_int(bit) and not 0 <= bit <= 7:
+                errors.append(f"{rel}.{field} out of 0..7 range: {bit}")
+
+    status_mask = hex_value("smb5_batt_charger_status_mask")
+    if status_mask is not None and status_mask != 0x07:
+        errors.append(
+            f"{rel}.smb5_batt_charger_status_mask must be the 3-bit low-bit field mask 0x07"
+        )
+    apsd_mask = hex_value("smb5_apsd_result_mask")
+    if apsd_mask is not None and apsd_mask == 0:
+        errors.append(f"{rel}.smb5_apsd_result_mask must be > 0")
+    if apsd_mask is not None:
+        seen_bits: set[int] = set()
+        for field in (
+            "smb5_apsd_qc3_bit",
+            "smb5_apsd_qc2_bit",
+            "smb5_apsd_float_bit",
+            "smb5_apsd_dcp_bit",
+            "smb5_apsd_cdp_bit",
+            "smb5_apsd_ocp_bit",
+            "smb5_apsd_sdp_bit",
+        ):
+            value = hex_value(field)
+            if value is None:
+                continue
+            if value == 0 or (value & (value - 1)) != 0:
+                errors.append(f"{rel}.{field} must be a single-bit mask")
+            elif value & ~apsd_mask:
+                errors.append(f"{rel}.{field} is outside smb5_apsd_result_mask")
+            elif value in seen_bits:
+                errors.append(f"{rel}.{field} duplicates another APSD result bit")
+            else:
+                seen_bits.add(value)
+
+    min_ua = power.get("smb5_icl_min_ua")
+    max_ua = power.get("smb5_icl_max_ua")
+    step_ua = power.get("smb5_icl_step_ua")
+    if _is_int(step_ua) and step_ua <= 0:
+        errors.append(f"{rel}.smb5_icl_step_ua must be > 0")
+    if _is_int(min_ua) and _is_int(max_ua) and min_ua > max_ua:
+        errors.append(f"{rel}.smb5_icl_min_ua must not exceed smb5_icl_max_ua")
+    if (
+        _is_int(min_ua)
+        and _is_int(max_ua)
+        and _is_int(step_ua)
+        and step_ua > 0
+        and min_ua <= max_ua
+        and (max_ua - min_ua) % step_ua != 0
+    ):
+        errors.append(
+            f"{rel}.smb5_icl_max_ua must align to smb5_icl_min_ua/smb5_icl_step_ua"
+        )
+    usb_cap = power.get("usb_icl_ua")
+    if _is_int(usb_cap) and _is_int(min_ua) and _is_int(max_ua) and _is_int(step_ua):
+        if usb_cap > max_ua:
+            errors.append(f"{rel}.usb_icl_ua must not exceed smb5_icl_max_ua")
+        if usb_cap < min_ua:
+            errors.append(f"{rel}.usb_icl_ua must be >= smb5_icl_min_ua")
+        if step_ua > 0 and usb_cap >= min_ua and (usb_cap - min_ua) % step_ua != 0:
+            errors.append(f"{rel}.usb_icl_ua must align to smb5_icl_step_ua")
+    if _is_int(min_ua) and _is_int(max_ua) and _is_int(step_ua) and step_ua > 0:
+        for field in (
+            "smb5_sdp_100ma_ua",
+            "smb5_sdp_ua",
+            "smb5_cdp_ua",
+            "smb5_hvdcp2_ua",
+            "smb5_dcp_ua",
+            "smb5_hvdcp_ua",
+        ):
+            value = power.get(field)
+            if not _is_int(value):
+                continue
+            if value < min_ua or value > max_ua or (value - min_ua) % step_ua != 0:
+                errors.append(
+                    f"{rel}.{field} must be a representable ICL within "
+                    f"smb5_icl_min_ua..smb5_icl_max_ua aligned to smb5_icl_step_ua"
+                )
+
+    for field in (
+        "fg_shadow_read_max_tries",
+        "fg_vbatt_uv_numr",
+        "fg_vbatt_uv_denr",
+        "fg_ibatt_ua_numr",
+        "fg_ibatt_ua_denr",
+        "fg_batt_temp_deci_numr",
+        "fg_batt_temp_deci_denr",
+    ):
+        value = power.get(field)
+        if _is_int(value) and value <= 0:
+            errors.append(f"{rel}.{field} must be > 0")
+    sign_index = power.get("fg_batt_temp_sign_index")
+    if _is_int(sign_index) and not 0 <= sign_index <= 15:
+        errors.append(f"{rel}.fg_batt_temp_sign_index out of 0..15 range: {sign_index}")
+    full_capacity = power.get("fg_full_capacity_pct")
+    if _is_int(full_capacity) and not 3 <= full_capacity <= 100:
+        errors.append(f"{rel}.fg_full_capacity_pct must be in 3..100")
+    full_raw = power.get("fg_full_soc_raw")
+    if _is_int(full_raw) and not 3 <= full_raw <= 255:
+        errors.append(f"{rel}.fg_full_soc_raw must be in 3..255")
+    monotonic = hex_value("fg_monotonic_soc_offset")
+    monotonic_cp = hex_value("fg_monotonic_soc_cp_offset")
+    if (
+        monotonic is not None
+        and monotonic_cp is not None
+        and monotonic_cp != monotonic + 1
+    ):
+        errors.append(
+            f"{rel}.fg_monotonic_soc_cp_offset must be fg_monotonic_soc_offset + 1"
+        )
 
 
 def validate_board_data(data: dict, root: Path) -> list[str]:
@@ -1228,6 +1515,7 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
                     errors.append(
                         f"{rel}: [power].{base_field}+{size_field} exceeds 32-bit range"
                     )
+        _validate_power_charger_fg(power, errors)
 
     adt = sections.get("adt")
     if adt is not None:

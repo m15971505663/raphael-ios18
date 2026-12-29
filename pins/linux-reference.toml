@@ -59,6 +59,13 @@
 # raphael-pinctrl.dtsi were verified HTTP 200 at the pinned commits; the
 # already pinned mainline goodix.c/sm8150.dtsi and raphael overlay dtsi were
 # re-checked for the goodix,gt9889 touch node and GT9886 driver match.
+# T-M2-08 additions (PM8150B SMB5 charger + FG gen4 fuel gauge): mainline
+# v6.12 has no qcom smb5/fg-gen4 driver (only qcom_smbb/qcom_pmi8998_charger),
+# so the pinned raphael-dts vendor paths drivers/power/supply/qcom/
+# {smb5-reg.h,smb5-lib.h,smb5-lib.c,qpnp-smb5.c,fg-reg.h,fg-core.h,fg-util.c,
+# qpnp-fg-gen4.c} were verified HTTP 200 at the pinned raphael-dts commit;
+# the already pinned pm8150b.dtsi and raphael-sm8150.dtsi overlay were
+# re-checked for the SMB5/FG gen4 nodes and qcom,usb-icl-ua property.
 # T-M2-06 additions (display DSI/DCS/MDP): include/video/mipi_display.h,
 # drivers/gpu/drm/drm_mipi_dsi.c, include/uapi/drm/drm_fourcc.h,
 # drivers/gpu/drm/drm_fourcc.c, include/drm/drm_mipi_dsi.h,
@@ -202,4 +209,12 @@ paths = [
   "drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_cfg_bin.h",
   "drivers/input/touchscreen/xiaomi/goodix_driver_gt9886/goodix_cfg_bin.c",
   "drivers/usb/phy/phy-msm-snps-hs.c",
+  "drivers/power/supply/qcom/smb5-reg.h",
+  "drivers/power/supply/qcom/smb5-lib.h",
+  "drivers/power/supply/qcom/smb5-lib.c",
+  "drivers/power/supply/qcom/qpnp-smb5.c",
+  "drivers/power/supply/qcom/fg-reg.h",
+  "drivers/power/supply/qcom/fg-core.h",
+  "drivers/power/supply/qcom/fg-util.c",
+  "drivers/power/supply/qcom/qpnp-fg-gen4.c",
 ]
