@@ -1,7 +1,7 @@
 # 任务看板（TASKS）
 
-> 更新时间：2026-12-29
-> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 待设备上线且用户确认后执行 RAM 启动冒烟；M2 主机侧任务卡已拆分并开始串行执行（M1 Gate 完成前不宣称进入 M2 Gate）**
+> 更新时间：2026-12-30
+> 当前阶段：**M0 已验收关闭；M1 主机侧与真机胶水线已验收（T-M1-23～26 已验收）；T-M1-16 待设备上线且用户确认后执行 RAM 启动冒烟。M2 主机侧串行任务已完成验收（T-M2-01、03～10、13～15、17、18）；T-M2-02/11/12 因真实 iPhoneOS SDK 工具链待用户选择方案（`userland/TOOLCHAIN.md`）暂留 `todo`；T-M2-16 待设备恢复 + T-M1-16；M1/M2 Gate 尚未宣称通过。**
 > 架构依据：[`ARCHITECTURE.md`](ARCHITECTURE.md) 第 10 节；高层状态：[`STATUS.md`](STATUS.md)
 
 本文件是主控会话与执行会话之间的任务队列。高层进展仍写入 `docs/STATUS.md` / `docs/SUBSYSTEMS.md`，本文件只维护任务拆分、依赖、验收和派发状态。
@@ -777,7 +777,7 @@
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | todo | T-M2-10 | `userland/tools/` 源码 + 构建/`ldid -Cadhoc`/entitlements manifest + host tests；不复制旧仓代码 |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | todo | T-M2-10 | 清理重写 wrapper/NoJIT dylib/注入工具/entitlements 与确定性构建/签名校验 manifest + host tests |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | done | T-M2-03 | 7 条 overlay（五 kind 全覆盖）+ earlyfix 脚本/plist + `service-policy disabled-map` 引擎扩展 + 构建/verify/幂等测试（已验收 `e9a76eb`） |
-| T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | todo | T-M2-04, T-M2-05, T-M2-18 | rootfs 读写挂载后启动用户态最小路径 + host tests + kernel CI；不声明真机通过 |
+| T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | done | T-M2-04, T-M2-05, T-M2-18 | `/sbin/launchd` 入口契约 + `/chosen` boot 元数据 + XNU 补丁 0006 + earlyfix 健康标记 boot/kernel 字段 + host tests + kernel CI 通过（已验收 `1c88077`/`74d126a`）；真机证据留 T-M2-16 |
 | T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | done | T-M1-04, T-M1-21 | `device overlay/shot/reboot/smoke`、`remote_agent.py`、`tools/evidence` 状态生成、`tools/release`/`build release --dry-run` + host tests（已验收 `0a721f7` + `4ea420b`） |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | T-M2-01～15, T-M2-17, T-M1-16, 设备恢复 + 用户确认 | 真机单变量验证（主屏/锁屏、触控/按键、Settings、SSH/截图/摄像头、rootfs/回退演练）并归档证据；写闪存须用户明确确认 |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | done | T-M1-26 | `sm8150_usb_ifnet` 可移植核心 + XNU `ue0` ifnet/dlil 胶水，UDP 5140 sink 共存；host tests + kernel CI 通过（已验收 `728b73f`）；真机验证留 T-M2-16 |
@@ -792,7 +792,7 @@
 - [ ] touch GT9886 + 按键（T-M2-07，真机证据归 T-M2-16）
 - [ ] `image/build_rootfs.py` 产出可启动 rootfs（T-M2-04 骨架 + T-M2-18 真实 IPSW 组装/`fsck.hfsplus -n` 已通过；真机挂载启动证据留 T-M2-14/T-M2-16）
 - [ ] 最小 recovery 诊断载荷 init/网络/SSH（T-M1-15 → T-M2-01/02）
-- [ ] CPU 合成下 SpringBoard/Settings（T-M2-14 + T-M2-16）
+- [ ] CPU 合成下 SpringBoard/Settings（T-M2-14 主机/CI 路径已验收；真机启动证据归 T-M2-16）
 - [ ] runtime overlay 最小集（容器权限/early job/工具，T-M2-03/10/11/12/13）
 - [ ] 普通重启进入主屏/锁屏、触控/按键可用、Settings 可打开、SSH/截图/摄像头证据归档、rootfs 校验通过、回退演练（T-M2-16，需用户确认）
 - [ ] **前置**：M1 Gate（T-M1-16 RAM 冒烟）完成
@@ -991,8 +991,8 @@
 
 ### T-M2-14 — XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记）
 
-- **状态**：todo
-- **依赖**：T-M2-04, T-M2-05
+- **状态**：done（验收 commit `1c88077` + 回填 `74d126a`；`./tools/check` 660 项全绿、`./tools/build drivers` 12 模块 22/22；`tools/xnu-tree verify` 7 patches tree `130a987c…`；kernel CI run `52568190980` 成功/host CI `52568191056` 成功，`kernel.macho` 14,006,248 B sha256 `a310bfd2…`；真机启动/AMFI/earlyfix 证据留 T-M2-16）
+- **依赖**：T-M2-04, T-M2-05, T-M2-18
 - **目标**：在 host/CI 层验证 XNU 从 `userdata` 读写挂载到最小用户态启动路径的衔接：root 挂载后启动 `/sbin/launchd`（或经证据确认的入口）与 firstboot/健康标记逻辑；真机行为留 `T-M2-16`。
 - **范围**：
   - 在 XNU 树外/树内按最小机制实现根卷读写挂载、用户态入口启动（基于 pinned XNU/Darwin 源码证据；任何树内改动经 `tools/xnu-tree` 导出/verify/license），以及 `image/firstboot/` 或 runtime earlyfix 的健康标记/首次启动目录初始化最小逻辑；不新增未登记 boot-arg。
@@ -1001,7 +1001,7 @@
 - **非目标**：不实现 SpringBoard/图形合成/UI（后续）；不实现 GPU；不接触设备/不写闪存。
 - **验收**：
   - `./tools/check`、`tools/xnu-tree verify`、kernel CI 成功；host/mutation 测试能失败；来源完整无私有内容。
-- **证据**：验收后由主控回填 commit、CI run、补丁/树哈希、测试输出。
+- **证据**：commit `1c88077`（回填 `74d126a`）；`./tools/check` 660 项全绿；`./tools/build drivers` 12 模块 22/22；`tools/xnu-tree verify` 7 patches tree `130a987cedfdeef055307a48909d33c9ec44c267`；kernel CI run `52568190980` 成功（`kernel.macho` 14,006,248 B sha256 `a310bfd2…`、`kernel-manifest.json` validate OK、12 模块 marker 全命中、7 patches `a6aaa16a…`、内核内 `raphael-boot-version`/`raphael-kernel-sha256` 命中）；host CI `52568191056` 成功；新增 `boot/adt`/`boot/integrate.py` `/chosen/raphael-boot-version`+`raphael-kernel-sha256`、XNU 补丁 `core/0006-expose-boot-metadata-from-chosen-for-health-marker.patch`（只读 `kern.raphael_boot_version`/`kern.raphael_kernel_sha256`）、`image/firstboot.py` `/sbin/launchd` 入口与 `/private/var/tmp` 校验、`runtime/src/earlyfix.sh` 健康标记 boot/kernel 字段与 degraded 失败处理、`tests/test_userland_boot.py` 4 项；证据 `调试记录/2026-12-30-tm2-14-userland-boot/`；未测/遗留：真机 `userdata` 挂载后 `/sbin/launchd` 实际执行、AMFI/entitlements、earlyfix 在 iOS 18 用户态读取 sysctl/健康标记、真实 boot image 重建端到端启动（T-M2-16）；SpringBoard/图形/用户态工具二进制未实现。
 
 ### T-M2-15 — `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架）
 
