@@ -1066,9 +1066,7 @@ class UserlandToolchainTest(unittest.TestCase):
         self.fx.write_xcrun("ok")
         self.fx.write_xcode_config()
         self.fx.clear_calls()
-        rc, stdout, stderr = _run(
-            [sys.executable, str(TOOLS_BUILD), "userland", "--root", str(self.fx.root), "--check"]
-        )
+        rc, stdout, stderr = self.fx.run_framework_inprocess("check", platform="linux")
         self.assertEqual(rc, 1, msg=f"stdout={stdout}\nstderr={stderr}")
         self.assertIn("requires a macOS (darwin) host", stderr)
         self.assertEqual(self.fx.calls(), [], "non-macOS xcode mode must not invoke xcrun")
