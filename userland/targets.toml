@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# T-M2-11 userland base tools. Source-only arm64e/iOS Mach-O targets built by
+# userland/build_framework.py on the macOS CI runner (plan B).
+schema_version = 1
+
+[[target]]
+name = "fbsopen"
+kind = "executable"
+sources = [
+  "userland/tools/common/src/raphael_tool_util.c",
+  "userland/tools/fbsopen/src/fbsopen_core.c",
+  "userland/tools/fbsopen/src/fbsopen_main.c",
+]
+include_dirs = [
+  "userland/tools/common/include",
+  "userland/tools/fbsopen/include",
+]
+entitlements = "userland/tools/entitlements/fbsopen.plist"
+output = "bin/fbsopen"
+
+[[target]]
+name = "sbswake"
+kind = "executable"
+sources = [
+  "userland/tools/common/src/raphael_tool_util.c",
+  "userland/tools/sbswake/src/sbswake_core.c",
+  "userland/tools/sbswake/src/sbswake_main.c",
+]
+include_dirs = [
+  "userland/tools/common/include",
+  "userland/tools/sbswake/include",
+]
+entitlements = "userland/tools/entitlements/sbswake.plist"
+output = "bin/sbswake"
+
+[[target]]
+name = "sweettouch"
+kind = "executable"
+sources = [
+  "userland/tools/common/src/raphael_tool_util.c",
+  "userland/tools/sweettouch/src/sweettouch_core.c",
+  "userland/tools/sweettouch/src/sweettouch_main.c",
+]
+include_dirs = [
+  "userland/tools/common/include",
+  "userland/tools/sweettouch/include",
+]
+entitlements = "userland/tools/entitlements/sweettouch.plist"
+output = "bin/sweettouch"
+
+[[target]]
+name = "sweetreboot"
+kind = "executable"
+sources = [
+  "userland/tools/sweetreboot/src/sweetreboot_core.c",
+  "userland/tools/sweetreboot/src/sweetreboot_main.c",
+]
+include_dirs = [
+  "userland/tools/sweetreboot/include",
+]
+entitlements = "userland/tools/entitlements/sweetreboot.plist"
+output = "bin/sweetreboot"
+
+[[target]]
+name = "sweetdhcp"
+kind = "executable"
+sources = [
+  "userland/tools/sweetdhcp/src/sweetdhcp_core.c",
+  "userland/tools/sweetdhcp/src/sweetdhcp_main.c",
+]
+include_dirs = [
+  "userland/tools/sweetdhcp/include",
+]
+entitlements = "userland/tools/entitlements/sweetdhcp.plist"
+output = "bin/sweetdhcp"

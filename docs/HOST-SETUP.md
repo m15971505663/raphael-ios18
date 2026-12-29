@@ -195,3 +195,18 @@ install -m 0755 /tmp/ldid_linux_x86_64 ~/.local/bin/ldid
 - 文档：`userland/README.md`（schema/模式/构建/校验/测试）、
   `userland/TOOLCHAIN.md`（pin 核验、方案 B 决策/步骤/局限）、
   `tests/test_userland_toolchain.py`、`tests/test_userland_ci.py`。
+
+### 7.1 Userland 基础工具 T-M2-11
+
+- 源码/契约：`userland/tools/{common,fbsopen,sbswake,sweettouch,sweetreboot,sweetdhcp}/`、`userland/tools/entitlements/*.plist`、`userland/targets.toml`、`userland/tools/README.md`；旧工作区记录只作线索，五项工具行为契约/证据/未测项见该 README。
+- 主机测试：`./userland/tools/tests/run_tests.sh /tmp/raphael-tools-host`（180 checks，C11 `-Wall -Wextra -Werror`）与 `python3 -m unittest tests/test_userland_tools.py -v`（6 项：manifest/entitlements/source hygiene/workflow/mutation + fake toolchain 构建/签名/verify/篡改拒绝），均在 `./tools/check` 中执行；不依赖 SDK/网络/真机/私有输入。
+- macOS 方案 B 构建（`.github/workflows/userland.yml` 在 examples 之后追加）：
+  ```sh
+  ./tools/build userland --xcode-sdk \
+    --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+    --manifest userland/targets.toml \
+    --output artifacts/userland-tools-ci/run1
+  ./tools/build userland --verify artifacts/userland-tools-ci/run1
+  ```
+  workflow 双构建 run1/run2、`diff -r` 确定性、`--verify` 校验 Mach-O arm64e/`CS_ADHOC`/嵌入 entitlements，打印 sha256/manifest 并上传 `userland-tools` artifact（`bin/{fbsopen,sbswake,sweettouch,sweetreboot,sweetdhcp}` + `manifest.json`；产物不入库）。
+- 未测/遗留：真机 AMFI/entitlements/五个工具运行行为与 `sweetreboot` 的 `kern.sweet_reboot_mode` 内核接口/sweettouch HID responder 待 T-M2-16/后续内核任务；未加入 runtime overlay。

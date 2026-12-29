@@ -5,8 +5,10 @@
 方案 B（macOS CI runner Xcode iPhoneOS SDK）**，T-M2-19 已在
 `.github/workflows/userland.yml` 上用合成样例验证真实 arm64e Mach-O
 可执行/dylib 的确定性构建、`ldid -Cadhoc` + entitlements 签名、Mach-O 校验与
-artifact 上传。具体工具源码、Safari/WebContent 修复与 recovery 载荷分别由
-T-M2-11、T-M2-12、T-M2-02 实现（不在本阶段预填）。
+artifact 上传。T-M2-11 已实现五个基础工具源码/纯逻辑/host tests/entitlements
+与 `userland/targets.toml`（见 `userland/tools/README.md`），并通过同一
+macOS CI workflow 构建/校验/上传 `userland-tools` artifact（实现完成待主控
+验收）；Safari/WebContent 修复与 recovery 载荷仍由 T-M2-12/T-M2-02 实现。
 
 ## 当前状态（方案 B 已选）
 
@@ -47,8 +49,9 @@ python3 userland/build_framework.py build --root . --manifest <manifest.toml> \
 
 - 默认输出目录：gitignored `artifacts/userland/<version>/`；显式 `--output`
   若在仓库内必须位于 `artifacts/` 下（仓库外路径也允许），否则拒绝。
-- 默认目标清单：`userland/targets.toml`（T-M2-11/T-M2-12 按实际组件添加；
-  本任务不预填假目标）。
+- 默认目标清单：`userland/targets.toml`（T-M2-11 已加入 `fbsopen`、`sbswake`、
+  `sweettouch`、`sweetreboot`、`sweetdhcp` 五个 executable 目标；T-M2-12 继续
+  按实际组件添加）。
 - 默认本机配置：`inputs/userland/toolchain.toml`（gitignored）；也可用
   `--toolchain-config`、CLI 参数或环境变量显式指定。仓库内工具/SDK/配置文件
   只允许位于 gitignored `inputs/` 下，否则拒绝（防止把未固定二进制或私有 SDK
@@ -167,14 +170,44 @@ release manifest 引用；产物必须在 gitignored `artifacts/` 或仓库外�
   `userland/examples/targets.toml` 两次、验证字节一致并上传 `userland-examples`。
 - `./tools/check` 自动运行；主机测试不依赖真实 SDK、网络、真机或私有输入。
 
+## T-M2-11 基础工具（userland/tools + userland/targets.toml）
+
+源码、逐工具行为契约/证据/待取证项见 [`tools/README.md`](tools/README.md)。
+五个工具均拆分为可移植 C11 core（参数解析/协议编码/事件计划/错误映射，Linux
+主机 `./tools/check` 覆盖）与只通过 `dlopen`/`dlsym`/`sysctlbyname` 接入的薄
+iOS glue（不包含 Apple 私有头）：
+
+| 工具 | output | entitlements | 说明 |
+| --- | --- | --- | --- |
+| `fbsopen` | `bin/fbsopen` | `tools/entitlements/fbsopen.plist` | FrontBoardServices 解锁+前台打开请求（异步完成不观察） |
+| `sbswake` | `bin/sbswake` | `tools/entitlements/sbswake.plist` | SBS 锁屏状态查询 + 可选 `u` undim |
+| `sweettouch` | `bin/sweettouch` | `tools/entitlements/sweettouch.plist` | 375×812 逻辑坐标 tap/swipe 计划 + IOHID 动态 digitizer 事件 |
+| `sweetreboot` | `bin/sweetreboot` | `tools/entitlements/sweetreboot.plist` | `normal/bootloader/recovery/fastboot`→`kern.sweet_reboot_mode` + reboot(0)；新内核缺该 sysctl 时明确失败 |
+| `sweetdhcp` | `bin/sweetdhcp` | `tools/entitlements/sweetdhcp.plist` | IPConfiguration MIB 20011 MIG 请求/bplist/响应解析 + RFC 2131 DHCPv4 可移植 codec |
+
+入口与验证：
+
+```sh
+./userland/tools/tests/run_tests.sh /tmp/raphael-tools-host   # C11 host tests (180 checks)
+python3 -m unittest tests/test_userland_tools.py -v           # manifest/entitlements/CICD/mutations + fake toolchain
+./tools/build userland --xcode-sdk \
+  --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+  --manifest userland/targets.toml --output artifacts/userland-tools-ci/run1
+./tools/build userland --verify artifacts/userland-tools-ci/run1
+```
+
+`.github/workflows/userland.yml` 在示例构建之后追加 tools 双构建、`--verify`、
+`diff -r` 确定性、sha256/manifest 输出与 `userland-tools` artifact 上传。
+构建产物不入库；真机安装/AMFI/行为验证归 T-M2-16，overlay 集成留后续任务。
+
 ## 后续任务边界（方案 B 已解阻）
 
 - **T-M2-02**：按 `docs/adr/0009-recovery-payload-abi.md` 构建 recovery
   init/脚本/Dropbear 源码与确定性 manifest；真实 Mach-O 构建走 macOS CI
   (`userland.yml` 模式) 或本机显式 SDK，不复制旧仓产物/预编译二进制。
-- **T-M2-11**：实现基础工具源码/纯逻辑与 host tests、编写
-  `userland/targets.toml`/entitlements；通过本框架 + macOS CI 产出
-  `ldid -Cadhoc` 签名产物与 manifest。
+- **T-M2-11**：已实现源码/纯逻辑/host tests/`userland/targets.toml`/
+  entitlements，并通过本框架 + macOS CI 产出 `ldid -Cadhoc` 签名产物与
+  manifest（实现完成待主控验收；见 `docs/STATUS.md`）。
 - **T-M2-12**：清理重写 wrapper/NoJIT dylib 源码、entitlements 与注入工具
   host 逻辑；真实签名 dylib/注入走 macOS CI 构建，不含 Apple 原版二进制，
   也不在真机替换（归 T-M2-13/T-M2-16）。

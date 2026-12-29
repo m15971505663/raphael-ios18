@@ -51,6 +51,9 @@ jobs:
       - name: Run userland host tests
         run: python3 -m unittest tests/test_userland_toolchain.py tests/test_userland_ci.py tests/test_pins.py -v
 
+      - name: Run userland tools host tests
+        run: python3 -m unittest tests/test_userland_tools.py -v
+
       - name: Fetch and verify pinned ldid macOS binary
         run: |
           set -euo pipefail
@@ -115,4 +118,49 @@ jobs:
             artifacts/userland-ci/run1/bin/hello-example
             artifacts/userland-ci/run1/lib/libexample.dylib
             artifacts/userland-ci/run1/manifest.json
+          retention-days: 7
+
+      - name: Build userland base tools (run 1)
+        run: |
+          set -euo pipefail
+          ./tools/build userland --xcode-sdk \
+            --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+            --manifest userland/targets.toml \
+            --output artifacts/userland-tools-ci/run1
+
+      - name: Rebuild userland base tools (run 2), verify and compare determinism
+        run: |
+          set -euo pipefail
+          ./tools/build userland --xcode-sdk \
+            --ldid inputs/userland/toolchain/ldid_macosx_x86_64 \
+            --manifest userland/targets.toml \
+            --output artifacts/userland-tools-ci/run2
+          ./tools/build userland --verify artifacts/userland-tools-ci/run1
+          ./tools/build userland --verify artifacts/userland-tools-ci/run2
+          diff -r artifacts/userland-tools-ci/run1 artifacts/userland-tools-ci/run2
+
+      - name: Record userland base tools hashes and manifest
+        run: |
+          set -euo pipefail
+          python3 userland/build_framework.py verify --root . --output artifacts/userland-tools-ci/run1
+          cat artifacts/userland-tools-ci/run1/manifest.json
+          shasum -a 256 \
+            artifacts/userland-tools-ci/run1/bin/fbsopen \
+            artifacts/userland-tools-ci/run1/bin/sbswake \
+            artifacts/userland-tools-ci/run1/bin/sweettouch \
+            artifacts/userland-tools-ci/run1/bin/sweetreboot \
+            artifacts/userland-tools-ci/run1/bin/sweetdhcp \
+            artifacts/userland-tools-ci/run1/manifest.json
+
+      - uses: "actions/upload-artifact@v4"
+        if: success()
+        with:
+          name: userland-tools
+          path: |
+            artifacts/userland-tools-ci/run1/bin/fbsopen
+            artifacts/userland-tools-ci/run1/bin/sbswake
+            artifacts/userland-tools-ci/run1/bin/sweettouch
+            artifacts/userland-tools-ci/run1/bin/sweetreboot
+            artifacts/userland-tools-ci/run1/bin/sweetdhcp
+            artifacts/userland-tools-ci/run1/manifest.json
           retention-days: 7
