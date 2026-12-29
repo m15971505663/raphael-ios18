@@ -285,7 +285,7 @@
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 用户决策 2026-12-28：SSH/recovery 用户态载荷延后至 M2，不阻塞 M1 Gate |
-| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | todo | T-M1-04, T-M1-09～14, T-M1-23～26, T-M1-PRE-01 | 前置 T-M1-23～26 真机胶水已全部验收；待用户确认后 fastboot RAM 冒烟、Gate 复核、`调试记录/` 证据 |
+| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | doing | T-M1-04, T-M1-09～14, T-M1-23～26, T-M1-PRE-01 | 前置 T-M1-23～26 真机胶水已全部验收；2026-12-30 用户确认后已派发：fastboot RAM 冒烟（不写闪存）、Gate 复核、`调试记录/` 证据 |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
@@ -569,7 +569,7 @@
 
 ### T-M1-16 — M1 RAM 启动冒烟与 Gate 证据
 
-- **状态**：todo（前置 T-M1-23～26 真机胶水已全部验收；待用户确认后执行真机 RAM 启动；用户决策 SSH 延后至 M2）
+- **状态**：doing（2026-12-30 用户确认“开始 T-M1-16”；已派发执行会话；仅 RAM `fastboot boot`/不写闪存；前置 T-M1-23～26 真机胶水已全部验收；SSH 延后至 M2）
 - **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01（SSH/T-M1-15 已移出 M1 Gate）
 - **目标**：在真机上用 `fastboot boot` 临时启动完成 M1 Gate 验证并归档证据：自研引导链进入 XNU 内核日志、USB 日志/UDP 5140、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic；SSH 验证移至 M2。
 - **范围**：
