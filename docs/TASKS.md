@@ -768,7 +768,7 @@
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | todo | T-M2-01, T-M2-10（ADR-0009 工具链前置） | 最小 init/USB ECM 网络/SSH server/日志通道源码构建 + 确定性 manifest + host tests（真机验证留 T-M2-16） |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | done | T-M0-07 | 补齐 `service-policy`/`plist-edit`/`firmware-stage` kind；确定性 manifest/tar；install/verify/rollback 事务引擎（mock SSH）+ 测试（已验收 `5b15e97`） |
 | T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | done | T-M0-03, T-M0-04, ADR-0006 | `layout.py` 布局校验、`build_rootfs.py` 解包/组装/VM 或容器编排/dry-run/manifest + 主机测试（已验收 `c283778`；真实 Apple 载荷组装拆至 T-M2-18） |
-| T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | todo | T-M1-25 | 可移植读写/flush/durability 核心 + XNU HFS+ 读写挂载绑定 + host tests + kernel CI；写路径白名单/错误传播 |
+| T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | done | T-M1-25 | `sm8150_ufs` 写/flush/durability 核心 + HFS+ 读写挂载绑定 + host tests + kernel CI 已验证（已验收 `d95701d`）；真机证据留 T-M2-16 |
 | T-M2-06 | `display` 可移植核心与板级事实 | done | T-M1-02, T-M1-11 | `drivers/protocol/display-panel` DSI DCS/时序/scanout 校验核心 + `board.toml [display]` 来源化事实 + host tests + CI 链接（已验收 `0e4f2a4`） |
 | T-M2-07 | `touch` GT9886 可移植核心与板级事实 | done | T-M1-02, T-M1-10 | `drivers/protocol/touch-core`（版本块/事件帧/坐标/触摸点状态/784 B 配置校验）+ `board.toml` 来源化事实 + fixtures + host tests（已验收 `5a533e5`） |
 | T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | done | T-M1-10 | `drivers/soc/sm8150/charger-fg` SMB5 USBIN/ICL/充电策略与 FG gen4 读取核心 + `board.toml [power]` 来源化事实 + host tests（已验收 `39b1083`） |
@@ -786,7 +786,7 @@
 ### M2 Gate 追踪（ARCHITECTURE 第 10 节）
 
 - [ ] USB ECM `ue0` ifnet/用户态网络路径（T-M2-17，ADR-0009 独立前置）
-- [ ] UFS/HFS+ 读写与根卷挂载（T-M2-05，真机证据归 T-M2-16）
+- [ ] UFS/HFS+ 读写与根卷挂载（T-M2-05 主机/CI/kernel CI 已通过，真机证据归 T-M2-16）
 - [ ] PMIC 电量计/充电输入（T-M2-08，真机证据归 T-M2-16）
 - [ ] display DSI/MDP + 上电/背光/亮度（T-M2-06，真机证据归 T-M2-16）
 - [ ] touch GT9886 + 按键（T-M2-07，真机证据归 T-M2-16）
@@ -865,7 +865,7 @@
 
 ### T-M2-05 — `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水
 
-- **状态**：todo
+- **状态**：done（验收 commit `d95701d`，CI 记录 `db9e91a`；`./tools/check` 588 项全绿、`./tools/build drivers` 12 模块 22/22；`tools/xnu-tree verify` 6 patches tree `a3b78563…`；kernel CI run `52527016793` 成功、host CI `52527016764` 成功；真机 UFS/HFS+ 读写/flush 证据留 T-M2-16）
 - **依赖**：T-M1-25
 - **目标**：在既有只读 UFS/HFS+ 基础上实现可移植读写/flush/durability 核心与 XNU 只读之外的读写挂载绑定（写入范围仅 `userdata` 根分区白名单），host 可测、kernel CI 可链接，真机验证留 `T-M2-16`。
 - **范围**：
@@ -875,7 +875,7 @@
 - **非目标**：不做 journal/文件系统修复/写任意外部 GPT 分区；不做 rootfs 构建（T-M2-04）；不做用户态启动（T-M2-14）；不接触真机/不写闪存。
 - **验收**：
   - `./tools/check` 全绿、`./tools/build drivers` 通过、`tools/xnu-tree verify` 可复现、kernel CI 成功且 manifest 校验通过；新增 host/mutation 测试能失败；来源完整、无私有内容；不改 `docs/TASKS.md`。
-- **证据**：验收后由主控回填 commit、CI run、kernel/补丁/树哈希、测试输出与证据路径。
+- **证据**：commit `d95701d`（CI 记录 `db9e91a`）；`./tools/check` 588 项全绿；`./tools/build drivers` 12 模块 22/22；`tools/xnu-tree verify` 6 patches tree `a3b785632688983bf4ea85db79062cb61630d290`；kernel CI run `52527016793` 成功（`kernel.macho` 13,989,696 B sha256 `f679a357…`、`kernel-manifest.json` validate OK、`sm8150_ufs` 4 源对象、新旧 marker 命中、6 patches `e7b0bde2…`）；host CI `52527016764` 成功；新增 `drivers/soc/sm8150/ufs` 写/flush/durability 核心（`WRITE(10)`/`SYNCHRONIZE CACHE(10)`、root 白名单写、边界/对齐/错误传播）、XNU 补丁 `core/0005-enable-read-write-hfs-root-with-flush-durability.patch`、`board.toml` `write_whitelist`/`[ufs]` 来源化字段、`pins/{linux-reference,xnu}.toml` 更新、扩展 host/mutation 测试；证据 `../调试记录/2026-12-29-tm2-05-storage/`；未测/遗留：真机 UFS 写/flush/HFS+ 读写挂载/flush/durability 证据（T-M2-16）、journal/fsck/trim UNMAP/外部 GPT 写/rootfs 构建/用户态启动。
 
 ### T-M2-06 — `display` 可移植核心与板级事实
 
