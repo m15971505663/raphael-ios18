@@ -43,6 +43,8 @@ def validate_workflow_text(text: str) -> list[str]:
         '"tools/build"',
         '"pins/tooling.toml"',
         '"pins/gpu-userland.toml"',
+        '"tests/test_userland_*.py"',
+        '"tests/test_pins.py"',
         '".github/workflows/userland.yml"',
     ):
         if trigger_path not in text:
