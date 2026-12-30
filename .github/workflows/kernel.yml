@@ -36,7 +36,8 @@ jobs:
       # UBSan verifier; a DEVELOPMENT config needs a separate explicit fix.
       KERNEL_CONFIG: "RELEASE"
       ARCH_CONFIG: "ARM64"
-      MACHINE_CONFIG: "VMAPPLE"
+      # T-M1-35: bare-metal SM8150 machine config; no KDK force-load.
+      MACHINE_CONFIG: "RAPHAEL"
     steps:
       - uses: actions/checkout@v4
 
@@ -116,8 +117,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          test -f kernel-ci/dxb/build/xnu.obj/kernel.release.vmapple
-          cp kernel-ci/dxb/build/xnu.obj/kernel.release.vmapple out/kernel.macho
+          test -f kernel-ci/dxb/build/xnu.obj/kernel.release.raphael
+          cp kernel-ci/dxb/build/xnu.obj/kernel.release.raphael out/kernel.macho
           python3 kernel/manifest.py build \
             --root . \
             --kernel out/kernel.macho \

@@ -111,19 +111,20 @@ T-M1-16). Neither runs on device.
   `-mstrict-align` + freestanding `device_mem.c` (`memcpy`/`memset`/
   `memmove`) to fix the MMU-off Device-nGnRnE unaligned `LDUR/STUR`
   Alignment fault in `raphael_stage0_prepare` that caused the retry-5b
-  black/reset and retry-6 exception after `BOOT_ENTRY`. T-M1-34 adds the
-  earliest XNU kernel entry marker `XNU_START_ENTRY` rose: on the pinned
-  VMAPPLE build the KDK force-loads Apple's prebuilt `start.o` (the
-  open-source `osfmk/arm64/start.s` is marked
-  `optional nos_arm_asm config_pmap_ppl` and is never compiled), so
-  `core/0001` adds `osfmk/arm64/raphael_start.s` as the ARM64 linker entry
-  (`KERNEL_ENTRY_SYMBOL = _raphael_start`), paints physical MMU/cache-off
-  BGRX rose `0xffff0080` with only `x9/x10/w11` (no stack/loads, `x0`
-  boot_args preserved) and branches to the prebuilt `__start`. The shared
-  module also provides the `arm_init` entry marker (`XNU_BOOT_ARGS` blue via
-  the start.s TTBR0 V=P Write-Back mapping + cache clean; core/0001 patch).
-  Internal KDK `start.o` map/MMU-on stages are not source-instrumentable;
-  see `boot/device/README.md`.
+  black/reset and retry-6 exception after `BOOT_ENTRY`. T-M1-35 adds the
+  bare-metal `RAPHAEL` XNU machine config (`nos_arm_asm` + `nos_arm_pmap`,
+  no KDK/VMAPPLE/PAC HVC; the `darwin-xnu-build` KDK force-load filter
+  excludes `RAPHAEL`), so the open-source `osfmk/arm64/start.s` is compiled
+  as the ARM64 `__start` entry. The earliest XNU kernel entry marker
+  `XNU_START_ENTRY` rose lives at `osfmk/arm64/start.s` `LEXT(_start)`
+  before `b EXT(start_first_cpu)`: physical MMU/cache-off BGRX
+  `0xffff0080` fill with only `x9/x10/w11` (no stack/loads, `x0` boot_args,
+  other registers, SP/EL/DAIF preserved). The shared module also provides
+  the `arm_init` entry marker (`XNU_BOOT_ARGS` blue via the start.s TTBR0
+  V=P Write-Back mapping + cache clean; core/0001 patch). The T-M1-34
+  `raphael_start.s`/`_raphael_start` linker entry override is removed. No
+  intermediate map/MMU-on colors exist; see `boot/device/README.md` and
+  the retry-9 timebase-frequency=0 known limitation recorded there.
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into

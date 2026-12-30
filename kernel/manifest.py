@@ -20,6 +20,9 @@ from pathlib import Path
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SYMBOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# T-M1-35: the kernel CI builds the bare-metal SM8150 machine config exposed
+# by kernel/patches/xnu-11215.81.4/core/0001 (config/MASTER.arm64.raphael).
+EXPECTED_MACHINE_CONFIG = "RAPHAEL"
 BUILD_INFO_KEYS = (
     "runner",
     "host_macos",
@@ -239,6 +242,12 @@ def _validate_against_root(data: dict, root: Path, errors: list[str]) -> None:
         errors.append(f"root: {exc}")
         pin = None
     if pin is not None:
+        build = data.get("build") if isinstance(data.get("build"), dict) else {}
+        if build.get("machine_config") != EXPECTED_MACHINE_CONFIG:
+            errors.append(
+                "build.machine_config must be "
+                f"{EXPECTED_MACHINE_CONFIG!r}, got {build.get('machine_config')!r}"
+            )
         xnu = data.get("xnu") if isinstance(data.get("xnu"), dict) else {}
         if xnu.get("version") != pin["xnu"]["version"]:
             errors.append("xnu.version does not match pins/xnu.toml")
@@ -408,6 +417,11 @@ def build_manifest(
     for key in BUILD_INFO_KEYS:
         if not isinstance(build_info.get(key), str) or not build_info.get(key, "").strip():
             raise ManifestError(f"build info missing non-empty {key!r}")
+    if build_info["machine_config"] != EXPECTED_MACHINE_CONFIG:
+        raise ManifestError(
+            "build info machine_config must be "
+            f"{EXPECTED_MACHINE_CONFIG!r}, got {build_info['machine_config']!r}"
+        )
 
     pin = _load_xnu_pin(root)
     series, patch_hash = _patch_series(root, pin["xnu"]["version"])

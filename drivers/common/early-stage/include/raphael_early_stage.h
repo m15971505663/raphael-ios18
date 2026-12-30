@@ -2,13 +2,14 @@
 /*
  * Shared early boot stage display for the ABL continuous-splash framebuffer
  * (T-M1-31, T-M1-32, BGRX color order + machine-readable fault page T-M1-33,
- * earliest XNU kernel entry marker T-M1-34).
+ * bare-metal earliest XNU kernel entry marker T-M1-35).
  * Single source of truth for the stage enum, logical RGB stage/failure
  * colors, the BGRX8888 pixel encoder, failure-reason colors, the fault-page
  * record codec/painter and bounded framebuffer writer used by the
- * self-developed device boot chain (boot/device), the XNU linker entry stub
- * (osfmk/arm64/raphael_start.s, test-synced BGRX word) and the XNU bring-up
- * glue (drivers/board/raphael/bringup) plus the earliest XNU arm_init entry
+ * self-developed device boot chain (boot/device), the open-source XNU
+ * osfmk/arm64/start.s entry marker (RAPHAEL bare-metal config, no KDK;
+ * test-synced BGRX word) and the XNU bring-up glue
+ * (drivers/board/raphael/bringup) plus the earliest XNU arm_init entry
  * marker.
  *
  * Design constraints:
@@ -40,9 +41,11 @@
  *     (osfmk/arm/io_map.c:88-135,
  *     osfmk/arm64/machine_routines.c:1788-1794), so volatile word stores are
  *     uncached Device writes directly visible to display DMA;
- *   - the T-M1-34 XNU kernel entry stub runs before Apple's prebuilt KDK
- *     start.o with the MMU/caches still off: physical V=P word stores are
- *     Device-nGnRnE and directly visible, so no cache maintenance is done;
+ *   - the T-M1-35 XNU kernel entry marker runs at the start of the
+ *     open-source osfmk/arm64/start.s `_start` (RAPHAEL bare-metal machine
+ *     config, no KDK/VMAPPLE) before start_first_cpu with the MMU/caches
+ *     still off: physical V=P word stores are Device-nGnRnE and directly
+ *     visible, so no cache maintenance is done;
  *   - the T-M1-32 XNU arm_init entry marker runs after XNU start.s enables
  *     caches/MMU and writes the framebuffer through the TTBR0 V=P identity
  *     mapping, which is normal Write-Back cacheable (start.s:585-619,
@@ -71,10 +74,12 @@ extern "C" {
  *                                              (locate storage/prepare)
  *   BOOT_STAGE1_PREPARED light green 0x80FF80  stage1 prepare passed, about
  *                                              to jump to XNU
- *   XNU_START_ENTRY      rose        0xFF0080  XNU linker entry
- *                                              _raphael_start reached before
- *                                              KDK start.o (MMU/caches off,
- *                                              x0 boot_args preserved)
+ *   XNU_START_ENTRY      rose        0xFF0080  XNU open-source start.s
+ *                                              `_start` reached before
+ *                                              start_first_cpu (RAPHAEL
+ *                                              bare-metal, no KDK;
+ *                                              MMU/caches off, x0 boot_args
+ *                                              preserved)
  *   XNU_BOOT_ARGS        blue        0x0000FF  XNU arm_init entry reached /
  *                                              boot_args accepted in raphael
  *                                              bringup (written twice;

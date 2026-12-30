@@ -3,7 +3,7 @@ From: raphael-ios18 <raphael-ios18@localhost>
 Date: Tue, 29 Dec 2026 10:28:43 +0800
 Subject: [PATCH] core: adapt DarwinLoader boot_args and call external bringup
 
-T-M1-24/T-M1-32/T-M1-34 minimal XNU arm64 startup adaptation against pinned
+T-M1-24/T-M1-32/T-M1-35 minimal XNU arm64 startup adaptation against pinned
 xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
 
 - Consume the DarwinLoader arm64 boot_args passed in x0 (T-M1-18 layout,
@@ -27,50 +27,205 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
   0x9c000000 lies inside it. The external early-stage module writes the
   XNU_BOOT_ARGS blue stage and cleans the cache lines to PoC; the call is
   best-effort and never affects startup.
-- T-M1-34 earliest XNU kernel entry stage marker: the VMAPPLE build uses
-  Apple's prebuilt KDK start.o (osfmk/conf/files.arm64 marks start.s
-  "optional nos_arm_asm config_pmap_ppl"; nos_arm_asm is not defined by
-  config/MASTER.arm64.MacOSX and the KDK force-load supplies start.o), so
-  patching osfmk/arm64/start.s never reaches kernel.macho. Add
-  osfmk/arm64/raphael_start.s as the ARM64 linker entry (_raphael_start via
-  KERNEL_ENTRY_SYMBOL in makedefs/MakeInc.def) and branch to the prebuilt
-  __start. The stub paints XNU_START_ENTRY rose (#ff0080 -> BGRX8888 word
-  0xffff0080) at physical splash framebuffer [0x9c000000, 0x9c9a3f80) with
-  MMU/caches off using only x9/x10/w11 (aligned Device-nGnRnE word stores,
-  no stack or loads), preserving x0 boot_args, all other registers, SP, EL
-  and DAIF; no boot-arg, switch, delay or retry. The shared early-stage
-  table gains XNU_START_ENTRY; internal KDK start.o stages remain a
-  documented blind spot until arm_init's blue marker.
+- T-M1-35 bare-metal RAPHAEL machine config (SM8150, no KDK/VMAPPLE/PAC):
+  * config/MASTER.arm64.raphael is derived item-by-item from
+    MASTER.arm64.MacOSX with nos_arm_asm + nos_arm_pmap, config_pmap_ppl,
+    raphael_hfs and an empty CPU_COUNTERS_BASE (no Apple CPMU/PMCR
+    accesses; PARAVIRT_BASE remains empty).
+  * pexpert/pexpert/arm64/RAPHAEL.h + board_config.h + Makefile provide the
+    minimal non-Apple definitions (NO_MONITOR/NO_ECORE/PAN/generic timer,
+    MAX_L2_CLINE=6, MAX_CPUS=8, MAX_CPU_CLUSTERS=2, CORE_NCTRS=2) and do not
+    define VMAPPLE/APPLEVIRTUALPLATFORM/CPU_HAS_APPLE_PAC/
+    HAS_PARAVIRTUALIZED_PAC/APPLE_ARM64_ARCH_FAMILY.
+  * makedefs/MakeInc.def registers RAPHAEL with
+    -DARM64_BOARD_CONFIG_RAPHAEL -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1
+    (keeps arm64e Mach-O ABI, disables PAC/BTI/SME emission) and restores
+    the linker entry to -Wl,-e,__start; the T-M1-34 raphael_start.s entry
+    override is removed.
+  * fill the open-source build gaps: remove the missing Apple-only
+    amcc_rorgn_*.c list entries (Apple configs do not define nos_arm_asm and
+    receive them from the KDK archive), add the omitted PPL sart/uat
+    bootstrap no-ops for RAPHAEL (extern KDK declarations for other configs),
+    empty APPLY_TUNABLES for open-source start.s, and
+    generic_arm64_support.c (optional nos_arm_asm) providing the no-op
+    ml_enable_monitor() and CleanPoC_DcacheRegion_Force_nopreempt_nohid().
+  * put the T-M1-34 XNU_START_ENTRY rose marker back at the earliest safe
+    point of the open-source osfmk/arm64/start.s (_start, before branching to
+    start_first_cpu): BGRX8888 #ff0080 (0xffff0080) fill of physical splash
+    framebuffer [0x9c000000, 0x9c9a3f80) with MMU/caches off, only x9/x10/w11
+    clobbered (no stack/loads/boot-arg/switch/delay), preserving x0
+    boot_args and all other registers/SP/EL/DAIF.
 
 Sources: pinned XNU commit above (osfmk/arm/arm_init.c:363,545-563,677;
 osfmk/arm64/start.s:229-232,460-478,481-486,533-542,560-625,643-755,795-813;
-osfmk/conf/files.arm64:51,57-70; makedefs/MakeInc.def:723-727;
-proc_reg.h:609,638,644,667-671,1148,1155,1614-1621;
-osfmk/arm64/caches_asm.s:423-437; Documentation/arch/arm64/booting.rst:75-86,
-160-176); darwin-xnu-build 663906528d1c patches/15.0/link_kdk.patch and
-patches/README.md (KDK libVMAPPLE.os.RELEASE.a supplies start.o, no source
-instrumentation); T-M1-18 boot_args ABI verification. Verified by
-tools/xnu-tree verify and the macOS kernel CI build/link
-(T-M1-24/T-M1-32/T-M1-34).
+osfmk/arm64/arm_vm_init.c:2182; osfmk/arm/pmap/pmap.c:87-88,2323,2329,11018;
+osfmk/arm64/caches_asm.s:318-350; osfmk/conf/files.arm64:36-39,51,57-70;
+makedefs/MakeInc.def:29-32,71-80,723-730; proc_reg.h:137-225,609,638,644,
+667-671,1148,1155,1614-1621; pexpert/pexpert/arm64/apple_arm64_common.h:32-38;
+osfmk/arm64/proc_reg.h:140-143,217; Documentation/arch/arm64/booting.rst:
+75-86,160-176); board.toml [cpu] core_count=8 / [display] early_fb_*;
+darwin-xnu-build 663906528d1c patches/15.0/link_kdk.patch (filter excludes
+RAPHAEL, so no KDK force-load); T-M1-18 boot_args ABI verification. Verified
+by tools/xnu-tree verify and the macOS kernel CI build/link.
 
+diff --git a/config/MASTER.arm64.raphael b/config/MASTER.arm64.raphael
+new file mode 100644
+index 0000000000000000000000000000000000000000..1bb365e62040262258ae2667eff93c5655cfe07c
+--- /dev/null
++++ b/config/MASTER.arm64.raphael
+@@ -0,0 +1,128 @@
++#
++# Mach Operating System
++# Copyright (c) 1986 Carnegie-Mellon University
++# Copyright 2001-2018 Apple Inc.
++#
++# All rights reserved.  The CMU software License Agreement
++# specifies the terms and conditions for use and redistribution.
++#
++######################################################################
++#
++#  Master Apple configuration file (see the master machine independent
++#  configuration file for a description of the file format).
++#
++#  raphael-ios18 bare-metal RAPHAEL (SM8150) configuration.  Derived
++#  item-by-item from MASTER.arm64.MacOSX (xnu-11215.81.4) with only these
++#  bare-metal changes:
++#    - nos_arm_asm + nos_arm_pmap: build open-source start.s/locore.s/
++#      cswitch.s/pmap/etc. instead of KDK KernelSupport objects (the
++#      darwin-xnu-build link_kdk.patch filter excludes RAPHAEL, so no KDK
++#      archive is force-loaded);
++#    - CPU_COUNTERS_BASE is empty: SM8150 has no Apple CPMU, and
++#      monotonic_arm64.c/kpc.c access Apple PMCR0/PMCR1 system registers;
++#    - paravirtualization remains off (PARAVIRT_BASE empty, no PV ticket).
++#  It keeps the existing core patch requirements: config_pmap_ppl,
++#  RAPHAEL_HFS/raphael_hfs, and the MacOSX root/UFS/USB/IOKit/BSD options.
++#
++######################################################################
++#
++#  Standard Apple OS Configurations:
++#  -------- ----- -- ---------------
++#
++#  KERNEL_BASE =    [ arm64 config_pmap_ppl medium msgb_large config_requires_u32_munging config_delay_idle_sleep config_proc_udata_storage config_uexc config_darkboot ARM_EXTRAS_BASE nos_arm_asm nos_arm_pmap ]
++#  KERNEL_RELEASE = [ KERNEL_BASE ]
++#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
++#  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug config_proc_resource_limits config_ext_paniclog ]
++#  BSD_BASE =       [ mach_bsd sysv_sem sysv_msg sysv_shm config_netboot config_imageboot psynch config_proc_uuid_policy config_coredump pgo config_personas ]
++#  BSD_RELEASE =    [ BSD_BASE ]
++#  BSD_DEV =        [ BSD_BASE config_vnguard ]
++#  BSD_DEBUG =      [ BSD_BASE config_vnguard ]
++#  FILESYS_BASE =   [ devfs fdesc fifo fs_compression config_protect config_mnt_rootsnap config_rosv_startup config_mount_vm config_mount_prebootrecovery config_basesystemroot config_fse quota namedstreams config_imgsrc_access config_triggers config_ext_resolver config_searchfs config_volfs config_appledouble nullfs config_mnt_suid config_firmlinks config_dataless_files config_union_mounts config_file_leases raphael_hfs ]
++#  FILESYS_RELEASE= [ FILESYS_BASE ]
++#  FILESYS_DEV =    [ FILESYS_BASE config_iocount_trace ]
++#  FILESYS_DEBUG =  [ FILESYS_BASE config_iocount_trace ]
++#  NFS =            [ nfsserver ]
++#  SKYWALK_BASE =   [ skywalk config_nexus_user_pipe config_nexus_kernel_pipe config_nexus_monitor config_nexus_flowswitch config_nexus_netif ]
++#  SKYWALK_RELEASE = [ SKYWALK_BASE ]
++#  SKYWALK_DEV =    [ SKYWALK_BASE ]
++#  SKYWALK_DEBUG =  [ SKYWALK_BASE ]
++#  NETWORKING =     [ inet bpfilter dummynet traffic_mgt sendfile ah_all_crypto bond vlan gif stf ifnet_input_chk config_mbuf_jumbo if_bridge MULTIPATH if_fake if_redirect remote_vif ]
++#  NETWORKING_RELEASE = [ NETWORKING ]
++#  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless kctl_test ]
++#  NETWORKING_DEBUG = [ NETWORKING_DEV ]
++#  VPN =            [ ipsec flow_divert necp content_filter ]
++#  PF =             [ pf pflog ]
++#  MULTIPATH =      [ multipath mptcp ]
++#if SOC_CONFIG_t8020 || SOC_IS_VIRTUALIZED
++#  HIBERNATION =    [ ]
++#else /*!(SOC_CONFIG_t8020 || SOC_IS_VIRTUALIZED)*/
++#  HIBERNATION =    [ ]
++#endif /*SOC_CONFIG_t8020 || SOC_IS_VIRTUALIZED*/
++#  IOKIT_BASE =     [ iokit iokitcpp no_kernel_hid config_sleep iokitstats HIBERNATION ]
++#  IOKIT_RELEASE =  [ IOKIT_BASE ]
++#  IOKIT_DEV =      [ IOKIT_BASE iotracking ]
++#  IOKIT_DEBUG =    [ IOKIT_BASE iotracking ]
++#  LIBKERN_BASE =   [ libkerncpp config_blocks config_kec_fips crypto_sha2 config_img4 ]
++#  LIBKERN_RELEASE =[ LIBKERN_BASE zlib ]
++#  LIBKERN_DEV =    [ LIBKERN_BASE zlib iotracking ]
++#  LIBKERN_DEBUG =  [ LIBKERN_BASE zlib iotracking ]
++# SM8150 bare metal has no Apple CPMU; keep CPU_COUNTERS_BASE empty so
++# monotonic_arm64.c/PMCR0_EL1/PMCR1_EL1 and kpc.c are not compiled.
++#  CPU_COUNTERS_BASE = [ ]
++#  PERF_DBG_BASE =  [ config_dtrace mach_kdp config_serial_kdp kdp_interactive_debugging config_kdp_coredump_encryption CPU_COUNTERS_BASE kperf ]
++#  PERF_DBG_RELEASE=[ PERF_DBG_BASE ist_kdebug ]
++#  PERF_DBG_DEV =   [ PERF_DBG_BASE lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace ]
++#  PERF_DBG_DEBUG = [ PERF_DBG_BASE lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace ]
++#if SOC_IS_VIRTUALIZED
++#  PARAVIRT_BASE =  [ config_pv_ticket ]
++#else
++#  PARAVIRT_BASE =  [ ]
++#endif /*SOC_IS_VIRTUALIZED*/
++#  MACH_BASE =      [ mach config_ecc_logging vc_progress_white importance_inheritance config_atm config_coalitions config_iosched config_sysdiagnose config_telemetry config_mach_bridge_recv_time config_quiesce_counter config_arm_pfz config_user_notification phys_write_acct config_service_port_info config_voucher_deprecated PARAVIRT_BASE config_ledger_interval_max ]
++#  MACH_RELEASE =   [ MACH_BASE ]
++#  MACH_DEV =       [ MACH_BASE config_io_accounting importance_trace config_task_suspend_stats ]
++#  MACH_DEBUG =     [ MACH_BASE config_io_accounting importance_trace importance_debug config_task_suspend_stats ]
++#  SCHED_BASE =     [ config_sched_timeshare_core config_sched_deferred_ast config_clutch config_sched_sfi config_sched_auto_join config_preadopt_tg ]
++#  SCHED_RELEASE =  [ SCHED_BASE ]
++#  SCHED_DEV =      [ SCHED_BASE ]
++#  SCHED_DEBUG =    [ SCHED_BASE ]
++#  VM_BASE =        [ vm_pressure_events memorystatus config_code_decryption encrypted_swap config_deferred_reclaim ]
++#  VM_RELEASE =     [ VM_BASE ]
++#  VM_DEV =         [ VM_BASE dynamic_codesigning pgzalloc ]
++#  VM_DEBUG =       [ VM_BASE dynamic_codesigning pgzalloc ]
++#  VM_KASAN =       [ VM_BASE dynamic_codesigning config_kasan config_ubsan config_kcov config_ksancov kernel_tagging kernel_tbi ]
++#  SECURITY_BASE  =   [ config_macf config_audit kernel_integrity config_csr config_csr_from_dt config_setuid config_kas_info config_secure_bsd_root config_arcade config_supplemental_signatures second_static_trust_cache reslide_shared_cache ]
++#  SECURITY_RELEASE = [ SECURITY_BASE config_bti_telemetry ]
++#  SECURITY_DEV   =   [ SECURITY_BASE config_bti_telemetry ]
++#  SECURITY_DEBUG =   [ SECURITY_BASE config_bti_telemetry ]
++#  BASE =           [ PF VPN NFS ]
++#  RELEASE =        [ BASE KERNEL_RELEASE BSD_RELEASE FILESYS_RELEASE SKYWALK_RELEASE NETWORKING_RELEASE IOKIT_RELEASE LIBKERN_RELEASE    PERF_DBG_RELEASE MACH_RELEASE SCHED_RELEASE VM_RELEASE SECURITY_RELEASE ]
++#  DEVELOPMENT =    [ BASE KERNEL_DEV     BSD_DEV     FILESYS_DEV     SKYWALK_DEV     NETWORKING_DEV     IOKIT_DEV     LIBKERN_DEV        PERF_DBG_DEV     MACH_DEV     SCHED_DEV     VM_DEV     SECURITY_DEV     ]
++#  DEBUG =          [ BASE KERNEL_DEBUG   BSD_DEBUG   FILESYS_DEBUG   SKYWALK_DEBUG   NETWORKING_DEBUG   IOKIT_DEBUG   LIBKERN_DEBUG      PERF_DBG_DEBUG   MACH_DEBUG   SCHED_DEBUG   VM_DEBUG   SECURITY_DEBUG   ]
++#  KASAN =          [ BASE KERNEL_DEV     BSD_DEV     FILESYS_DEV     SKYWALK_DEV     NETWORKING_DEV     IOKIT_DEV     LIBKERN_DEV        PERF_DBG_DEV     MACH_DEV     SCHED_DEV     VM_KASAN   SECURITY_DEV     ]
++#
++######################################################################
++#
++machine		"arm64"						# <arm64>
++
++makeoptions	OSFMK_MACHINE = "arm64"				# <mach>
++
++options		COUNT_SYSCALLS		# count bsd system calls 	# <countcalls>
++options     TRASH_VFP_ON_SAVE   # <debug,trash_vfp>
++options		ALTERNATE_DEBUGGER	# <alternate_debugger>
++
++options   CONFIG_VNODES=1024		# <xsmall>
++
++options   CONFIG_FREEZE_SUSPENDED_MIN=4		# <xsmall>
++
++options	  CONFIG_MACH_APPROXIMATE_TIME
++
++options   CONFIG_KERNEL_INTEGRITY		# <kernel_integrity>
++
++options CONFIG_MACF_LAZY_VNODE_LABELS   # Turn on labels, don't preallocate
++
++options CONFIG_HYPERVISOR_PUBLIC   # unrestricted entitlement for hypervisor
++
++options   CONFIG_RESLIDE_SHARED_CACHE		# <reslide_shared_cache>
++options   CONFIG_KERNEL_TBI		# <kernel_tbi>
++options   CONFIG_KERNEL_TAGGING		# <kernel_tagging>
 diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
-index 94fd4fdcd325f2c057d29839f1696f9f1f3a77a5..6165892ff18085c4d100f363b6c5d8eba2a9d01d 100644
+index 94fd4fdcd325f2c057d29839f1696f9f1f3a77a5..6bd9d7086591c4c425fe2199c6736e9a6c6b9fea 100644
 --- a/makedefs/MakeInc.def
 +++ b/makedefs/MakeInc.def
-@@ -720,10 +720,12 @@ LD	= $(KC++) -nostdlib
- # ctf_insert creates the CTF section.  It needs reserved padding in the
- # headers for the load command segment and the CTF section structures.
+@@ -29,7 +29,7 @@ SUPPORTED_ARM64_MACHINE_CONFIGS = NONE
+ else ifneq ($(findstring _host,$(RC_ProjectName)),)
+ SUPPORTED_ARM64_MACHINE_CONFIGS = NONE
+ else
+-SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T8101 T8103 T8112 T8122 T8132 VMAPPLE
++SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T8101 T8103 T8112 T8122 T8132 VMAPPLE RAPHAEL
+ 
+ SPTM_ENABLED_SOCS_MacOSX = t8132
+ endif
+@@ -78,6 +78,10 @@ MACHINE_FLAGS_ARM64_T6031 = -DARM64_BOARD_CONFIG_T6031 			-mcpu=apple-a16
+ MACHINE_FLAGS_ARM64_T8122 = -DARM64_BOARD_CONFIG_T8122_T8130		-mcpu=apple-a16
+ MACHINE_FLAGS_ARM64_T8132 = -DARM64_BOARD_CONFIG_T8132			-mcpu=apple-acc7
+ MACHINE_FLAGS_ARM64_VMAPPLE = -DARM64_BOARD_CONFIG_VMAPPLE              -march=armv8.5a+sme2
++# raphael-ios18 bare-metal SM8150 (Qualcomm Kryo 485 / Cortex-A76+A55,
++# ARMv8.2): -mcpu=cortex-a76 disables Apple PAC/BTI/SME code generation
++# while keeping the arm64e Mach-O ABI required by the external modules.
++MACHINE_FLAGS_ARM64_RAPHAEL = -DARM64_BOARD_CONFIG_RAPHAEL              -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1
+ 
+ 
  #
-+KERNEL_ENTRY_SYMBOL = $(if $(filter ARM64,$(CURRENT_ARCH_CONFIG)),_raphael_start,__start)
-+
- LDFLAGS_KERNEL_GEN = \
- 	-nostdlib \
- 	-fapple-kext \
--	-Wl,-e,__start \
-+	-Wl,-e,$(KERNEL_ENTRY_SYMBOL) \
- 	-Wl,-sectalign,__TEXT,__text,0x1000 \
- 	-Wl,-sectalign,__DATA,__common,0x1000 \
- 	-Wl,-sectalign,__DATA,__bss,0x1000 \
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 index f96a24595c2abd134f7af2526b88808514d61252..079d436471ce7c45497fa91ab8cc0e056ebbd114 100644
 --- a/osfmk/arm/arm_init.c
@@ -161,41 +316,143 @@ index f96a24595c2abd134f7af2526b88808514d61252..079d436471ce7c45497fa91ab8cc0e05
  	machine_startup(args);
  }
  
-diff --git a/osfmk/arm64/raphael_start.s b/osfmk/arm64/raphael_start.s
+diff --git a/osfmk/arm64/generic_arm64_support.c b/osfmk/arm64/generic_arm64_support.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..54c94de71de3827f2165e36f319c72b4d35cea80
+index 0000000000000000000000000000000000000000..6a175958060d22d22d65df4f54bdf5b11a99004c
 --- /dev/null
-+++ b/osfmk/arm64/raphael_start.s
-@@ -0,0 +1,39 @@
++++ b/osfmk/arm64/generic_arm64_support.c
+@@ -0,0 +1,38 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
 +/*
-+ * raphael-ios18 T-M1-34 earliest XNU kernel entry stage marker.
++ * raphael-ios18 T-M1-35 bare-metal ARM64 support routines.
 + *
-+ * On the VMAPPLE build pinned by darwin-xnu-build the macOS KDK force-loads
-+ * Apple's prebuilt start.o (libVMAPPLE.os.RELEASE.a): osfmk/arm64/start.s
-+ * is marked "optional nos_arm_asm config_pmap_ppl" in osfmk/conf/files.arm64
-+ * and nos_arm_asm is not defined by config/MASTER.arm64.MacOSX, so the
-+ * open-source start.s is not compiled into kernel.macho.  The first
-+ * open-source-controlled instruction that actually executes is therefore the
-+ * kernel entry symbol selected by the linker.  Set the ARM64 entry to
-+ * _raphael_start in makedefs/MakeInc.def and hand off to Apple's prebuilt
-+ * __start after painting the earliest diagnostic color.
++ * The pinned xnu-11215 open-source tree references low-level machine routines
++ * that the Apple drop only supplies for Apple SoCs through the KDK
++ * KernelSupport archives (lib<MACHINE>.os.<CONFIG>.a):
 + *
-+ * Writes the XNU_START_ENTRY rose stage (#ff0080 -> BGRX8888 word
-+ * 0xffff0080) to the ABL continuous-splash framebuffer at physical
-+ * [0x9c000000, 0x9c9a3f80) (boards/raphael/board.toml [display]
-+ * early_fb_*, 1080x2340 stride 4320).  MMU/caches are off at kernel entry
-+ * (boot/device never writes SCTLR_EL1/TCR): the 4-byte-aligned physical
-+ * V=P word stores are Device-nGnRnE and visible without cache maintenance.
-+ * Only x9/x10/w11 are clobbered (caller-saved scratch), no stack or memory
-+ * loads are used, and x0 (boot_args) plus x1-x8, x12-x30, SP, EL and DAIF
-+ * are preserved for Apple's prebuilt __start.  No boot-arg, switch, delay
-+ * or retry is added.
++ *  - ml_enable_monitor(): called unconditionally by osfmk/arm64/arm_vm_init.c
++ *    at line 2182 and declared in osfmk/arm/machine_routines.h:1376. RAPHAEL
++ *    does not define XNU_MONITOR/PMAP_CS (no Apple PPL monitor), so there is
++ *    no monitor to enable.
++ *  - CleanPoC_DcacheRegion_Force_nopreempt_nohid(): declared in
++ *    osfmk/arm/pmap/pmap.h:864 and called by osfmk/arm/pmap/pmap.c:11018.
++ *    The non-APPLE_ARM64_ARCH_FAMILY path of osfmk/arm64/caches_asm.s
++ *    implements CleanPoC_DcacheRegion_Force() with generic dc cvac cache
++ *    maintenance; the "_nohid" variant only differs on Apple cores by
++ *    avoiding an Apple HID register toggle.
++ *
++ * This file is listed as "optional nos_arm_asm" in osfmk/conf/files.arm64,
++ * so Apple/KDK configs (which do not define nos_arm_asm) are unchanged and
++ * keep resolving these symbols from the KDK archive.
 + */
-+	.text
-+	.p2align 2
-+	.globl _raphael_start
-+_raphael_start:
++#include <mach/mach_types.h>
++#include <arm/machine_routines.h>
++#include <arm/caches_internal.h>
++#include <arm/pmap.h>
++
++void
++ml_enable_monitor(void)
++{
++}
++
++void
++CleanPoC_DcacheRegion_Force_nopreempt_nohid(vm_offset_t va, size_t length)
++{
++	CleanPoC_DcacheRegion_Force(va, length);
++}
+diff --git a/osfmk/arm64/ppl/sart.h b/osfmk/arm64/ppl/sart.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5975b6a6680a7767aac4b11c4ae8d8fe20d329b2
+--- /dev/null
++++ b/osfmk/arm64/ppl/sart.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * raphael-ios18 T-M1-35 stand-in for Apple's omitted PPL SART header.
++ * SART is an Apple-SoC DMA filter; RAPHAEL has none (no KDK). Apple/KDK
++ * configs keep the external KDK symbol declaration.
++ */
++#ifndef _ARM64_PPL_SART_H_
++#define _ARM64_PPL_SART_H_
++
++#if defined(RAPHAEL)
++static inline void
++sart_bootstrap(void)
++{
++}
++#else
++extern void sart_bootstrap(void);
++#endif
++
++#endif /* _ARM64_PPL_SART_H_ */
+diff --git a/osfmk/arm64/ppl/uat.h b/osfmk/arm64/ppl/uat.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fcfffa58b646805dafcdd7a22b478853af3ee28
+--- /dev/null
++++ b/osfmk/arm64/ppl/uat.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * raphael-ios18 T-M1-35 stand-in for Apple's omitted PPL UAT header.
++ * UAT is the Apple GPU address translator; RAPHAEL has none (no KDK).
++ * Apple/KDK configs keep the external KDK symbol declaration.
++ */
++#ifndef _ARM64_PPL_UAT_H_
++#define _ARM64_PPL_UAT_H_
++
++#if defined(RAPHAEL)
++static inline void
++uat_bootstrap(void)
++{
++}
++#else
++extern void uat_bootstrap(void);
++#endif
++
++#endif /* _ARM64_PPL_UAT_H_ */
+diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
+index ec8b5dafa6412b3c7bbaff2deeacd81b22223dfd..3a58c12ede4f30682f8bd892d56425507ca68ded 100644
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -214,6 +214,14 @@
+ /* D-Cache, 128KB for AppleH16 PCore, 8-way. 64KB for ECore, 8-way. */
+ #define MMU_CLINE   6                      /* cache line size is 1<<MMU_CLINE (64) */
+ 
++#elif defined (RAPHAEL)
++
++/* SM8150 Kryo 485 (Cortex-A76/A55): 64-byte I/D cache lines. */
++#define MMU_I_CLINE 6
++
++/* D-Cache. */
++#define MMU_CLINE   6
++
+ #elif defined (VMAPPLE)
+ 
+ /* I-Cache. */
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+index d491b9151855141aeb9e309820a9ee3dad8e4cec..2997f75a4d0e3403b5753987e6b3feb06ec66a9b 100644
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -229,6 +229,31 @@ LEXT(ResetHandlerData)
+ 	.align	3
+ 	.globl EXT(_start)
+ LEXT(_start)
++	/*
++	 * raphael-ios18 T-M1-35 earliest XNU kernel entry stage marker.
++	 *
++	 * Open-source start.s is now the kernel entry on the bare-metal RAPHAEL
++	 * machine config (nos_arm_asm, no KDK). At this point the MMU and caches
++	 * are still off (boot/device never writes SCTLR_EL1/TCR), so the
++	 * 4-byte-aligned physical V=P word stores to the ABL continuous-splash
++	 * framebuffer [0x9c000000, 0x9c9a3f80) (board.toml [display]
++	 * early_fb_*: 1080x2340 stride 4320) are Device-nGnRnE and visible
++	 * without cache maintenance. Paint the BGRX8888 rose XNU_START_ENTRY
++	 * (logical #ff0080 -> word 0xffff0080) before any stack or memory load.
++	 *
++	 * Only scratch x9/x10/w11 are clobbered; x0 (boot_args), x1-x8,
++	 * x12-x30, SP, EL and DAIF are preserved for start_first_cpu. No
++	 * boot-arg, switch, delay or retry is added.
++	 */
 +	movz	x9, #0x9c00, lsl #16
 +	movz	x10, #0x9c9a, lsl #16
 +	movk	x10, #0x3f80
@@ -205,16 +462,144 @@ index 0000000000000000000000000000000000000000..54c94de71de3827f2165e36f319c72b4
 +	str	w11, [x9], #4
 +	cmp	x9, x10
 +	b.lo	1b
-+	b	__start
+ 	b	EXT(start_first_cpu)
+ 
+ 
+diff --git a/osfmk/arm64/tunables/tunables.s b/osfmk/arm64/tunables/tunables.s
+new file mode 100644
+index 0000000000000000000000000000000000000000..1de2d8bf70fd02253074e41c44de6e13673e5304
+--- /dev/null
++++ b/osfmk/arm64/tunables/tunables.s
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * raphael-ios18 T-M1-35 stand-in for osfmk/arm64/tunables/tunables.s,
++ * which Apple omits from the open-source XNU drop (Apple configs use KDK
++ * start.o and never assemble open-source osfmk/arm64/start.s).
++ *
++ * Open-source start.s includes this file and expands APPLY_TUNABLES with
++ * x12 (MIDR), x13 and x14. Apple's version applies per-SoC HID/CPMU
++ * chicken-bit tunables; bare-metal RAPHAEL has no such Apple registers, so
++ * the macro is intentionally empty (no instructions, no boot-arg/switch).
++ */
++.macro APPLY_TUNABLES midr, tmp, tmp2
++.endmacro
 diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
-index 08e03e5ff0c57cc3b4fe747df273b8dbd695e6eb..c3d470b26e3ec91b12d4cdf981f1a835c69e6d91 100644
+index 08e03e5ff0c57cc3b4fe747df273b8dbd695e6eb..8d98c8f2906eee1bfa1d471fbec36ba099a927ff 100644
 --- a/osfmk/conf/files.arm64
 +++ b/osfmk/conf/files.arm64
-@@ -61,6 +61,7 @@ osfmk/arm64/gxf_exceptions.s	optional nos_arm_asm
- osfmk/arm64/lowmem_vectors.c	standard
- osfmk/arm64/sleh.c			standard
- osfmk/arm64/start.s	optional nos_arm_asm config_pmap_ppl
-+osfmk/arm64/raphael_start.s	standard
- osfmk/arm64/pinst.s	optional nos_arm_asm
- osfmk/arm64/cswitch.s	optional nos_arm_asm
- osfmk/arm/machine_cpuid.c	standard
+@@ -33,10 +33,9 @@ osfmk/arm64/WKdmCompress_4k.s	standard
+ osfmk/arm64/WKdmData.s		standard
+ osfmk/arm64/lz4_decode_arm64.s  standard
+ osfmk/arm64/lz4_encode_arm64.s  standard
+-osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl
+-osfmk/arm64/amcc_rorgn_ppl_amcc.c optional nos_arm_asm config_pmap_ppl
+-osfmk/arm64/amcc_rorgn_ppl_ctrr3.c optional nos_arm_asm config_pmap_ppl
+-osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
++# Apple AMCC/CTRR read-only region sources (amcc_rorgn_*.c) are not in the
++# open-source XNU drop; Apple configs (no nos_arm_asm) get them from KDK
++# KernelSupport. RAPHAEL bare metal has no KTRR/CTRR and uses open-source pmap.
+ osfmk/arm64/bcopy.s standard
+ osfmk/arm64/bzero.s standard
+ osfmk/arm/caches.c		standard
+@@ -70,6 +69,7 @@ osfmk/arm64/machine_routines.c		standard
+ osfmk/arm64/machine_routines_asm.s	optional nos_arm_asm
+ osfmk/arm64/machine_task.c		standard
+ osfmk/arm/machine_routines_apple.c	optional nos_arm_asm
++osfmk/arm64/generic_arm64_support.c	optional nos_arm_asm
+ osfmk/arm/pal_routines.c		standard
+ osfmk/arm/preemption_disable.c	standard
+ osfmk/arm64/mcount.s		optional profile
+diff --git a/pexpert/pexpert/arm64/Makefile b/pexpert/pexpert/arm64/Makefile
+index aba5c0542c4bc6910661f473e5b306de2d07dd48..e6593d9be76ced2d4b7d28f4808fbeb1f83a70c1 100644
+--- a/pexpert/pexpert/arm64/Makefile
++++ b/pexpert/pexpert/arm64/Makefile
+@@ -20,6 +20,7 @@ PRIVATE_KERNELFILES = \
+ 	H14.h \
+ 	H15.h \
+ 	H16.h \
++	RAPHAEL.h \
+ 	VMAPPLE.h
+ 
+ 
+diff --git a/pexpert/pexpert/arm64/RAPHAEL.h b/pexpert/pexpert/arm64/RAPHAEL.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d434302ca290452cc4a2d7403b03bdb1615f6a5
+--- /dev/null
++++ b/pexpert/pexpert/arm64/RAPHAEL.h
+@@ -0,0 +1,45 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * raphael-ios18 T-M1-35 bare-metal RAPHAEL (SM8150) machine header.
++ *
++ * Minimal board definitions for the open-source ARM64 XNU startup/pmap path.
++ * Unlike apple_arm64_common.h/H*.h and VMAPPLE.h this header deliberately
++ * defines neither VMAPPLE/APPLEVIRTUALPLATFORM nor the Apple PAC/CPMU/HID
++ * feature macros: SM8150 is a bare-metal Qualcomm Kryo 485 (Cortex-A76/A55)
++ * SoC with no Apple EL2 PAC/GIC/CPMU service and no KDK force-load.
++ *
++ *   - NO_MONITOR: no Apple EL3 monitor; osfmk/arm64/cpu.c:1206 requires
++ *     NO_MONITOR or MONITOR.
++ *   - NO_ECORE: no Apple P/E core names; ml_parse_cpu_topology derives
++ *     cluster ids from the ADT cluster-type (board.toml [cpu]).
++ *   - __ARM_PAN_AVAILABLE__: ARMv8.2 PAN is present on Cortex-A76/A55 and
++ *     arm_init()/copyio depend on it.
++ *   - ARM_ARCH_TIMER: use the architected generic timer (CNTVCT/CNTKCTL),
++ *     not Apple ACNTVCT/AGTCNT registers.
++ *   - __ARM_ARCH__/__ARM_VMSA__ 8, __ARM_VFP__ 4, __ARM_DEBUG__ 7 and
++ *     __ARM_COHERENT_CACHE__ 1 match the architectural baseline values in
++ *     pinned xnu-11215 pexpert/pexpert/arm64/apple_arm64_common.h:32-38.
++ *     __ARM_COHERENT_IO__/__ARM_IC_NOALIAS_ICACHE__ are intentionally not
++ *     claimed: Qualcomm I/O is not fully coherent and the generic cache
++ *     maintenance paths perform the required dc/ic operations.
++ *   - __ARM_ARCH_8_2__=1 is supplied by makedefs/MakeInc.def
++ *     MACHINE_FLAGS_ARM64_RAPHAEL together with -mcpu=cortex-a76, which
++ *     disables PAC emission/__has_feature(ptrauth_calls) while enabling the
++ *     ARMv8.2 UAO/LSE paths used by cswitch.s/machine_routines_asm.c.
++ */
++#ifndef _PEXPERT_ARM64_RAPHAEL_H
++#define _PEXPERT_ARM64_RAPHAEL_H
++
++#define RAPHAEL                          1
++#define NO_MONITOR                       1
++#define NO_ECORE                         1
++#define __ARM_PAN_AVAILABLE__            1
++#define ARM_ARCH_TIMER
++
++#define __ARM_ARCH__                     8
++#define __ARM_VMSA__                     8
++#define __ARM_VFP__                      4
++#define __ARM_COHERENT_CACHE__           1
++#define __ARM_DEBUG__                    7
++
++#endif /* !_PEXPERT_ARM64_RAPHAEL_H */
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+index 1579352386615f19ac5db3b8a072a5304e5d80b2..1e6776ab626edea9aac33a1b6a907a34da4af4e4 100644
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -237,6 +237,25 @@
+ 
+ 
+ 
++#ifdef ARM64_BOARD_CONFIG_RAPHAEL
++#include <pexpert/arm64/RAPHAEL.h>
++
++/*
++ * raphael-ios18 T-M1-35 bare-metal SM8150 board configuration.
++ * MAX_L2_CLINE=6: 64-byte cache lines on Kryo 485 (Cortex-A76/A55); see
++ * osfmk/arm64/proc_reg.h MMU_CLINE/MMU_I_CLINE.
++ * MAX_CPUS=8: board.toml [cpu].core_count=8.
++ * MAX_CPU_CLUSTERS=2: D22AP-derived ADT CPU nodes carry P/E cluster-type;
++ * ml_parse_cpu_topology() with !HAS_CLUSTER maps P->1 and E->0.
++ * CORE_NCTRS=2: required by osfmk/arm64/machine_kpc.h:37 even when CPU
++ * counters are disabled (CPU_COUNTERS_BASE is empty).
++ */
++#define MAX_L2_CLINE                   6
++#define MAX_CPUS                       8
++#define MAX_CPU_CLUSTERS               2
++#define CORE_NCTRS                     2
++#endif /* ARM64_BOARD_CONFIG_RAPHAEL */
++
+ #ifdef ARM64_BOARD_CONFIG_VMAPPLE
+ #include <pexpert/arm64/VMAPPLE.h>
+ 

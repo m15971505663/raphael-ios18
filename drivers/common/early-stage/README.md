@@ -8,7 +8,7 @@ fault page codec/painter, bounded ABL continuous-splash framebuffer writer
 and XNU kernel-entry/`arm_init`-entry markers. It is consumed by `boot/device`
 (boot-chain checkpoints, exception vectors/fault page, persistent stage1
 colors), `drivers/board/raphael/bringup` (XNU bring-up checkpoints), and the
-`core/0001` XNU patch (`osfmk/arm64/raphael_start.s` entry marker and
+`core/0001` XNU patch (open-source `osfmk/arm64/start.s` entry marker and
 `arm_init` entry blue marker), so the color map, patterns and framebuffer
 geometry exist in one place.
 
@@ -71,7 +71,7 @@ region.
 | `BOOT_PAYLOAD_OK` | stage0 payload parsed + next_entry checked | cyan `#00ffff` | `0xff00ffff` |
 | `BOOT_STAGE1_READY` | `raphael_device_stage1` entered (persistent through handoff storage/prepare; storage lookup failure uses green + failure band) | green `#00ff00` | `0xff00ff00` |
 | `BOOT_STAGE1_PREPARED` | stage1 prepare passed, about to jump XNU | light green `#80ff80` | `0xff80ff80` |
-| `XNU_START_ENTRY` | XNU linker entry `_raphael_start` reached before KDK `start.o` (MMU/caches off, boot_args `x0` preserved; T-M1-34) | rose `#ff0080` | `0xffff0080` |
+| `XNU_START_ENTRY` | XNU open-source `start.s` `_start` reached before `start_first_cpu` (RAPHAEL bare-metal, no KDK; MMU/caches off, boot_args `x0` preserved; T-M1-35) | rose `#ff0080` | `0xffff0080` |
 | `XNU_BOOT_ARGS` | XNU `arm_init` entry reached and/or bringup boot_args accepted (written twice, idempotent) | blue `#0000ff` | `0xff0000ff` |
 | `XNU_CLOCK_RPMH` | clock-rpmh init completed | magenta `#ff00ff` | `0xffff00ff` |
 | `XNU_PLATFORM` | platform init completed | orange `#ff8000` | `0xffff8000` |
@@ -179,20 +179,21 @@ message.
   30-byte record with CRC; `raphael_early_stage_fault()` validates the view
   and grid geometry before filling white and painting black cells; invalid
   views/records/too-small geometry write nothing.
-- `XNU_START_ENTRY` rose is written by the assembly entry stub
-  `osfmk/arm64/raphael_start.s` added by `core/0001` (`XNU_START_ENTRY`
+- `XNU_START_ENTRY` rose is written at the start of the open-source
+  `osfmk/arm64/start.s` `_start` (`LEXT(_start)` before
+  `b EXT(start_first_cpu)`) added by `core/0001` (`XNU_START_ENTRY`
   `#ff0080` -> BGRX word `0xffff0080`, test-synced in `tests/test_early_stage.py`).
-  On the pinned VMAPPLE build the KDK force-loads Apple's prebuilt
-  `start.o` (`libVMAPPLE.os.RELEASE.a`) and `osfmk/arm64/start.s` is marked
-  `optional nos_arm_asm config_pmap_ppl` without `nos_arm_asm`, so the
-  open-source `start.s` is never compiled into `kernel.macho`. The stub is
-  the ARM64 linker entry (`KERNEL_ENTRY_SYMBOL = _raphael_start` in
-  `makedefs/MakeInc.def`) and branches to the prebuilt `__start`. It runs
-  with the MMU/caches off (boot chain never writes SCTLR/TCR), uses
-  pure physical V=P 4-byte-aligned Device-nGnRnE word stores to
+  T-M1-35 adds the bare-metal SM8150 `RAPHAEL` machine config
+  (`config/MASTER.arm64.raphael`, `nos_arm_asm` + `nos_arm_pmap`, no
+  VMAPPLE/PAC/KDK): open-source `start.s`/asm/pmap are compiled and linked
+  with the baseline `-Wl,-e,__start` entry, while the `darwin-xnu-build`
+  `link_kdk.patch` filter excludes `RAPHAEL`. The marker runs with the
+  MMU/caches off (boot chain never writes SCTLR/TCR), uses pure physical
+  V=P 4-byte-aligned Device-nGnRnE word stores to
   `[0x9c000000, 0x9c9a3f80)`, clobbers only `x9/x10/w11`, does no memory
   loads, and preserves `x0` (boot_args), all other registers, SP, EL and
-  DAIF. No cache maintenance is needed on this MMU-off path.
+  DAIF. No cache maintenance is needed on this MMU-off path. The T-M1-34
+  `raphael_start.s`/`_raphael_start` linker entry override is removed.
 - `raphael_early_stage_write_xnu_entry()` writes the `XNU_BOOT_ARGS` blue
   stage through the supplied view and, on AArch64, cleans+invalidates the
   active frame's cache lines to PoC using `CTR_EL0.DminLine` and
@@ -258,11 +259,12 @@ pipeline still scanning out the `cont_splash_region` framebuffer in BGRX
 order. Visibility after `fastboot boot` was observed on device in T-M1-16
 retry-5b/retry-6 (`调试记录/2026-12-30-m1-ram-smoke/retry-5b/`,
 `retry-6/`). T-M1-33 corrections and the fault page are host/CI verified
-until T-M1-16 retry-8. The `XNU_START_ENTRY` stub executes before KDK
-`start.o` and before XNU configures EL1; if ABL entered EL2 the boot chain's
-`VBAR_EL2` catches an EL2 fault. Once the KDK prebuilt `start.o` overwrites
-`VBAR_EL1` with its low-vector spin loop, a fault there leaves the last
-screen color (rose) until watchdog; `arm_init`'s blue marker proves the KDK
-startup returned to compiled XNU code. The original T-M1-34 idea of editing
-`osfmk/arm64/start.s` cannot take effect on the pinned VMAPPLE/KDK build,
-and the KDK `start.o` internal map/MMU-on points are not source-instrumentable.
+until T-M1-16 retry-9. The `XNU_START_ENTRY` marker executes in the
+open-source `start.s` `_start` before XNU configures EL1; if ABL entered EL2
+the boot chain's `VBAR_EL2` catches an EL2 fault. Open-source
+`start_first_cpu` installs `LowExceptionVectorBase` (a `b .` spin) as
+`VBAR_EL1` before any MMU/stack setup and later installs the real exception
+vectors, so a fault before `arm_init` leaves the last screen color (rose)
+until watchdog; `arm_init`'s blue marker proves open-source startup reached
+compiled `arm_init`. No intermediate map/MMU-on colors are implemented
+(rose-to-blue is the finest source-controlled coverage).

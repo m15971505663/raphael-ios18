@@ -491,7 +491,9 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         self.assertGreaterEqual(fb_base, dram_base)
         self.assertLessEqual(fb_base + fb_frame, dram_base + xnu_size)
         self.assertLess(0x80080000, fb_base)
-        xnu = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))["bringup"]
+        xnu_pins = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))
+        xnu = xnu_pins["bringup"]
+        self.assertEqual(xnu_pins["config"]["machine_config"], "RAPHAEL")
         self.assertIn("osfmk/arm/io_map.c:88-135", xnu["stage_display_io_map_source"])
         self.assertIn("osfmk/arm64/machine_routines.c:1788-1794",
                       xnu["stage_display_io_map_source"])
@@ -504,6 +506,8 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
             "early_entry_stub_source",
             "early_entry_kdk_source",
             "early_entry_boot_state_source",
+            "baremetal_machine_config_source",
+            "baremetal_support_source",
         ):
             self.assertIsInstance(xnu.get(key), str, key)
             self.assertTrue(xnu[key].strip(), key)
@@ -511,11 +515,17 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         self.assertIn("osfmk/arm64/start.s:560-583,585-619", xnu["early_marker_bootstrap_source"])
         self.assertIn("proc_reg.h:667-671,1614-1621", xnu["early_marker_cache_source"])
         self.assertIn("booting.rst:75-86,135-140,160-176", xnu["early_marker_boot_el_source"])
-        self.assertIn("osfmk/arm64/raphael_start.s", xnu["early_entry_stub_source"])
-        self.assertIn("osfmk/conf/files.arm64:63-64", xnu["early_entry_stub_source"])
-        self.assertIn("makedefs/MakeInc.def:723-727", xnu["early_entry_stub_source"])
+        self.assertIn("osfmk/arm64/start.s", xnu["early_entry_stub_source"])
+        self.assertNotIn("raphael_start.s", xnu["early_entry_stub_source"])
+        self.assertIn("config/MASTER.arm64.raphael", xnu["early_entry_stub_source"])
+        self.assertIn("osfmk/conf/files.arm64:62", xnu["early_entry_stub_source"])
+        self.assertIn("makedefs/MakeInc.def:730", xnu["early_entry_stub_source"])
+        self.assertIn("config/MASTER.arm64.raphael", xnu["baremetal_machine_config_source"])
+        self.assertIn("RAPHAEL.h", xnu["baremetal_machine_config_source"])
+        self.assertIn("generic_arm64_support.c", xnu["baremetal_support_source"])
         self.assertIn("patches/README.md:68-72", xnu["early_entry_kdk_source"])
         self.assertIn("start.o", xnu["early_entry_kdk_source"])
+        self.assertIn("RAPHAEL not matched", xnu["early_entry_kdk_source"])
         self.assertIn("booting.rst:75-86,160-176", xnu["early_entry_boot_state_source"])
 
     def test_facts_header_matches_board_toml(self) -> None:
@@ -1138,15 +1148,65 @@ def _added_text(section: str) -> str:
     )
 
 
-def _entry_stub_instructions(source: str) -> list[str]:
+def _strip_c_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _diff_new_text(section: str) -> str:
+    """Reconstruct the post-patch text visible in one unified-diff section."""
+    lines: list[str] = []
+    for raw in section.splitlines():
+        if raw.startswith((
+            "diff --git ", "index ", "--- ", "+++ ", "new file mode ",
+            "deleted file mode ", "similarity index ", "rename ", "@@ ",
+        )):
+            continue
+        if raw.startswith("+"):
+            lines.append(raw[1:])
+        elif raw.startswith("-"):
+            continue
+        elif raw.startswith(" "):
+            lines.append(raw[1:])
+        elif raw.startswith("\\"):
+            continue
+    return "\n".join(lines)
+
+
+def _added_text(section: str) -> str:
+    return "\n".join(
+        line[1:]
+        for line in section.splitlines()
+        if line.startswith("+") and not line.startswith("+++")
+    )
+
+
+def _removed_text(section: str) -> str:
+    return "\n".join(
+        line[1:]
+        for line in section.splitlines()
+        if line.startswith("-") and not line.startswith("---")
+    )
+
+
+def _entry_marker_instructions(source: str) -> list[str]:
     instrs: list[str] = []
+    in_comment = False
     for raw in source.splitlines():
         line = raw.strip()
-        if not line or line.startswith(("/*", "*", "//", "#")):
+        if not line:
             continue
-        if line.endswith("*/") or line.startswith("."):
+        if in_comment:
+            if "*/" in line:
+                in_comment = False
             continue
-        if line.endswith(":"):
+        if line.startswith("/*"):
+            if "*/" not in line:
+                in_comment = True
+            continue
+        if line.startswith(("//", "*")):
+            continue
+        if line.endswith(":") or line.startswith("LEXT("):
             instrs.append(line)
             continue
         parts = line.split(None, 1)
@@ -1156,253 +1216,669 @@ def _entry_stub_instructions(source: str) -> list[str]:
     return instrs
 
 
+EXPECTED_CORE0001_FILES = [
+    ("config/MASTER.arm64.raphael", "config/MASTER.arm64.raphael"),
+    ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
+    ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
+    ("osfmk/arm64/generic_arm64_support.c", "osfmk/arm64/generic_arm64_support.c"),
+    ("osfmk/arm64/ppl/sart.h", "osfmk/arm64/ppl/sart.h"),
+    ("osfmk/arm64/ppl/uat.h", "osfmk/arm64/ppl/uat.h"),
+    ("osfmk/arm64/proc_reg.h", "osfmk/arm64/proc_reg.h"),
+    ("osfmk/arm64/start.s", "osfmk/arm64/start.s"),
+    ("osfmk/arm64/tunables/tunables.s", "osfmk/arm64/tunables/tunables.s"),
+    ("osfmk/conf/files.arm64", "osfmk/conf/files.arm64"),
+    ("pexpert/pexpert/arm64/Makefile", "pexpert/pexpert/arm64/Makefile"),
+    ("pexpert/pexpert/arm64/RAPHAEL.h", "pexpert/pexpert/arm64/RAPHAEL.h"),
+    ("pexpert/pexpert/arm64/board_config.h", "pexpert/pexpert/arm64/board_config.h"),
+]
+
+FORBIDDEN_RAPHAEL_DEFINES = (
+    "VMAPPLE",
+    "APPLEVIRTUALPLATFORM",
+    "CPU_HAS_APPLE_PAC",
+    "HAS_APPLE_PAC",
+    "HAS_PARAVIRTUALIZED_PAC",
+    "APPLE_ARM64_ARCH_FAMILY",
+    "XNU_MONITOR",
+    "PMAP_CS",
+    "PMAP_CS_ENABLE",
+    "HAS_CLUSTER",
+    "HAS_IPI",
+    "HAS_GIC_V3",
+    "HAS_ARM_FEAT_SME",
+    "HAS_ARM_FEAT_SSBS2",
+    "HAS_APPLE_GENERIC_TIMER",
+    "HAS_ACNTVCT",
+    "KERNEL_INTEGRITY_KTRR",
+    "KERNEL_INTEGRITY_CTRR",
+    "PL011_UART",
+    "PLATFORM_PANIC_LOG_DISABLED",
+    "__ARM_COHERENT_IO__",
+    "__ARM_IC_NOALIAS_ICACHE__",
+    "__ARM_16K_PG__",
+    "__ARM64_PMAP_SUBPAGE_L1__",
+    "__ARM_42BIT_PA_SPACE__",
+    "__ARM_RANGE_TLBI__",
+    "ARM_PARAMETERIZED_PMAP",
+    "__ARM_MIXED_PAGE_SIZE__",
+)
+
+
 def validate_xnu_entry_patch(patch: str) -> list[str]:
-    """Validate T-M1-34 entry stub, build wiring and no start.s edits."""
+    """Validate T-M1-35 bare-metal RAPHAEL config and open-source start.s marker."""
     errors: list[str] = []
     changed = re.findall(r"^diff --git a/(\S+) b/(\S+)$", patch, re.M)
-    expected_files = [
-        ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
-        ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
-        ("osfmk/arm64/raphael_start.s", "osfmk/arm64/raphael_start.s"),
-        ("osfmk/conf/files.arm64", "osfmk/conf/files.arm64"),
-    ]
-    if changed != expected_files:
+    if changed != EXPECTED_CORE0001_FILES:
         errors.append(
-            f"core/0001 changed files must be {expected_files}, got {changed}"
+            f"core/0001 changed files must be {EXPECTED_CORE0001_FILES}, got {changed}"
         )
-    if any("start.s" in pair and "raphael_start.s" not in pair for pair in changed):
-        errors.append("open-source start.s is not compiled on VMAPPLE; must not be patched")
+    body = patch[patch.find("diff --git ") :] if "diff --git " in patch else ""
+    for forbidden in ("raphael_start", "_raphael_start", "KERNEL_ENTRY_SYMBOL"):
+        if forbidden in body:
+            errors.append(f"core/0001 must not reference removed T-M1-34 entry override {forbidden!r}")
 
-    stub = _patch_section(patch, "osfmk/arm64/raphael_start.s")
-    if stub is None:
-        errors.append("missing osfmk/arm64/raphael_start.s diff in core/0001")
+    # config/MASTER.arm64.raphael
+    config_sec = _patch_section(patch, "config/MASTER.arm64.raphael")
+    if config_sec is None:
+        errors.append("missing config/MASTER.arm64.raphael diff in core/0001")
     else:
-        if "new file mode 100644" not in stub:
-            errors.append("raphael_start.s must be a new file")
-        source = _added_text(stub)
-        if ".globl _raphael_start" not in source:
-            errors.append("raphael_start.s must export _raphael_start")
-        if "_raphael_start:" not in source:
-            errors.append("raphael_start.s missing _raphael_start label")
-        board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
-        fb_base = int(board["early_fb_base"], 16)
-        frame_bytes = board["early_fb_stride"] * board["early_fb_height"]
-        fb_end = fb_base + frame_bytes
-        word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"]
-        assert fb_base == 0x9C000000 and fb_end == 0x9C9A3F80
-        expected_instrs = [
-            "_raphael_start:",
-            "movz x9, #0x9c00, lsl #16",
-            "movz x10, #0x9c9a, lsl #16",
-            "movk x10, #0x3f80",
-            "movz w11, #0xffff, lsl #16",
-            "movk w11, #0x0080",
-            "1:",
-            "str w11, [x9], #4",
-            "cmp x9, x10",
-            "b.lo 1b",
-            "b __start",
-        ]
-        instrs = _entry_stub_instructions(source)
-        if instrs != expected_instrs:
-            errors.append(
-                f"raphael_start.s instruction sequence mismatch: {instrs}"
-            )
-        if word != 0xFFFF0080:
-            errors.append("XNU_START_ENTRY BGRX word drifted from 0xffff0080")
-        if fb_end != 0x9C9A3F80:
-            errors.append("entry fill end address drifted from 0x9c9a3f80")
-        allowed_mnemonics = {"_raphael_start:", "1:", "movz", "movk", "str", "cmp", "b.lo", "b"}
-        allowed_regs = {"x9", "x10", "w11"}
-        for instr in instrs:
-            mnemonic = instr.split()[0]
-            if mnemonic not in allowed_mnemonics:
-                errors.append(f"forbidden entry stub instruction: {instr}")
-                continue
-            if mnemonic in {"movz", "movk"} and not re.match(
-                rf"^{mnemonic} (x9|x10|w11),? ", instr
-            ):
-                errors.append(f"entry stub immediate targets wrong register: {instr}")
-            regs = set(re.findall(r"\b(?:x|w)\d+\b", instr))
-            # post-index 'w11' and pointer 'x9' are the allowed registers; memory
-            # syntax does not contain sp/lr. Compare against destination too.
-            if not regs.issubset(allowed_regs):
-                errors.append(f"entry stub clobbers forbidden register: {instr}")
-            if any(tok in instr for tok in ("sp", "lr", "xzr")):
-                errors.append(f"entry stub touches stack/lr/xzr: {instr}")
-            if any(
-                bad in instr
-                for bad in (
-                    "ldr", "ldp", "ldur", "stp", "stur", "stxr", "ldxr",
-                    "dc ", "ic ", "mrs", "msr", "isb", "dsb", "dmb",
-                    "bl ", "blr", "ret", "br ", "wfe", "wfi",
-                )
-            ):
-                errors.append(f"entry stub uses forbidden instruction: {instr}")
-        code_only = "\n".join(
-            line
-            for line in source.splitlines()
-            if not line.strip().startswith(("/*", "*", "//"))
-        )
-        for forbidden in (
-            "PE_parse_boot_argn", "getenv", "sysctl", "boot-arg", "uart",
-            "delay(", "retry", "while", "for (",
+        if "new file mode 100644" not in config_sec:
+            errors.append("config/MASTER.arm64.raphael must be a new file")
+        source = _added_text(config_sec)
+        kb_lines = [line for line in source.splitlines() if line.startswith("#  KERNEL_BASE =")]
+        if len(kb_lines) != 1:
+            errors.append(f"MASTER.arm64.raphael must define KERNEL_BASE once, got {kb_lines!r}")
+        else:
+            for token in ("arm64", "config_pmap_ppl", "nos_arm_asm", "nos_arm_pmap"):
+                if token not in kb_lines[0]:
+                    errors.append(f"MASTER.arm64.raphael KERNEL_BASE missing {token!r}")
+            if "VMAPPLE" in kb_lines[0] or "APPLEVIRTUALPLATFORM" in kb_lines[0]:
+                errors.append("MASTER.arm64.raphael KERNEL_BASE must not select VMAPPLE/APPLEVIRTUALPLATFORM")
+        fs_lines = [line for line in source.splitlines() if line.startswith("#  FILESYS_BASE =")]
+        if len(fs_lines) != 1 or "raphael_hfs" not in fs_lines[0]:
+            errors.append("MASTER.arm64.raphael FILESYS_BASE must include raphael_hfs exactly once")
+        cc_lines = [line for line in source.splitlines() if "CPU_COUNTERS_BASE =" in line]
+        if len(cc_lines) != 1 or not re.search(r"CPU_COUNTERS_BASE\s*=\s*\[\s*\]", cc_lines[0]):
+            errors.append("MASTER.arm64.raphael CPU_COUNTERS_BASE must be empty [ ] (no Apple CPMU)")
+        if "config_cpu_counters" in source:
+            errors.append("MASTER.arm64.raphael must not enable config_cpu_counters (Apple PMCR)")
+        for token in ("VMAPPLE", "APPLEVIRTUALPLATFORM"):
+            if token in source:
+                errors.append(f"MASTER.arm64.raphael must not contain {token!r}")
+
+    # pexpert/pexpert/arm64/RAPHAEL.h
+    rh = _patch_section(patch, "pexpert/pexpert/arm64/RAPHAEL.h")
+    if rh is None:
+        errors.append("missing pexpert/pexpert/arm64/RAPHAEL.h diff in core/0001")
+    else:
+        if "new file mode 100644" not in rh:
+            errors.append("RAPHAEL.h must be a new file")
+        code = _strip_c_comments(_added_text(rh))
+        required = {
+            "RAPHAEL": r"^\s*#\s*define\s+RAPHAEL\s+1\s*$",
+            "NO_MONITOR": r"^\s*#\s*define\s+NO_MONITOR\s+1\s*$",
+            "NO_ECORE": r"^\s*#\s*define\s+NO_ECORE\s+1\s*$",
+            "__ARM_PAN_AVAILABLE__": r"^\s*#\s*define\s+__ARM_PAN_AVAILABLE__\s+1\s*$",
+            "ARM_ARCH_TIMER": r"^\s*#\s*define\s+ARM_ARCH_TIMER\s*$",
+            "__ARM_ARCH__": r"^\s*#\s*define\s+__ARM_ARCH__\s+8\s*$",
+            "__ARM_VMSA__": r"^\s*#\s*define\s+__ARM_VMSA__\s+8\s*$",
+            "__ARM_VFP__": r"^\s*#\s*define\s+__ARM_VFP__\s+4\s*$",
+            "__ARM_COHERENT_CACHE__": r"^\s*#\s*define\s+__ARM_COHERENT_CACHE__\s+1\s*$",
+            "__ARM_DEBUG__": r"^\s*#\s*define\s+__ARM_DEBUG__\s+7\s*$",
+        }
+        for name, pattern in required.items():
+            if not re.search(pattern, code, re.M):
+                errors.append(f"RAPHAEL.h missing required definition {name}")
+        for name in FORBIDDEN_RAPHAEL_DEFINES:
+            if re.search(rf"^\s*#\s*define\s+{re.escape(name)}\b", code, re.M):
+                errors.append(f"RAPHAEL.h must not define {name}")
+
+    # pexpert/pexpert/arm64/board_config.h
+    bc = _patch_section(patch, "pexpert/pexpert/arm64/board_config.h")
+    if bc is None:
+        errors.append("missing pexpert/pexpert/arm64/board_config.h diff in core/0001")
+    else:
+        added = _added_text(bc)
+        for token in (
+            "#ifdef ARM64_BOARD_CONFIG_RAPHAEL",
+            "#include <pexpert/arm64/RAPHAEL.h>",
         ):
-            if forbidden in code_only:
-                errors.append(f"entry stub contains forbidden token {forbidden!r}")
+            if token not in added:
+                errors.append(f"board_config.h RAPHAEL block missing {token!r}")
+        for name, value in (
+            ("MAX_L2_CLINE", "6"),
+            ("MAX_CPUS", "8"),
+            ("MAX_CPU_CLUSTERS", "2"),
+            ("CORE_NCTRS", "2"),
+        ):
+            if not re.search(rf"^\s*#define\s+{name}\s+{value}\b", added, re.M):
+                errors.append(f"board_config.h RAPHAEL block missing {name} {value}")
+        for name in ("VMAPPLE", "APPLEVIRTUALPLATFORM", "CPU_HAS_APPLE_PAC"):
+            if re.search(rf"^\s*#\s*define\s+{name}\b", _strip_c_comments(added), re.M):
+                errors.append(f"board_config.h RAPHAEL block must not define {name}")
 
-    files = _patch_section(patch, "osfmk/conf/files.arm64")
-    if files is None:
-        errors.append("missing osfmk/conf/files.arm64 diff in core/0001")
+    # pexpert/pexpert/arm64/Makefile
+    mk = _patch_section(patch, "pexpert/pexpert/arm64/Makefile")
+    if mk is None or not re.search(r"^\+\s*RAPHAEL\.h\s*\\?$", mk, re.M):
+        errors.append("pexpert/pexpert/arm64/Makefile must list RAPHAEL.h")
+
+    # osfmk/arm64/proc_reg.h
+    pr = _patch_section(patch, "osfmk/arm64/proc_reg.h")
+    if pr is None:
+        errors.append("missing osfmk/arm64/proc_reg.h diff in core/0001")
     else:
-        added = _added_text(files)
-        if added.strip() != "osfmk/arm64/raphael_start.s\tstandard":
-            errors.append(
-                f"files.arm64 must add exactly raphael_start.s standard, got {added!r}"
-            )
+        added = _added_text(pr)
+        if "#elif defined (RAPHAEL)" not in added:
+            errors.append("proc_reg.h missing RAPHAEL cache-line branch")
+        if not (
+            re.search(r"#define\s+MMU_I_CLINE\s+6\b", added)
+            and re.search(r"#define\s+MMU_CLINE\s+6\b", added)
+        ):
+            errors.append("proc_reg.h RAPHAEL branch must define MMU_I_CLINE/MMU_CLINE 6")
 
+    # makedefs/MakeInc.def
     makeinc = _patch_section(patch, "makedefs/MakeInc.def")
     if makeinc is None:
         errors.append("missing makedefs/MakeInc.def diff in core/0001")
     else:
         added = _added_text(makeinc)
-        if (
-            "KERNEL_ENTRY_SYMBOL = $(if $(filter ARM64,$(CURRENT_ARCH_CONFIG)),"
-            "_raphael_start,__start)" not in added
+        if not re.search(
+            r"^SUPPORTED_ARM64_MACHINE_CONFIGS\s*=.*\bRAPHAEL\b", added, re.M
         ):
-            errors.append("ARM64 entry symbol selector missing in MakeInc.def")
-        if "-Wl,-e,$(KERNEL_ENTRY_SYMBOL)" not in added:
-            errors.append("linker entry must use $(KERNEL_ENTRY_SYMBOL)")
-        if not ("-Wl,-e,__start" in makeinc and "-\t-Wl,-e,__start" in makeinc):
-            errors.append("baseline non-ARM64 entry line must be replaced")
+            errors.append("MakeInc.def must add RAPHAEL to SUPPORTED_ARM64_MACHINE_CONFIGS")
+        flag = re.search(r"^MACHINE_FLAGS_ARM64_RAPHAEL\s*=\s*(.+)$", added, re.M)
+        if flag is None:
+            errors.append("MakeInc.def missing MACHINE_FLAGS_ARM64_RAPHAEL")
+        else:
+            for token in (
+                "-DARM64_BOARD_CONFIG_RAPHAEL",
+                "-mcpu=cortex-a76",
+                "-D__ARM_ARCH_8_2__=1",
+            ):
+                if token not in flag.group(1):
+                    errors.append(f"MACHINE_FLAGS_ARM64_RAPHAEL missing {token!r}")
+            for bad in ("-march=armv8.5a", "sme", "CPU_HAS_APPLE_PAC", "VMAPPLE"):
+                if bad in flag.group(1):
+                    errors.append(f"MACHINE_FLAGS_ARM64_RAPHAEL must not use {bad!r}")
+        if re.search(r"^.*-Wl,-e,__start.*$", makeinc, re.M):
+            # The baseline __start entry must not be changed or re-added by this patch.
+            if any(
+                line.startswith(("+", "-")) and "-Wl,-e," in line
+                for line in makeinc.splitlines()
+            ):
+                errors.append("MakeInc.def must keep baseline -Wl,-e,__start untouched")
+        if any(
+            line.startswith("+") and ("KERNEL_ENTRY_SYMBOL" in line or "_raphael_start" in line)
+            for line in makeinc.splitlines()
+        ):
+            errors.append("MakeInc.def must not reintroduce KERNEL_ENTRY_SYMBOL/_raphael_start")
+
+    # osfmk/conf/files.arm64
+    files = _patch_section(patch, "osfmk/conf/files.arm64")
+    if files is None:
+        errors.append("missing osfmk/conf/files.arm64 diff in core/0001")
+    else:
+        added = _added_text(files)
+        removed = _removed_text(files)
+        if not re.search(
+            r"^osfmk/arm64/generic_arm64_support\.c\s+optional nos_arm_asm\s*$",
+            added,
+            re.M,
+        ):
+            errors.append("files.arm64 must add generic_arm64_support.c optional nos_arm_asm")
+        if "raphael_start.s" in files:
+            errors.append("files.arm64 must not reference raphael_start.s")
+        if any("amcc_rorgn_" in line and not line.startswith("#") for line in added.splitlines()):
+            errors.append("files.arm64 must not re-add missing Apple amcc_rorgn_* sources")
+        for missing in (
+            "amcc_rorgn_ppl.c",
+            "amcc_rorgn_ppl_amcc.c",
+            "amcc_rorgn_ppl_ctrr3.c",
+            "amcc_rorgn_common.c",
+        ):
+            if missing not in removed:
+                errors.append(f"files.arm64 must remove missing Apple source {missing}")
+        changed_files_lines = [
+            line[1:]
+            for line in files.splitlines()
+            if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
+        ]
+        if any("start.s" in line for line in changed_files_lines):
+            errors.append("files.arm64 must leave open-source start.s optional nos_arm_asm config_pmap_ppl unchanged")
+
+    # osfmk/arm64/start.s entry marker
+    start_sec = _patch_section(patch, "osfmk/arm64/start.s")
+    if start_sec is None:
+        errors.append("missing osfmk/arm64/start.s diff in core/0001")
+    else:
+        if "new file mode" in start_sec:
+            errors.append("osfmk/arm64/start.s must be patched, not replaced")
+        if "LEXT(_start)" not in start_sec or "b\tEXT(start_first_cpu)" not in start_sec:
+            errors.append("start.s entry marker must be anchored at LEXT(_start) before b EXT(start_first_cpu)")
+        new_text = _diff_new_text(start_sec)
+        lines = new_text.splitlines()
+        start_idx = next((i for i, line in enumerate(lines) if line.strip() == "LEXT(_start)"), None)
+        branch_idx = next(
+            (
+                i
+                for i in range(start_idx + 1 if start_idx is not None else 0, len(lines))
+                if lines[i].strip().startswith("b") and "EXT(start_first_cpu)" in lines[i]
+            ),
+            None,
+        )
+        if start_idx is None or branch_idx is None:
+            errors.append("start.s patched entry block missing _start/start_first_cpu branch")
+        else:
+            block = "\n".join(lines[start_idx : branch_idx + 1])
+            instrs = _entry_marker_instructions(block)
+            board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
+            fb_base = int(board["early_fb_base"], 16)
+            frame_bytes = board["early_fb_stride"] * board["early_fb_height"]
+            fb_end = fb_base + frame_bytes
+            word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"]
+            assert fb_base == 0x9C000000 and fb_end == 0x9C9A3F80
+            expected_instrs = [
+                "LEXT(_start)",
+                "movz x9, #0x9c00, lsl #16",
+                "movz x10, #0x9c9a, lsl #16",
+                "movk x10, #0x3f80",
+                "movz w11, #0xffff, lsl #16",
+                "movk w11, #0x0080",
+                "1:",
+                "str w11, [x9], #4",
+                "cmp x9, x10",
+                "b.lo 1b",
+                "b EXT(start_first_cpu)",
+            ]
+            if instrs != expected_instrs:
+                errors.append(f"start.s entry marker instruction sequence mismatch: {instrs}")
+            if word != 0xFFFF0080:
+                errors.append("XNU_START_ENTRY BGRX word drifted from 0xffff0080")
+            if fb_end != 0x9C9A3F80:
+                errors.append("entry fill end address drifted from 0x9c9a3f80")
+            # Marker instructions must be added lines (not pre-existing start.s).
+            added_instrs = _entry_marker_instructions("\n".join(lines[start_idx:branch_idx]))
+            if not set(added_instrs).issubset(set(expected_instrs[:-1])):
+                errors.append("start.s entry marker has unexpected instructions")
+            allowed_mnemonics = {"LEXT(_start)", "1:", "movz", "movk", "str", "cmp", "b.lo", "b"}
+            allowed_regs = {"x9", "x10", "w11"}
+            for instr in instrs:
+                mnemonic = instr.split()[0]
+                if mnemonic not in allowed_mnemonics:
+                    errors.append(f"forbidden entry marker instruction: {instr}")
+                    continue
+                if mnemonic in {"movz", "movk"} and not re.match(
+                    rf"^{mnemonic} (x9|x10|w11),? ", instr
+                ):
+                    errors.append(f"entry marker immediate targets wrong register: {instr}")
+                regs = set(re.findall(r"\b(?:x|w)\d+\b", instr))
+                if not regs.issubset(allowed_regs):
+                    errors.append(f"entry marker clobbers forbidden register: {instr}")
+                if any(tok in instr for tok in ("sp", "lr", "xzr")):
+                    errors.append(f"entry marker touches stack/lr/xzr: {instr}")
+                if any(
+                    bad in instr
+                    for bad in (
+                        "ldr", "ldp", "ldur", "stp", "stur", "stxr", "ldxr",
+                        "dc ", "ic ", "mrs", "msr", "isb", "dsb", "dmb",
+                        "bl ", "blr", "ret", "br ", "wfe", "wfi", "hvc", "smc",
+                        "pac", "aut",
+                    )
+                ):
+                    errors.append(f"entry marker uses forbidden instruction: {instr}")
+            code_only = _strip_c_comments(block)
+            for forbidden in (
+                "PE_parse_boot_argn", "getenv", "sysctl", "boot-arg", "uart",
+                "delay(", "retry", "while", "for (",
+            ):
+                if forbidden in code_only:
+                    errors.append(f"entry marker contains forbidden token {forbidden!r}")
+
+    # Compile-gap support files.
+    gen = _patch_section(patch, "osfmk/arm64/generic_arm64_support.c")
+    if gen is None:
+        errors.append("missing osfmk/arm64/generic_arm64_support.c diff in core/0001")
+    else:
+        if "new file mode 100644" not in gen:
+            errors.append("generic_arm64_support.c must be a new file")
+        code = _strip_c_comments(_added_text(gen))
+        if not re.search(r"\bvoid\s+ml_enable_monitor\s*\(\s*void\s*\)\s*\{\s*\}", code):
+            errors.append("generic_arm64_support.c missing no-op ml_enable_monitor()")
+        if not re.search(
+            r"\bvoid\s+CleanPoC_DcacheRegion_Force_nopreempt_nohid\s*\([^)]*\)\s*\{[^}]*CleanPoC_DcacheRegion_Force\s*\(\s*va\s*,\s*length\s*\)\s*;",
+            code,
+            re.S,
+        ):
+            errors.append("generic_arm64_support.c missing CleanPoC_DcacheRegion_Force wrapper")
+        for bad in ("hvc", "mrs", "msr"):
+            if bad in code:
+                errors.append(f"generic_arm64_support.c contains forbidden token {bad!r}")
+
+    for path, macro in (
+        ("osfmk/arm64/ppl/sart.h", "sart_bootstrap"),
+        ("osfmk/arm64/ppl/uat.h", "uat_bootstrap"),
+    ):
+        sec = _patch_section(patch, path)
+        if sec is None:
+            errors.append(f"missing {path} diff in core/0001")
+            continue
+        if "new file mode 100644" not in sec:
+            errors.append(f"{path} must be a new file")
+        code = _strip_c_comments(_added_text(sec))
+        if "#if defined(RAPHAEL)" not in code or "#else" not in code:
+            errors.append(f"{path} must provide RAPHAEL no-op and extern declaration otherwise")
+        if not re.search(
+            rf"static\s+inline\s+void\s+{macro}\s*\(\s*void\s*\)\s*\{{\s*\}}", code
+        ):
+            errors.append(f"{path} missing RAPHAEL static inline no-op {macro}()")
+        if not re.search(rf"extern\s+void\s+{macro}\s*\(\s*void\s*\)\s*;", code):
+            errors.append(f"{path} missing extern {macro}() declaration for Apple/KDK configs")
+
+    tun = _patch_section(patch, "osfmk/arm64/tunables/tunables.s")
+    if tun is None:
+        errors.append("missing osfmk/arm64/tunables/tunables.s diff in core/0001")
+    else:
+        if "new file mode 100644" not in tun:
+            errors.append("tunables.s must be a new file")
+        code = _strip_c_comments(_added_text(tun))
+        if not re.search(r"^\.macro\s+APPLY_TUNABLES\b", code, re.M) or ".endmacro" not in code:
+            errors.append("tunables.s must define empty APPLY_TUNABLES macro")
+        body = []
+        in_macro = False
+        for line in code.splitlines():
+            strip = line.strip()
+            if strip.startswith(".macro "):
+                in_macro = True
+                continue
+            if strip == ".endmacro":
+                in_macro = False
+                continue
+            if in_macro and strip:
+                body.append(strip)
+        if body:
+            errors.append(f"tunables.s APPLY_TUNABLES must be empty, got {body!r}")
+        if "hvc" in code or "mrs" in code or "msr" in code:
+            errors.append("tunables.s must not contain HVC/system-register instructions")
+    return errors
+
+
+def validate_kernel_workflow(text: str) -> list[str]:
+    errors: list[str] = []
+    if not re.search(r'^\s*MACHINE_CONFIG:\s*"RAPHAEL"\s*$', text, re.M):
+        errors.append("kernel workflow must set MACHINE_CONFIG: RAPHAEL")
+    if 'kernel.release.raphael' not in text:
+        errors.append("kernel workflow must collect kernel.release.raphael")
+    if 'kernel.release.vmapple' in text or re.search(r'MACHINE_CONFIG:\s*"VMAPPLE"', text):
+        errors.append("kernel workflow must not build/collect VMAPPLE")
+    if '--machine-config "$MACHINE_CONFIG"' not in text:
+        errors.append("kernel workflow manifest build must pass machine config")
+    return errors
+
+
+def validate_link_kdk_filter(text: str) -> list[str]:
+    errors: list[str] = []
+    if "RAPHAEL" in text:
+        errors.append("darwin-xnu-build link_kdk filter must not force-load KDK for RAPHAEL")
+    if "VMAPPLE" not in text:
+        errors.append("link_kdk filter fixture expected VMAPPLE in Apple-only filter")
     return errors
 
 
 class XnuEntryMarkerTest(unittest.TestCase):
-    def test_entry_stub_and_build_wiring(self) -> None:
+    def test_baremetal_entry_marker_and_build_wiring(self) -> None:
         patch = CORE_PATCH.read_text(encoding="utf-8")
         self.assertEqual(validate_xnu_entry_patch(patch), [])
-        self.assertNotIn("diff --git a/osfmk/arm64/start.s", patch)
-        pins = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))["bringup"]
+        self.assertIn("diff --git a/osfmk/arm64/start.s", patch)
+        pins = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))
+        self.assertEqual(pins["config"]["machine_config"], "RAPHAEL")
         for key in (
             "early_entry_stub_source",
             "early_entry_kdk_source",
             "early_entry_boot_state_source",
+            "baremetal_machine_config_source",
+            "baremetal_support_source",
         ):
-            self.assertIn(key, pins)
+            self.assertIn(key, pins["bringup"])
 
-    def test_entry_stub_patch_mutations_fail(self) -> None:
+    def test_kernel_workflow_selects_raphael(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "kernel.yml").read_text(encoding="utf-8")
+        self.assertEqual(validate_kernel_workflow(workflow), [])
+        for label, old, new in (
+            ("machine config reverted to VMAPPLE", 'MACHINE_CONFIG: "RAPHAEL"', 'MACHINE_CONFIG: "VMAPPLE"'),
+            ("kernel collection reverted to vmapple", "kernel.release.raphael", "kernel.release.vmapple"),
+        ):
+            with self.subTest(label=label):
+                self.assertIn(old, workflow)
+                mutated = workflow.replace(old, new, 1)
+                self.assertNotEqual(validate_kernel_workflow(mutated), [])
+
+    def test_link_kdk_filter_excludes_raphael(self) -> None:
+        path = ROOT / "research" / "xnu" / "darwin-xnu-build" / "patches" / "15.0" / "link_kdk.patch"
+        if not path.is_file():
+            self.skipTest("gitignored research/xnu/darwin-xnu-build checkout not present")
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(validate_link_kdk_filter(text), [])
+        mutated = text.replace("VMAPPLE,", "VMAPPLE RAPHAEL,", 1)
+        self.assertNotEqual(mutated, text)
+        self.assertNotEqual(validate_link_kdk_filter(mutated), [])
+
+    def test_baremetal_patch_mutations_fail(self) -> None:
         patch = CORE_PATCH.read_text(encoding="utf-8")
-        stub_section = _patch_section(patch, "osfmk/arm64/raphael_start.s")
-        assert stub_section is not None
+        config_sec = _patch_section(patch, "config/MASTER.arm64.raphael")
+        rheader_sec = _patch_section(patch, "pexpert/pexpert/arm64/RAPHAEL.h")
+        start_sec = _patch_section(patch, "osfmk/arm64/start.s")
+        files_sec = _patch_section(patch, "osfmk/conf/files.arm64")
+        makeinc_sec = _patch_section(patch, "makedefs/MakeInc.def")
+        gen_sec = _patch_section(patch, "osfmk/arm64/generic_arm64_support.c")
+        assert config_sec and rheader_sec and start_sec and files_sec and makeinc_sec and gen_sec
         mutations = (
+            ("missing MASTER.arm64.raphael", config_sec, ""),
             (
-                "missing stub file in patch",
-                stub_section,
+                "config drops nos_arm_asm",
+                "+#  KERNEL_BASE =    [ arm64 config_pmap_ppl medium msgb_large config_requires_u32_munging config_delay_idle_sleep config_proc_udata_storage config_uexc config_darkboot ARM_EXTRAS_BASE nos_arm_asm nos_arm_pmap ]\n",
+                "+#  KERNEL_BASE =    [ arm64 config_pmap_ppl medium msgb_large config_requires_u32_munging config_delay_idle_sleep config_proc_udata_storage config_uexc config_darkboot ARM_EXTRAS_BASE nos_arm_pmap ]\n",
+            ),
+            (
+                "config drops nos_arm_pmap",
+                "+#  KERNEL_BASE =    [ arm64 config_pmap_ppl medium msgb_large config_requires_u32_munging config_delay_idle_sleep config_proc_udata_storage config_uexc config_darkboot ARM_EXTRAS_BASE nos_arm_asm nos_arm_pmap ]\n",
+                "+#  KERNEL_BASE =    [ arm64 config_pmap_ppl medium msgb_large config_requires_u32_munging config_delay_idle_sleep config_proc_udata_storage config_uexc config_darkboot ARM_EXTRAS_BASE nos_arm_asm ]\n",
+            ),
+            (
+                "config drops config_pmap_ppl",
+                "config_pmap_ppl medium",
+                "medium",
+            ),
+            (
+                "config drops raphael_hfs",
+                " config_union_mounts config_file_leases raphael_hfs ]",
+                " config_union_mounts config_file_leases ]",
+            ),
+            (
+                "config enables Apple CPU counters",
+                "+#  CPU_COUNTERS_BASE = [ ]\n",
+                "+#  CPU_COUNTERS_BASE = [ config_cpu_counters config_pervasive_cpi config_pervasive_energy ]\n",
+            ),
+            (
+                "RAPHAEL.h still defines VMAPPLE",
+                "+#define RAPHAEL                          1\n",
+                "+#define RAPHAEL                          1\n+#define VMAPPLE 1\n",
+            ),
+            (
+                "RAPHAEL.h still defines APPLEVIRTUALPLATFORM",
+                "+#define RAPHAEL                          1\n",
+                "+#define RAPHAEL                          1\n+#define APPLEVIRTUALPLATFORM 1\n",
+            ),
+            (
+                "RAPHAEL.h still defines CPU_HAS_APPLE_PAC",
+                "+#define RAPHAEL                          1\n",
+                "+#define RAPHAEL                          1\n+#define CPU_HAS_APPLE_PAC 1\n",
+            ),
+            (
+                "RAPHAEL.h still defines HAS_PARAVIRTUALIZED_PAC",
+                "+#define RAPHAEL                          1\n",
+                "+#define RAPHAEL                          1\n+#define HAS_PARAVIRTUALIZED_PAC 1\n",
+            ),
+            (
+                "RAPHAEL.h still defines HAS_APPLE_PAC",
+                "+#define RAPHAEL                          1\n",
+                "+#define RAPHAEL                          1\n+#define HAS_APPLE_PAC 1\n",
+            ),
+            (
+                "RAPHAEL.h drops PAN",
+                "+#define __ARM_PAN_AVAILABLE__            1\n",
                 "",
             ),
             (
-                "wrong color immediate",
-                "+\tmovk\tw11, #0x0080",
-                "+\tmovk\tw11, #0x00ff",
-            ),
-            (
-                "wrong fill base",
-                "+\tmovz\tx9, #0x9c00, lsl #16",
-                "+\tmovz\tx9, #0x9c01, lsl #16",
-            ),
-            (
-                "wrong fill end",
-                "+\tmovk\tx10, #0x3f80",
-                "+\tmovk\tx10, #0x3f00",
-            ),
-            (
-                "missing handoff branch to prebuilt __start",
-                "+\tb\t__start\n",
+                "RAPHAEL.h drops NO_MONITOR",
+                "+#define NO_MONITOR                       1\n",
                 "",
             ),
             (
-                "handoff branch to wrong symbol",
-                "+\tb\t__start\n",
+                "MakeInc.def drops RAPHAEL supported config",
+                "+SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T8101 T8103 T8112 T8122 T8132 VMAPPLE RAPHAEL\n",
+                "+SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T8101 T8103 T8112 T8122 T8132 VMAPPLE\n",
+            ),
+            (
+                "MakeInc.def drops RAPHAEL flags",
+                "+MACHINE_FLAGS_ARM64_RAPHAEL = -DARM64_BOARD_CONFIG_RAPHAEL              -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1\n",
+                "",
+            ),
+            (
+                "MakeInc.def uses Apple march",
+                "-mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1",
+                "-march=armv8.5a+sme2",
+            ),
+            (
+                "MakeInc.def reintroduces KERNEL_ENTRY_SYMBOL",
+                "+# while keeping the arm64e Mach-O ABI required by the external modules.\n",
+                "+# while keeping the arm64e Mach-O ABI required by the external modules.\n+KERNEL_ENTRY_SYMBOL = _raphael_start\n",
+            ),
+            (
+                "files.arm64 drops generic support",
+                "+osfmk/arm64/generic_arm64_support.c\toptional nos_arm_asm\n",
+                "",
+            ),
+            (
+                "files.arm64 re-adds missing amcc source",
+                "+osfmk/arm64/generic_arm64_support.c\toptional nos_arm_asm\n",
+                "+osfmk/arm64/generic_arm64_support.c\toptional nos_arm_asm\n+osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm\n",
+            ),
+            (
+                "files.arm64 re-adds raphael_start.s",
+                "+osfmk/arm64/generic_arm64_support.c\toptional nos_arm_asm\n",
+                "+osfmk/arm64/raphael_start.s\tstandard\n+osfmk/arm64/generic_arm64_support.c\toptional nos_arm_asm\n",
+            ),
+            (
+                "generic support drops ml_enable_monitor",
+                "+void\n+ml_enable_monitor(void)\n+{\n+}\n",
+                "",
+            ),
+            (
+                "wrong marker color immediate",
+                "+\tmovk\tw11, #0x0080\n",
+                "+\tmovk\tw11, #0x00ff\n",
+            ),
+            (
+                "wrong marker fill base",
+                "+\tmovz\tx9, #0x9c00, lsl #16\n",
+                "+\tmovz\tx9, #0x9c01, lsl #16\n",
+            ),
+            (
+                "wrong marker fill end",
+                "+\tmovk\tx10, #0x3f80\n",
+                "+\tmovk\tx10, #0x3f00\n",
+            ),
+            (
+                "marker branch target changed",
+                " \tb\tEXT(start_first_cpu)\n",
                 "+\tb\t_raphael_start\n",
             ),
             (
-                "instruction order escaped loop before store",
+                "marker loop order reversed",
                 "+\tstr\tw11, [x9], #4\n+\tcmp\tx9, x10\n+\tb.lo\t1b\n",
                 "+\tb.lo\t1b\n+\tstr\tw11, [x9], #4\n+\tcmp\tx9, x10\n",
             ),
             (
-                "register clobber x0 boot_args",
+                "marker clobbers x0 boot_args",
                 "+\tmovz\tx9, #0x9c00, lsl #16\n",
                 "+\tmov\tx0, xzr\n+\tmovz\tx9, #0x9c00, lsl #16\n",
             ),
             (
-                "stack use added",
+                "marker uses stack",
                 "+\tstr\tw11, [x9], #4\n",
                 "+\tstp\tx29, x30, [sp, #-16]!\n+\tstr\tw11, [x9], #4\n",
             ),
             (
-                "memory load instead of store",
+                "marker uses memory load",
                 "+\tstr\tw11, [x9], #4\n",
                 "+\tldr\tw11, [x9], #4\n",
             ),
             (
-                "cache maintenance added at MMU-off entry",
-                "+\tb\t__start\n",
-                "+\tdc\tcivac, x9\n+\tdsb\tsy\n+\tb\t__start\n",
+                "marker adds cache maintenance",
+                " \tb\tEXT(start_first_cpu)\n",
+                "+\tdc\tcivac, x9\n+\tdsb\tsy\n \tb\tEXT(start_first_cpu)\n",
             ),
             (
-                "boot-arg/switch token added",
+                "marker adds HVC",
+                "+\tmovz\tx9, #0x9c00, lsl #16\n",
+                "+\thvc\t#0\n+\tmovz\tx9, #0x9c00, lsl #16\n",
+            ),
+            (
+                "marker adds PAC instruction",
+                "+\tmovz\tx9, #0x9c00, lsl #16\n",
+                "+\tpaciasp\n+\tmovz\tx9, #0x9c00, lsl #16\n",
+            ),
+            (
+                "marker adds boot-arg call",
                 "+\tmovz\tx9, #0x9c00, lsl #16\n",
                 "+\tbl\tPE_parse_boot_argn\n+\tmovz\tx9, #0x9c00, lsl #16\n",
             ),
             (
-                "files.arm64 standard wiring dropped",
-                "+osfmk/arm64/raphael_start.s\tstandard\n",
-                "",
-            ),
-            (
-                "ARM64 entry selector dropped",
-                "+KERNEL_ENTRY_SYMBOL = $(if $(filter ARM64,$(CURRENT_ARCH_CONFIG)),_raphael_start,__start)\n",
-                "",
-            ),
-            (
-                "linker entry flag stays __start",
-                "+	-Wl,-e,$(KERNEL_ENTRY_SYMBOL) \\\n",
-                "+	-Wl,-e,__start \\\n",
+                "marker moved after start_first_cpu branch",
+                " LEXT(_start)\n+\t/*\n",
+                " LEXT(_start)\n+\tb\tEXT(start_first_cpu)\n+\t/*\n",
             ),
         )
+        body_offset = patch.find("diff --git ")
+        patch_header, patch_body = patch[:body_offset], patch[body_offset:]
         for label, old, new in mutations:
             with self.subTest(label=label):
-                self.assertIn(old, patch, msg=label)
-                mutated = patch.replace(old, new, 1)
-                self.assertNotEqual(
-                    validate_xnu_entry_patch(mutated), [], msg=label
-                )
-        # Adding a start.s diff must be rejected even if otherwise valid.
-        fake = (
-            "diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s\n"
-            "--- a/osfmk/arm64/start.s\n"
-            "+++ b/osfmk/arm64/start.s\n"
-            "@@ -1 +1 @@\n"
-            "-old\n"
-            "+new\n"
-        )
-        self.assertNotEqual(validate_xnu_entry_patch(patch + fake), [])
+                self.assertIn(old, patch_body, msg=label)
+                mutated = patch_header + patch_body.replace(old, new, 1)
+                self.assertNotEqual(validate_xnu_entry_patch(mutated), [], msg=label)
 
-    def test_entry_stub_assembles_to_expected_instructions(self) -> None:
+    def test_entry_marker_assembles_to_expected_instructions(self) -> None:
         compiler = shutil.which("clang") or shutil.which("clang-18")
         if compiler is None:
             self.skipTest("clang for aarch64-none-elf not available")
         patch = CORE_PATCH.read_text(encoding="utf-8")
-        section = _patch_section(patch, "osfmk/arm64/raphael_start.s")
+        section = _patch_section(patch, "osfmk/arm64/start.s")
         assert section is not None
-        source = _added_text(section)
+        block_lines = _added_text(section).splitlines()
+        instr_lines = [
+            line for line in block_lines
+            if line.strip()
+            and not line.strip().startswith(("/*", "*", "//"))
+            and not line.strip().endswith("*/")
+        ]
+        # Drop the comment tail and keep only assembly instructions/labels.
+        asm_lines: list[str] = []
+        for line in instr_lines:
+            strip = line.strip()
+            if strip.startswith(("raphael-ios18", "Open-source", "machine config", "are still", "4-byte", "framebuffer", "early_fb", "without", "(logical", "Only scratch", "x12-x30", "boot-arg", "*/")):
+                continue
+            asm_lines.append(line)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            src = work / "raphael_start.s"
-            obj = work / "raphael_start.o"
-            src.write_text(source + "\n", encoding="utf-8")
+            src = work / "entry_marker.s"
+            src.write_text(
+                ".text\n.align 3\n.globl _start\n_start:\n"
+                + "\n".join(asm_lines)
+                + "\n\tb _start_first_cpu\n"
+                + ".globl _start_first_cpu\n_start_first_cpu:\n\tret\n",
+                encoding="utf-8",
+            )
+            obj = work / "entry_marker.o"
             cp = subprocess.run(
                 [compiler, "--target=aarch64-none-elf", "-c", str(src), "-o", str(obj)],
                 capture_output=True,
@@ -1410,11 +1886,9 @@ class XnuEntryMarkerTest(unittest.TestCase):
             )
             self.assertEqual(cp.returncode, 0, msg=cp.stderr)
             self.assertGreater(obj.stat().st_size, 0)
-            # Verify the exact encoded marker instructions and the __start
-            # branch relocation by assembling a minimal expected sequence.
             expected = work / "expected.s"
             expected.write_text(
-                ".text\n"
+                ".text\n.align 3\n.globl _start\n_start:\n"
                 "movz x9, #0x9c00, lsl #16\n"
                 "movz x10, #0x9c9a, lsl #16\n"
                 "movk x10, #0x3f80\n"
@@ -1423,7 +1897,8 @@ class XnuEntryMarkerTest(unittest.TestCase):
                 "1: str w11, [x9], #4\n"
                 "cmp x9, x10\n"
                 "b.lo 1b\n"
-                "b __start\n",
+                "b _start_first_cpu\n"
+                ".globl _start_first_cpu\n_start_first_cpu:\n\tret\n",
                 encoding="utf-8",
             )
             expected_obj = work / "expected.o"
@@ -1433,7 +1908,6 @@ class XnuEntryMarkerTest(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(cp.returncode, 0, msg=cp.stderr)
-            # Use objcopy -O binary to compare the text payloads if available.
             objcopy = shutil.which("llvm-objcopy") or shutil.which("llvm-objcopy-18")
             if objcopy is not None:
                 a = work / "a.bin"

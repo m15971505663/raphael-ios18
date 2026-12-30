@@ -82,6 +82,9 @@ verified_with = "GitHub Actions macOS 15 runner image 20261215.0925.1; xnu-11215
 # the open-source-toolchain UBSan verifier and need an explicit follow-up fix.
 kernel_config = "RELEASE"
 target_arch = "arm64"
+# T-M1-35 bare-metal SM8150 machine config selected by .github/workflows/kernel.yml.
+machine_config = "RAPHAEL"
+machine_config_source = "kernel/patches/xnu-11215.81.4/core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch(config/MASTER.arm64.raphael:32,40,71; pexpert/pexpert/arm64/RAPHAEL.h:33-43; pexpert/pexpert/arm64/board_config.h:240-257; osfmk/arm64/proc_reg.h:217-223; osfmk/conf/files.arm64:36-38,62,72; makedefs/MakeInc.def:32,81-84)"
 
 [boot_args]
 # T-M1-18 source references verified against [xnu].commit
@@ -161,15 +164,15 @@ early_marker_arm_init_source = "osfmk/arm/arm_init.c:353-365,382,566"
 early_marker_bootstrap_source = "osfmk/arm64/start.s:560-583,585-619,740-749,795-813"
 early_marker_cache_source = "osfmk/arm64/proc_reg.h:667-671,1614-1621"
 early_marker_boot_el_source = "Documentation/arch/arm64/booting.rst:75-86,135-140,160-176"
-# T-M1-34 earliest XNU kernel entry marker anchors. VMAPPLE builds use
-# Apple's prebuilt KDK start.o: osfmk/conf/files.arm64 marks start.s
-# "optional nos_arm_asm config_pmap_ppl", config/MASTER.arm64.MacOSX does not
-# define nos_arm_asm, and darwin-xnu-build link_kdk.patch force-loads
-# libVMAPPLE.os.RELEASE.a (patches/README.md:68-72 lists start.o from KDK),
-# so core/0001 instead adds osfmk/arm64/raphael_start.s as the ARM64 linker
-# entry (_raphael_start) before branching to the prebuilt __start.
-early_entry_stub_source = "kernel/patches/xnu-11215.81.4/core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch(osfmk/arm64/raphael_start.s:26-39); osfmk/conf/files.arm64:63-64; makedefs/MakeInc.def:723-727"
-early_entry_kdk_source = "darwin-xnu-build 663906528d1cd5ea8fde7de6f16de73db9511549 patches/15.0/link_kdk.patch; patches/README.md:68-72 (start.o from KDK); osfmk/conf/files.arm64:63; config/MASTER.arm64.MacOSX:19-20"
+# T-M1-35 bare-metal RAPHAEL machine config and earliest XNU kernel entry
+# marker. config/MASTER.arm64.raphael selects nos_arm_asm + nos_arm_pmap so
+# the open-source osfmk/arm64/start.s is the ARM64 entry (-Wl,-e,__start),
+# and the T-M1-34 rose XNU_START_ENTRY fill lives at _start before branching
+# to start_first_cpu. Apple/VMAPPLE configs keep using the KDK start.o.
+baremetal_machine_config_source = "kernel/patches/xnu-11215.81.4/core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch(config/MASTER.arm64.raphael:32,40,71; pexpert/pexpert/arm64/RAPHAEL.h:33-43; pexpert/pexpert/arm64/board_config.h:240-257; osfmk/arm64/proc_reg.h:217-223; makedefs/MakeInc.def:32,81-84)"
+baremetal_support_source = "kernel/patches/xnu-11215.81.4/core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch(osfmk/arm64/generic_arm64_support.c:29-38; osfmk/arm64/ppl/sart.h:10-17; osfmk/arm64/ppl/uat.h:10-17; osfmk/arm64/tunables/tunables.s:12-13)"
+early_entry_stub_source = "kernel/patches/xnu-11215.81.4/core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch(osfmk/arm64/start.s:229-257); config/MASTER.arm64.raphael:32; osfmk/conf/files.arm64:62; makedefs/MakeInc.def:730"
+early_entry_kdk_source = "darwin-xnu-build 663906528d1cd5ea8fde7de6f16de73db9511549 patches/15.0/link_kdk.patch (force-loads T6000 T6020 T8101 T8103 T8112 VMAPPLE only; RAPHAEL not matched); patches/README.md:68-72 (start.o from KDK for Apple configs); osfmk/conf/files.arm64:62; config/MASTER.arm64.raphael:17-18,32; config/MASTER.arm64.MacOSX:19-20"
 early_entry_boot_state_source = "Documentation/arch/arm64/booting.rst:75-86,160-176; boot/device/arch/aarch64/entry.S:38-77; boot/darwin/arch/aarch64/jump.S:23-27"
 # T-M1-31 stage display mapping anchors (same pinned commit): the bring-up hook
 # runs after arm_vm_init()/kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF)

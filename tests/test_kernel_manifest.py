@@ -31,7 +31,7 @@ BUILD_INFO = {
     "target_macos": "15.3",
     "kernel_config": "RELEASE",
     "arch": "ARM64",
-    "machine_config": "VMAPPLE",
+    "machine_config": "RAPHAEL",
 }
 
 
@@ -277,6 +277,10 @@ class KernelManifestTest(unittest.TestCase):
             (lambda d: d["patch_series"].__setitem__("patches", []), "patch_series.patches does not match"),
             (lambda d: d["patch_series"].__setitem__("patch_tree_sha256", "0" * 64), "patch_tree_sha256 does not match"),
             (lambda d: d["xnu"].__setitem__("commit", "e" * 40), "xnu.commit does not match pins/xnu.toml"),
+            (
+                lambda d: d["build"].__setitem__("machine_config", "VMAPPLE"),
+                "build.machine_config must be 'RAPHAEL'",
+            ),
         ]
         for mutator, expected in cases:
             with self.subTest(expected=expected):
@@ -328,6 +332,11 @@ class KernelManifestTest(unittest.TestCase):
         bad_info["runner"] = "  "
         with self.assertRaises(manifest.ManifestError):
             manifest.build_manifest(self.root, self.kernel_path, self.objects_dir, GIT_COMMIT, bad_info)
+        bad_info = dict(BUILD_INFO)
+        bad_info["machine_config"] = "VMAPPLE"
+        with self.assertRaises(manifest.ManifestError) as ctx:
+            manifest.build_manifest(self.root, self.kernel_path, self.objects_dir, GIT_COMMIT, bad_info)
+        self.assertIn("machine_config must be 'RAPHAEL'", str(ctx.exception))
         (self.root / "pins" / "xnu.toml").unlink()
         with self.assertRaises(manifest.ManifestError):
             self._build()
@@ -352,6 +361,7 @@ class KernelManifestTest(unittest.TestCase):
                 ROOT, kernel, objects, GIT_COMMIT, BUILD_INFO, output=out
             )
             self.assertEqual(manifest.validate_manifest(result, root=ROOT), [])
+            self.assertEqual(result["build"]["machine_config"], "RAPHAEL")
             self.assertEqual(
                 [m["path"] for m in result["modules"]],
                 [

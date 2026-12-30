@@ -400,20 +400,41 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
         self.assertEqual(
             changed_files,
             [
+                ("config/MASTER.arm64.raphael", "config/MASTER.arm64.raphael"),
                 ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
                 ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
-                ("osfmk/arm64/raphael_start.s", "osfmk/arm64/raphael_start.s"),
+                ("osfmk/arm64/generic_arm64_support.c", "osfmk/arm64/generic_arm64_support.c"),
+                ("osfmk/arm64/ppl/sart.h", "osfmk/arm64/ppl/sart.h"),
+                ("osfmk/arm64/ppl/uat.h", "osfmk/arm64/ppl/uat.h"),
+                ("osfmk/arm64/proc_reg.h", "osfmk/arm64/proc_reg.h"),
+                ("osfmk/arm64/start.s", "osfmk/arm64/start.s"),
+                ("osfmk/arm64/tunables/tunables.s", "osfmk/arm64/tunables/tunables.s"),
                 ("osfmk/conf/files.arm64", "osfmk/conf/files.arm64"),
+                ("pexpert/pexpert/arm64/Makefile", "pexpert/pexpert/arm64/Makefile"),
+                ("pexpert/pexpert/arm64/RAPHAEL.h", "pexpert/pexpert/arm64/RAPHAEL.h"),
+                ("pexpert/pexpert/arm64/board_config.h", "pexpert/pexpert/arm64/board_config.h"),
             ],
         )
-        self.assertNotIn("diff --git a/osfmk/arm64/start.s", patch)
-        self.assertIn("KERNEL_ENTRY_SYMBOL", patch)
-        self.assertIn("_raphael_start", patch)
-        self.assertIn("osfmk/arm64/raphael_start.s\tstandard", patch)
+        patch_body = patch[patch.find("diff --git ") :]
+        self.assertIn("diff --git a/osfmk/arm64/start.s", patch_body)
+        self.assertNotIn("raphael_start", patch_body)
+        self.assertNotIn("_raphael_start", patch_body)
+        self.assertNotIn("KERNEL_ENTRY_SYMBOL", patch_body)
+        for marker in (
+            "MACHINE_FLAGS_ARM64_RAPHAEL",
+            "generic_arm64_support.c",
+            "ml_enable_monitor",
+            "sart_bootstrap",
+            "uat_bootstrap",
+            "b\tEXT(start_first_cpu)",
+            "config/MASTER.arm64.raphael",
+        ):
+            self.assertIn(marker, patch_body)
         for forbidden in ("stage-", "fuzz", "--3way"):
             self.assertNotIn(forbidden, patch.lower())
 
         pins = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))
+        self.assertEqual(pins["config"]["machine_config"], "RAPHAEL")
         bringup_pin = pins.get("bringup")
         self.assertIsInstance(bringup_pin, dict)
         for key in (
@@ -427,6 +448,11 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             "early_marker_bootstrap_source",
             "early_marker_cache_source",
             "early_marker_boot_el_source",
+            "early_entry_stub_source",
+            "early_entry_kdk_source",
+            "early_entry_boot_state_source",
+            "baremetal_machine_config_source",
+            "baremetal_support_source",
         ):
             self.assertIn(key, bringup_pin)
         # T-M1-32 mutations: dropping/moving the early marker or adding a

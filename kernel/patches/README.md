@@ -35,7 +35,12 @@ Rules:
   `link/0001-add-external-module-object-link-hook.patch`
   (`EXTERNAL_MODULE_OBJECTS` appended to the kernel link file list),
   `core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch`
-  (boot_args fallback and bring-up hook), `core/0002-add-built-in-apple-oss-hfs-filesystem.patch`
+  (boot_args fallback, bring-up hook, T-M1-35 bare-metal `RAPHAEL` machine
+  config `config/MASTER.arm64.raphael`/`RAPHAEL.h` with `nos_arm_asm` +
+  `nos_arm_pmap`, no KDK force-load, and the T-M1-35 `XNU_START_ENTRY` rose
+  marker at open-source `osfmk/arm64/start.s` `_start`; the T-M1-34
+  `raphael_start.s`/`_raphael_start` entry override is removed),
+  `core/0002-add-built-in-apple-oss-hfs-filesystem.patch`
   (built-in `RAPHAEL_HFS` registration after `vfsinit()`) and
   `core/0003-bind-read-only-ufs-root-to-hfs-mount.patch` (read-only bdevsw /
   `vfs_mountroot()` binding, unsealed root-auth warning).
