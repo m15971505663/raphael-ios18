@@ -151,3 +151,10 @@ boot_args_abi_source = "pexpert/pexpert/arm64/boot.h:25-71"
 io_map_decl_source = "osfmk/arm/io_map.c:88-135"
 io_map_prototype_source = "osfmk/arm/machine_routines.h:597-606"
 delay_prototype_source = "osfmk/kern/clock.h:337"
+# T-M1-31 stage display mapping anchors (same pinned commit): the bring-up hook
+# runs after arm_vm_init()/kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF)
+# while startup_phase < STARTUP_SUB_KMEM, so ml_io_map -> io_map early path
+# maps the sourced framebuffer with VM_WIMG_IO via pmap_map_bd and advances
+# virtual_space_start by round_page(size); no IOKit/thread dependency.
+stage_display_io_map_source = "osfmk/arm/io_map.c:88-135; osfmk/arm64/machine_routines.c:1788-1794; osfmk/kern/startup.h:59-67; osfmk/kern/startup.c:399-421"
+stage_display_hook_phase_source = "osfmk/arm/arm_init.c:590-591,650,677"

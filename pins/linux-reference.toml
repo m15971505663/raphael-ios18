@@ -90,6 +90,14 @@
 # nodes, and the already pinned raphael-dts base sm8150.dtsi and
 # raphael-sm8150.dtsi overlay were re-checked (HTTP 200) for CPU/cpufreq
 # overrides (none; the vendor tree uses the legacy OSM clock driver).
+# T-M1-31 additions (ABL continuous-splash framebuffer facts):
+# raphael-dts arch/arm64/boot/dts/qcom/sm8150.dtsi, drivers/video/fbdev/msm/
+# mdss_fb.c and drivers/video/fbdev/msm/mdss_mdp_splash_logo.c were verified
+# HTTP 200 at the pinned raphael-dts commit (reserved-memory cont_splash_region
+# reg 0x9c000000/0x2400000; default fb_imgType MDP_RGBA_8888 with bpp=4,
+# line_length=xres*bpp and bits_per_pixel=32; splash memory region consumed
+# from reserved memory). The already pinned panel dtsi was re-checked for the
+# 1080x2340 panel timing.
 # T-M1-29 additions (FDT overlay application, T-M1-29):
 # scripts/dtc/libfdt/fdt_overlay.c, scripts/dtc/libfdt/fdt_rw.c,
 # scripts/dtc/libfdt/fdt.h, scripts/dtc/libfdt/libfdt.h and
@@ -233,6 +241,9 @@ paths = [
   "arch/arm64/boot/dts/qcom/xiaomi/overlay/common/xiaomi-sm8150-common.dtsi",
   "arch/arm64/boot/dts/qcom/xiaomi/overlay/common/sm8150-sde-display.dtsi",
   "arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi",
+  "arch/arm64/boot/dts/qcom/sm8150.dtsi",
+  "drivers/video/fbdev/msm/mdss_fb.c",
+  "drivers/video/fbdev/msm/mdss_mdp_splash_logo.c",
   "arch/arm64/boot/dts/qcom/pm8150.dtsi",
   "arch/arm64/boot/dts/qcom/pm8150b.dtsi",
   "arch/arm64/boot/dts/qcom/sm8150-qupv3.dtsi",

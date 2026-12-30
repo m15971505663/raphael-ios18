@@ -173,6 +173,13 @@ v_front_porch = 64
 v_back_porch = 64
 v_pulse_width = 20
 te_enabled = true
+early_fb_base = "0x9c000000"
+early_fb_size = "0x02400000"
+early_fb_width = 1080
+early_fb_height = 2340
+early_fb_bpp = 32
+early_fb_stride = 4320
+early_fb_pixel_format = "rgba8888"
 
 [display.sources]
 panel = "spec:docs/ARCHITECTURE.md#fixture"
@@ -207,6 +214,13 @@ v_front_porch = "spec:docs/ARCHITECTURE.md#fixture"
 v_back_porch = "spec:docs/ARCHITECTURE.md#fixture"
 v_pulse_width = "spec:docs/ARCHITECTURE.md#fixture"
 te_enabled = "spec:docs/ARCHITECTURE.md#fixture"
+early_fb_base = "spec:docs/ARCHITECTURE.md#fixture"
+early_fb_size = "spec:docs/ARCHITECTURE.md#fixture"
+early_fb_width = "spec:docs/ARCHITECTURE.md#fixture"
+early_fb_height = "spec:docs/ARCHITECTURE.md#fixture"
+early_fb_bpp = "spec:docs/ARCHITECTURE.md#fixture"
+early_fb_stride = "spec:docs/ARCHITECTURE.md#fixture"
+early_fb_pixel_format = "spec:docs/ARCHITECTURE.md#fixture"
 
 [touch]
 ic = "GT9886"

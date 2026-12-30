@@ -162,6 +162,7 @@ def _elf_symbols(elf: bytes) -> dict[str, int]:
 
 def _sources(root: Path) -> list[tuple[Path, bool]]:
     return [
+        (root / "drivers" / "common" / "early-stage" / "src" / "raphael_early_stage.c", True),
         (root / "boot" / "device" / "src" / "device_plan.c", True),
         (root / "boot" / "device" / "src" / "device_main.c", True),
         (root / "boot" / "device" / "arch" / "aarch64" / "entry.S", False),
@@ -225,6 +226,7 @@ def build_chain(
         include_dirs = [
             gen_dir,
             root / "boot" / "common" / "include",
+            root / "drivers" / "common" / "early-stage" / "include",
             root / "boot" / "device" / "include",
             root / "boot" / "stage0" / "include",
             root / "boot" / "menu" / "include",

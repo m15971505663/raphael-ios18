@@ -10,6 +10,7 @@
  */
 #include "raphael_bringup.h"
 
+#include "raphael_early_stage.h"
 #include "raphael_kernel_log.h"
 #include "sm8150_clock_rpmh.h"
 #include "sm8150_clock_rpmh_backend.h"
@@ -33,9 +34,52 @@ struct raphael_bringup_state {
 
 static struct raphael_bringup_state bringup_state;
 
+/*
+ * T-M1-31 stage display: the XNU glue's map_mmio (ml_io_map) maps the sourced
+ * ABL continuous-splash framebuffer early in arm_init (startup_phase <
+ * STARTUP_SUB_KMEM -> io_map early VM_WIMG_IO mapping, osfmk/arm/io_map.c:
+ * 88-135).  Mapping is best-effort: if it fails, bring-up continues with no
+ * screen update and logs unchanged.
+ */
+static struct raphael_early_fb_view bringup_stage_fb;
+static uint8_t bringup_stage_fb_ready;
+
+static void bringup_stage_open(const struct raphael_bringup_ops *ops)
+{
+    volatile uint32_t *pixels = NULL;
+
+    bringup_stage_fb_ready = 0u;
+    if (ops->map_mmio(ops->ctx, (uint64_t)RAPHAEL_EARLY_FB_BASE,
+                      (uint64_t)RAPHAEL_EARLY_FB_FRAME_BYTES,
+                      &pixels) != 0 || pixels == NULL) {
+        return;
+    }
+    if (raphael_early_fb_open_board(
+            &bringup_stage_fb, pixels,
+            (uint64_t)RAPHAEL_EARLY_FB_FRAME_BYTES) != RAPHAEL_EARLY_FB_OK) {
+        return;
+    }
+    bringup_stage_fb_ready = 1u;
+}
+
+static void bringup_stage_show(enum raphael_early_stage stage)
+{
+    if (bringup_stage_fb_ready != 0u) {
+        (void)raphael_early_stage_write(&bringup_stage_fb, stage);
+    }
+}
+
+static void bringup_stage_fail(void)
+{
+    if (bringup_stage_fb_ready != 0u) {
+        (void)raphael_early_stage_fail(&bringup_stage_fb);
+    }
+}
+
 static enum raphael_bringup_status bringup_fail(
     enum raphael_bringup_status status, const char *message)
 {
+    bringup_stage_fail();
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_ERROR, message);
     return status;
 }
@@ -126,6 +170,7 @@ enum raphael_bringup_status raphael_bringup_init(
     uint64_t rsc_phys;
 
     bringup_state.ready = 0u;
+    bringup_stage_fb_ready = 0u;
     for (uint32_t index = 0u; index < sizeof(bringup_state.boot_args);
          index++) {
         ((uint8_t *)&bringup_state.boot_args)[index] = 0u;
@@ -141,6 +186,8 @@ enum raphael_bringup_status raphael_bringup_init(
         return bringup_fail(status, "bringup: boot_args invalid");
     }
     bringup_state.boot_args = *args;
+    bringup_stage_open(ops);
+    bringup_stage_show(RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS);
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "bringup: boot_args accepted");
 
@@ -214,6 +261,7 @@ enum raphael_bringup_status raphael_bringup_init(
     }
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "bringup: clock-rpmh init ok");
+    bringup_stage_show(RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH);
 
     for (uint32_t index = 0u; index < sizeof spmi_hw; index++) {
         ((uint8_t *)&spmi_hw)[index] = 0u;
@@ -250,6 +298,7 @@ enum raphael_bringup_status raphael_bringup_init(
     }
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "bringup: platform init ok");
+    bringup_stage_show(RAPHAEL_EARLY_STAGE_XNU_PLATFORM);
 
     if (sm8150_cpu_backend_init(&bringup_state.cpu_backend,
                                 ops->psci_call, ops->ctx) != 0) {
@@ -266,9 +315,11 @@ enum raphael_bringup_status raphael_bringup_init(
     }
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "bringup: cpu init ok");
+    bringup_stage_show(RAPHAEL_EARLY_STAGE_XNU_CPU);
     bringup_state.ready = 1u;
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "bringup: ready");
+    bringup_stage_show(RAPHAEL_EARLY_STAGE_XNU_READY);
     return RAPHAEL_BRINGUP_OK;
 }
 

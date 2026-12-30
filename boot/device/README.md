@@ -263,13 +263,16 @@ ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked)
         - mask DAIF, static stack, clear .bss
         - runtime_base = PC-relative __image_start
         └─▶ raphael_device_main(dtb_phys, runtime_base)
+              - T-M1-31: draw BOOT_ENTRY color on sourced splash fb
               - validate device header at runtime_base + 0x40
                 (magic/version/size, payload bounds/alignment, flattened
                  kernel/ADT/handoff ordering, XNU bootstrap KVA consistency,
                  XNU window, image_load_base == runtime_base)
+                - after header validation: BOOT_HEADER_OK color
               - raphael_stage0_prepare(runtime_base + payload_offset, size)
                 (exact payload bounds/regions/ADT/next_entry/request)
               - next_entry must equal &raphael_device_stage1
+                - after prepare + next_entry match: BOOT_PAYLOAD_OK color
               └─▶ raphael_stage0_arch_jump (stage0 jump.S)
                     x0 = handoff, x1 = request
                     └─▶ raphael_device_stage1
@@ -284,17 +287,64 @@ ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked)
                           - layout/memory-map mapping cross-check
                             (ADT/boot_args >= kernel_end, KERNEL/ADT/RESERVED
                              regions cover them)
+                          - BOOT_STAGE1_READY color (observed callback)
                           - raphael_darwin_arch_jump_xnu (x0 = boot_args)
                                 └─▶ XNU kernel_entry
 ```
 
 Any failure returns an explicit `raphael_boot_result_t`, leaves output storage
-untouched and never jumps; the assembly entry halts in `wfe`. No timing,
-retry or diagnostic boot-arg paths exist. The minimal UEFI runtime backend
+untouched and never jumps, and draws the failure stripe over the last stage
+color; the assembly entry halts in `wfe`. No timing, retry or diagnostic
+boot-arg paths exist. The minimal UEFI runtime backend
 required for this chain is only the memory-map handoff
 (`uefi_runtime_init`); no block/FAT/display/key/timer hardware backend is
 needed because menu/DarwinLoader configuration is generated at build time and
 the payload/ADT/kernel are embedded.
+
+
+## Early stage display (T-M1-31)
+
+`boot/device` writes distinguishable stage colors to the ABL continuous-splash
+framebuffer through the shared `drivers/common/early-stage` writer, without
+initializing DSI/MDP/panel/backlight or adding any boot-arg/diagnostic switch.
+Board facts are sourced in `boards/raphael/board.toml`
+`[display].early_fb_*` and mirrored in
+`drivers/common/early-stage/include/raphael_early_stage_facts.h`:
+
+- reserved memory `cont_splash_region` base `0x9c000000`, size `0x02400000`
+  (`linux:raphael-dts:arch/arm64/boot/dts/qcom/sm8150.dtsi:687-690`);
+- panel width x height `1080 x 2340`
+  (`linux:raphael-dts:.../dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:72-73`);
+- default downstream framebuffer format `MDP_RGBA_8888` (red byte 0, green
+  byte 1, blue byte 2, alpha byte 3; 32 bpp), `line_length = xres * bpp =
+  4320`, `bits_per_pixel = 32`
+  (`linux:raphael-dts:drivers/video/fbdev/msm/mdss_fb.c:1299,2661-2678,
+  2710-2718`; pitch formula also mainline `dpu_formats.c:191-194`);
+- active frame `stride * height = 10,108,800 = 0x9a3f80` bytes (page-rounded
+  smem length `0x9a4000`), well inside the reserved region; the writer is
+  bounded to `[0x9c000000, 0x9c000000 + 0x9a3f80)` and never touches the tail.
+
+Stage map (single source `drivers/common/early-stage/include/raphael_early_stage.h`):
+
+| Boot chain event | Stage / color |
+| --- | --- |
+| `raphael_device_main` entered (entry.S already set stack/cleared bss) | `BOOT_ENTRY` white `0xffffffff` |
+| `raphael_device_validate_header` passed | `BOOT_HEADER_OK` yellow `0xff00ffff` |
+| `raphael_stage0_prepare` passed and `next_entry` matched | `BOOT_PAYLOAD_OK` cyan `0xffffff00` |
+| stage1 prepare passed, immediately before XNU jump (`raphael_device_stage1_enter_observed` callback) | `BOOT_STAGE1_READY` green `0xff00ff00` |
+
+Any boot-chain validation failure calls `raphael_device_stage_fail()`, which
+draws a red failure stripe over the first 128 rows of the active frame while
+preserving the last successful stage color in the rest of the screen (so the
+last reached stage remains visible). A successful next stage write fills the
+whole frame and clears the stripe. The writer runs with the MMU off, so it
+uses the sourced physical base directly; no cache-maintenance instruction is
+issued (Device-memory ordering; XNU side uses `ml_io_map` `VM_WIMG_IO`).
+Observation: after `fastboot boot`, a solid screen color or color + red top
+stripe identifies the last completed checkpoint. Seeing no color means either
+ABL did not hand off to `raphael_device_entry` or the continuous-splash
+display pipeline is not scanning out this region (still pending T-M1-16
+retry-5 device confirmation; historical workspace evidence only a clue).
 
 ## Build and integration
 

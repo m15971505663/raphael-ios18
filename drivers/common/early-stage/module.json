@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "early_stage",
+  "subsystem": "core-kernel",
+  "description": "Shared early boot stage colors and bounded RGBA8888 ABL continuous-splash framebuffer writer for boot chain and XNU bring-up stage indication (T-M1-31).",
+  "sources": [
+    "src/raphael_early_stage.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [],
+  "exports": [
+    "include/raphael_early_stage.h",
+    "include/raphael_early_stage_facts.h"
+  ],
+  "link_check": {
+    "symbol": "raphael_early_stage_write",
+    "marker": "raphael-ios18-early-stage-module"
+  },
+  "tests": [
+    {
+      "name": "early_stage_host",
+      "sources": [
+        "tests/test_early_stage.c",
+        "src/raphael_early_stage.c"
+      ]
+    }
+  ]
+}

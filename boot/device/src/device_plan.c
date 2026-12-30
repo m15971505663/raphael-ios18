@@ -402,13 +402,15 @@ raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
 }
 
 raphael_boot_result_t
-raphael_device_stage1_enter(const raphael_device_image_header_t *header,
-                            const raphael_boot_handoff_t *handoff,
-                            const raphael_boot_request_t *request,
-                            const raphael_boot_menu_config_t *menu_config,
-                            const raphael_boot_config_t *boot_config,
-                            raphael_device_stage1_state_t *prepared_storage,
-                            raphael_darwin_xnu_jump_fn jump)
+raphael_device_stage1_enter_observed(
+    const raphael_device_image_header_t *header,
+    const raphael_boot_handoff_t *handoff,
+    const raphael_boot_request_t *request,
+    const raphael_boot_menu_config_t *menu_config,
+    const raphael_boot_config_t *boot_config,
+    raphael_device_stage1_state_t *prepared_storage,
+    raphael_darwin_xnu_jump_fn jump,
+    raphael_device_stage1_prepared_fn on_prepared, void *on_prepared_ctx)
 {
     raphael_device_stage1_state_t local;
     raphael_boot_result_t status;
@@ -425,7 +427,24 @@ raphael_device_stage1_enter(const raphael_device_image_header_t *header,
         return status;
     }
     device_copy(prepared_storage, &local, (uint64_t)sizeof local);
+    if (on_prepared != NULL) {
+        on_prepared(on_prepared_ctx);
+    }
     jump(prepared_storage->xnu_prepared.kernel_entry,
          &prepared_storage->xnu_prepared.boot_args);
     return RAPHAEL_BOOT_OK;
+}
+
+raphael_boot_result_t
+raphael_device_stage1_enter(const raphael_device_image_header_t *header,
+                            const raphael_boot_handoff_t *handoff,
+                            const raphael_boot_request_t *request,
+                            const raphael_boot_menu_config_t *menu_config,
+                            const raphael_boot_config_t *boot_config,
+                            raphael_device_stage1_state_t *prepared_storage,
+                            raphael_darwin_xnu_jump_fn jump)
+{
+    return raphael_device_stage1_enter_observed(
+        header, handoff, request, menu_config, boot_config, prepared_storage,
+        jump, NULL, NULL);
 }

@@ -229,6 +229,8 @@ static _Alignas(8) raphael_device_stage1_state_t g_prepared;
 static int jump_count;
 static uint64_t jump_entry;
 static const raphael_xnu_boot_args_t *jump_boot_args;
+static int prepared_count;
+static int prepared_before_jump;
 
 static void recording_jump(uint64_t entry,
                            const raphael_xnu_boot_args_t *boot_args)
@@ -236,6 +238,13 @@ static void recording_jump(uint64_t entry,
     jump_count++;
     jump_entry = entry;
     jump_boot_args = boot_args;
+}
+
+static void recording_prepared(void *ctx)
+{
+    (void)ctx;
+    prepared_count++;
+    prepared_before_jump = (jump_count == 0);
 }
 
 static void expect_header_invalid(const raphael_device_image_header_t *header,
@@ -918,11 +927,58 @@ static void test_stage1_prepare_failures(void)
           "menu/darwin failures must leave out_state untouched");
 }
 
+
+static void test_stage1_observed_callback(void)
+{
+    raphael_device_image_header_t header;
+    raphael_boot_menu_config_t menu = make_menu();
+    raphael_boot_config_t config = make_boot_config();
+    raphael_boot_result_t status;
+
+    make_header(&header);
+    check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
+                       &g_context),
+          "observed fixture must parse");
+    memset(&g_prepared, 0xA5, sizeof g_prepared);
+    jump_count = 0;
+    prepared_count = 0;
+    prepared_before_jump = 0;
+    status = raphael_device_stage1_enter_observed(
+        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &g_prepared, recording_jump, recording_prepared, NULL);
+    check(status == RAPHAEL_BOOT_OK,
+          "observed stage1_enter must succeed");
+    check(prepared_count == 1 && prepared_before_jump == 1 &&
+              jump_count == 1,
+          "prepared callback must run once after prepare and before jump");
+    check(strcmp(g_prepared.xnu_prepared.boot_args.CommandLine,
+                 TEST_DAILY_BOOTARGS) == 0,
+          "prepared storage must be copied before prepared callback");
+
+    /* Failure must not invoke prepared callback or jump. */
+    check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "ghost",
+                       &g_context),
+          "observed ghost payload must parse");
+    memset(&g_prepared, 0xA5, sizeof g_prepared);
+    jump_count = 0;
+    prepared_count = 0;
+    prepared_before_jump = 0;
+    status = raphael_device_stage1_enter_observed(
+        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &g_prepared, recording_jump, recording_prepared, NULL);
+    check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
+          "observed failure must return UNKNOWN_PROFILE");
+    check(prepared_count == 0 && jump_count == 0 &&
+              pattern_intact(&g_prepared, sizeof g_prepared, 0xA5),
+          "failed observed enter must not callback/jump/mutate storage");
+}
+
 int main(void)
 {
     test_header_validation();
     test_stage1_prepare_success();
     test_stage1_enter_jump_and_failures();
+    test_stage1_observed_callback();
     test_stage1_prepare_failures();
     if (failures != 0) {
         fprintf(stderr, "device_host: %d failure(s)\n", failures);

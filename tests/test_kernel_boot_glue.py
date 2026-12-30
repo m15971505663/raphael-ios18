@@ -402,6 +402,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             BRINGUP_DIR / "src" / "raphael_bringup.c": [
                 BRINGUP_DIR / "include",
                 LOG_DIR / "include",
+                (ROOT / "drivers" / "common" / "early-stage" / "include"),
                 CLOCK_DIR / "include",
                 PLATFORM_DIR / "include",
                 CPU_DIR / "include",
@@ -550,6 +551,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
 class HostFailabilityTest(unittest.TestCase):
     COPY_DIRS = (
         "drivers/common/kernel-log",
+        "drivers/common/early-stage",
         "drivers/protocol/power-policy",
         "drivers/soc/sm8150/platform",
         "drivers/soc/sm8150/clock-rpmh",
@@ -570,6 +572,7 @@ class HostFailabilityTest(unittest.TestCase):
     def _targets(self) -> dict[str, tuple[list[Path], list[Path]]]:
         work = self.work
         log = work / "drivers/common/kernel-log"
+        early = work / "drivers/common/early-stage"
         platform = work / "drivers/soc/sm8150/platform"
         clock = work / "drivers/soc/sm8150/clock-rpmh"
         cpu = work / "drivers/soc/sm8150/cpu"
@@ -618,6 +621,7 @@ class HostFailabilityTest(unittest.TestCase):
                     bringup / "tests/test_bringup.c",
                     bringup / "src/raphael_bringup.c",
                     log / "src/raphael_kernel_log.c",
+                    early / "src/raphael_early_stage.c",
                     clock / "src/sm8150_clock_rpmh_backend.c",
                     clock / "src/sm8150_clock_rpmh.c",
                     platform / "src/sm8150_platform_backend.c",
@@ -629,6 +633,7 @@ class HostFailabilityTest(unittest.TestCase):
                 [
                     bringup / "include",
                     log / "include",
+                    early / "include",
                     clock / "include",
                     platform / "include",
                     cpu / "include",

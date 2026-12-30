@@ -26,6 +26,18 @@
   unchanged; no retry/fallback exists. On success a validated copy of
   `boot_args` is exposed through `raphael_bringup_boot_args()` for follow-up
   glue (T-M1-25/26).
+- T-M1-31 early stage colors: after `boot_args` validation the module asks the
+  existing `ops->map_mmio` (`ml_io_map` early `VM_WIMG_IO` path; the hook runs
+  after `arm_vm_init` while `startup_phase < STARTUP_SUB_KMEM`) to map the
+  sourced ABL splash framebuffer (`boards/raphael/board.toml
+  [display].early_fb_*`, active frame `0x9a3f80` bytes at `0x9c000000`) and
+  updates the shared stage color (`drivers/common/early-stage`):
+  `XNU_BOOT_ARGS` (blue) -> `XNU_CLOCK_RPMH` (magenta) ->
+  `XNU_PLATFORM` (orange) -> `XNU_CPU` (purple) -> `XNU_READY` (teal).
+  Failure of framebuffer mapping is ignored (boot semantics/log unchanged);
+  any bring-up failure draws a red failure stripe over the last successful
+  stage color. No new boot-arg/switch; the map window is best-effort and adds
+  one `map_mmio` call when the framebuffer mapping succeeds/fails.
 - `src/raphael_xnu_glue.c` provides the symbol `raphael_kernel_bringup`
   called by the exported XNU patch
   `kernel/patches/xnu-11215.81.4/core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch`

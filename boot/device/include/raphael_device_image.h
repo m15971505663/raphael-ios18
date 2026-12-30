@@ -184,8 +184,31 @@ raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
                               raphael_device_stage1_state_t *out_state);
 
 /*
+ * Optional notification invoked after successful stage1 preparation and the
+ * copy into *prepared_storage, immediately before the XNU jump. It must not
+ * fail the boot (used by the device glue to draw the T-M1-31 stage color).
+ */
+typedef void (*raphael_device_stage1_prepared_fn)(void *ctx);
+
+/*
  * Prepare and invoke jump(kernel_entry, &boot_args) exactly once on success.
- * On any failure *prepared_storage is untouched and jump is not invoked.
+ * On any failure *prepared_storage is untouched, on_prepared is not invoked
+ * and jump is not called.
+ */
+raphael_boot_result_t
+raphael_device_stage1_enter_observed(
+    const raphael_device_image_header_t *header,
+    const raphael_boot_handoff_t *handoff,
+    const raphael_boot_request_t *request,
+    const raphael_boot_menu_config_t *menu_config,
+    const raphael_boot_config_t *boot_config,
+    raphael_device_stage1_state_t *prepared_storage,
+    raphael_darwin_xnu_jump_fn jump,
+    raphael_device_stage1_prepared_fn on_prepared, void *on_prepared_ctx);
+
+/*
+ * Wrapper for callers that do not observe the prepared state; same failure
+ * and jump semantics as raphael_device_stage1_enter_observed().
  */
 raphael_boot_result_t
 raphael_device_stage1_enter(const raphael_device_image_header_t *header,

@@ -11,6 +11,7 @@
     "include"
   ],
   "depends": [
+    "common/early-stage",
     "common/kernel-log",
     "soc/sm8150/clock-rpmh",
     "soc/sm8150/platform",

@@ -471,7 +471,13 @@ BOARD_STRING_FIELDS = {
         "root_partition",
         "root_fs",
     ),
-    "display": ("panel", "panel_model", "panel_type", "mode"),
+    "display": (
+        "panel",
+        "panel_model",
+        "panel_type",
+        "mode",
+        "early_fb_pixel_format",
+    ),
     "touch": (
         "ic",
         "compatible",
@@ -535,6 +541,10 @@ BOARD_INT_FIELDS = {
     "display": (
         "bpp",
         "dsi_lanes",
+        "early_fb_width",
+        "early_fb_height",
+        "early_fb_bpp",
+        "early_fb_stride",
         "vddio_uv",
         "vcie_uv",
         "reset_gpio",
@@ -619,6 +629,8 @@ BOARD_HEX_STRING_FIELDS = {
         "dcs_display_on",
         "dcs_display_off",
         "dcs_sleep_in",
+        "early_fb_base",
+        "early_fb_size",
     ),
     "touch": ("i2c_base", "i2c_size"),
     "power": (
@@ -737,6 +749,13 @@ BOARD_REQUIRED_SOURCES = {
         "v_back_porch",
         "v_pulse_width",
         "te_enabled",
+        "early_fb_base",
+        "early_fb_size",
+        "early_fb_width",
+        "early_fb_height",
+        "early_fb_bpp",
+        "early_fb_stride",
+        "early_fb_pixel_format",
     ),
     "touch": (
         "ic",
@@ -1449,6 +1468,84 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
                     )
             if len(set(values)) != len(values):
                 errors.append(f"{rel}: [display].dcs_* opcodes must be distinct")
+
+        # T-M1-31 early ABL continuous-splash framebuffer facts.
+        fb_base_text = display.get("early_fb_base")
+        fb_size_text = display.get("early_fb_size")
+        if (
+            _is_nonempty_str(fb_base_text)
+            and HEX_STRING_RE.fullmatch(str(fb_base_text))
+            and _is_nonempty_str(fb_size_text)
+            and HEX_STRING_RE.fullmatch(str(fb_size_text))
+        ):
+            fb_base = int(str(fb_base_text), 16)
+            fb_size = int(str(fb_size_text), 16)
+            if fb_size == 0:
+                errors.append(f"{rel}: [display].early_fb_size must be > 0")
+            if fb_base & 0xFFF:
+                errors.append(
+                    f"{rel}: [display].early_fb_base must be 4 KiB aligned, got {fb_base_text!r}"
+                )
+            if fb_base + fb_size > 0x100000000:
+                errors.append(
+                    f"{rel}: [display].early_fb_base+early_fb_size exceeds 32-bit range"
+                )
+            fb_width = display.get("early_fb_width")
+            fb_height = display.get("early_fb_height")
+            fb_bpp = display.get("early_fb_bpp")
+            fb_stride = display.get("early_fb_stride")
+            fb_format = display.get("early_fb_pixel_format")
+            if fb_format not in ("rgba8888",):
+                errors.append(
+                    f"{rel}: [display].early_fb_pixel_format must be 'rgba8888', got {fb_format!r}"
+                )
+            if _is_int(fb_bpp) and fb_bpp != 32:
+                errors.append(
+                    f"{rel}: [display].early_fb_bpp must be 32 for rgba8888, got {fb_bpp!r}"
+                )
+            if _is_int(fb_width) and fb_width <= 0:
+                errors.append(f"{rel}: [display].early_fb_width must be > 0")
+            if _is_int(fb_height) and fb_height <= 0:
+                errors.append(f"{rel}: [display].early_fb_height must be > 0")
+            if _is_int(fb_stride) and fb_stride <= 0:
+                errors.append(f"{rel}: [display].early_fb_stride must be > 0")
+            if (
+                _is_int(fb_width)
+                and fb_width > 0
+                and _is_int(fb_bpp)
+                and fb_bpp > 0
+                and _is_int(fb_stride)
+                and fb_stride != fb_width * (fb_bpp // 8)
+            ):
+                errors.append(
+                    f"{rel}: [display].early_fb_stride must equal "
+                    f"early_fb_width * early_fb_bpp / 8 "
+                    f"({fb_width}*{fb_bpp}//8), got {fb_stride!r}"
+                )
+            if (
+                isinstance(resolution, list)
+                and len(resolution) == 2
+                and all(_is_int(item) and item > 0 for item in resolution)
+            ):
+                if _is_int(fb_width) and fb_width != resolution[0]:
+                    errors.append(
+                        f"{rel}: [display].early_fb_width must equal resolution[0]"
+                    )
+                if _is_int(fb_height) and fb_height != resolution[1]:
+                    errors.append(
+                        f"{rel}: [display].early_fb_height must equal resolution[1]"
+                    )
+            if (
+                _is_int(fb_stride)
+                and fb_stride > 0
+                and _is_int(fb_height)
+                and fb_height > 0
+                and fb_stride * fb_height > fb_size
+            ):
+                errors.append(
+                    f"{rel}: [display].early_fb_stride * early_fb_height "
+                    f"exceeds early_fb_size"
+                )
 
     touch = sections.get("touch")
     if touch is not None:

@@ -94,7 +94,11 @@ T-M1-16). Neither runs on device.
   (`boot/device/README.md`); it embeds the stage0 payload, flattened XNU
   kernel, ADT and post-kernel `boot_args` storage, validates the XNU
   bootstrap KVA mapping invariants and jumps to XNU `x0 = boot_args` through
-  `boot/darwin` only after full validation.
+  `boot/darwin` only after full validation. T-M1-31 adds the early stage
+  color updates on the sourced ABL continuous-splash framebuffer
+  (`BOOT_ENTRY`/`BOOT_HEADER_OK`/`BOOT_PAYLOAD_OK`/`BOOT_STAGE1_READY`,
+  failure stripe; shared writer in `drivers/common/early-stage`, facts in
+  `boards/raphael/board.toml [display].early_fb_*`, no new boot-arg).
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into

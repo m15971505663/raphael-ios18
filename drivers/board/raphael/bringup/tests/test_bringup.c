@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "raphael_bringup.h"
+#include "raphael_early_stage.h"
 #include "raphael_kernel_log.h"
 #include "sm8150_clock_rpmh.h"
 #include "sm8150_clock_rpmh_backend.h"
@@ -40,6 +41,7 @@ struct map_rec {
 };
 
 struct bringup_env {
+    uint32_t *fb;
     uint32_t *gcc;
     uint32_t *rsc;
     uint8_t *cmd_db;
@@ -105,6 +107,7 @@ static void build_cmd_db(uint8_t *buf, size_t cap, const char *id,
 static void env_alloc(struct bringup_env *env)
 {
     memset(env, 0, sizeof *env);
+    env->fb = (uint32_t *)calloc(RAPHAEL_EARLY_FB_FRAME_BYTES, 1u);
     env->gcc = (uint32_t *)calloc(SM8150_CLOCK_GCC_SIZE, 1u);
     env->rsc = (uint32_t *)calloc(SM8150_RPMH_RSC_DRV_WINDOW_SIZE, 1u);
     env->cmd_db = (uint8_t *)calloc(SM8150_RPMH_CMD_DB_SIZE, 1u);
@@ -112,9 +115,10 @@ static void env_alloc(struct bringup_env *env)
     env->spmi_chnls = (uint32_t *)calloc(SM8150_SPMI_ARB_CHNLS_SIZE, 1u);
     env->spmi_obsrvr = (uint32_t *)calloc(SM8150_SPMI_ARB_OBSRVR_SIZE, 1u);
     env->spmi_cnfg = (uint32_t *)calloc(SM8150_SPMI_ARB_CNFG_SIZE, 1u);
-    if (env->gcc == NULL || env->rsc == NULL || env->cmd_db == NULL ||
-        env->spmi_core == NULL || env->spmi_chnls == NULL ||
-        env->spmi_obsrvr == NULL || env->spmi_cnfg == NULL) {
+    if (env->fb == NULL || env->gcc == NULL || env->rsc == NULL ||
+        env->cmd_db == NULL || env->spmi_core == NULL ||
+        env->spmi_chnls == NULL || env->spmi_obsrvr == NULL ||
+        env->spmi_cnfg == NULL) {
         fprintf(stderr, "fixture allocation failed\n");
         failures++;
     }
@@ -122,6 +126,7 @@ static void env_alloc(struct bringup_env *env)
 
 static void env_free(struct bringup_env *env)
 {
+    free(env->fb);
     free(env->gcc);
     free(env->rsc);
     free(env->cmd_db);
@@ -178,6 +183,7 @@ static int fake_map(void *ctx, uint64_t phys, uint64_t size,
         uint64_t phys;
         uint64_t size;
     } expected[] = {
+        { RAPHAEL_EARLY_FB_BASE, RAPHAEL_EARLY_FB_FRAME_BYTES },
         { SM8150_CLOCK_GCC_BASE, SM8150_CLOCK_GCC_SIZE },
         { SM8150_RPMH_RSC_BASE + SM8150_RPMH_RSC_DRV_ID *
                                       SM8150_RPMH_RSC_DRV_STRIDE,
@@ -208,13 +214,14 @@ static int fake_map(void *ctx, uint64_t phys, uint64_t size,
         return 1;
     }
     switch (index) {
-    case 0: base = env->gcc; break;
-    case 1: base = env->rsc; break;
-    case 2: base = (uint32_t *)(void *)env->cmd_db; break;
-    case 3: base = env->spmi_core; break;
-    case 4: base = env->spmi_chnls; break;
-    case 5: base = env->spmi_obsrvr; break;
-    case 6: base = env->spmi_cnfg; break;
+    case 0: base = env->fb; break;
+    case 1: base = env->gcc; break;
+    case 2: base = env->rsc; break;
+    case 3: base = (uint32_t *)(void *)env->cmd_db; break;
+    case 4: base = env->spmi_core; break;
+    case 5: base = env->spmi_chnls; break;
+    case 6: base = env->spmi_obsrvr; break;
+    case 7: base = env->spmi_cnfg; break;
     default: break;
     }
     if (env->map_calls <= 16u) {
@@ -281,6 +288,53 @@ static void make_boot_args(raphael_xnu_boot_args_t *args)
     strcpy(args->CommandLine, "raphael");
     args->bootFlags = 0u;
     args->memSizeActual = 0u;
+}
+
+
+static uint32_t stage_color(enum raphael_early_stage stage)
+{
+    return raphael_early_stage_color(stage);
+}
+
+static int fb_all_color(const struct bringup_env *env, uint32_t color)
+{
+    uint32_t words = RAPHAEL_EARLY_FB_FRAME_BYTES / 4u;
+    uint32_t index;
+
+    if (env->fb == NULL) {
+        return 0;
+    }
+    for (index = 0u; index < words; index++) {
+        if (env->fb[index] != color) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int fb_stage_with_failure_band(const struct bringup_env *env,
+                                      enum raphael_early_stage stage)
+{
+    uint32_t words = RAPHAEL_EARLY_FB_FRAME_BYTES / 4u;
+    uint32_t band_words =
+        (RAPHAEL_EARLY_FB_FAILURE_BAND_ROWS * RAPHAEL_EARLY_FB_STRIDE_BYTES) /
+        4u;
+    uint32_t index;
+
+    if (env->fb == NULL || band_words >= words) {
+        return 0;
+    }
+    for (index = 0u; index < band_words; index++) {
+        if (env->fb[index] != stage_color(RAPHAEL_EARLY_STAGE_FAILURE)) {
+            return 0;
+        }
+    }
+    for (index = band_words; index < words; index++) {
+        if (env->fb[index] != stage_color(stage)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void test_boot_args_validation(void)
@@ -384,20 +438,24 @@ static void test_success_path(void)
     ops = make_ops(&env);
     check(raphael_bringup_init(&ops, &args) == RAPHAEL_BRINGUP_OK,
           "successful bring-up failed");
-    check(env.map_calls == 7u && env.map_unexpected == 0u,
-          "bring-up must map exactly the 7 sourced windows");
-    check(env.maps[0].phys == SM8150_CLOCK_GCC_BASE &&
-              env.maps[0].size == SM8150_CLOCK_GCC_SIZE &&
-              env.maps[1].phys == SM8150_RPMH_RSC_BASE +
+    check(env.map_calls == 8u && env.map_unexpected == 0u,
+          "bring-up must map the framebuffer plus exactly the 7 sourced windows");
+    check(env.maps[0].phys == RAPHAEL_EARLY_FB_BASE &&
+              env.maps[0].size == RAPHAEL_EARLY_FB_FRAME_BYTES &&
+              env.maps[1].phys == SM8150_CLOCK_GCC_BASE &&
+              env.maps[1].size == SM8150_CLOCK_GCC_SIZE &&
+              env.maps[2].phys == SM8150_RPMH_RSC_BASE +
                                        2u * SM8150_RPMH_RSC_DRV_STRIDE &&
-              env.maps[1].size == SM8150_RPMH_RSC_DRV_WINDOW_SIZE &&
-              env.maps[2].phys == SM8150_RPMH_CMD_DB_BASE &&
-              env.maps[2].size == SM8150_RPMH_CMD_DB_SIZE &&
-              env.maps[3].phys == SM8150_SPMI_ARB_CORE_BASE &&
-              env.maps[4].phys == SM8150_SPMI_ARB_CHNLS_BASE &&
-              env.maps[5].phys == SM8150_SPMI_ARB_OBSRVR_BASE &&
-              env.maps[6].phys == SM8150_SPMI_ARB_CNFG_BASE,
+              env.maps[2].size == SM8150_RPMH_RSC_DRV_WINDOW_SIZE &&
+              env.maps[3].phys == SM8150_RPMH_CMD_DB_BASE &&
+              env.maps[3].size == SM8150_RPMH_CMD_DB_SIZE &&
+              env.maps[4].phys == SM8150_SPMI_ARB_CORE_BASE &&
+              env.maps[5].phys == SM8150_SPMI_ARB_CHNLS_BASE &&
+              env.maps[6].phys == SM8150_SPMI_ARB_OBSRVR_BASE &&
+              env.maps[7].phys == SM8150_SPMI_ARB_CNFG_BASE,
           "map order/addresses/sizes drifted from board facts");
+    check(fb_all_color(&env, stage_color(RAPHAEL_EARLY_STAGE_XNU_READY)),
+          "successful bring-up must leave the XNU ready stage color");
     check(env.psci_calls == 1 &&
               env.last_psci_fn == SM8150_PSCI_FN_VERSION,
           "bring-up must probe PSCI_VERSION once via SMC conduit");
@@ -476,12 +534,15 @@ static void test_map_failure(void)
 
     env_prepare_success(&env);
     make_boot_args(&args);
-    env.map_fail_at = 4; /* SPMI core mapping */
+    env.map_fail_at = 5; /* SPMI core mapping (1 = framebuffer map) */
     ops = make_ops(&env);
     check(raphael_bringup_init(&ops, &args) == RAPHAEL_BRINGUP_ERR_MAP,
           "map failure must return ERR_MAP");
-    check(env.map_calls == 4u && env.psci_calls == 0,
+    check(env.map_calls == 5u && env.psci_calls == 0,
           "map failure must stop before clock/PSCI work");
+    check(fb_stage_with_failure_band(&env,
+                                     RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS),
+          "map failure must keep boot_args color plus failure band");
     check(raphael_kernel_log_pending() == 2u,
           "map failure must log accepted + error records");
     check(raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
@@ -508,8 +569,11 @@ static void test_clock_failure(void)
     check(raphael_bringup_init(&ops, &args) ==
               RAPHAEL_BRINGUP_ERR_CLOCK,
           "bad cmd-db must fail clock-rpmh init");
-    check(env.map_calls == 7u && env.psci_calls == 0,
+    check(env.map_calls == 8u && env.psci_calls == 0,
           "clock failure must stop before platform/CPU");
+    check(fb_stage_with_failure_band(&env,
+                                     RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS),
+          "clock failure must keep boot_args color plus failure band");
     check(raphael_kernel_log_pending() == 2u &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
@@ -534,8 +598,11 @@ static void test_platform_failure(void)
     check(raphael_bringup_init(&ops, &args) ==
               RAPHAEL_BRINGUP_ERR_PLATFORM,
           "SPMI failure must fail platform init");
-    check(env.map_calls == 7u && env.psci_calls == 0,
+    check(env.map_calls == 8u && env.psci_calls == 0,
           "platform failure must stop before CPU init");
+    check(fb_stage_with_failure_band(&env,
+                                     RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH),
+          "platform failure must keep clock-rpmh color plus failure band");
     check(raphael_kernel_log_pending() == 3u &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
@@ -560,8 +627,11 @@ static void test_cpu_failures(void)
     check(raphael_bringup_init(&ops, &args) == RAPHAEL_BRINGUP_ERR_CPU,
           "unsupported PSCI version must fail CPU init");
     check(env.psci_calls == 1 && env.last_psci_fn == SM8150_PSCI_FN_VERSION &&
-              env.map_calls == 7u,
+              env.map_calls == 8u,
           "CPU failure must probe PSCI once after mappings");
+    check(fb_stage_with_failure_band(&env,
+                                     RAPHAEL_EARLY_STAGE_XNU_PLATFORM),
+          "CPU failure must keep platform color plus failure band");
     check(raphael_kernel_log_pending() == 4u &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
@@ -598,6 +668,9 @@ static void test_cpuss_clock_failure(void)
           "CPUSS clock halt timeout must fail bring-up");
     check(env.delay_calls == 200 && env.psci_calls == 1,
           "CPUSS clock failure must exhaust 200 x 1us halt poll and stop");
+    check(fb_stage_with_failure_band(&env,
+                                     RAPHAEL_EARLY_STAGE_XNU_PLATFORM),
+          "CPUSS clock failure must keep platform color plus failure band");
     check(raphael_kernel_log_pending() == 4u &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
               raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
@@ -607,6 +680,26 @@ static void test_cpuss_clock_failure(void)
               strcmp(record.text,
                      "bringup: cpu clock prepare failed") == 0,
           "CPUSS clock failure must propagate and log error");
+    env_free(&env);
+}
+
+
+static void test_fb_map_failure_ignored(void)
+{
+    struct bringup_env env;
+    struct raphael_bringup_ops ops;
+    raphael_xnu_boot_args_t args;
+
+    env_prepare_success(&env);
+    make_boot_args(&args);
+    env.map_fail_at = 1; /* framebuffer mapping only */
+    ops = make_ops(&env);
+    check(raphael_bringup_init(&ops, &args) == RAPHAEL_BRINGUP_OK,
+          "framebuffer map failure must not fail bring-up");
+    check(env.map_calls == 8u && env.psci_calls == 1,
+          "framebuffer map failure must still map hardware windows and probe PSCI");
+    check(fb_all_color(&env, 0u),
+          "failed framebuffer mapping must leave no stage writes");
     env_free(&env);
 }
 
@@ -620,6 +713,7 @@ int main(void)
     test_platform_failure();
     test_cpu_failures();
     test_cpuss_clock_failure();
+    test_fb_map_failure_ignored();
     if (failures != 0) {
         fprintf(stderr, "raphael_bringup_host: %d failure(s)\n", failures);
         return 1;

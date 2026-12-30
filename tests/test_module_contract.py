@@ -115,6 +115,7 @@ class ModuleContractTest(unittest.TestCase):
         self.assertEqual(
             [info.path for info in enabled],
             [
+                "common/early-stage",
                 "common/kernel-log",
                 "soc/sm8150/clock-rpmh",
                 "protocol/power-policy",

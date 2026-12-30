@@ -7,6 +7,7 @@
  * validation lives in device_plan.c and shared boot stages.
  */
 #include "raphael_device_image.h"
+#include "raphael_early_stage.h"
 #include "stage0.h"
 #include "stage0_arch.h"
 #include "darwin_arch.h"
@@ -25,6 +26,46 @@ static const raphael_device_image_header_t *device_header;
 static int64_t device_stage1_status = RAPHAEL_BOOT_ERR_INVALID_CONFIG;
 
 /*
+ * T-M1-31 early stage indication on the ABL continuous-splash framebuffer
+ * (physical base/facts from raphael_early_stage_facts.h, sourced in
+ * boards/raphael/board.toml [display].early_fb_*).  The boot chain runs with
+ * the MMU off, so the sourced physical base is directly addressable; the
+ * writer bounds every write to the active frame and is best-effort (failure
+ * to open/write the framebuffer never changes boot validation results).
+ */
+static void device_stage_write(enum raphael_early_stage stage)
+{
+    struct raphael_early_fb_view view;
+
+    if (raphael_early_fb_open_board(
+            &view,
+            (volatile uint32_t *)(uintptr_t)RAPHAEL_EARLY_FB_BASE,
+            (uint64_t)RAPHAEL_EARLY_FB_FRAME_BYTES) != RAPHAEL_EARLY_FB_OK) {
+        return;
+    }
+    (void)raphael_early_stage_write(&view, stage);
+}
+
+static void device_stage_fail(void)
+{
+    struct raphael_early_fb_view view;
+
+    if (raphael_early_fb_open_board(
+            &view,
+            (volatile uint32_t *)(uintptr_t)RAPHAEL_EARLY_FB_BASE,
+            (uint64_t)RAPHAEL_EARLY_FB_FRAME_BYTES) != RAPHAEL_EARLY_FB_OK) {
+        return;
+    }
+    (void)raphael_early_stage_fail(&view);
+}
+
+static void device_stage1_prepared(void *ctx)
+{
+    (void)ctx;
+    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);
+}
+
+/*
  * Stage1 entry reached by the stage0 next_entry ABI:
  *   x0 = const raphael_boot_handoff_t *
  *   x1 = const raphael_boot_request_t *
@@ -39,13 +80,16 @@ void raphael_device_stage1(const raphael_boot_handoff_t *handoff,
 
     status = raphael_device_handoff_storage(device_header, &storage);
     if (status != RAPHAEL_BOOT_OK) {
+        device_stage_fail();
         device_stage1_status = (int64_t)status;
         return;
     }
-    status = raphael_device_stage1_enter(
+    status = raphael_device_stage1_enter_observed(
         device_header, handoff, request, &device_menu_config,
-        &device_boot_config, storage, raphael_darwin_arch_jump_xnu);
+        &device_boot_config, storage, raphael_darwin_arch_jump_xnu,
+        device_stage1_prepared, NULL);
     if (status != RAPHAEL_BOOT_OK) {
+        device_stage_fail();
         device_stage1_status = (int64_t)status;
     }
 }
@@ -57,17 +101,22 @@ int64_t raphael_device_main(uint64_t dtb_phys, uint64_t runtime_base)
     raphael_boot_result_t status;
 
     (void)dtb_phys;
+    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);
     if (runtime_base >
         0xffffffffffffffffull - RAPHAEL_DEVICE_IMAGE_HEADER_OFFSET) {
+        device_stage_fail();
         return (int64_t)RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
     header = (const raphael_device_image_header_t *)(uintptr_t)(
         runtime_base + RAPHAEL_DEVICE_IMAGE_HEADER_OFFSET);
     status = raphael_device_validate_header(header, runtime_base);
     if (status != RAPHAEL_BOOT_OK) {
+        device_stage_fail();
         return (int64_t)status;
     }
+    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);
     if (runtime_base > 0xffffffffffffffffull - header->payload_offset) {
+        device_stage_fail();
         return (int64_t)RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
     payload = (const void *)(uintptr_t)(
@@ -75,12 +124,15 @@ int64_t raphael_device_main(uint64_t dtb_phys, uint64_t runtime_base)
     status = raphael_stage0_prepare(payload, header->payload_size,
                                     &device_stage0_context);
     if (status != RAPHAEL_BOOT_OK) {
+        device_stage_fail();
         return (int64_t)status;
     }
     if (device_stage0_context.next_entry !=
         (uint64_t)(uintptr_t)&raphael_device_stage1) {
+        device_stage_fail();
         return (int64_t)RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
+    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK);
     device_header = header;
     device_stage1_status = (int64_t)RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     raphael_stage0_arch_jump(device_stage0_context.next_entry,
