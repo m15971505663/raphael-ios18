@@ -8,20 +8,22 @@ profiles, subsystem manifests, menu policy, module enablement and VERSION) are
 validated, packed into a deterministic boot-chain tar payload and an Android
 boot v2 image through boot/pack, with boot-manifest.json next to the image.
 
-Device target (T-M1-23/T-M1-27, ``--target device``): a linked arm64 Image
-boot-chain binary (boot/device/build.py) plus a strictly parsed and
+Device target (T-M1-23/T-M1-27/T-M1-28, ``--target device``): a linked arm64
+Image boot-chain binary (boot/device/build.py) plus a strictly parsed and
 VM-offset-flattened XNU kernel Mach-O, ADT and post-kernel stage1/boot_args
 storage are laid out in the sourced physical memory map and packed as an
-Android boot v0 image (gzip arm64 Image in the kernel section) with a device
-boot-manifest.json.  Layout order is chain -> stage0 payload -> flattened
-kernel -> ADT -> boot_args/handoff storage, so boot_args and deviceTreeP lie
-at or after kernel_end inside the XNU arm64 bootstrap KVA mapping
+Android boot v0 image (gzip arm64 Image followed by an explicit validated
+flattened FDT in the kernel section) with a device boot-manifest.json.
+Layout order is chain -> stage0 payload -> flattened kernel -> ADT ->
+boot_args/handoff storage, so boot_args and deviceTreeP lie at or after
+kernel_end inside the XNU arm64 bootstrap KVA mapping
 (osfmk/arm64/start.s:560-619,795-797; arm_vm_init.c:1599).  Explicit
-image-base/XNU window parameters are required until T-M1-16 RAM-boot evidence
-lands; --xnu-entry-offset must match the Mach-O entry (LC_UNIXTHREAD pc or
-LC_MAIN), --xnu-virt-base must satisfy virtBase + (kernel_base - phys_base) ==
-__TEXT vmaddr, and --xnu-top-of-kernel-data must cover the whole device
-image end.
+image-base/XNU window parameters and --fdt are required until T-M1-16
+RAM-boot evidence lands; --xnu-entry-offset must match the Mach-O entry
+(LC_UNIXTHREAD pc or LC_MAIN), --xnu-virt-base must satisfy virtBase +
+(kernel_base - phys_base) == __TEXT vmaddr, --xnu-top-of-kernel-data must
+cover the whole device image end, and --fdt supplies a private/workspace
+flattened FDT appended after the gzip stream (never copied into the repo).
 
 It never writes into tracked repository paths and never prints or embeds
 private input contents.
@@ -800,6 +802,98 @@ def _validate_device_boot_manifest(
             errors.append(
                 "device_image.compressed_sha256 must be a 64-char lowercase sha256"
             )
+        kernel_section = device_image.get("kernel_section")
+        kernel_section_size = None
+        kernel_section_sha = None
+        if not isinstance(kernel_section, dict):
+            errors.append("device_image.kernel_section must be an object")
+        else:
+            if set(kernel_section) != {"size", "sha256"}:
+                errors.append(
+                    "device_image.kernel_section must contain exactly size, sha256"
+                )
+            ks_size = kernel_section.get("size")
+            if type(ks_size) is not int or ks_size <= 0:
+                errors.append(
+                    "device_image.kernel_section.size must be a positive integer"
+                )
+            else:
+                kernel_section_size = ks_size
+            ks_sha = kernel_section.get("sha256")
+            if not isinstance(ks_sha, str) or not SHA256_RE.fullmatch(ks_sha):
+                errors.append(
+                    "device_image.kernel_section.sha256 must be a 64-char "
+                    "lowercase sha256"
+                )
+            else:
+                kernel_section_sha = ks_sha
+        fdt = device_image.get("fdt")
+        fdt_offset = None
+        fdt_size = None
+        fdt_sha = None
+        if not isinstance(fdt, dict):
+            errors.append("device_image.fdt must be an object")
+        else:
+            if set(fdt) != {"source", "offset", "size", "sha256", "magic"}:
+                errors.append(
+                    "device_image.fdt must contain exactly source, offset, "
+                    "size, sha256, magic"
+                )
+            if fdt.get("source") != "explicit-file":
+                errors.append(
+                    "device_image.fdt.source must be 'explicit-file'"
+                )
+            if fdt.get("magic") != f"0x{BOOTIMG.FDT_MAGIC:08x}":
+                errors.append(
+                    "device_image.fdt.magic must be "
+                    f"0x{BOOTIMG.FDT_MAGIC:08x}"
+                )
+            raw_offset = fdt.get("offset")
+            if type(raw_offset) is not int or raw_offset <= 0:
+                errors.append(
+                    "device_image.fdt.offset must be a positive integer"
+                )
+            else:
+                fdt_offset = raw_offset
+                if raw_offset != device_image.get("compressed_size"):
+                    errors.append(
+                        "device_image.fdt.offset must equal "
+                        "device_image.compressed_size"
+                    )
+            raw_size = fdt.get("size")
+            if type(raw_size) is not int or raw_size <= 0:
+                errors.append(
+                    "device_image.fdt.size must be a positive integer"
+                )
+            else:
+                fdt_size = raw_size
+            raw_sha = fdt.get("sha256")
+            if not isinstance(raw_sha, str) or not SHA256_RE.fullmatch(raw_sha):
+                errors.append(
+                    "device_image.fdt.sha256 must be a 64-char lowercase sha256"
+                )
+            else:
+                fdt_sha = raw_sha
+            compressed_size = device_image.get("compressed_size")
+            if (
+                fdt_offset is not None
+                and fdt_size is not None
+                and type(kernel_section_size) is int
+                and fdt_offset + fdt_size != kernel_section_size
+            ):
+                errors.append(
+                    "device_image.fdt.offset + size must equal "
+                    "device_image.kernel_section.size"
+                )
+            if (
+                type(compressed_size) is int
+                and type(kernel_section_size) is int
+                and compressed_size >= kernel_section_size
+            ):
+                errors.append(
+                    "device_image.compressed_size must be smaller than "
+                    "kernel_section.size (appended FDT)"
+                )
         arm64 = device_image.get("arm64_header")
         text_offset = None
         if not isinstance(arm64, dict):
@@ -1980,18 +2074,20 @@ def _validate_device_boot_manifest(
             if (
                 isinstance(sections.get("kernel"), dict)
                 and isinstance(device_image, dict)
-                and sections["kernel"].get("size") != device_image.get("compressed_size")
+                and sections["kernel"].get("size") != kernel_section_size
             ):
                 errors.append(
-                    "image.sections.kernel.size must equal device_image.compressed_size"
+                    "image.sections.kernel.size must equal "
+                    "device_image.kernel_section.size"
                 )
             if (
                 isinstance(sections.get("kernel"), dict)
                 and isinstance(device_image, dict)
-                and sections["kernel"].get("sha256") != device_image.get("compressed_sha256")
+                and sections["kernel"].get("sha256") != kernel_section_sha
             ):
                 errors.append(
-                    "image.sections.kernel.sha256 must equal device_image.compressed_sha256"
+                    "image.sections.kernel.sha256 must equal "
+                    "device_image.kernel_section.sha256"
                 )
 
     if errors or image_bytes is None:
@@ -2044,12 +2140,45 @@ def _validate_device_boot_manifest(
         errors.append("ramdisk section does not match manifest hash")
     if parsed.ramdisk != DEVICE_RAMDISK:
         errors.append("device ramdisk marker does not match expected deterministic bytes")
-    if _sha256(parsed.kernel) != device_image.get("compressed_sha256"):
-        errors.append("device_image.compressed_sha256 does not match kernel section")
-    if len(parsed.kernel) != device_image.get("compressed_size"):
-        errors.append("device_image.compressed_size does not match kernel section")
+    if _sha256(parsed.kernel) != kernel_section_sha:
+        errors.append(
+            "device_image.kernel_section.sha256 does not match kernel section"
+        )
+    if len(parsed.kernel) != kernel_section_size:
+        errors.append(
+            "device_image.kernel_section.size does not match kernel section"
+        )
     try:
-        flat = DEVICE_LAYOUT.deterministic_gunzip(parsed.kernel)
+        gzip_stream, appended_fdt = BOOTIMG.split_gzip_stream(parsed.kernel)
+    except BOOTIMG.BootPackError as exc:
+        errors.append(f"device kernel section gzip stream is invalid: {exc}")
+        return errors
+    if not appended_fdt:
+        errors.append("device kernel section has no appended FDT")
+        return errors
+    if len(gzip_stream) != device_image.get("compressed_size"):
+        errors.append(
+            "device_image.compressed_size does not match gzip stream length"
+        )
+    if _sha256(gzip_stream) != device_image.get("compressed_sha256"):
+        errors.append(
+            "device_image.compressed_sha256 does not match gzip stream"
+        )
+    if fdt_offset is not None and len(gzip_stream) != fdt_offset:
+        errors.append("appended FDT offset does not equal gzip stream end")
+    if fdt_size is not None and len(appended_fdt) != fdt_size:
+        errors.append("appended FDT size does not match device_image.fdt.size")
+    if fdt_sha is not None and _sha256(appended_fdt) != fdt_sha:
+        errors.append(
+            "appended FDT sha256 does not match device_image.fdt.sha256"
+        )
+    try:
+        BOOTIMG.parse_fdt(appended_fdt)
+    except BOOTIMG.BootPackError as exc:
+        errors.append(f"appended FDT is invalid: {exc}")
+        return errors
+    try:
+        flat = DEVICE_LAYOUT.deterministic_gunzip(gzip_stream)
     except DEVICE_LAYOUT.DeviceLayoutError as exc:
         errors.append(f"device kernel section is not a valid deterministic gzip: {exc}")
         return errors
@@ -2057,7 +2186,7 @@ def _validate_device_boot_manifest(
         errors.append("device_image.size does not match uncompressed flat image")
     if _sha256(flat) != device_image.get("sha256"):
         errors.append("device_image.sha256 does not match uncompressed flat image")
-    if DEVICE_LAYOUT.deterministic_gzip(flat) != parsed.kernel:
+    if DEVICE_LAYOUT.deterministic_gzip(flat) != gzip_stream:
         errors.append(
             "device kernel section is not a canonical deterministic gzip stream"
         )
@@ -2482,6 +2611,7 @@ def _build_device_boot(
     adt: str | None = None,
     boot_chain: str | None = None,
     boot_chain_meta: str | None = None,
+    fdt: str | None = None,
     image_base: object = None,
     xnu_virt_base: object = None,
     xnu_top_of_kernel_data: object = None,
@@ -2535,9 +2665,16 @@ def _build_device_boot(
     boot_flags_arg = _device_int_arg(xnu_boot_flags, "--xnu-boot-flags", required=False)
     boot_flags_int = 0 if boot_flags_arg is None else boot_flags_arg
 
+    if fdt is None:
+        raise BootBuildError("device target requires --fdt")
     _, kernel_bytes = _read_input(root, kernel, "kernel")
     _, adt_bytes = _read_input(root, adt, "adt")
     _, chain_bytes = _read_input(root, boot_chain, "boot_chain")
+    _, fdt_bytes = _read_input(root, fdt, "fdt")
+    try:
+        BOOTIMG.parse_fdt(fdt_bytes)
+    except BOOTIMG.BootPackError as exc:
+        raise BootBuildError(f"FDT validation failed: {exc}") from exc
     meta = _read_json_input(root, boot_chain_meta, "boot_chain_meta")
     try:
         kernel_image = DEVICE_LAYOUT.parse_kernel_image(kernel_bytes)
@@ -2784,12 +2921,16 @@ def _build_device_boot(
         compressed_kernel = DEVICE_LAYOUT.deterministic_gzip(bytes(flat))
     except DEVICE_LAYOUT.DeviceLayoutError as exc:
         raise BootBuildError(f"device flat image build failed: {exc}") from exc
+    # T-M1-28 single variable: append the explicit validated FDT immediately
+    # after the canonical gzip stream (stock boot v0 convention; page padding
+    # stays in the boot image section packing).
+    kernel_section = compressed_kernel + fdt_bytes
 
     cmdline = " ".join(bootargs)
     image_name = f"boot-{board.device}-{profile}-device-{version}.img"
     try:
         image_bytes = BOOTIMG.pack_boot_image(
-            kernel=compressed_kernel,
+            kernel=kernel_section,
             ramdisk=DEVICE_RAMDISK,
             header_version=0,
             base=0,
@@ -2937,6 +3078,17 @@ def _build_device_boot(
             "sha256": _sha256(bytes(flat)),
             "compressed_size": len(compressed_kernel),
             "compressed_sha256": _sha256(compressed_kernel),
+            "kernel_section": {
+                "size": len(kernel_section),
+                "sha256": _sha256(kernel_section),
+            },
+            "fdt": {
+                "source": "explicit-file",
+                "offset": len(compressed_kernel),
+                "size": len(fdt_bytes),
+                "sha256": _sha256(fdt_bytes),
+                "magic": f"0x{BOOTIMG.FDT_MAGIC:08x}",
+            },
             "arm64_header": {
                 "text_offset": hex(facts.arm64_text_offset),
                 "flags": hex(facts.arm64_image_flags),
@@ -2959,8 +3111,8 @@ def _build_device_boot(
             "sections": {
                 "kernel": {
                     "offset": sections["kernel"]["offset"],
-                    "size": len(compressed_kernel),
-                    "sha256": _sha256(compressed_kernel),
+                    "size": len(kernel_section),
+                    "sha256": _sha256(kernel_section),
                 },
                 "ramdisk": {
                     "offset": sections["ramdisk"]["offset"],
@@ -3018,6 +3170,7 @@ def build_boot(
     darwin: str | None = None,
     boot_chain: str | None = None,
     boot_chain_meta: str | None = None,
+    fdt: str | None = None,
     image_base: object = None,
     xnu_virt_base: object = None,
     xnu_top_of_kernel_data: object = None,
@@ -3044,6 +3197,7 @@ def build_boot(
             adt=adt,
             boot_chain=boot_chain,
             boot_chain_meta=boot_chain_meta,
+            fdt=fdt,
             image_base=image_base,
             xnu_virt_base=xnu_virt_base,
             xnu_top_of_kernel_data=xnu_top_of_kernel_data,
@@ -3061,6 +3215,7 @@ def build_boot(
         for item in (
             boot_chain,
             boot_chain_meta,
+            fdt,
             image_base,
             xnu_virt_base,
             xnu_top_of_kernel_data,
@@ -3284,6 +3439,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--boot-chain", default=None)
     parser.add_argument("--boot-chain-meta", default=None)
     parser.add_argument(
+        "--fdt",
+        default=None,
+        help=(
+            "device target explicit flattened FDT (d00dfeed, totalsize == "
+            "file size) appended after the gzip kernel stream; required "
+            "(private inputs stay in gitignored inputs/ or artifacts/)"
+        ),
+    )
+    parser.add_argument(
         "--image-base",
         type=lambda s: int(s, 0),
         default=None,
@@ -3337,6 +3501,7 @@ def main(argv: list[str] | None = None) -> int:
             darwin=args.darwin,
             boot_chain=args.boot_chain,
             boot_chain_meta=args.boot_chain_meta,
+            fdt=args.fdt,
             image_base=args.image_base,
             xnu_virt_base=args.xnu_virt_base,
             xnu_top_of_kernel_data=args.xnu_top_of_kernel_data,

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +30,46 @@ RAMDISK = b"R" * 100
 DTB = b"D" * 4096
 SECOND = b"S" * 4097
 DTBO = b"T" * 10
+
+
+def _synthetic_fdt() -> bytes:
+    """Minimal valid FDT v17 fixture (same format as T-M1-28 tests)."""
+    strings = b"model\0"
+    tokens = (
+        struct.pack(">I", 1) + b"\0\0\0\0"
+        + struct.pack(">III", 3, 8, 0) + b"raphael\0"
+        + struct.pack(">I", 2)
+        + struct.pack(">I", 9)
+    )
+    off_rsvmap = 40
+    rsvmap = b"\0" * 16
+    off_struct = 56
+    off_strings = off_struct + len(tokens)
+    totalsize = off_strings + len(strings)
+    header = struct.pack(
+        ">10I",
+        0xD00DFEED,
+        totalsize,
+        off_struct,
+        off_strings,
+        off_rsvmap,
+        17,
+        16,
+        0,
+        len(strings),
+        len(tokens),
+    )
+    return header + rsvmap + tokens + strings
+
+
+def _gzip_stream(flat: bytes) -> bytes:
+    compressor = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=-15)
+    deflated = compressor.compress(flat) + compressor.flush()
+    return (
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff"
+        + deflated
+        + struct.pack("<II", zlib.crc32(flat) & 0xFFFFFFFF, len(flat) & 0xFFFFFFFF)
+    )
 
 
 def _expected_v0_id(kernel: bytes, ramdisk: bytes, second: bytes) -> bytes:
@@ -328,6 +369,70 @@ class BootPackTest(unittest.TestCase):
                 with self.assertRaises(bootimg.BootPackError):
                     bootimg.parse_boot_image(data)
 
+    def test_v0_gzip_kernel_appended_fdt_validation(self) -> None:
+        flat = b"flat-image-fixture" * 16
+        gzip_stream = _gzip_stream(flat)
+        fdt = _synthetic_fdt()
+        good = _pack_v0(kernel=gzip_stream + fdt)
+        parsed = bootimg.validate_boot_image(good)
+        self.assertEqual(parsed.kernel, gzip_stream + fdt)
+
+        # Multiple distinct appended FDTs (stock boot v0 convention of
+        # variant DTBs) are accepted; identical duplicates are rejected.
+        # Build a second distinct valid FDT by changing model value length.
+        strings2 = b"model\0"
+        tokens2 = (
+            struct.pack(">I", 1) + b"\0\0\0\0"
+            + struct.pack(">III", 3, 9, 0) + b"raphael2\0" + b"\0\0\0"
+            + struct.pack(">I", 2)
+            + struct.pack(">I", 9)
+        )
+        off_struct2 = 56
+        off_strings2 = off_struct2 + len(tokens2)
+        totalsize2 = off_strings2 + len(strings2)
+        fdt2 = (
+            struct.pack(
+                ">10I",
+                0xD00DFEED,
+                totalsize2,
+                off_struct2,
+                off_strings2,
+                40,
+                17,
+                16,
+                0,
+                len(strings2),
+                len(tokens2),
+            )
+            + b"\0" * 16
+            + tokens2
+            + strings2
+        )
+        parsed_multi = bootimg.validate_boot_image(
+            _pack_v0(kernel=gzip_stream + fdt + fdt2)
+        )
+        self.assertEqual(parsed_multi.kernel, gzip_stream + fdt + fdt2)
+
+        bad_fdt_magic = b"BAD!" + fdt[4:]
+        bad_total = bytearray(fdt)
+        struct.pack_into(">I", bad_total, 4, len(fdt) + 1)
+        cases = {
+            "no appended fdt": gzip_stream,
+            "fdt swallowed by gzip payload": _gzip_stream(flat + fdt),
+            "truncated gzip": gzip_stream[:-1] + fdt,
+            "bad fdt magic": gzip_stream + bad_fdt_magic,
+            "truncated fdt": gzip_stream + fdt[:-1],
+            "fdt totalsize beyond trailing": gzip_stream + bytes(bad_total),
+            "junk between gzip and fdt": gzip_stream + b"JUNK" + fdt,
+            "trailing junk after fdt": gzip_stream + fdt + b"JUNK",
+            "duplicate appended fdt": gzip_stream + fdt + fdt,
+        }
+        for label, kernel in cases.items():
+            with self.subTest(label=label):
+                data = _pack_v0(kernel=kernel)
+                with self.assertRaises(bootimg.BootPackError):
+                    bootimg.validate_boot_image(data)
+
     def test_auto_detects_v0_and_v2_and_rejects_wrong_version(self) -> None:
         v0 = _pack_v0()
         v2 = _pack()
@@ -423,6 +528,24 @@ class BootPackCliTest(unittest.TestCase):
             cp = self.run_cli(sub, str(bad))
             self.assertEqual(cp.returncode, 1)
             self.assertIn("FAIL:", cp.stderr)
+
+    def test_cli_v0_gzip_kernel_requires_valid_appended_fdt(self) -> None:
+        flat = b"flat-image-fixture" * 16
+        gzip_stream = _gzip_stream(flat)
+        fdt = _synthetic_fdt()
+        good_img = self.root / "gzip-fdt.img"
+        old_img = self.root / "gzip-no-fdt.img"
+        good_img.write_bytes(_pack_v0(kernel=gzip_stream + fdt))
+        old_img.write_bytes(_pack_v0(kernel=gzip_stream))
+        cp = self.run_cli("validate", str(good_img))
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        self.assertIn("validate: OK", cp.stdout)
+        cp = self.run_cli("validate", str(old_img))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("no appended FDT", cp.stderr)
+        cp = self.run_cli("inspect", str(old_img))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("no appended FDT", cp.stderr)
 
     def test_cli_v0_defaults_from_repo_board_facts(self) -> None:
         out1 = self.root / "v0-a.img"

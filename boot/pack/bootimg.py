@@ -20,11 +20,20 @@ All sections are page-size aligned and zero padded.  Neither version appends
 an AVB footer; callers must not treat output as a signed or boot-verified
 image.  The raphael stock boot image observed read-only in T-M1-19 is a v0
 header; ABL acceptance of v2 remains a T-M1-16 RAM-boot item.
+
+T-M1-28: a gzip-compressed kernel section (stock boot v0 convention) must be
+followed by one or more complete flattened device trees (FDT, magic
+0xd00dfeed; Devicetree Specification v0.4).  `parse_boot_image` validates the
+gzip stream boundary and the appended FDT sequence (magic, header bounds,
+structure/strings/reservation blocks, totalsize == remaining bytes, no
+truncation/trailing junk/duplicate FDT).  Raw non-gzip kernel sections (for
+example host-target boot v2 kernels) are unchanged.
 """
 from __future__ import annotations
 
 import hashlib
 import struct
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +49,21 @@ BOOT_HEADER_V2_VERSION = 2
 SUPPORTED_HEADER_VERSIONS = (BOOT_HEADER_V0_VERSION, BOOT_HEADER_V2_VERSION)
 MIN_PAGE_SIZE = 2048
 MAX_PAGE_SIZE = 65536
+
+# Flattened device tree (Devicetree Specification v0.4, appendix A) header
+# and structure tokens.  Stock raphael boot v0 and T-M1-16 evidence use FDT
+# version 17 / last_comp_version 16.
+FDT_MAGIC = 0xD00DFEED
+FDT_HEADER_SIZE = 40
+FDT_VERSION = 17
+FDT_LAST_COMP_VERSION = 16
+FDT_TOKEN_BEGIN_NODE = 1
+FDT_TOKEN_END_NODE = 2
+FDT_TOKEN_PROP = 3
+FDT_TOKEN_NOP = 4
+FDT_TOKEN_END = 9
+FDT_MAX_DEPTH = 64
+GZIP_MAGIC = b"\x1f\x8b"
 
 # magic, kernel_size/addr, ramdisk_size/addr, second_size/addr, tags_addr,
 # page_size, header_version, os_version, name, cmdline, id[8], extra_cmdline.
@@ -171,6 +195,262 @@ def _check_load_range(addr: int, size: int, bits: int, field: str) -> None:
         raise BootPackError(
             f"{field} ({hex(addr)}) + size ({size}) exceeds {bits}-bit address space"
         )
+
+
+@dataclass(frozen=True)
+class FdtInfo:
+    totalsize: int
+    version: int
+    last_comp_version: int
+    off_mem_rsvmap: int
+    off_dt_struct: int
+    off_dt_strings: int
+    size_dt_struct: int
+    size_dt_strings: int
+
+
+def _ranges_overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
+    return a_start < b_end and b_start < a_end
+
+
+def parse_fdt(data: bytes | bytearray | memoryview) -> FdtInfo:
+    """Strictly validate one complete flattened device tree (T-M1-28).
+
+    Requires totalsize == len(data) so truncated files, trailing junk and a
+    duplicated FDT appended after the first are rejected.  Validates the
+    header bounds/alignment, memory reservation block terminator, structure
+    block tokens (single root node, balanced nodes, properties with
+    in-bounds NUL-terminated names, exact FDT_END at end of structure block)
+    and a NUL-terminated strings block.
+    """
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise BootPackError("FDT data must be bytes-like")
+    raw = bytes(data)
+    size = len(raw)
+    if size < FDT_HEADER_SIZE:
+        raise BootPackError(
+            f"FDT truncated: {size} bytes < {FDT_HEADER_SIZE}-byte header"
+        )
+    (
+        magic,
+        totalsize,
+        off_struct,
+        off_strings,
+        off_rsvmap,
+        version,
+        last_comp_version,
+        _boot_cpuid,
+        size_strings,
+        size_struct,
+    ) = struct.unpack_from(">10I", raw, 0)
+    if magic != FDT_MAGIC:
+        raise BootPackError(
+            f"bad FDT magic 0x{magic:08x} (expected 0x{FDT_MAGIC:08x})"
+        )
+    if totalsize > size:
+        raise BootPackError(
+            f"FDT truncated: header totalsize {totalsize} > {size} bytes"
+        )
+    if totalsize < size:
+        raise BootPackError(
+            f"FDT has trailing bytes: header totalsize {totalsize} != {size} bytes"
+        )
+    if totalsize < FDT_HEADER_SIZE:
+        raise BootPackError("FDT totalsize is smaller than its header")
+    if version != FDT_VERSION:
+        raise BootPackError(
+            f"unsupported FDT version {version} (expected {FDT_VERSION})"
+        )
+    if last_comp_version != FDT_LAST_COMP_VERSION:
+        raise BootPackError(
+            "unsupported FDT last_comp_version "
+            f"{last_comp_version} (expected {FDT_LAST_COMP_VERSION})"
+        )
+    if off_rsvmap < FDT_HEADER_SIZE or off_rsvmap & 7:
+        raise BootPackError(
+            "FDT memory reservation block offset must be >= header and 8-byte aligned"
+        )
+    if off_struct < FDT_HEADER_SIZE or off_struct & 3:
+        raise BootPackError(
+            "FDT structure block offset must be >= header and 4-byte aligned"
+        )
+    if off_strings < FDT_HEADER_SIZE or off_strings & 3:
+        raise BootPackError(
+            "FDT strings block offset must be >= header and 4-byte aligned"
+        )
+    if size_struct == 0 or size_strings == 0:
+        raise BootPackError("FDT structure and strings blocks must be non-empty")
+    struct_end = off_struct + size_struct
+    strings_end = off_strings + size_strings
+    if struct_end > totalsize:
+        raise BootPackError("FDT structure block exceeds totalsize")
+    if strings_end > totalsize:
+        raise BootPackError("FDT strings block exceeds totalsize")
+
+    # Memory reservation block: 8-byte aligned (address, size) pairs ending
+    # with a (0, 0) terminator.
+    pos = off_rsvmap
+    rsv_end = None
+    while pos + 16 <= totalsize:
+        addr, sz = struct.unpack_from(">QQ", raw, pos)
+        pos += 16
+        if addr == 0 and sz == 0:
+            rsv_end = pos
+            break
+    if rsv_end is None:
+        raise BootPackError("FDT memory reservation map has no terminator")
+    if _ranges_overlap(off_rsvmap, rsv_end, off_struct, struct_end):
+        raise BootPackError("FDT reservation map overlaps structure block")
+    if _ranges_overlap(off_rsvmap, rsv_end, off_strings, strings_end):
+        raise BootPackError("FDT reservation map overlaps strings block")
+    if _ranges_overlap(off_struct, struct_end, off_strings, strings_end):
+        raise BootPackError("FDT structure block overlaps strings block")
+
+    strings = raw[off_strings:strings_end]
+    if strings[-1] != 0:
+        raise BootPackError("FDT strings block is not NUL-terminated")
+    struct_block = raw[off_struct:struct_end]
+
+    pos = 0
+    depth = 0
+    root_seen = False
+    saw_end = False
+    while pos < len(struct_block):
+        if pos + 4 > len(struct_block):
+            raise BootPackError("FDT structure block truncated token")
+        token = struct.unpack_from(">I", struct_block, pos)[0]
+        pos += 4
+        if token == FDT_TOKEN_BEGIN_NODE:
+            if depth == 0:
+                if root_seen:
+                    raise BootPackError("FDT contains duplicate root node")
+                root_seen = True
+            if depth >= FDT_MAX_DEPTH:
+                raise BootPackError("FDT node nesting exceeds maximum depth")
+            nul = struct_block.find(b"\0", pos)
+            if nul < 0:
+                raise BootPackError("FDT node name is not NUL-terminated")
+            if depth == 0 and nul != pos:
+                raise BootPackError("FDT root node name must be empty")
+            name_len = nul - pos + 1
+            pos += (name_len + 3) & ~3
+            if pos > len(struct_block):
+                raise BootPackError("FDT node name exceeds structure block")
+            depth += 1
+        elif token == FDT_TOKEN_END_NODE:
+            if depth == 0:
+                raise BootPackError("FDT end-node token without matching begin-node")
+            depth -= 1
+        elif token == FDT_TOKEN_PROP:
+            if depth == 0:
+                raise BootPackError("FDT property outside a node")
+            if pos + 8 > len(struct_block):
+                raise BootPackError("FDT property header truncated")
+            prop_len, nameoff = struct.unpack_from(">II", struct_block, pos)
+            pos += 8
+            if nameoff >= size_strings:
+                raise BootPackError("FDT property name offset exceeds strings block")
+            name_end = strings.find(b"\0", nameoff)
+            if name_end < 0:
+                raise BootPackError("FDT property name is not NUL-terminated")
+            if name_end == nameoff:
+                raise BootPackError("FDT property name is empty")
+            padded = (prop_len + 3) & ~3
+            if pos + padded > len(struct_block):
+                raise BootPackError("FDT property value exceeds structure block")
+            pos += padded
+        elif token == FDT_TOKEN_NOP:
+            continue
+        elif token == FDT_TOKEN_END:
+            if depth != 0:
+                raise BootPackError("FDT end token while node is still open")
+            if pos != len(struct_block):
+                raise BootPackError("FDT bytes follow structure block end token")
+            saw_end = True
+            break
+        else:
+            raise BootPackError(f"unknown FDT structure token 0x{token:x}")
+    if not saw_end:
+        raise BootPackError("FDT structure block has no end token")
+    if not root_seen:
+        raise BootPackError("FDT structure block has no root node")
+    if depth != 0:
+        raise BootPackError("FDT structure block has unclosed node")
+    return FdtInfo(
+        totalsize=totalsize,
+        version=version,
+        last_comp_version=last_comp_version,
+        off_mem_rsvmap=off_rsvmap,
+        off_dt_struct=off_struct,
+        off_dt_strings=off_strings,
+        size_dt_struct=size_struct,
+        size_dt_strings=size_strings,
+    )
+
+
+def split_gzip_stream(data: bytes | bytearray | memoryview) -> tuple[bytes, bytes]:
+    """Split a gzip member from trailing bytes without consuming the tail.
+
+    Returns (gzip_stream, trailing).  The gzip stream must be a complete,
+    valid single gzip member (zlib checks CRC32/ISIZE); trailing bytes are
+    left outside the decompressor so appended FDT data is never swallowed.
+    """
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise BootPackError("gzip kernel data must be bytes-like")
+    raw = bytes(data)
+    if len(raw) < 18 or raw[:2] != GZIP_MAGIC:
+        raise BootPackError("kernel section is not a gzip stream")
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        decompressor.decompress(raw)
+        decompressor.flush()
+    except zlib.error as exc:
+        raise BootPackError(f"invalid gzip stream: {exc}") from exc
+    if not decompressor.eof:
+        raise BootPackError("gzip stream is truncated")
+    consumed = len(raw) - len(decompressor.unused_data)
+    return raw[:consumed], raw[consumed:]
+
+
+def parse_appended_fdts(trailing: bytes) -> tuple[FdtInfo, ...]:
+    """Parse a sequence of complete FDTs covering `trailing` exactly.
+
+    Rejects empty input, non-FDT junk, truncated/overlapping FDTs, trailing
+    bytes and duplicate FDT blobs (identical bytes repeated).
+    """
+    if not trailing:
+        raise BootPackError("gzip kernel section has no appended FDT")
+    infos: list[FdtInfo] = []
+    seen: set[bytes] = set()
+    offset = 0
+    total = len(trailing)
+    while offset < total:
+        remaining = total - offset
+        if remaining < 8:
+            raise BootPackError("appended FDT header truncated")
+        magic = struct.unpack_from(">I", trailing, offset)[0]
+        if magic != FDT_MAGIC:
+            raise BootPackError(
+                f"appended FDT bad magic 0x{magic:08x} at offset {offset} "
+                f"(expected 0x{FDT_MAGIC:08x})"
+            )
+        totalsize = struct.unpack_from(">I", trailing, offset + 4)[0]
+        if totalsize < FDT_HEADER_SIZE:
+            raise BootPackError("appended FDT totalsize smaller than header")
+        if offset + totalsize > total:
+            raise BootPackError(
+                "appended FDT truncated: totalsize "
+                f"{totalsize} exceeds remaining {remaining} bytes"
+            )
+        chunk = trailing[offset:offset + totalsize]
+        info = parse_fdt(chunk)
+        digest = hashlib.sha256(chunk).digest()
+        if digest in seen:
+            raise BootPackError("duplicate appended FDT")
+        seen.add(digest)
+        infos.append(info)
+        offset += totalsize
+    return tuple(infos)
 
 
 def _resolve_address(
@@ -625,6 +905,9 @@ def parse_boot_image(data: bytes) -> BootImage:
                 )
 
     kernel = data[kernel_off:kernel_end]
+    if kernel[:2] == GZIP_MAGIC:
+        _gzip_stream, appended = split_gzip_stream(kernel)
+        parse_appended_fdts(appended)
     ramdisk = data[ramdisk_off:ramdisk_end]
     second = data[second_off:second_end]
     if header_version == BOOT_HEADER_V0_VERSION:

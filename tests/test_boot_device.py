@@ -65,6 +65,9 @@ def _load_module_from(name: str, path: Path):
 
 layout = _load_module_from("raphael_device_test_layout", LAYOUT)
 integrate = _load_module_from("raphael_device_test_integrate", INTEGRATE)
+bootimg = _load_module_from(
+    "raphael_device_test_bootimg", ROOT / "boot" / "pack" / "bootimg.py"
+)
 
 
 def _sha256(data: bytes) -> str:
@@ -123,6 +126,70 @@ MACHO_SEGMENT_CMD_SIZE = 72
 MACHO_SEGMENT_COUNT = 5
 MACHO_ENTRY_CMD_OFFSET = MACHO_HEADER_SIZE + MACHO_SEGMENT_CMD_SIZE * MACHO_SEGMENT_COUNT
 SYNTHETIC_TEXT_VMADDR = 0xFFFFFE0007000000
+
+
+def synthetic_fdt(
+    *,
+    model: bytes = b"raphael\0",
+    extra_prop: tuple[str, bytes] | None = None,
+    version: int = 17,
+    last_comp_version: int = 16,
+) -> bytes:
+    """Build a minimal valid flattened device tree (version 17).
+
+    Layout: 40-byte header | 16-byte empty reservation map terminator |
+    4-byte aligned structure block (root node + model property + end) |
+    NUL-terminated strings block.  Contents make no claim about raphael; it
+    is only a format fixture for T-M1-28 append/validation tests.
+    """
+    strings = bytearray()
+    offsets: dict[str, int] = {}
+
+    def add_string(name: str) -> int:
+        if name not in offsets:
+            offsets[name] = len(strings)
+            strings.extend(name.encode("ascii") + b"\0")
+        return offsets[name]
+
+    tokens = bytearray()
+
+    def begin_node(name: str) -> None:
+        tokens.extend(struct.pack(">I", 1))
+        raw = name.encode("ascii") + b"\0"
+        tokens.extend(raw + b"\0" * ((-len(raw)) & 3))
+
+    def add_prop(name: str, value: bytes) -> None:
+        tokens.extend(struct.pack(">III", 3, len(value), add_string(name)))
+        tokens.extend(value + b"\0" * ((-len(value)) & 3))
+
+    def end_node() -> None:
+        tokens.extend(struct.pack(">I", 2))
+
+    begin_node("")
+    add_prop("model", model)
+    if extra_prop is not None:
+        add_prop(*extra_prop)
+    end_node()
+    tokens.extend(struct.pack(">I", 9))
+    off_rsvmap = 40
+    rsvmap = b"\0" * 16
+    off_struct = 56
+    off_strings = off_struct + len(tokens)
+    totalsize = off_strings + len(strings)
+    header = struct.pack(
+        ">10I",
+        0xD00DFEED,
+        totalsize,
+        off_struct,
+        off_strings,
+        off_rsvmap,
+        version,
+        last_comp_version,
+        0,
+        len(strings),
+        len(tokens),
+    )
+    return header + rsvmap + bytes(tokens) + bytes(strings)
 
 
 def synthetic_macho(
@@ -704,6 +771,109 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
         )
 
 
+class BootDeviceFdtTest(unittest.TestCase):
+    """T-M1-28 flattened FDT and appended-kernel-section validation tests.
+
+    Catches malformed/truncated/duplicated appended FDT acceptance, wrong
+    magic/version/block bounds, missing structure tokens, FDT bytes being
+    consumed inside the gzip stream, and duplicate/trailing FDT sequences.
+    """
+
+    def test_parse_valid_fdt_and_reject_malformed(self) -> None:
+        good = synthetic_fdt()
+        info = bootimg.parse_fdt(good)
+        self.assertEqual(info.totalsize, len(good))
+        self.assertEqual(info.version, 17)
+        self.assertEqual(info.last_comp_version, 16)
+        self.assertEqual(info.off_mem_rsvmap, 40)
+        self.assertEqual(info.off_dt_struct, 56)
+        self.assertEqual(info.off_dt_strings + info.size_dt_strings, len(good))
+
+        mutations: dict[str, bytes] = {}
+        bad = bytearray(good)
+        bad[0:4] = b"BAD!"
+        mutations["bad magic"] = bytes(bad)
+        mutations["short header"] = good[:39]
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 4, len(good) + 1)
+        mutations["totalsize beyond bytes"] = bytes(bad)
+        mutations["trailing bytes"] = good + b"tail"
+        mutations["duplicate fdt in one blob"] = good + good
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 20, 18)
+        mutations["bad version"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 24, 17)
+        mutations["bad last_comp_version"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 8, 58)
+        mutations["misaligned struct offset"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 12, 57)
+        mutations["misaligned strings offset"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 16, 41)
+        mutations["misaligned rsvmap offset"] = bytes(bad)
+        bad = bytearray(good)
+        bad[40:56] = b"\x01" * 16
+        mutations["rsvmap no terminator"] = bytes(bad)
+        bad = bytearray(good)
+        bad[-1] = ord("X")
+        mutations["strings not NUL terminated"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 56, 0x99)
+        mutations["unknown structure token"] = bytes(bad)
+        bad = bytearray(good)
+        end_struct = 56 + struct.unpack_from(">I", good, 32)[0]
+        struct.pack_into(">I", bad, end_struct - 4, 4)
+        mutations["missing end token"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, end_struct - 8, 4)
+        mutations["unclosed node"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 68, 0x100000)
+        mutations["property length out of bounds"] = bytes(bad)
+        bad = bytearray(good)
+        struct.pack_into(">I", bad, 72, 0xFFFF)
+        mutations["property name offset out of bounds"] = bytes(bad)
+        for label, raw in mutations.items():
+            with self.subTest(label=label):
+                with self.assertRaises(bootimg.BootPackError):
+                    bootimg.parse_fdt(raw)
+
+    def test_gzip_split_and_appended_fdt_sequence(self) -> None:
+        flat = b"flat-image-fixture" * 8
+        gzip_stream = layout.deterministic_gzip(flat)
+        fdt_a = synthetic_fdt(model=b"a\0")
+        fdt_b = synthetic_fdt(model=b"bb\0")
+        stream, trailing = bootimg.split_gzip_stream(
+            gzip_stream + fdt_a + fdt_b
+        )
+        self.assertEqual(stream, gzip_stream)
+        self.assertEqual(trailing, fdt_a + fdt_b)
+        infos = bootimg.parse_appended_fdts(trailing)
+        self.assertEqual([info.totalsize for info in infos], [len(fdt_a), len(fdt_b)])
+
+        failures = {
+            "empty trailing": b"",
+            "non-fdt trailing": b"JUNK" * 8,
+            "truncated fdt": fdt_a[:-1],
+            "fdt count/size overrun": fdt_a + fdt_b[:8],
+            "junk between fdts": fdt_a + b"JUNK" + fdt_b,
+            "duplicate fdt": fdt_a + fdt_a,
+        }
+        for label, trailing_bytes in failures.items():
+            with self.subTest(label=label):
+                with self.assertRaises(bootimg.BootPackError):
+                    bootimg.parse_appended_fdts(trailing_bytes)
+        with self.assertRaises(bootimg.BootPackError):
+            bootimg.split_gzip_stream(gzip_stream[:-1])
+        with self.assertRaises(bootimg.BootPackError):
+            bootimg.split_gzip_stream(fdt_a + gzip_stream)
+        with self.assertRaises(bootimg.BootPackError):
+            bootimg.split_gzip_stream(b"not-gzip")
+
+
 class BootDeviceMachOTest(unittest.TestCase):
     def test_flatten_relocates_segments_zero_fills_bss_and_skips_ctf(self) -> None:
         raw = synthetic_macho()
@@ -1028,12 +1198,15 @@ class DeviceFixture(unittest.TestCase):
         self.boot_adt_bytes = integrate.inject_boot_metadata(
             self.adt_bytes, "0.1.0", _sha256(self.kernel_bytes)
         )
+        self.fdt_bytes = synthetic_fdt()
         self.paths = {
             "kernel": self.inputs / "kernel.macho",
             "adt": self.inputs / "kernel.adt",
+            "fdt": self.inputs / "device.dtb",
         }
         self.paths["kernel"].write_bytes(self.kernel_bytes)
         self.paths["adt"].write_bytes(self.adt_bytes)
+        self.paths["fdt"].write_bytes(self.fdt_bytes)
 
     def _write(self, rel: str, text: str) -> Path:
         path = self.root / rel
@@ -1117,11 +1290,13 @@ class DeviceFixture(unittest.TestCase):
         git_commit: str | None = "a" * 40,
         kernel: Path | None = None,
         adt: Path | None = None,
+        fdt: Path | None = None,
         root: Path | None = None,
     ) -> subprocess.CompletedProcess:
         actual_root = root if root is not None else self.root
         actual_kernel = kernel if kernel is not None else self.paths["kernel"]
         actual_adt = adt if adt is not None else self.paths["adt"]
+        actual_fdt = fdt if fdt is not None else self.paths["fdt"]
         try:
             derived = _device_derived_params(
                 actual_root, chain_meta, actual_kernel, actual_adt
@@ -1179,6 +1354,8 @@ class DeviceFixture(unittest.TestCase):
             str(chain_bin),
             "--boot-chain-meta",
             str(chain_meta),
+            "--fdt",
+            str(actual_fdt),
             "--image-base",
             hex(IMAGE_BASE),
             "--xnu-virt-base",
@@ -1556,9 +1733,17 @@ class BootDeviceIntegrateTest(DeviceFixture):
             **kwargs,
         )
 
-    def _repack_with_kernel(
-        self, manifest: dict, compressed: bytes
-    ):
+    def _repack_with_kernel_section(
+        self,
+        manifest: dict,
+        *,
+        kernel_section: bytes,
+        gzip_stream: bytes,
+        fdt_bytes: bytes | None,
+        fdt_meta: dict | None = None,
+        drop_fdt: bool = False,
+        validate_pack: bool = True,
+    ) -> tuple[dict, bytes]:
         facts = layout.parse_board_boot_facts(
             tomllib.loads(
                 (self.root / "boards/raphael/board.toml").read_text(encoding="utf-8")
@@ -1566,7 +1751,7 @@ class BootDeviceIntegrateTest(DeviceFixture):
         )
         bootargs = manifest["bootargs"]
         image_bytes = integrate.BOOTIMG.pack_boot_image(
-            kernel=compressed,
+            kernel=kernel_section,
             ramdisk=integrate.DEVICE_RAMDISK,
             header_version=0,
             base=0,
@@ -1579,15 +1764,36 @@ class BootDeviceIntegrateTest(DeviceFixture):
             extra_cmdline="",
             max_size=0x8000000,
         )
-        parsed = integrate.BOOTIMG.validate_boot_image(image_bytes)
+        parsed = (
+            integrate.BOOTIMG.validate_boot_image(image_bytes)
+            if validate_pack
+            else None
+        )
         bad = copy.deepcopy(manifest)
         bad["image"]["size"] = len(image_bytes)
         bad["image"]["sha256"] = _sha256(image_bytes)
-        bad["image"]["boot_id_sha1"] = parsed.id.hex()
-        bad["image"]["sections"]["kernel"]["size"] = len(compressed)
-        bad["image"]["sections"]["kernel"]["sha256"] = _sha256(compressed)
-        bad["device_image"]["compressed_size"] = len(compressed)
-        bad["device_image"]["compressed_sha256"] = _sha256(compressed)
+        bad["image"]["boot_id_sha1"] = parsed.id.hex() if parsed else "0" * 40
+        bad["image"]["sections"]["kernel"]["size"] = len(kernel_section)
+        bad["image"]["sections"]["kernel"]["sha256"] = _sha256(kernel_section)
+        bad["device_image"]["compressed_size"] = len(gzip_stream)
+        bad["device_image"]["compressed_sha256"] = _sha256(gzip_stream)
+        bad["device_image"]["kernel_section"] = {
+            "size": len(kernel_section),
+            "sha256": _sha256(kernel_section),
+        }
+        if drop_fdt:
+            bad["device_image"].pop("fdt", None)
+        else:
+            if fdt_meta is None:
+                assert fdt_bytes is not None
+                fdt_meta = {
+                    "source": "explicit-file",
+                    "offset": len(gzip_stream),
+                    "size": len(fdt_bytes),
+                    "sha256": _sha256(fdt_bytes),
+                    "magic": "0xd00dfeed",
+                }
+            bad["device_image"]["fdt"] = fdt_meta
         return bad, image_bytes
 
     def test_device_target_end_to_end_and_manifest_cross_checks(self) -> None:
@@ -1799,14 +2005,42 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 + len(parsed_image.kernel)
             ],
         )
-        compressed = parsed_image.kernel
-        self.assertEqual(len(compressed), device_image["compressed_size"])
-        self.assertEqual(_sha256(compressed), device_image["compressed_sha256"])
-        self.assertEqual(compressed[:2], b"\x1f\x8b")
-        flat = layout.deterministic_gunzip(compressed)
+        kernel_section = parsed_image.kernel
+        gzip_stream, appended_fdt = integrate.BOOTIMG.split_gzip_stream(
+            kernel_section
+        )
+        self.assertEqual(
+            kernel_section, gzip_stream + self.fdt_bytes
+        )
+        self.assertEqual(appended_fdt, self.fdt_bytes)
+        self.assertEqual(
+            len(kernel_section), device_image["kernel_section"]["size"]
+        )
+        self.assertEqual(
+            _sha256(kernel_section), device_image["kernel_section"]["sha256"]
+        )
+        self.assertEqual(
+            device_image["fdt"],
+            {
+                "source": "explicit-file",
+                "offset": len(gzip_stream),
+                "size": len(self.fdt_bytes),
+                "sha256": _sha256(self.fdt_bytes),
+                "magic": "0xd00dfeed",
+            },
+        )
+        self.assertEqual(len(gzip_stream), device_image["compressed_size"])
+        self.assertEqual(_sha256(gzip_stream), device_image["compressed_sha256"])
+        self.assertEqual(gzip_stream[:2], b"\x1f\x8b")
+        self.assertEqual(
+            len(gzip_stream) + len(self.fdt_bytes), len(kernel_section)
+        )
+        flat = layout.deterministic_gunzip(gzip_stream)
         self.assertEqual(len(flat), device_image["size"])
         self.assertEqual(_sha256(flat), device_image["sha256"])
-        self.assertEqual(compressed, layout.deterministic_gzip(flat))
+        self.assertEqual(gzip_stream, layout.deterministic_gzip(flat))
+        fdt_info = bootimg.parse_fdt(appended_fdt)
+        self.assertEqual(fdt_info.totalsize, len(self.fdt_bytes))
         flat_arm64 = layout.parse_arm64_header(flat)
         self.assertEqual(flat_arm64.text_offset, 0x80000)
         self.assertEqual(flat_arm64.flags, 0xA)
@@ -1965,6 +2199,46 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 "device compressed hash",
                 ("device_image", "compressed_sha256"),
                 "0" * 64,
+            ),
+            (
+                "device kernel_section size",
+                ("device_image", "kernel_section", "size"),
+                manifest["device_image"]["kernel_section"]["size"] + 1,
+            ),
+            (
+                "device kernel_section hash",
+                ("device_image", "kernel_section", "sha256"),
+                "0" * 64,
+            ),
+            (
+                "device fdt missing",
+                ("device_image", "fdt"),
+                None,
+            ),
+            (
+                "device fdt source",
+                ("device_image", "fdt", "source"),
+                "other",
+            ),
+            (
+                "device fdt offset",
+                ("device_image", "fdt", "offset"),
+                manifest["device_image"]["fdt"]["offset"] + 1,
+            ),
+            (
+                "device fdt size",
+                ("device_image", "fdt", "size"),
+                manifest["device_image"]["fdt"]["size"] + 1,
+            ),
+            (
+                "device fdt hash",
+                ("device_image", "fdt", "sha256"),
+                "0" * 64,
+            ),
+            (
+                "device fdt magic",
+                ("device_image", "fdt", "magic"),
+                "0x0",
             ),
             (
                 "arm64 text offset",
@@ -2327,17 +2601,212 @@ class BootDeviceIntegrateTest(DeviceFixture):
         # Non-canonical gzip stream (valid gzip, same flat image) must be
         # rejected even when manifest hashes/id are recomputed.
         parsed = integrate.BOOTIMG.validate_boot_image(image_bytes)
-        flat = layout.deterministic_gunzip(parsed.kernel)
+        gzip_stream, appended_fdt = integrate.BOOTIMG.split_gzip_stream(
+            parsed.kernel
+        )
+        flat = layout.deterministic_gunzip(gzip_stream)
         noncanonical = bytearray(layout.deterministic_gzip(flat))
         noncanonical[4:8] = struct.pack("<I", 12345)  # nonzero mtime
-        bad_manifest, bad_image = self._repack_with_kernel(
-            manifest, bytes(noncanonical)
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=bytes(noncanonical) + appended_fdt,
+            gzip_stream=bytes(noncanonical),
+            fdt_bytes=appended_fdt,
         )
         errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
         self.assertTrue(
             any("canonical deterministic gzip" in err for err in errors),
             errors,
         )
+
+    def test_appended_fdt_and_old_image_rejections(self) -> None:
+        out = self.root / "artifacts" / "fdt-rejections"
+        cp = self._build(out)
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        image_bytes = (out / "boot-raphael-daily-device-0.1.0.img").read_bytes()
+        manifest = json.loads(
+            (out / "boot-manifest.json").read_text(encoding="utf-8")
+        )
+        parsed = integrate.BOOTIMG.validate_boot_image(image_bytes)
+        gzip_stream, fdt_bytes = integrate.BOOTIMG.split_gzip_stream(
+            parsed.kernel
+        )
+        flat = layout.deterministic_gunzip(gzip_stream)
+
+        # Old T-M1-27-style image with no appended FDT must fail both the
+        # generic boot image validator and manifest validation.
+        no_fdt_image = integrate.BOOTIMG.pack_boot_image(
+            kernel=gzip_stream,
+            ramdisk=integrate.DEVICE_RAMDISK,
+            header_version=0,
+            base=0,
+            kernel_offset=0x8000,
+            ramdisk_offset=0x0,
+            tags_offset=0x100,
+            page_size=4096,
+            name="raphael",
+            cmdline=manifest["image"]["cmdline"],
+            extra_cmdline="",
+            max_size=0x8000000,
+        )
+        with self.assertRaises(integrate.BOOTIMG.BootPackError) as ctx:
+            integrate.BOOTIMG.validate_boot_image(no_fdt_image)
+        self.assertIn("no appended FDT", str(ctx.exception))
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=gzip_stream,
+            gzip_stream=gzip_stream,
+            fdt_bytes=None,
+            drop_fdt=True,
+            validate_pack=False,
+        )
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertTrue(
+            any("appended FDT" in err or "device_image.fdt" in err for err in errors),
+            errors,
+        )
+
+        # Bad magic.
+        bad_fdt = b"BAD!" + fdt_bytes[4:]
+        bad_section = gzip_stream + bad_fdt
+        with self.assertRaises(integrate.BOOTIMG.BootPackError):
+            integrate.BOOTIMG.validate_boot_image(
+                integrate.BOOTIMG.pack_boot_image(
+                    kernel=bad_section,
+                    ramdisk=integrate.DEVICE_RAMDISK,
+                    header_version=0,
+                    base=0,
+                    kernel_offset=0x8000,
+                    ramdisk_offset=0x0,
+                    tags_offset=0x100,
+                    page_size=4096,
+                    name="raphael",
+                    cmdline=manifest["image"]["cmdline"],
+                    extra_cmdline="",
+                    max_size=0x8000000,
+                )
+            )
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=bad_section,
+            gzip_stream=gzip_stream,
+            fdt_bytes=bad_fdt,
+            validate_pack=False,
+        )
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertTrue(any("FDT" in err for err in errors), errors)
+
+        # Header totalsize beyond appended length (length out of bounds).
+        bad_fdt = bytearray(fdt_bytes)
+        struct.pack_into(">I", bad_fdt, 4, len(fdt_bytes) + 4096)
+        bad_fdt = bytes(bad_fdt)
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=gzip_stream + bad_fdt,
+            gzip_stream=gzip_stream,
+            fdt_bytes=bad_fdt,
+            validate_pack=False,
+        )
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertTrue(any("FDT" in err for err in errors), errors)
+
+        # Tail truncation (one byte removed from FDT).
+        bad_fdt = fdt_bytes[:-1]
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=gzip_stream + bad_fdt,
+            gzip_stream=gzip_stream,
+            fdt_bytes=bad_fdt,
+            validate_pack=False,
+        )
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertTrue(any("FDT" in err for err in errors), errors)
+
+        # Duplicate FDT appended (gzip + fdt + fdt); generic validator
+        # rejects duplicate blobs and manifest size/hash rejects extras.
+        duplicated_section = gzip_stream + fdt_bytes + fdt_bytes
+        with self.assertRaises(integrate.BOOTIMG.BootPackError) as ctx:
+            integrate.BOOTIMG.validate_boot_image(
+                integrate.BOOTIMG.pack_boot_image(
+                    kernel=duplicated_section,
+                    ramdisk=integrate.DEVICE_RAMDISK,
+                    header_version=0,
+                    base=0,
+                    kernel_offset=0x8000,
+                    ramdisk_offset=0x0,
+                    tags_offset=0x100,
+                    page_size=4096,
+                    name="raphael",
+                    cmdline=manifest["image"]["cmdline"],
+                    extra_cmdline="",
+                    max_size=0x8000000,
+                )
+            )
+        self.assertIn("duplicate appended FDT", str(ctx.exception))
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=duplicated_section,
+            gzip_stream=gzip_stream,
+            fdt_bytes=fdt_bytes,
+            validate_pack=False,
+        )
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertNotEqual(errors, [])
+
+        # Wrong order: FDT before the gzip stream must fail manifest
+        # validation (gzip stream not at kernel section start).
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=fdt_bytes + gzip_stream,
+            gzip_stream=gzip_stream,
+            fdt_bytes=fdt_bytes,
+            validate_pack=False,
+        )
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertTrue(
+            any("gzip stream is invalid" in err for err in errors), errors
+        )
+
+        # Junk between gzip stream and FDT must fail too.
+        bad_section = gzip_stream + b"JUNK" + fdt_bytes
+        with self.assertRaises(integrate.BOOTIMG.BootPackError):
+            integrate.BOOTIMG.validate_boot_image(
+                integrate.BOOTIMG.pack_boot_image(
+                    kernel=bad_section,
+                    ramdisk=integrate.DEVICE_RAMDISK,
+                    header_version=0,
+                    base=0,
+                    kernel_offset=0x8000,
+                    ramdisk_offset=0x0,
+                    tags_offset=0x100,
+                    page_size=4096,
+                    name="raphael",
+                    cmdline=manifest["image"]["cmdline"],
+                    extra_cmdline="",
+                    max_size=0x8000000,
+                )
+            )
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=bad_section,
+            gzip_stream=gzip_stream,
+            fdt_bytes=fdt_bytes,
+            validate_pack=False,
+        )
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertNotEqual(errors, [])
+
+        # The gzip stream must not have swallowed the FDT into its payload.
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=gzip_stream + fdt_bytes,
+            gzip_stream=gzip_stream,
+            fdt_bytes=fdt_bytes,
+        )
+        bad_manifest["device_image"]["size"] = len(flat) + len(fdt_bytes)
+        bad_manifest["device_image"]["sha256"] = _sha256(flat + fdt_bytes)
+        errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
+        self.assertNotEqual(errors, [])
 
     def test_repository_config_with_synthetic_inputs_builds(self) -> None:
         board = tomllib.loads(
@@ -2422,6 +2891,101 @@ class BootDeviceIntegrateTest(DeviceFixture):
         self.assertEqual(cp.returncode, 1)
         self.assertIn("device target requires --xnu-virt-base", cp.stderr)
         self.assertFalse((self.root / "artifacts" / "missing-virt").exists())
+
+        # Missing explicit --fdt with all other explicit params present.
+        out = self.root / "artifacts" / "missing-fdt"
+        cp = subprocess.run(
+            [
+                sys.executable,
+                str(BUILD),
+                "boot",
+                "--target",
+                "device",
+                "--root",
+                str(self.root),
+                "--profile",
+                "daily",
+                "--kernel",
+                str(self.paths["kernel"]),
+                "--adt",
+                str(self.paths["adt"]),
+                "--boot-chain",
+                str(self.chain_bin),
+                "--boot-chain-meta",
+                str(self.chain_meta),
+                "--image-base",
+                hex(IMAGE_BASE),
+                "--xnu-virt-base",
+                hex(self.xnu_virt_base),
+                "--xnu-top-of-kernel-data",
+                hex(self.xnu_top_of_kernel_data),
+                "--xnu-entry-offset",
+                hex(self.xnu_entry_offset),
+                "--output",
+                str(out),
+                "--git-commit",
+                "a" * 40,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("device target requires --fdt", cp.stderr)
+        self.assertFalse(out.exists())
+
+        # Invalid FDT content, missing file and tracked FDT path fail before
+        # writing output.
+        bad_fdt = self.inputs / "bad-magic.dtb"
+        bad_fdt.write_bytes(b"BAD!" + self.fdt_bytes[4:])
+        out = self.root / "artifacts" / "bad-fdt"
+        cp = self._build(out, fdt=bad_fdt)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("FDT validation failed", cp.stderr)
+        self.assertFalse(out.exists())
+
+        truncated_fdt = self.inputs / "truncated.dtb"
+        truncated_fdt.write_bytes(self.fdt_bytes[:-1])
+        out = self.root / "artifacts" / "truncated-fdt"
+        cp = self._build(out, fdt=truncated_fdt)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("FDT validation failed", cp.stderr)
+        self.assertFalse(out.exists())
+
+        out = self.root / "artifacts" / "missing-fdt-file"
+        cp = self._build(out, fdt=self.inputs / "missing.dtb")
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("missing input fdt", cp.stderr)
+        self.assertFalse(out.exists())
+
+        tracked_fdt = self.root / "boards" / "raphael" / "tracked.dtb"
+        tracked_fdt.write_bytes(self.fdt_bytes)
+        out = self.root / "artifacts" / "tracked-fdt"
+        cp = self._build(out, fdt=tracked_fdt)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("must not be inside a tracked repository path", cp.stderr)
+        self.assertFalse(out.exists())
+
+        cp = subprocess.run(
+            [
+                sys.executable,
+                str(BUILD),
+                "boot",
+                "--target",
+                "host",
+                "--root",
+                str(self.root),
+                "--profile",
+                "daily",
+                "--fdt",
+                str(self.paths["fdt"]),
+                "--git-commit",
+                "a" * 40,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("device-only options require --target device", cp.stderr)
 
         out = self.root / "artifacts" / "stage0-conflict"
         cp = self._build(out, extra=["--stage0", str(self.paths["kernel"])])

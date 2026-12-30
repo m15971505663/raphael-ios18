@@ -233,6 +233,7 @@ def run_boot(
     darwin: str | None,
     boot_chain: str | None = None,
     boot_chain_meta: str | None = None,
+    fdt: str | None = None,
     image_base: int | None = None,
     xnu_virt_base: int | None = None,
     xnu_top_of_kernel_data: int | None = None,
@@ -258,6 +259,7 @@ def run_boot(
             darwin=darwin,
             boot_chain=boot_chain,
             boot_chain_meta=boot_chain_meta,
+            fdt=fdt,
             image_base=image_base,
             xnu_virt_base=xnu_virt_base,
             xnu_top_of_kernel_data=xnu_top_of_kernel_data,
@@ -818,6 +820,15 @@ def main(argv: list[str] | None = None) -> int:
         help="device target boot-chain metadata (default: artifacts/boot-device/raphael_device_chain.json)",
     )
     boot.add_argument(
+        "--fdt",
+        default=None,
+        help=(
+            "device target explicit flattened FDT (d00dfeed, totalsize == "
+            "file size) appended after the gzip kernel stream; required "
+            "(gitignored/explicit inputs only)"
+        ),
+    )
+    boot.add_argument(
         "--image-base",
         type=lambda s: int(s, 0),
         default=None,
@@ -1087,6 +1098,7 @@ def main(argv: list[str] | None = None) -> int:
             darwin=args.darwin,
             boot_chain=args.boot_chain,
             boot_chain_meta=args.boot_chain_meta,
+            fdt=args.fdt,
             image_base=args.image_base,
             xnu_virt_base=args.xnu_virt_base,
             xnu_top_of_kernel_data=args.xnu_top_of_kernel_data,

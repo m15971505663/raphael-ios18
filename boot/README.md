@@ -327,18 +327,24 @@ matching the stock boot/recovery arm64 headers recorded in
 changes the flat image to embed the linked `boot/device` chain, generated
 stage0 payload, strictly parsed VM-offset-flattened XNU kernel, ADT slice and
 post-kernel stage1/boot_args storage at page-aligned offsets, plus a 136-byte
-version-2 `raphael_device_image_header_t` at offset `0x40`. `boot/integrate.py`/
-`tools/build boot --target device` requires explicit `--image-base`,
+version-2 `raphael_device_image_header_t` at offset `0x40`. `T-M1-28` appends
+an explicitly supplied validated flattened FDT (`d00dfeed`) immediately after
+the canonical gzip stream in the device kernel section (stock boot v0
+convention; no padding between gzip and FDT, page padding after the whole
+section) and records its logical source id/hash/size/offset plus the full
+kernel section hash in `boot-manifest.json`. `boot/integrate.py`/
+`tools/build boot --target device` requires explicit `--fdt`, `--image-base`,
 `--xnu-virt-base`, `--xnu-top-of-kernel-data` and `--xnu-entry-offset`
-(validated against `boards/raphael/board.toml [boot]/[memory]`, linked chain
-metadata and the Mach-O `__TEXT` vmaddr/entry/`start.s` bootstrap KVA
-relation; no invented defaults) and writes `boot-<device>-<profile>-
-device-<version>.img` + `boot-manifest.json` with `target: "device"` and full
-layout/payload/ADT/flattened-kernel/handoff/XNU-mapping/memory-map
-cross-checks (raw kernel artifact hash preserved separately from flattened
-hash). The entry contract (arm64 Image header `code0` branch, `x0 = ABL FDT`
-ignored, DAIF masked, MMU off, non-secure EL2/EL1) and runtime flow are
-documented in `boot/device/README.md`.
+(validated against `boards/raphael/board.toml [boot]/[memory]`, the explicit
+FDT file, linked chain metadata and the Mach-O `__TEXT` vmaddr/entry/`start.s`
+bootstrap KVA relation; no invented defaults, missing FDT fails) and writes
+`boot-<device>-<profile>-device-<version>.img` + `boot-manifest.json` with
+`target: "device"` and full layout/payload/ADT/flattened-kernel/handoff/
+XNU-mapping/memory-map/appended-FDT cross-checks (raw kernel artifact hash
+preserved separately from flattened hash). The entry contract (arm64 Image
+header `code0` branch, `x0 = ABL FDT` ignored by the chain, DAIF masked, MMU
+off, non-secure EL2/EL1) and runtime flow are documented in
+`boot/device/README.md`.
 
 ```sh
 ./boot/device/run_tests.sh
@@ -348,6 +354,7 @@ documented in `boot/device/README.md`.
   --adt artifacts/adt/kernel.adt \
   --boot-chain artifacts/boot-device/raphael_device_chain.bin \
   --boot-chain-meta artifacts/boot-device/raphael_device_chain.json \
+  --fdt <explicit flattened FDT path (gitignored/private or outside repo)> \
   --image-base 0x80080000 \
   --xnu-virt-base 0xfffffe0007000000 \
   --xnu-top-of-kernel-data <page-aligned-top> \
@@ -397,3 +404,33 @@ are addressed in `boot/device/` and `boot/integrate.py`:
   length`, `boot_args_phys/kva/region_end`) all re-validated by
   `validate_boot_manifest`. Explicit window parameters remain required and
   are cross-checked against the Mach-O and layout (no invented defaults).
+
+## ABL boot handoff appended FDT (T-M1-28)
+
+- `boot/pack/bootimg.py` strictly validates gzip kernel sections followed by
+  complete FDTs (`d00dfeed`, version 17/last_comp 16, header/block bounds,
+  reservation terminator, structure tokens/END, NUL-terminated strings) and
+  rejects no-FDT, bad magic, truncated/trailing/out-of-bounds/duplicate FDT
+  and gzip-swallowed FDT; `boot/pack validate`/`inspect` expose the same
+  checks. Distinct multi-FDT sequences (stock boot v0 has four) remain valid;
+  raw non-gzip kernels (host target) are unchanged.
+- `boot/integrate.py --target device` requires explicit `--fdt <path>`
+  (private/workspace input; never a tracked repository path or committed
+  bytes), appends exactly one validated FDT immediately after the canonical
+  gzip stream, records `device_image.fdt.{source,offset,size,sha256,magic}`,
+  `device_image.kernel_section.{size,sha256}` and keeps
+  `compressed_{size,sha256}` as the gzip-only stream; `image.sections.kernel`
+  covers gzip + FDT. `validate_boot_manifest` re-splits gzip/FDT, checks FDT
+  bounds/hash and canonical gzip over the gzip stream only.
+- Single variable for T-M1-16 retry: only the appended FDT is added relative
+  to the T-M1-27 retry image (flat image/gzip/ADT/chain/layout/memory map
+  identical; `ramdisk_addr=0`, 92-byte ramdisk marker, `kernel_addr=0x8000`,
+  `tags_addr=0x100`, empty daily cmdline unchanged). If still no ABL handoff,
+  the next candidate is `ramdisk_addr=0x800000`/legal ramdisk section, then
+  the ABL-chosen load base; no device/flash action occurs in this task.
+- Local smoke (real kernel artifact `run-52623255807` + stock-backup appended
+  FDT #0 extracted to gitignored artifacts, sha256
+  `53b0a70f…`/500,282 B; private bytes/path not committed): deterministic
+  double build image `5,517,312 B` sha256 `68b34ab6…`, manifest
+  `c931fc32…`, `boot/pack validate` OK, manifest errors=[]; evidence
+  `调试记录/2026-12-30-tm1-28-abl-handoff/`.

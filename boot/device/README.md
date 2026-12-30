@@ -1,13 +1,15 @@
 # boot/device
 
 Real-device boot image layout, ABL entry contract and linked boot-chain
-executable for raphael (`T-M1-23`, layout/Mach-O fix `T-M1-27`,
-`docs/ARCHITECTURE.md` 3.2/4.2, ADR-0003). It turns the host-only placeholder
-layout of `boot/integrate.py` into a sourced, deterministic Android boot v0
-image whose kernel section holds a gzip-compressed arm64 Linux `Image` with an
-embedded flat boot chain, stage0 payload, VM-offset-flattened XNU kernel, ADT
-and post-kernel `boot_args`/stage1 storage. No upstream boot-loader code,
-private Apple/kernel inputs or device flash operations are used.
+executable for raphael (`T-M1-23`, layout/Mach-O fix `T-M1-27`, appended FDT
+handoff fix `T-M1-28`, `docs/ARCHITECTURE.md` 3.2/4.2, ADR-0003). It turns
+the host-only placeholder layout of `boot/integrate.py` into a sourced,
+deterministic Android boot v0 image whose kernel section holds a
+gzip-compressed arm64 Linux `Image` (embedded flat boot chain, stage0 payload,
+VM-offset-flattened XNU kernel, ADT and post-kernel `boot_args`/stage1
+storage) followed by an explicitly supplied validated flattened FDT
+(`T-M1-28`). No upstream boot-loader code, private Apple/kernel inputs or
+device flash operations are used.
 
 ## Files
 
@@ -138,7 +140,18 @@ ignored. `boot/device/arch/aarch64/entry.S` enters through the arm64 Image
 header at image offset 0 and fails closed in a `wfe` loop.
 
 The Android boot v0 `kernel` section contains a deterministic gzip stream
-whose payload is the flat image (`T-M1-27` order):
+whose payload is the flat image (`T-M1-27` order), immediately followed by the
+explicitly supplied flattened FDT (`T-M1-28`; stock boot v0 convention):
+
+```text
+kernel section (page-padded by boot/pack after the whole section)
+offset 0x00        deterministic gzip stream (canonical, mtime=0) of flat image
+after gzip stream  complete FDT blob (d00dfeed, totalsize == --fdt file size;
+                   no padding between gzip stream and FDT; exactly one FDT in
+                   device target output)
+```
+
+Flat image (`gzip` payload):
 
 ```text
 offset 0x00  64 B   arm64 Image header (code0 -> entry_offset, text_offset 0x80000,
@@ -270,6 +283,7 @@ the payload/ADT/kernel are embedded.
   --adt artifacts/adt/kernel.adt \
   --boot-chain artifacts/boot-device/raphael_device_chain.bin \
   --boot-chain-meta artifacts/boot-device/raphael_device_chain.json \
+  --fdt <explicit flattened FDT path (gitignored/private or outside repo)> \
   --image-base 0x80080000 \
   --xnu-virt-base <kernel __TEXT vmaddr - (kernel_base - dram_base)> \
   --xnu-top-of-kernel-data <page-aligned image end including ADT + handoff> \
@@ -279,25 +293,47 @@ the payload/ADT/kernel are embedded.
 #           --xnu-mem-size-actual --xnu-boot-flags
 ```
 
-Required explicit parameters (`--image-base`, `--xnu-virt-base`,
+Required explicit parameters (`--fdt`, `--image-base`, `--xnu-virt-base`,
 `--xnu-top-of-kernel-data`, `--xnu-entry-offset`) are validated against the
 sourced board facts, the linked chain metadata and the parsed kernel Mach-O;
-they have no invented defaults because device RAM window/entry values are not
-yet measured (T-M1-16). `--xnu-entry-offset` must equal the Mach-O parsed
-entry offset; `--xnu-virt-base` must satisfy the `start.s` bootstrap KVA
-relation (`virtBase + (kernel_base - phys_base) == __TEXT vmaddr`);
+they have no invented defaults because device RAM window/entry values and the
+FDT source are not built into the repository (T-M1-16). `--fdt` is mandatory
+for `--target device`: it must be a complete flattened device tree
+(`d00dfeed`, version 17/last_comp 16, header/block bounds, reservation
+terminator, structure tokens/END, NUL-terminated strings; `totalsize ==` file
+size) and must live outside tracked repository paths (gitignored `inputs/`/
+`artifacts/` or outside the repo); missing/invalid/tracked paths fail before
+any output is written and FDT bytes/paths are never embedded in the manifest.
+`--xnu-entry-offset` must equal the Mach-O parsed entry offset;
+`--xnu-virt-base` must satisfy the `start.s` bootstrap KVA relation
+(`virtBase + (kernel_base - phys_base) == __TEXT vmaddr`);
 `--xnu-top-of-kernel-data` must be >= the page-aligned end of the flat image
 (including ADT and post-kernel handoff storage). The output is
 `boot-<device>-<profile>-device-<version>.img` + `boot-manifest.json`
 (`target: "device"`) written atomically to a gitignored/outside path. The
 manifest records board/kernel raw artifact/ADT/component hashes, kernel
 flatten metadata (`flattened.{size,sha256,entry_offset,entry_va,text_vmaddr,
-entry_source,segments}`), flat image and canonical gzip hashes, arm64 header
-facts, full layout/memory map (kernel/ADT/handoff/xnu mapping), boot v0 image
-fields and module hashes; `validate_boot_manifest` re-parses the image,
-decompresses the kernel, re-encodes the canonical gzip, parses both headers
-and the embedded stage0 payload, cross-checks flattened kernel/ADT slices,
-KVA mapping invariants and reconstructs the original boot-chain hash.
+entry_source,segments}`), flat image and canonical gzip hashes
+(`device_image.{size,sha256,compressed_size,compressed_sha256}`),
+`device_image.kernel_section.{size,sha256}`, appended FDT metadata
+(`device_image.fdt.{source,offset,size,sha256,magic}`, where `source` is the
+logical `explicit-file` id—never a private path), arm64 header facts, full
+layout/memory map (kernel/ADT/handoff/xnu mapping), boot v0 image fields and
+module hashes; `validate_boot_manifest` re-parses the image, splits the gzip
+stream and appended FDT at the manifest offset, validates the single FDT
+bounds/hash, re-encodes the canonical gzip over the gzip stream only, parses
+both headers and the embedded stage0 payload, cross-checks flattened
+kernel/ADT slices, KVA mapping invariants and reconstructs the original
+boot-chain hash.
+
+Single-variable plan (`T-M1-28`): the device daily image keeps the T-M1-27
+retry layout and all other boot header fields unchanged (`ramdisk_addr=0`,
+92-byte ramdisk marker, `kernel_addr=0x8000`, `tags_addr=0x100`, daily
+bootargs empty) and only appends the validated FDT after the gzip stream.
+If T-M1-16's next single RAM attempt still shows no ABL handoff, evaluate
+`ramdisk_addr=0x800000`/a legal ramdisk section as the next single variable,
+then the ABL-chosen arm64 Image load base; this task performs no device
+access or `fastboot boot`.
 
 ## Tests
 
@@ -320,16 +356,53 @@ accepted, failed prepare still jumps, kernel entry outside kernel accepted,
 `kernel_text_vmaddr` relation removed, handoff overlap accepted, state-size
 guard removed, storage pointer offset ignored, ADT below kernel_end accepted,
 RESERVED region check removed), device-target synthetic fixture end-to-end
-double-build determinism, manifest/image/payload/region/flattened-kernel/xnu
-mapping tamper rejection, non-canonical gzip rejection, metadata tamper
-rejection, bad Mach-O/wrong explicit parameters and repository-config +
-synthetic-input device build.
+double-build determinism, appended FDT unit/sequence validation (bad magic,
+truncated/trailing/duplicate/out-of-bounds blocks/tokens, gzip stream boundary
+not swallowing FDT), manifest/image/payload/region/flattened-kernel/xnu/FDT
+mapping tamper rejection, old no-FDT image rejection, FDT-before-gzip /
+junk-between / duplicate-FDT rejection, non-canonical gzip rejection,
+metadata tamper rejection, bad Mach-O/wrong explicit parameters/missing or
+malformed or tracked FDT paths and repository-config + synthetic-input device
+build.  `tests/test_boot_pack.py` additionally verifies `boot/pack` accepts
+gzip+FDT and distinct multi-FDT stock sequences while rejecting no-FDT,
+bad/truncated/out-of-bounds/duplicate FDT and gzip-swallowed FDT at the
+`validate`/`inspect` CLI level.
+
+## Appended FDT evidence and source policy (T-M1-28)
+
+Read-only format evidence (no bytes copied into the repository):
+
+- stock device backup `boot.img` (Android boot v0, full 128 MiB partition
+  image; MANIFEST verified): `kernel_size=20,185,814`, gzip stream ends at
+  `18,189,850` (not page aligned), followed immediately by four complete FDTs
+  (`500,282 + 500,286 + 497,700 + 497,696 = 1,995,964` bytes, `d00dfeed`,
+  v17/last_comp 16); `kernel_size == gzip_end + appended_total`; section page
+  padding applies only after the whole kernel section;
+- stock device backup `dtbo.img`: 20 valid FDT overlay entries
+  (`d00dfeed`, all header/structure/strings blocks valid) confirm the same
+  FDT format on the device;
+- workspace old verified fastboot-boot format clue: gzip stream `2,850,694`
+  bytes followed immediately by one complete FDT of `664,150` bytes (same
+  layout rule; `ramdisk_addr=0x800000` is a separate variable not changed
+  here);
+- T-M1-27 retry image: pure gzip kernel section, `unused_data=0` → now
+  rejected by `boot/pack validate`/manifest validation as missing appended
+  FDT.
+
+FDT input policy: device target requires an explicit `--fdt <path>` argument;
+there is no hardcoded private path or default.  The FDT used for the local
+smoke build is extracted at runtime from the stock device backup into a
+gitignored artifact path and validated by hash (`sha256
+53b0a70ff3b8dcaa8160ed17b21f50b393d01189a9acaaf7ca6a9c7e03f682dd`, 500,282 B);
+its bytes and private source path are never committed, printed or written into
+repository files.  Tests use only synthetic FDT fixtures.
 
 ## Not implemented / pending device evidence (T-M1-16)
 
 - Actual ABL-chosen load address, entry register/state and whether ABL
-  accepts this v0 image with a custom gzip arm64 `Image` payload are not
-  verified on device; no `fastboot boot`/flash/erase was executed here.
+  accepts this v0 image with appended FDT (single-variable `T-M1-28` retry)
+  are not verified on device; no `fastboot boot`/flash/erase was executed
+  here.
 - `xnu_virt_base`, `xnu_phys_base` (board `dram_base`), `xnu_top_of_kernel_data`
   and `xnu_entry_offset` remain explicit build inputs; `mem_size` defaults to
   the provisional `[memory].xnu_owned_size` baseline and needs device

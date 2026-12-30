@@ -11,6 +11,31 @@ Deterministic Android boot image v0/v2 packer/parser/validator (`T-M0-09`,
 - `pack.py`: CLI `pack` / `inspect` / `validate`; `inspect` and `validate`
   auto-detect header v0 vs v2.
 
+## Appended FDT validation (T-M1-28)
+
+Stock raphael boot v0 puts a gzip-compressed arm64 Image followed directly by
+one or more flattened device trees (FDT, magic `0xd00dfeed`) inside the kernel
+section; the boot image's page padding applies only after the whole kernel
+section.  `parse_boot_image`/`validate_boot_image` therefore validate any
+kernel section that starts with the gzip magic (`1f 8b`):
+
+- the gzip member must be complete (zlib CRC32/ISIZE checked, `eof` before
+  the kernel section end) and its trailing bytes are never consumed by the
+  decompressor;
+- trailing bytes must be a non-empty sequence of complete FDTs (`totalsize`
+  must fit the remaining bytes, header bounds/alignment, memory reservation
+  terminator, structure/strings block bounds and tokens, NUL-terminated
+  names, exact `FDT_END`); rejects missing FDT, bad magic, truncated/trailing
+  FDT, garbage between FDTs and duplicate identical FDT blobs;
+- multiple distinct FDT variants remain accepted (stock boot v0 has four);
+  a raw non-gzip kernel section (for example host-target boot v2 kernels) is
+  unchanged.
+
+`boot/integrate.py --target device` appends exactly one explicitly supplied
+validated FDT and records its source id/hash/size/offset plus the full kernel
+section size/hash in `boot-manifest.json`; `validate_boot_manifest` re-checks
+the gzip/FDT split, FDT bounds/hash and canonical gzip separately.
+
 Data layouts (all sections page-aligned and zero-padded):
 
 ```text
