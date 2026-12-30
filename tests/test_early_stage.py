@@ -131,22 +131,15 @@ CORE_PATCH = (
     / "0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch"
 )
 
-START_MARKER_MACROS = (
-    "RAPHAEL_EARLY_STAGE_FILL_PHYS",
-    "RAPHAEL_EARLY_STAGE_FILL_CACHED",
-)
-START_MARKER_EQU_KEYS = (
-    "RAPHAEL_EARLY_FB_BASE",
-    "RAPHAEL_EARLY_FB_END",
-    "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD",
-    "RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD",
-    "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD",
-)
-START_MARKER_CALLS = (
-    "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD",
-    "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD",
-    "RAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD",
-)
+def _defines(path: Path) -> dict[str, int]:
+    return {
+        name: int(value, 0)
+        for name, value in DEFINE_RE.findall(path.read_text(encoding="utf-8"))
+    }
+
+
+def _compiler() -> str | None:
+    return shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
 
 
 def _start_s_diff_section(patch: str) -> str:
@@ -167,32 +160,80 @@ def _start_s_added_lines(patch: str) -> list[str]:
     ]
 
 
-def _start_s_macro_lines(patch: str, macro: str) -> list[str]:
-    added = _start_s_added_lines(patch)
-    header = f".macro {macro} word"
-    starts = [i for i, line in enumerate(added) if line.strip() == header]
-    if len(starts) != 1:
-        return []
-    start = starts[0]
-    for i in range(start, len(added)):
-        if added[i].strip() == ".endm":
-            return added[start : i + 1]
-    return []
+def _start_s_added_code(patch: str) -> list[str]:
+    """Return normalized added start.s instructions (C comments stripped)."""
+    code: list[str] = []
+    in_comment = False
+    for line in _start_s_added_lines(patch):
+        stripped = line.strip()
+        if in_comment:
+            if "*/" in stripped:
+                in_comment = False
+            continue
+        if stripped.startswith("/*"):
+            if "*/" not in stripped:
+                in_comment = True
+            continue
+        if not stripped or stripped.startswith(("//", "*")):
+            continue
+        code.append(" ".join(stripped.split()))
+    return code
+
+
+def _expected_start_marker_code() -> tuple[list[str], dict[str, str]]:
+    board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
+    fb_base = int(board["early_fb_base"], 16)
+    fb_end = fb_base + board["early_fb_stride"] * board["early_fb_height"]
+    entry_word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"]
+    map_word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_MAP"]
+    mmu_word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON"]
+
+    def fill(word: int) -> list[str]:
+        return [
+            f"movz x9, #0x{fb_base >> 16:04x}, lsl #16",
+            f"movz x10, #0x{fb_end >> 16:04x}, lsl #16",
+            f"movk x10, #0x{fb_end & 0xffff:04x}",
+            f"movz w11, #0x{word >> 16:04x}, lsl #16",
+            f"movk w11, #0x{word & 0xffff:04x}",
+            "1:",
+            "str w11, [x9], #4",
+            "cmp x9, x10",
+            "b.lo 1b",
+        ]
+
+    code = fill(entry_word) + fill(map_word)
+    code += ["cbnz x21, Lraphael_skip_start_marker"]
+    code += fill(mmu_word)
+    code += [
+        "mrs x12, ctr_el0",
+        "ubfx x12, x12, #16, #4",
+        "mov x9, #4",
+        "lsl x12, x9, x12",
+        f"movz x9, #0x{fb_base >> 16:04x}, lsl #16",
+        "sub x10, x12, #1",
+        "bic x9, x9, x10",
+        f"movz x10, #0x{fb_end >> 16:04x}, lsl #16",
+        f"movk x10, #0x{fb_end & 0xffff:04x}",
+        "2:",
+        "dc civac, x9",
+        "add x9, x9, x12",
+        "cmp x9, x10",
+        "b.lo 2b",
+        "dsb sy",
+        "isb",
+        "Lraphael_skip_start_marker:",
+    ]
+    tokens = {
+        "entry": f"movz w11, #0x{entry_word >> 16:04x}, lsl #16",
+        "map": f"movz w11, #0x{map_word >> 16:04x}, lsl #16",
+        "mmu": f"movz w11, #0x{mmu_word >> 16:04x}, lsl #16",
+    }
+    return code, tokens
 
 
 def extract_start_marker_asm(patch: str) -> str:
-    """Extract .equ + fill macros from the start.s patch for assembly tests."""
-    added = _start_s_added_lines(patch)
-    lines: list[str] = []
-    for line in added:
-        stripped = line.strip()
-        if stripped.startswith(".equ RAPHAEL_"):
-            lines.append(line)
-    for macro in START_MARKER_MACROS:
-        block = _start_s_macro_lines(patch, macro)
-        if block:
-            lines.extend(block)
-    return "\n".join(lines) + "\n"
+    """Extract the inline start.s marker instructions for assembly tests."""
+    return "\n".join("\t" + line for line in _start_s_added_code(patch)) + "\n"
 
 
 def validate_start_marker_patch(patch: str) -> list[str]:
@@ -216,149 +257,59 @@ def validate_start_marker_patch(patch: str) -> list[str]:
             body_lines.append("\x00DELETED:" + raw[1:])
     body = "\n".join(body_lines)
 
-    board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
-    fb_base = int(board["early_fb_base"], 16)
-    fb_end = fb_base + board["early_fb_stride"] * board["early_fb_height"]
-    expected_equ = {
-        "RAPHAEL_EARLY_FB_BASE": fb_base,
-        "RAPHAEL_EARLY_FB_END": fb_end,
-        "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD": EXPECTED_STAGE_WORDS[
-            "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"
-        ],
-        "RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD": EXPECTED_STAGE_WORDS[
-            "RAPHAEL_EARLY_STAGE_XNU_START_MAP"
-        ],
-        "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD": EXPECTED_STAGE_WORDS[
-            "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON"
-        ],
-    }
-    equ: dict[str, int] = {}
-    equ_re = re.compile(r"^\.equ\s+(RAPHAEL_[A-Z0-9_]+),\s*(0x[0-9a-fA-F]+)\s*$")
-    for line in added:
-        match = equ_re.fullmatch(line.strip())
-        if match:
-            equ[match.group(1)] = int(match.group(2), 16)
-    if set(equ) != set(START_MARKER_EQU_KEYS):
-        errors.append(
-            f"start.s marker .equ set drifted: {sorted(equ)} != {list(START_MARKER_EQU_KEYS)}"
-        )
-    for key, value in expected_equ.items():
-        if equ.get(key) != value:
+    expected_code, tokens = _expected_start_marker_code()
+    code = _start_s_added_code(patch)
+    if code != expected_code:
+        # Report concise first diffs plus missing/extra line diagnostics.
+        diffs = 0
+        for index in range(max(len(code), len(expected_code))):
+            got = code[index] if index < len(code) else None
+            want = expected_code[index] if index < len(expected_code) else None
+            if got != want:
+                errors.append(
+                    f"start.s marker code line {index}: expected {want!r}, got {got!r}"
+                )
+                diffs += 1
+                if diffs >= 4:
+                    break
+        if len(code) != len(expected_code):
             errors.append(
-                f"start.s .equ {key} must be 0x{value:08x}, got "
-                f"{equ.get(key) if key in equ else None}"
+                f"start.s marker code line count {len(code)} != {len(expected_code)}"
             )
 
-    normalized_required = {
-        "RAPHAEL_EARLY_STAGE_FILL_PHYS": [
-            "movz x9, #((RAPHAEL_EARLY_FB_BASE) >> 16), lsl #16",
-            "movz x10, #((RAPHAEL_EARLY_FB_END) >> 16), lsl #16",
-            "movk x10, #((RAPHAEL_EARLY_FB_END) & 0xffff)",
-            r"movz w11, #(((\word) >> 16) & 0xffff), lsl #16",
-            r"movk w11, #((\word) & 0xffff)",
-            "1:",
-            "str w11, [x9], #4",
-            "cmp x9, x10",
-            "b.lo 1b",
-        ],
-        "RAPHAEL_EARLY_STAGE_FILL_CACHED": [
-            "movz x9, #((RAPHAEL_EARLY_FB_BASE) >> 16), lsl #16",
-            "movz x10, #((RAPHAEL_EARLY_FB_END) >> 16), lsl #16",
-            "movk x10, #((RAPHAEL_EARLY_FB_END) & 0xffff)",
-            r"movz w11, #(((\word) >> 16) & 0xffff), lsl #16",
-            r"movk w11, #((\word) & 0xffff)",
-            "1:",
-            "str w11, [x9], #4",
-            "cmp x9, x10",
-            "b.lo 1b",
-            "mrs x12, ctr_el0",
-            "ubfx x12, x12, #16, #4",
-            "mov x9, #4",
-            "lsl x12, x9, x12",
-            "movz x9, #((RAPHAEL_EARLY_FB_BASE) >> 16), lsl #16",
-            "sub x10, x12, #1",
-            "bic x9, x9, x10",
-            "movz x10, #((RAPHAEL_EARLY_FB_END) >> 16), lsl #16",
-            "movk x10, #((RAPHAEL_EARLY_FB_END) & 0xffff)",
-            "2:",
-            "dc civac, x9",
-            "add x9, x9, x12",
-            "cmp x9, x10",
-            "b.lo 2b",
-            "dsb sy",
-            "isb",
-        ],
-    }
-    allowed_mnemonics = {
-        ".macro", ".endm", ".equ",
-        "movz", "movk", "str", "cmp", "b.lo", "mrs", "ubfx", "mov", "lsl",
-        "sub", "bic", "add", "dc", "dsb", "isb",
-    }
+    # Register/stack/safety invariants on every added instruction line.
     allowed_regs = {"x9", "x10", "x11", "w11", "x12"}
-    register_re = re.compile(r"\b(x(?:[0-9]|[12][0-9]|30)|w(?:[0-9]|[12][0-9]|30)|sp|lr)\b")
-    for macro in START_MARKER_MACROS:
-        block = _start_s_macro_lines(patch, macro)
-        if not block:
-            errors.append(f"missing start.s macro {macro} word..endm")
-            continue
-        norm = [" ".join(line.split()) for line in block]
-        required = normalized_required[macro]
-        cursor = 0
-        for token in required:
-            try:
-                cursor = norm.index(token, cursor) + 1
-            except ValueError:
-                errors.append(f"{macro} missing/out-of-order instruction {token!r}")
-                break
-        for line in norm:
-            if not line or line.startswith(("1:", "2:")):
-                continue
-            mnemonic = line.split()[0]
-            if mnemonic not in allowed_mnemonics:
-                errors.append(f"{macro} uses forbidden mnemonic {mnemonic!r}: {line}")
-            if mnemonic == ".macro":
-                continue
-            for reg in register_re.findall(line):
-                if reg not in allowed_regs:
-                    errors.append(
-                        f"{macro} clobbers non-scratch register {reg}: {line}"
-                    )
-            if line == "mrs x12, ctr_el0":
-                continue
-            if mnemonic == "mrs":
-                errors.append(f"{macro} has unexpected mrs: {line}")
-            if "[" in line and line != "str w11, [x9], #4":
-                errors.append(f"{macro} has unexpected memory access: {line}")
-            if mnemonic == "str" and line != "str w11, [x9], #4":
-                errors.append(f"{macro} store must be aligned word loop: {line}")
-        if macro == "RAPHAEL_EARLY_STAGE_FILL_PHYS":
-            if any(line.startswith(("mrs ", "dc ", "dsb", "isb")) for line in norm):
-                errors.append("MMU-off PHYS marker must not issue cache maintenance")
-        if macro == "RAPHAEL_EARLY_STAGE_FILL_CACHED":
-            for token in ("dc civac, x9", "dsb sy", "isb", "mrs x12, ctr_el0"):
-                if token not in norm:
-                    errors.append(f"CACHED marker missing {token!r}")
+    register_re = re.compile(
+        r"\b(x(?:[0-9]|[12][0-9]|30)|w(?:[0-9]|[12][0-9]|30)|sp|lr)\b"
+    )
+    for line in code:
+        regs = register_re.findall(line)
+        if line == "cbnz x21, Lraphael_skip_start_marker":
+            regs = [r for r in regs if r != "x21"]
+        for reg in regs:
+            if reg not in allowed_regs:
+                errors.append(
+                    f"start.s marker clobbers non-scratch register {reg}: {line}"
+                )
+        mnemonic = line.split()[0]
+        if mnemonic in ("stp", "ldp", "ldr", "ldur", "stur", "bl", "blr", "msr",
+                        "svc", "smc", "wfe", "wfi", "eret"):
+            errors.append(f"start.s marker uses forbidden instruction {mnemonic}: {line}")
+        if "[" in line and line != "str w11, [x9], #4":
+            errors.append(f"start.s marker has unexpected memory access: {line}")
+        if mnemonic == "str" and line != "str w11, [x9], #4":
+            errors.append(f"start.s marker store must be aligned word loop: {line}")
+        if mnemonic == "mrs" and line != "mrs x12, ctr_el0":
+            errors.append(f"start.s marker has unexpected mrs: {line}")
 
-    # The start_first_cpu entry marker must run after DAIF masking, before
-    # moving boot_args x0 to x20 and before replacing the boot-chain VBAR.
-    entry_call, map_call, mmu_call = START_MARKER_CALLS
-    stripped_added = [line.strip() for line in added]
-    for call in START_MARKER_CALLS:
-        count = stripped_added.count(call)
-        if count != 1:
-            errors.append(f"start.s marker call {call!r} must appear once, got {count}")
-    extra_calls = [
-        line
-        for line in stripped_added
-        if "RAPHAEL_EARLY_STAGE_FILL_" in line
-        and line not in START_MARKER_CALLS
-        and not line.startswith(".macro ")
-    ]
-    if extra_calls:
-        errors.append(f"unexpected marker invocations: {extra_calls}")
-
+    # Placement: entry fill after DAIF mask, before mov x20,x0; map fill after
+    # bootstrap dsb ish and before b common_start; MMU fill after SCTLR+isb,
+    # guarded by cbnz x21 and followed by the skip label and VMAPPLE check.
+    entry_tok = tokens["entry"].replace(" ", "\t", 1)
+    map_tok = tokens["map"].replace(" ", "\t", 1)
+    mmu_tok = tokens["mmu"].replace(" ", "\t", 1)
     daif = body.find("msr\t\tDAIFSet, #(DAIFSC_ALL)")
-    entry = body.find(entry_call)
+    entry = body.find(entry_tok)
     mov_x20 = body.find("mov\t\tx20, x0")
     if (
         min(daif, entry, mov_x20) < 0
@@ -370,24 +321,20 @@ def validate_start_marker_patch(patch: str) -> list[str]:
         )
     elif not (daif < entry < mov_x20):
         errors.append(
-            "XNU_START_ENTRY marker must be after DAIFSet and preserve x0 "
-            "before mov x20,x0 (prior to the subsequent VBAR_EL1 rewrite)"
+            "XNU_START_ENTRY fill must be after DAIFSet and before mov x20,x0"
         )
 
-    # The map marker must follow the bootstrap mapping dsb ish and precede b common_start.
-    map_idx = body.find(map_call)
+    map_idx = body.find(map_tok)
     dsb_before = body.rfind("dsb\t\tish", 0, map_idx) if map_idx >= 0 else -1
     common_after = body.find("b\t\tcommon_start", map_idx) if map_idx >= 0 else -1
     if map_idx < 0 or dsb_before < 0 or common_after < 0 or not (
         dsb_before < map_idx < common_after
     ):
         errors.append(
-            "XNU_START_MAP marker must follow bootstrap dsb ish and precede b common_start"
+            "XNU_START_MAP fill must follow bootstrap dsb ish and precede b common_start"
         )
 
-    # The MMU-on marker must follow SCTLR enable + isb, be guarded by x21==0,
-    # use the cached/cleaning macro, and keep the SCTLR readback order.
-    mmu_idx = body.find(mmu_call)
+    mmu_idx = body.find(mmu_tok)
     sctlr = body.find("MSR_SCTLR_EL1_X0")
     isb = body.find("isb\t\tsy", sctlr if sctlr >= 0 else 0)
     guard = body.find("cbnz\tx21, Lraphael_skip_start_marker")
@@ -399,48 +346,26 @@ def validate_start_marker_patch(patch: str) -> list[str]:
         )
     elif not (sctlr < isb < guard < mmu_idx < skip_label < vmapple):
         errors.append(
-            "XNU_START_MMU_ON marker must follow SCTLR+isb, be guarded by "
-            "cbnz x21 (warm secondary CPUs skip), and use the cached macro"
+            "XNU_START_MMU_ON fill must follow SCTLR+isb, be guarded by cbnz x21, "
+            "and precede #if !VMAPPLE"
         )
 
-    # Added code lines (outside comments/macros) must not add switches or sysreg writes.
-    in_macro = False
-    for line in added:
-        stripped = line.strip()
-        if stripped.startswith(".macro "):
-            in_macro = True
-            continue
-        if stripped == ".endm":
-            in_macro = False
-            continue
-        if in_macro or not stripped or stripped.startswith(("/*", "*", "//")):
-            continue
-        if stripped.startswith("."):
-            continue
-        for forbidden in (
-            "PE_parse_boot_argn", "getenv", "sysctl", "boot-arg",
-            "msr\t", "msr ", "mrs\t", "wfe", "wfi", "svc", "smc",
-            "bl\t", "bl ", "blr", "eret",
-        ):
+    # Pinned point safety invariants repeat in comments for readers; code must
+    # not add diagnostics/switches and must keep the cached PoC clean order.
+    for token in ("dc civac, x9", "dsb sy", "isb", "mrs x12, ctr_el0"):
+        if token not in code:
+            errors.append(f"cached marker missing {token!r}")
+    if code.count("str w11, [x9], #4") != 3:
+        errors.append(
+            f"expected 3 aligned framebuffer fill loops, got {code.count('str w11, [x9], #4')}"
+        )
+    if code.count("mrs x12, ctr_el0") != 1:
+        errors.append("cached marker must read CTR_EL0 exactly once")
+    for line in code:
+        for forbidden in ("PE_parse_boot_argn", "getenv", "sysctl", "boot-arg"):
             if forbidden in line:
-                errors.append(f"start.s marker adds forbidden code {forbidden!r}: {line}")
-        if re.search(r"\b(sp|lr|x0|w0)\b", line) or (
-            "x21" in line
-            and stripped != "cbnz\tx21, Lraphael_skip_start_marker"
-        ):
-            errors.append(f"start.s marker clobbers stack/boot_args: {line}")
+                errors.append(f"start.s marker adds forbidden switch {forbidden!r}: {line}")
     return errors
-
-
-def _defines(path: Path) -> dict[str, int]:
-    return {
-        name: int(value, 0)
-        for name, value in DEFINE_RE.findall(path.read_text(encoding="utf-8"))
-    }
-
-
-def _compiler() -> str | None:
-    return shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
 
 
 def validate_boot_chain_source(text: str) -> list[str]:
@@ -1013,44 +938,38 @@ class XnuStartMarkerPatchTest(unittest.TestCase):
     def test_start_markers_patch_and_color_sync(self) -> None:
         patch = CORE_PATCH.read_text(encoding="utf-8")
         self.assertEqual(validate_start_marker_patch(patch), [])
-        added = _start_s_added_lines(patch)
-        equ = {}
-        for line in added:
-            match = re.fullmatch(
-                r"\.equ\s+(RAPHAEL_[A-Z0-9_]+),\s*(0x[0-9a-fA-F]+)", line.strip()
-            )
-            if match:
-                equ[match.group(1)] = int(match.group(2), 16)
+        expected_code, tokens = _expected_start_marker_code()
+        self.assertEqual(_start_s_added_code(patch), expected_code)
         board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
         fb_base = int(board["early_fb_base"], 16)
-        frame = board["early_fb_stride"] * board["early_fb_height"]
-        self.assertEqual(equ["RAPHAEL_EARLY_FB_BASE"], fb_base)
-        self.assertEqual(equ["RAPHAEL_EARLY_FB_END"], fb_base + frame)
-        for name, key in (
-            ("XNU_START_ENTRY", "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"),
-            ("XNU_START_MAP", "RAPHAEL_EARLY_STAGE_XNU_START_MAP"),
-            ("XNU_START_MMU_ON", "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON"),
-        ):
-            self.assertEqual(
-                equ[f"RAPHAEL_EARLY_STAGE_{name}_WORD"],
-                EXPECTED_STAGE_WORDS[key],
-                name,
-            )
-        # The start.s words must be the single-source BGRX encoding of the
-        # logical RGB colors, not raw RGBA or another byte order.
-        for name, rgb_key in (
-            ("XNU_START_ENTRY", "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"),
-            ("XNU_START_MAP", "RAPHAEL_EARLY_STAGE_XNU_START_MAP"),
-            ("XNU_START_MMU_ON", "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON"),
-        ):
-            word = equ[f"RAPHAEL_EARLY_STAGE_{name}_WORD"]
-            rgb = EXPECTED_STAGE_RGB[rgb_key]
-            self.assertEqual(word, 0xFF000000 | rgb, name)
-            # BGRX8888 little-endian memory bytes must be [B, G, R, X].
+        fb_end = fb_base + board["early_fb_stride"] * board["early_fb_height"]
+        self.assertEqual(fb_base, 0x9C000000)
+        self.assertEqual(fb_end, 0x9C9A3F80)
+        self.assertIn("movz x9, #0x9c00, lsl #16", expected_code)
+        self.assertIn("movz x10, #0x9c9a, lsl #16", expected_code)
+        self.assertIn("movk x10, #0x3f80", expected_code)
+        # Colors are the single-source BGRX8888 encoding of the logical RGB
+        # colors (bytes [B,G,R,X] on little-endian AArch64), not raw RGBA.
+        token_keys = {
+            "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY": "entry",
+            "RAPHAEL_EARLY_STAGE_XNU_START_MAP": "map",
+            "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON": "mmu",
+        }
+        for key, token_key in token_keys.items():
+            rgb = EXPECTED_STAGE_RGB[key]
+            word = EXPECTED_STAGE_WORDS[key]
+            self.assertEqual(word, 0xFF000000 | rgb, key)
             self.assertEqual(
                 word.to_bytes(4, "little"),
                 bytes([rgb & 0xFF, (rgb >> 8) & 0xFF, (rgb >> 16) & 0xFF, 0xFF]),
-                name,
+                key,
+            )
+            self.assertIn(
+                f"movz w11, #0x{word >> 16:04x}, lsl #16", expected_code, key
+            )
+            self.assertIn(f"movk w11, #0x{word & 0xFFFF:04x}", expected_code, key)
+            self.assertEqual(
+                tokens[token_key], f"movz w11, #0x{word >> 16:04x}, lsl #16"
             )
         # New colors must not collide with boot/failure/bringup colors.
         for key in (
@@ -1071,60 +990,69 @@ class XnuStartMarkerPatchTest(unittest.TestCase):
 
     def test_start_markers_source_mutations_fail(self) -> None:
         patch = CORE_PATCH.read_text(encoding="utf-8")
+        added = _start_s_added_lines(patch)
+
+        def raw_block(first_line: str, count: int) -> str:
+            starts = [
+                i
+                for i, line in enumerate(added)
+                if line.strip().replace("\t", " ") == first_line
+            ]
+            self.assertTrue(starts, first_line)
+            idx = starts[0]
+            return "".join("+" + line + "\n" for line in added[idx : idx + count])
+
+        entry_block = raw_block("movz x9, #0x9c00, lsl #16", 9)
+        # The second fill block (map) starts after the entry block.
+        second_start = patch.index("+\tmovz\tx9, #0x9c00, lsl #16\n", patch.index(entry_block) + len(entry_block))
+        map_block = patch[second_start : second_start + len(entry_block)]
+        clean_tail = "".join(
+            "+" + line + "\n"
+            for line in (
+                "\tmrs\tx12, ctr_el0",
+                "\tubfx\tx12, x12, #16, #4",
+                "\tmov\tx9, #4",
+                "\tlsl\tx12, x9, x12",
+                "\tmovz\tx9, #0x9c00, lsl #16",
+                "\tsub\tx10, x12, #1",
+                "\tbic\tx9, x9, x10",
+                "\tmovz\tx10, #0x9c9a, lsl #16",
+                "\tmovk\tx10, #0x3f80",
+                "2:",
+                "\tdc\tcivac, x9",
+                "\tadd\tx9, x9, x12",
+                "\tcmp\tx9, x10",
+                "\tb.lo\t2b",
+                "\tdsb\tsy",
+                "\tisb",
+            )
+        )
+        self.assertIn(clean_tail, patch)
         mutations = (
             (
-                "entry marker call removed",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD\n",
+                "entry marker fill removed",
+                entry_block,
                 "",
             ),
             (
-                "map marker call removed",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD\n",
-                "",
-            ),
-            (
-                "MMU-on marker call removed",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD\n",
+                "map marker fill removed",
+                map_block,
                 "",
             ),
             (
                 "wrong start entry color word",
-                "+.equ RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD, 0xffff0080\n",
-                "+.equ RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD, 0xffff0081\n",
+                "+\tmovk\tw11, #0x0080\n",
+                "+\tmovk\tw11, #0x0081\n",
             ),
             (
-                "start entry marker uses map color",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD\n",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD\n",
+                "start entry uses map color second half",
+                "+\tmovk\tw11, #0x0080\n",
+                "+\tmovk\tw11, #0xff00\n",
             ),
             (
-                "MMU-on marker reuses physical fill (no cache clean)",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD\n",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD\n",
-            ),
-            (
-                "entry marker moved after x20/x0 move",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD\n"
-                "+\n"
-                " \tmov\t\tx20, x0\n",
-                "+\n"
-                " \tmov\t\tx20, x0\n"
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD\n",
-            ),
-            (
-                "marker macro clobbers x0 boot_args/readback",
-                "\tmovz\tw11, #(((\\word) >> 16) & 0xffff), lsl #16\n",
-                "\tmovz\tx0, #(((\\word) >> 16) & 0xffff), lsl #16\n",
-            ),
-            (
-                "marker macro uses stack",
-                "+\tstr\tw11, [x9], #4\n",
-                "+\tstp\tx29, x30, [sp, #-16]!\n+\tstr\tw11, [x9], #4\n",
-            ),
-            (
-                "marker macro uses unaligned/large store",
-                "+\tstr\tw11, [x9], #4\n",
-                "+\tstr\tx11, [x9], #4\n",
+                "MMU-on marker drops cache clean (PHYS-only reuse)",
+                clean_tail,
+                "",
             ),
             (
                 "MMU-on marker missing x21 warm-CPU guard",
@@ -1142,57 +1070,70 @@ class XnuStartMarkerPatchTest(unittest.TestCase):
                 "+\tnop\n",
             ),
             (
-                "cache line size register read dropped",
+                "cache line size register read wrong",
                 "+\tmrs\tx12, ctr_el0\n",
                 "+\tmrs\tx12, pmccntr_el0\n",
             ),
             (
-                "entry marker before DAIF mask",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD\n",
-                "",
+                "entry marker clobbers x0 boot_args",
+                "+\tmovz\tw11, #0xffff, lsl #16\n",
+                "+\tmovz\tx0, #0xffff, lsl #16\n",
+            ),
+            (
+                "marker macro uses stack",
+                entry_block,
+                "+\tstp\tx29, x30, [sp, #-16]!\n" + entry_block,
+            ),
+            (
+                "marker uses large/unaligned store",
+                "+\tstr\tw11, [x9], #4\n",
+                "+\tstr\tx11, [x9], #4\n",
+            ),
+            (
+                "entry marker moved after x20/x0 move",
+                entry_block + "+\n \tmov\t\tx20, x0\n",
+                "+\n \tmov\t\tx20, x0\n" + entry_block,
             ),
             (
                 "new diagnostic boot-arg/switch added",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD\n",
-                "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD\n"
-                "+\tbl\tPE_parse_boot_argn\n",
+                entry_block,
+                entry_block + "+\tbl\tPE_parse_boot_argn\n",
+            ),
+            (
+                "map marker uses entry color second half",
+                "+\tmovk\tw11, #0xff00\n",
+                "+\tmovk\tw11, #0x0080\n",
             ),
         )
         for label, old, new in mutations:
             with self.subTest(label=label):
                 self.assertIn(old, patch, msg=label)
                 mutated = patch.replace(old, new, 1)
-                if label == "entry marker before DAIF mask":
-                    # Move the call before the DAIF mask context line.
-                    daif_anchor = " \tmsr\t\tDAIFSet, #(DAIFSC_ALL)\t\t\t\t// Disable all interrupts\n"
-                    self.assertIn(daif_anchor, mutated)
-                    call = "+\tRAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD\n"
-                    mutated = mutated.replace(
-                        daif_anchor, call + daif_anchor, 1
-                    )
                 self.assertNotEqual(
                     validate_start_marker_patch(mutated), [], msg=label
                 )
+        # Move the entry fill before the DAIF mask.
+        daif_anchor = " \tmsr\t\tDAIFSet, #(DAIFSC_ALL)\t\t\t\t// Disable all interrupts\n"
+        self.assertIn(daif_anchor, patch)
+        mutated = patch.replace(entry_block, "", 1).replace(
+            daif_anchor, entry_block + daif_anchor, 1
+        )
+        self.assertNotEqual(validate_start_marker_patch(mutated), [])
 
-    def test_start_marker_macro_assembles(self) -> None:
+    def test_start_marker_inline_asm_assembles(self) -> None:
         patch = CORE_PATCH.read_text(encoding="utf-8")
-        asm_include = extract_start_marker_asm(patch)
-        self.assertIn("RAPHAEL_EARLY_STAGE_FILL_PHYS", asm_include)
-        self.assertIn("RAPHAEL_EARLY_STAGE_FILL_CACHED", asm_include)
+        marker_asm = extract_start_marker_asm(patch)
         compiler = shutil.which("clang")
         if compiler is None:
             self.skipTest("clang not available")
         fixture = (
-            asm_include
-            + ".text\n.global _start\n_start:\n"
+            ".text\n.global _start\n_start:\n"
             + "  mov x0, #0x1234\n"
             + "  mov x1, #0x5678\n"
-            + "  RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD\n"
+            + marker_asm
             + "  mov x2, x0\n"
-            + "  cbnz x21, 9f\n"
-            + "  RAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD\n"
             + "  mov x3, x1\n"
-            + "9:\n  ret\n"
+            + "  ret\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -1231,9 +1172,10 @@ class XnuStartMarkerPatchTest(unittest.TestCase):
                 "isb",
             ):
                 self.assertIn(token, text, msg=token)
-            # The marker macro body must not touch boot_args/stack regs.
-            for forbidden in ("stp", "ldp", "[sp", "bl\t"):
-                self.assertNotIn(forbidden, text.split("9:")[0])
+            # The marker code must not touch boot_args/stack regs or branch.
+            marker_part = text.split("<_start>:", 1)[-1]
+            for forbidden in ("stp", "ldp", "[sp", "bl\t", "PACIASP", "bti"):
+                self.assertNotIn(forbidden, marker_part)
 
 
 class StageSequenceTest(unittest.TestCase):

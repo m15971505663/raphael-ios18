@@ -2318,36 +2318,30 @@ class BootDeviceXnuMappingTest(unittest.TestCase):
         self.assertIn("MSR_SCTLR_EL1_X0", start_s)
         self.assertIn("MSR_TTBR1_EL1_X0", start_s)
         for token in (
-            ".equ RAPHAEL_EARLY_FB_BASE, 0x9c000000",
-            ".equ RAPHAEL_EARLY_FB_END, 0x9c9a3f80",
-            ".equ RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD, 0xffff0080",
-            ".equ RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD, 0xff80ff00",
-            ".equ RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD, 0xff0080ff",
-            ".macro RAPHAEL_EARLY_STAGE_FILL_PHYS word",
-            ".macro RAPHAEL_EARLY_STAGE_FILL_CACHED word",
-            "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD",
-            "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD",
+            "movz\tx9, #0x9c00, lsl #16",
+            "movz\tx10, #0x9c9a, lsl #16",
+            "movk\tx10, #0x3f80",
+            "movz\tw11, #0xffff, lsl #16",
+            "movk\tw11, #0x0080",
+            "movz\tw11, #0xff80, lsl #16",
+            "movk\tw11, #0xff00",
+            "movz\tw11, #0xff00, lsl #16",
+            "movk\tw11, #0x80ff",
             "cbnz\tx21, Lraphael_skip_start_marker",
-            "RAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD",
+            "mrs\tx12, ctr_el0",
+            "dc\tcivac, x9",
+            "dsb\tsy",
+            "Lraphael_skip_start_marker:",
         ):
             self.assertIn(token, start_s)
+        first_fill = start_s.index("movz\tx9, #0x9c00, lsl #16")
         self.assertLess(
-            start_s.index("msr\t\tDAIFSet, #(DAIFSC_ALL)"),
-            start_s.index(
-                "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD"
-            ),
+            start_s.index("msr\t\tDAIFSet, #(DAIFSC_ALL)"), first_fill
         )
-        self.assertLess(
-            start_s.index(
-                "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD"
-            ),
-            start_s.index("mov\t\tx20, x0\n"),
-        )
+        self.assertLess(first_fill, start_s.index("mov\t\tx20, x0\n"))
         self.assertLess(
             start_s.index("MSR_SCTLR_EL1_X0"),
-            start_s.index(
-                "RAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD"
-            ),
+            start_s.index("movz\tw11, #0xff00, lsl #16"),
         )
 
 

@@ -143,13 +143,14 @@ index f96a24595c2abd134f7af2526b88808514d61252..079d436471ce7c45497fa91ab8cc0e05
  }
  
 diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
-index d491b9151855141aeb9e309820a9ee3dad8e4cec..3398f2d86c322a79e41c463c4f638e7ac0f8b1b9 100644
+index d491b9151855141aeb9e309820a9ee3dad8e4cec..caba8b97b86483e58be1ad8efb0381b51d73573f 100644
 --- a/osfmk/arm64/start.s
 +++ b/osfmk/arm64/start.s
-@@ -40,6 +40,85 @@
+@@ -40,7 +40,24 @@
  #include <arm/pmap.h>
  #endif /* __ARM_KERNEL_PROTECT__ */
  
+-
 +/*
 + * raphael-ios18 T-M1-34 earliest XNU start.s stage markers.
 + *
@@ -157,56 +158,87 @@ index d491b9151855141aeb9e309820a9ee3dad8e4cec..3398f2d86c322a79e41c463c4f638e7a
 + * (drivers/common/early-stage/include/raphael_early_stage.h) in the sourced
 + * BGRX8888 scanout order to the ABL continuous-splash framebuffer
 + * (boards/raphael/board.toml [display].early_fb_*, 1080x2340, stride 4320,
-+ * active frame [0x9c000000, 0x9c9a3f80) = 0x9a3f80 bytes).  The .equ values
-+ * mirror that single source (facts-header mirror pattern) and are test-synced
-+ * by tests/test_early_stage.py:
++ * active frame [0x9c000000, 0x9c9a3f80) = 0x9a3f80 bytes).  The inline
++ * immediate words mirror that single source and are test-synced by
++ * tests/test_early_stage.py:
 + *   XNU_START_ENTRY  #ff0080 -> 0xffff0080
 + *   XNU_START_MAP    #80ff00 -> 0xff80ff00
 + *   XNU_START_MMU_ON #0080ff -> 0xff0080ff
-+ * Both fill macros use only x9/x10/w11 (plus x12 in the cached clean loop)
-+ * as scratch, never touch the stack or load from memory, issue only
++ * The fill loops use only x9/x10/w11 (plus x12 in the cached clean loop) as
++ * scratch, never touch the stack or load from memory, issue only
 + * 4-byte-aligned word stores, and preserve x0 (boot_args at entry), x20-x25,
 + * lr, sp, EL and DAIF.  No boot-arg, switch, delay or retry is added.
 + */
-+.equ RAPHAEL_EARLY_FB_BASE, 0x9c000000
-+.equ RAPHAEL_EARLY_FB_END, 0x9c9a3f80
-+.equ RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD, 0xffff0080
-+.equ RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD, 0xff80ff00
-+.equ RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD, 0xff0080ff
-+
-+/*
-+ * Physical V=P fill for the MMU-off/caches-off early start.s points: data
-+ * accesses are Device-nGnRnE, so aligned word stores reach display DMA
-+ * directly without cache maintenance.  No stack is used (SP is not yet a
-+ * valid KVA/PA while the MMU is off) and no memory loads are issued.
-+ */
-+.macro RAPHAEL_EARLY_STAGE_FILL_PHYS word
-+	movz	x9, #((RAPHAEL_EARLY_FB_BASE) >> 16), lsl #16
-+	movz	x10, #((RAPHAEL_EARLY_FB_END) >> 16), lsl #16
-+	movk	x10, #((RAPHAEL_EARLY_FB_END) & 0xffff)
-+	movz	w11, #(((\word) >> 16) & 0xffff), lsl #16
-+	movk	w11, #((\word) & 0xffff)
+ 
+ .macro MSR_VBAR_EL1_X0
+ #if defined(KERNEL_INTEGRITY_KTRR)
+@@ -469,6 +486,25 @@ LEXT(start_first_cpu)
+ 	msr		OSLAR_EL1, xzr
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
+ 
++	/*
++	 * raphael-ios18 T-M1-34 earliest safe XNU marker (XNU_START_ENTRY,
++	 * rose #ff0080 -> BGRX word 0xffff0080).  MMU/caches are still off:
++	 * boot/device never writes SCTLR_EL1/TCR and enters via the arm64
++	 * Image protocol with MMU off; physical V=P word stores are
++	 * Device-nGnRnE and need no cache clean.  No stack is used, DAIF is
++	 * masked, the boot-chain VBAR is still active and x0 (boot_args) is
++	 * preserved for the move below.
++	 */
++	movz	x9, #0x9c00, lsl #16
++	movz	x10, #0x9c9a, lsl #16
++	movk	x10, #0x3f80
++	movz	w11, #0xffff, lsl #16
++	movk	w11, #0x0080
 +1:
 +	str	w11, [x9], #4
 +	cmp	x9, x10
 +	b.lo	1b
-+.endm
 +
-+/*
-+ * Cached variant for the point after SCTLR_EL1_DEFAULT enables M/C/I
-+ * (proc_reg.h:609,638,644,667-671) and the TTBR0 V=P bootstrap blocks use
-+ * ARM_TTE_BOOT_BLOCK / CACHE_ATTRINDX_WRITEBACK / MAIR_WRITEBACK
-+ * (proc_reg.h:1148,1155,1614-1621): stores are Write-Back cacheable and must
-+ * be cleaned to PoC.  Mirrors the T-M1-32 arm_init marker sequence:
-+ * CTR_EL0.DminLine -> line_bytes = 4 << DminLine, `dc civac` each line from
-+ * the aligned-down base to the frame end, then `dsb sy`/`isb`.
-+ */
-+.macro RAPHAEL_EARLY_STAGE_FILL_CACHED word
-+	movz	x9, #((RAPHAEL_EARLY_FB_BASE) >> 16), lsl #16
-+	movz	x10, #((RAPHAEL_EARLY_FB_END) >> 16), lsl #16
-+	movk	x10, #((RAPHAEL_EARLY_FB_END) & 0xffff)
-+	movz	w11, #(((\word) >> 16) & 0xffff), lsl #16
-+	movk	w11, #((\word) & 0xffff)
+ 	mov		x20, x0
+ 	mov		x21, #0
+ 
+@@ -621,6 +657,21 @@ Lkernelcache_base_found:
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
++	/*
++	 * raphael-ios18 T-M1-34 XNU_START_MAP marker (lime #80ff00 -> BGRX
++	 * word 0xff80ff00): both the V=P and KVA bootstrap mappings are built
++	 * and visible, the MMU is still off.  Physical write uses x9/x10/w11
++	 * only; x20-x25 and lr (arm_init KVA) are preserved for common_start.
++	 */
++	movz	x9, #0x9c00, lsl #16
++	movz	x10, #0x9c9a, lsl #16
++	movk	x10, #0x3f80
++	movz	w11, #0xff80, lsl #16
++	movk	w11, #0xff00
++1:
++	str	w11, [x9], #4
++	cmp	x9, x10
++	b.lo	1b
+ 
+ 	b		common_start
+ 
+@@ -748,6 +799,43 @@ common_start:
+ 	MSR_SCTLR_EL1_X0
+ 	isb		sy
+ 
++	/*
++	 * raphael-ios18 T-M1-34 XNU_START_MMU_ON marker (azure #0080ff ->
++	 * BGRX word 0xff0080ff): SCTLR_EL1_DEFAULT (M/C/I) is active and the
++	 * TTBR0 V=P Write-Back bootstrap map is live.  Only the cold-boot CPU
++	 * (x21 == 0) paints; secondary/warm CPUs sharing common_start have
++	 * x21 != 0 and must not overwrite the stage.  The cached fill cleans
++	 * the written lines to PoC and preserves x0/x1 for the optional SCTLR
++	 * readback below.
++	 */
++	cbnz	x21, Lraphael_skip_start_marker
++	movz	x9, #0x9c00, lsl #16
++	movz	x10, #0x9c9a, lsl #16
++	movk	x10, #0x3f80
++	movz	w11, #0xff00, lsl #16
++	movk	w11, #0x80ff
 +1:
 +	str	w11, [x9], #4
 +	cmp	x9, x10
@@ -215,11 +247,11 @@ index d491b9151855141aeb9e309820a9ee3dad8e4cec..3398f2d86c322a79e41c463c4f638e7a
 +	ubfx	x12, x12, #16, #4
 +	mov	x9, #4
 +	lsl	x12, x9, x12
-+	movz	x9, #((RAPHAEL_EARLY_FB_BASE) >> 16), lsl #16
++	movz	x9, #0x9c00, lsl #16
 +	sub	x10, x12, #1
 +	bic	x9, x9, x10
-+	movz	x10, #((RAPHAEL_EARLY_FB_END) >> 16), lsl #16
-+	movk	x10, #((RAPHAEL_EARLY_FB_END) & 0xffff)
++	movz	x10, #0x9c9a, lsl #16
++	movk	x10, #0x3f80
 +2:
 +	dc	civac, x9
 +	add	x9, x9, x12
@@ -227,56 +259,6 @@ index d491b9151855141aeb9e309820a9ee3dad8e4cec..3398f2d86c322a79e41c463c4f638e7a
 +	b.lo	2b
 +	dsb	sy
 +	isb
-+.endm
-+
- 
- 
- .macro MSR_VBAR_EL1_X0
-@@ -469,6 +548,16 @@ LEXT(start_first_cpu)
- 	msr		OSLAR_EL1, xzr
- 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
- 
-+	/*
-+	 * raphael-ios18 T-M1-34 earliest safe XNU marker (XNU_START_ENTRY).
-+	 * MMU/caches are still off: boot/device never writes SCTLR_EL1/TCR
-+	 * and enters via the arm64 Image protocol with MMU off; physical
-+	 * V=P word stores are Device-nGnRnE and need no cache clean.  No
-+	 * stack is used, DAIF is masked, the boot-chain VBAR is still active
-+	 * and x0 (boot_args) is preserved for the move below.
-+	 */
-+	RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD
-+
- 	mov		x20, x0
- 	mov		x21, #0
- 
-@@ -621,6 +710,13 @@ Lkernelcache_base_found:
- 	/* Ensure TTEs are visible */
- 	dsb		ish
- 
-+	/*
-+	 * raphael-ios18 T-M1-34 XNU_START_MAP marker: both the V=P and KVA
-+	 * bootstrap mappings are built and visible, the MMU is still off.
-+	 * Physical write uses x9/x10/w11 only; x20-x25 and lr (arm_init KVA)
-+	 * are preserved for common_start.
-+	 */
-+	RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD
- 
- 	b		common_start
- 
-@@ -748,6 +844,18 @@ common_start:
- 	MSR_SCTLR_EL1_X0
- 	isb		sy
- 
-+	/*
-+	 * raphael-ios18 T-M1-34 XNU_START_MMU_ON marker: SCTLR_EL1_DEFAULT
-+	 * (M/C/I) is active and the TTBR0 V=P Write-Back bootstrap map is
-+	 * live.  Only the cold-boot CPU (x21 == 0) paints; secondary/warm
-+	 * CPUs sharing common_start have x21 != 0 and must not overwrite the
-+	 * stage.  The cached fill cleans the written lines to PoC and
-+	 * preserves x0/x1 for the optional SCTLR readback below.
-+	 */
-+	cbnz	x21, Lraphael_skip_start_marker
-+	RAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD
 +Lraphael_skip_start_marker:
 +
  #if !VMAPPLE

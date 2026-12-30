@@ -127,15 +127,16 @@ the MMU switch, plus the existing arm_init blue marker:
 | `XNU_START_MMU_ON` azure `#0080ff` / `0xff0080ff` | immediately after `MSR_SCTLR_EL1_X0` + `isb sy` (`start.s:746-749`), guarded by `cbnz x21` cold-boot check | MMU/caches on: `SCTLR_EL1_DEFAULT` sets M/C/I (`proc_reg.h:609,638,644,667-671`); TTBR0 V=P blocks use `ARM_TTE_BOOT_BLOCK` / `CACHE_ATTRINDX_WRITEBACK` / `MAIR_WRITEBACK` (`proc_reg.h:1148,1155,1614-1621`) | cached stores are cleaned to PoC with `CTR_EL0.DminLine` (`line=4<<DminLine`), `dc civac` per active-frame line, `dsb sy`, `isb` (same sequence as `caches_asm.s:423-437` / arm_init marker); no stack or memory loads; guard skips secondary/warm CPUs (`x21 != 0`) so only cold boot paints; x0/x1 preserved for the optional SCTLR readback and x20-x25/lr preserved |
 | `XNU_BOOT_ARGS` blue `#0000ff` / `0xff0000ff` | `arm_init()` entry before slide rebase/`PE_init_platform`/`arm_vm_init` (`arm_init.c:377-388`) | MMU/caches on, V=P WB | existing T-M1-32 C marker via early-stage module + cache clean |
 
-The `.equ` color/framebuffer constants in the start.s patch are an assembly
-mirror of this table and `raphael_early_stage_facts.h`; `tests/test_early_stage.py`
-parses the exported `core/0001` patch and verifies every `.equ`, macro
-instruction/register/stack/cache-clean invariant, insertion order, x0/guard
-preservation and BGRX byte order, with mutations that must fail (missing/
-misordered markers, wrong color, non-scratch register clobber, stack use,
-wrong store width, missing `dc civac`/`dsb sy`/`ctr_el0`, missing warm-CPU
-guard, new boot-arg/switch). It also assembles the extracted macros with
-`clang --target=aarch64-none-elf` and inspects the disassembly.
+The inline immediate words in the start.s patch are an assembly mirror of
+this table and `raphael_early_stage_facts.h`; `tests/test_early_stage.py`
+parses the exported `core/0001` patch and verifies every instruction, frame
+address/word immediate, register/stack/cache-clean invariant, insertion
+order, x0/guard preservation and BGRX byte order, with mutations that must
+fail (missing/misordered markers, wrong color, non-scratch register clobber,
+stack use, wrong store width, missing `dc civac`/`dsb sy`/`ctr_el0`, missing
+warm-CPU guard, new boot-arg/switch). It also assembles the extracted inline
+instructions with `clang --target=aarch64-none-elf` and inspects the
+disassembly.
 
 Coverage after T-M1-34 (retry-8 reading order): `BOOT_STAGE1_PREPARED`
 (light green) -> `XNU_START_ENTRY` (rose) -> `XNU_START_MAP` (lime) ->
