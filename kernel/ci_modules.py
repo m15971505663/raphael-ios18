@@ -22,6 +22,14 @@ KERNEL_CFLAGS = (
     "-arch",
     "arm64e",
     "-mkernel",
+    "-mcpu=cortex-a76",
+    "-D__ARM_ARCH_8_2__=1",
+    # Match XNU MACHINE_FLAGS_ARM64_RAPHAEL: keep arm64e Mach-O ABI
+    # (cpusubtype) for the kernel link, but emit zero PAC instructions for
+    # bare-metal SM8150 (ARMv8.2 Cortex-A76/A55 has no ARMv8.3 PAuth).
+    "-fno-ptrauth-calls",
+    "-fno-ptrauth-returns",
+    "-fno-ptrauth-intrinsics",
     "-mmacosx-version-min=15.2",
     "-DAPPLE",
     "-DKERNEL",

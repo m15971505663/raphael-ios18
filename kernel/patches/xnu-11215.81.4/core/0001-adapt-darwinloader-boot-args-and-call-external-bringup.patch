@@ -39,9 +39,12 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
     HAS_PARAVIRTUALIZED_PAC/APPLE_ARM64_ARCH_FAMILY.
   * makedefs/MakeInc.def registers RAPHAEL with
     -DARM64_BOARD_CONFIG_RAPHAEL -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1
-    (keeps arm64e Mach-O ABI, disables PAC/BTI/SME emission) and restores
-    the linker entry to -Wl,-e,__start; the T-M1-34 raphael_start.s entry
-    override is removed.
+    -fno-ptrauth-calls -fno-ptrauth-returns -fno-ptrauth-intrinsics
+    (keeps the arm64e Mach-O ABI/cpusubtype while emitting zero PAC/BTI/SME
+    instructions on bare-metal ARMv8.2 SM8150; Apple clang arm64e defaults
+    enable ptrauth calls/returns/intrinsics that require ARMv8.3 PAuth) and
+    restores the linker entry to -Wl,-e,__start; the T-M1-34 raphael_start.s
+    entry override is removed.
   * fill the open-source build gaps: remove the missing Apple-only
     amcc_rorgn_*.c list entries (Apple configs do not define nos_arm_asm and
     receive them from the KDK archive), add the omitted PPL sart/uat
@@ -203,7 +206,7 @@ index 0000000000000000000000000000000000000000..1bb365e62040262258ae2667eff93c56
 +options   CONFIG_KERNEL_TBI		# <kernel_tbi>
 +options   CONFIG_KERNEL_TAGGING		# <kernel_tagging>
 diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
-index 94fd4fdcd325f2c057d29839f1696f9f1f3a77a5..6bd9d7086591c4c425fe2199c6736e9a6c6b9fea 100644
+index 94fd4fdcd325f2c057d29839f1696f9f1f3a77a5..465c3130437b61eb2efee4f3865135a0297215b2 100644
 --- a/makedefs/MakeInc.def
 +++ b/makedefs/MakeInc.def
 @@ -29,7 +29,7 @@ SUPPORTED_ARM64_MACHINE_CONFIGS = NONE
@@ -215,14 +218,17 @@ index 94fd4fdcd325f2c057d29839f1696f9f1f3a77a5..6bd9d7086591c4c425fe2199c6736e9a
  
  SPTM_ENABLED_SOCS_MacOSX = t8132
  endif
-@@ -78,6 +78,10 @@ MACHINE_FLAGS_ARM64_T6031 = -DARM64_BOARD_CONFIG_T6031 			-mcpu=apple-a16
+@@ -78,6 +78,13 @@ MACHINE_FLAGS_ARM64_T6031 = -DARM64_BOARD_CONFIG_T6031 			-mcpu=apple-a16
  MACHINE_FLAGS_ARM64_T8122 = -DARM64_BOARD_CONFIG_T8122_T8130		-mcpu=apple-a16
  MACHINE_FLAGS_ARM64_T8132 = -DARM64_BOARD_CONFIG_T8132			-mcpu=apple-acc7
  MACHINE_FLAGS_ARM64_VMAPPLE = -DARM64_BOARD_CONFIG_VMAPPLE              -march=armv8.5a+sme2
 +# raphael-ios18 bare-metal SM8150 (Qualcomm Kryo 485 / Cortex-A76+A55,
-+# ARMv8.2): -mcpu=cortex-a76 disables Apple PAC/BTI/SME code generation
-+# while keeping the arm64e Mach-O ABI required by the external modules.
-+MACHINE_FLAGS_ARM64_RAPHAEL = -DARM64_BOARD_CONFIG_RAPHAEL              -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1
++# ARMv8.2): -mcpu=cortex-a76 selects the ARMv8.2 baseline without Apple
++# PAC/BTI/SME instructions. Apple clang arm64e defaults enable pointer
++# authentication calls/returns/intrinsics, but SM8150 has no ARMv8.3 PAuth;
++# explicitly disable them while keeping the arm64e Mach-O ABI/cpusubtype
++# required by the external modules (zero PAC instructions in generated code).
++MACHINE_FLAGS_ARM64_RAPHAEL = -DARM64_BOARD_CONFIG_RAPHAEL              -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1 -fno-ptrauth-calls -fno-ptrauth-returns -fno-ptrauth-intrinsics
  
  
  #
@@ -524,10 +530,10 @@ index aba5c0542c4bc6910661f473e5b306de2d07dd48..e6593d9be76ced2d4b7d28f4808fbeb1
  
 diff --git a/pexpert/pexpert/arm64/RAPHAEL.h b/pexpert/pexpert/arm64/RAPHAEL.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5d434302ca290452cc4a2d7403b03bdb1615f6a5
+index 0000000000000000000000000000000000000000..fb4f5c5227040e3bd6c054c24ac78a9fe62486fd
 --- /dev/null
 +++ b/pexpert/pexpert/arm64/RAPHAEL.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,49 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
 +/*
 + * raphael-ios18 T-M1-35 bare-metal RAPHAEL (SM8150) machine header.
@@ -552,10 +558,14 @@ index 0000000000000000000000000000000000000000..5d434302ca290452cc4a2d7403b03bdb
 + *     __ARM_COHERENT_IO__/__ARM_IC_NOALIAS_ICACHE__ are intentionally not
 + *     claimed: Qualcomm I/O is not fully coherent and the generic cache
 + *     maintenance paths perform the required dc/ic operations.
-+ *   - __ARM_ARCH_8_2__=1 is supplied by makedefs/MakeInc.def
-+ *     MACHINE_FLAGS_ARM64_RAPHAEL together with -mcpu=cortex-a76, which
-+ *     disables PAC emission/__has_feature(ptrauth_calls) while enabling the
-+ *     ARMv8.2 UAO/LSE paths used by cswitch.s/machine_routines_asm.c.
++ *   - __ARM_ARCH_8_2__=1 and the ARMv8.2 baseline are supplied by
++ *     makedefs/MakeInc.def MACHINE_FLAGS_ARM64_RAPHAEL together with
++ *     -mcpu=cortex-a76. The same flags pass -fno-ptrauth-calls,
++ *     -fno-ptrauth-returns and -fno-ptrauth-intrinsics to Apple clang
++ *     (whose arm64e defaults enable ptrauth) so bare-metal SM8150 (ARMv8.2,
++ *     no ARMv8.3 PAuth) emits zero PAC instructions while keeping the
++ *     arm64e Mach-O ABI and ARMv8.2 UAO/LSE paths used by
++ *     cswitch.s/machine_routines_asm.c.
 + */
 +#ifndef _PEXPERT_ARM64_RAPHAEL_H
 +#define _PEXPERT_ARM64_RAPHAEL_H

@@ -519,7 +519,7 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         self.assertNotIn("raphael_start.s", xnu["early_entry_stub_source"])
         self.assertIn("config/MASTER.arm64.raphael", xnu["early_entry_stub_source"])
         self.assertIn("osfmk/conf/files.arm64:62", xnu["early_entry_stub_source"])
-        self.assertIn("makedefs/MakeInc.def:730", xnu["early_entry_stub_source"])
+        self.assertIn("makedefs/MakeInc.def:733", xnu["early_entry_stub_source"])
         self.assertIn("config/MASTER.arm64.raphael", xnu["baremetal_machine_config_source"])
         self.assertIn("RAPHAEL.h", xnu["baremetal_machine_config_source"])
         self.assertIn("generic_arm64_support.c", xnu["baremetal_support_source"])
@@ -1394,10 +1394,19 @@ def validate_xnu_entry_patch(patch: str) -> list[str]:
                 "-DARM64_BOARD_CONFIG_RAPHAEL",
                 "-mcpu=cortex-a76",
                 "-D__ARM_ARCH_8_2__=1",
+                "-fno-ptrauth-calls",
+                "-fno-ptrauth-returns",
+                "-fno-ptrauth-intrinsics",
             ):
                 if token not in flag.group(1):
                     errors.append(f"MACHINE_FLAGS_ARM64_RAPHAEL missing {token!r}")
-            for bad in ("-march=armv8.5a", "sme", "CPU_HAS_APPLE_PAC", "VMAPPLE"):
+            for bad in (
+                "-march=armv8.5a",
+                "sme",
+                "CPU_HAS_APPLE_PAC",
+                "VMAPPLE",
+                "-fptrauth-",
+            ):
                 if bad in flag.group(1):
                     errors.append(f"MACHINE_FLAGS_ARM64_RAPHAEL must not use {bad!r}")
         if re.search(r"^.*-Wl,-e,__start.*$", makeinc, re.M):
@@ -1740,7 +1749,7 @@ class XnuEntryMarkerTest(unittest.TestCase):
             ),
             (
                 "MakeInc.def drops RAPHAEL flags",
-                "+MACHINE_FLAGS_ARM64_RAPHAEL = -DARM64_BOARD_CONFIG_RAPHAEL              -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1\n",
+                "+MACHINE_FLAGS_ARM64_RAPHAEL = -DARM64_BOARD_CONFIG_RAPHAEL              -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1 -fno-ptrauth-calls -fno-ptrauth-returns -fno-ptrauth-intrinsics\n",
                 "",
             ),
             (
@@ -1749,9 +1758,29 @@ class XnuEntryMarkerTest(unittest.TestCase):
                 "-march=armv8.5a+sme2",
             ),
             (
+                "MakeInc.def drops no-ptrauth-calls",
+                "-fno-ptrauth-calls",
+                "",
+            ),
+            (
+                "MakeInc.def drops no-ptrauth-returns",
+                "-fno-ptrauth-returns",
+                "",
+            ),
+            (
+                "MakeInc.def drops no-ptrauth-intrinsics",
+                "-fno-ptrauth-intrinsics",
+                "",
+            ),
+            (
+                "MakeInc.def re-enables ptrauth calls",
+                "-fno-ptrauth-calls",
+                "-fptrauth-calls",
+            ),
+            (
                 "MakeInc.def reintroduces KERNEL_ENTRY_SYMBOL",
-                "+# while keeping the arm64e Mach-O ABI required by the external modules.\n",
-                "+# while keeping the arm64e Mach-O ABI required by the external modules.\n+KERNEL_ENTRY_SYMBOL = _raphael_start\n",
+                "+# required by the external modules (zero PAC instructions in generated code).\n",
+                "+# required by the external modules (zero PAC instructions in generated code).\n+KERNEL_ENTRY_SYMBOL = _raphael_start\n",
             ),
             (
                 "files.arm64 drops generic support",

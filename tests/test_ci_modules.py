@@ -164,6 +164,15 @@ class CiModulesTest(unittest.TestCase):
         self.assertIn("-arch", extra_cmd)
         self.assertIn("arm64e", extra_cmd)
         self.assertIn("-mkernel", extra_cmd)
+        for flag in (
+            "-mcpu=cortex-a76",
+            "-D__ARM_ARCH_8_2__=1",
+            "-fno-ptrauth-calls",
+            "-fno-ptrauth-returns",
+            "-fno-ptrauth-intrinsics",
+        ):
+            self.assertIn(flag, extra_cmd)
+        self.assertNotIn("-fptrauth-calls", extra_cmd)
         self.assertTrue(
             any(
                 arg.startswith("-I") and arg.endswith("drivers/common/hello/include")
