@@ -3,6 +3,7 @@
 Real-device boot image layout, ABL entry contract and linked boot-chain
 executable for raphael (`T-M1-23`, layout/Mach-O fix `T-M1-27`, appended FDT
 handoff fix `T-M1-28`, RAPHAEL-specific FDT overlay generation `T-M1-29`,
+BGRX stage colors + exception fault page + strict-alignment fix `T-M1-33`,
 `docs/ARCHITECTURE.md` 3.2/4.2, ADR-0003). It turns the host-only placeholder
 layout of `boot/integrate.py` into a sourced, deterministic Android boot v0
 image whose kernel section holds a gzip-compressed arm64 Linux `Image`
@@ -98,9 +99,15 @@ code, private Apple/kernel inputs or device flash operations are used.
   `raphael_device_stage1`; stage1 obtains the post-kernel storage pointer via
   `raphael_device_handoff_storage` (no `.bss` `device_stage1_storage`).
   T-M1-32 writes persistent `BOOT_STAGE1_READY` green at stage1 entry,
-  `BOOT_STAGE1_PREPARED` light green only in the prepared callback, persistent
-  failure-reason colors on handoff/prepare failures and the exception pattern
-  from `raphael_device_exception_report()`.
+  `BOOT_STAGE1_PREPARED` light green only in the prepared callback and
+  persistent failure-reason colors on handoff/prepare failures. T-M1-33 adds
+  `device_current_stage` (fine-grained fault stage set before each operation)
+  and `raphael_device_runtime_base` (published by entry.S); the exception
+  reporter encodes vector slot/EL/stage/ESR/ELR offset/FAR/SPSR into the
+  machine-readable fault page via `raphael_early_stage_fault()`.
+- `src/device_mem.c`: freestanding `memcpy`/`memset`/`memmove` byte-loop
+  implementations needed because `-mstrict-align` makes clang emit calls for
+  large struct copies; all accesses are naturally aligned (T-M1-33).
 - `src/device_plan.c`: pure freestanding stage1 planner
   (`raphael_device_validate_header`, `raphael_device_handoff_storage`,
   `raphael_device_stage1_prepare/enter`): validates header/handoff/request,
@@ -115,15 +122,21 @@ code, private Apple/kernel inputs or device flash operations are used.
   behavior).
 - `arch/aarch64/{entry.S,header.S,linker.ld}`: ABL entry (masks DAIF,
   selects SP_ELx, sets static stack, clears `.bss` from
-  `__bss_start..__bss_end`, installs the 2 KiB-aligned exception vector table
-  in `VBAR_EL1` and—conditionally on `CurrentEL == EL2`—`VBAR_EL2` via
-  `MSR_VBAR`/`ISB`, computes runtime image base PC-relatively), minimal
-  exception handler (all 16 vector slots -> sync/IRQ/FIQ/SError C report +
-  persistent `wfe` halt on the static stack top), zero header slot
-  `.device_header` (136 B) at image offset `0x40`, and linker script
-  (`__image_load_base` supplied by build.py, separate 2 KiB-aligned `.vectors`
-  output section, 32 KiB structural stack, `__image_span_end` reserves
-  `.bss`/stack in the image span).
+  `__bss_start..__bss_end`, publishes runtime image base into
+  `raphael_device_runtime_base`, installs the 2 KiB-aligned exception vector
+  table in `VBAR_EL1` and—conditionally on `CurrentEL == EL2`—`VBAR_EL2` via
+  `MSR_VBAR`/`ISB`, computes runtime image base PC-relatively), exception
+  handler (16 slot stubs each encode the exact slot index in x0 and branch to
+  the shared handler, which reads ESR/ELR/FAR/SPSR from the EL2 bank when
+  `CurrentEL >> 2 == 2` or the EL1 bank otherwise, resets SP to the static
+  stack top, calls `raphael_device_exception_report(slot, esr, elr, far,
+  spsr, el)` and halts forever in `wfe`), zero header slot `.device_header`
+  (136 B) at image offset `0x40`, and linker script (`__image_load_base`
+  supplied by build.py, separate 2 KiB-aligned `.vectors` output section,
+  32 KiB structural stack, `__image_span_end` reserves `.bss`/stack in the
+  image span).
+- `build.py` compiles C with `-mstrict-align` (T-M1-33 root-cause fix; see
+  below) and links the chain without libc.
 - `tests/test_device.c` + `run_tests.sh`: standalone C11 host tests and
   mutation-checked entry (`device_host: all checks passed`).
 - `../stage0/arch/aarch64/jump.S`: shared `raphael_stage0_arch_jump`
@@ -275,10 +288,12 @@ unverified.
 ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked, non-secure EL2 or EL1)
   └─▶ raphael_device_entry (entry.S)
         - mask DAIF, select SP_ELx, static stack, clear .bss
-        - T-M1-32: install exception vectors (VBAR_EL1; VBAR_EL2 too at EL2)
+        - T-M1-32/T-M1-33: publish runtime base, install slot-indexed 2 KiB
+          exception vectors (VBAR_EL1; VBAR_EL2 too at EL2)
         - runtime_base = PC-relative __image_start
         └─▶ raphael_device_main(dtb_phys, runtime_base)
               - T-M1-31: draw BOOT_ENTRY color on sourced splash fb
+              - T-M1-33: device_current_stage tracks each operation
               - validate device header at runtime_base + 0x40
                 (magic/version/size, payload bounds/alignment, flattened
                  kernel/ADT/handoff ordering, XNU bootstrap KVA consistency,
@@ -317,10 +332,11 @@ ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked, non-secure EL2 or EL1)
 Any failure returns an explicit `raphael_boot_result_t`, leaves output storage
 untouched and never jumps; normal validation failures draw the red failure
 stripe over the last stage color, stage1 failures draw a distinct
-failure-reason base color + stripe, and exceptions draw the alternating
-red/white exception pattern before halting forever in `wfe`; the assembly
-entry also halts in `wfe` if `raphael_device_main` returns. No timing, retry
-or diagnostic boot-arg paths exist. The minimal UEFI runtime backend
+failure-reason base color + stripe, and exceptions paint the T-M1-33
+machine-readable fault page (white background + 12x20 black/white cell grid
+encoding vector/stage/EL/ESR/ELR offset/FAR/SPSR/CRC) before halting forever
+in `wfe`; the assembly entry also halts in `wfe` if `raphael_device_main`
+returns. No timing, retry or diagnostic boot-arg paths exist. The minimal UEFI runtime backend
 required for this chain is only the memory-map handoff
 (`uefi_runtime_init`); no block/FAT/display/key/timer hardware backend is
 needed because menu/DarwinLoader configuration is generated at build time and
@@ -340,75 +356,141 @@ Board facts are sourced in `boards/raphael/board.toml`
   (`linux:raphael-dts:arch/arm64/boot/dts/qcom/sm8150.dtsi:687-690`);
 - panel width x height `1080 x 2340`
   (`linux:raphael-dts:.../dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:72-73`);
-- default downstream framebuffer format `MDP_RGBA_8888` (red byte 0, green
-  byte 1, blue byte 2, alpha byte 3; 32 bpp), `line_length = xres * bpp =
-  4320`, `bits_per_pixel = 32`
-  (`linux:raphael-dts:drivers/video/fbdev/msm/mdss_fb.c:1299,2661-2678,
-  2710-2718`; pitch formula also mainline `dpu_formats.c:191-194`);
+- downstream msm fbdev 32 bpp geometry (`line_length = xres * bpp = 4320`,
+  `bits_per_pixel = 32`,
+  `linux:raphael-dts:drivers/video/fbdev/msm/mdss_fb.c:2661-2678,2710-2718`;
+  pitch formula also mainline `dpu_formats.c:191-194`). Note the downstream
+  default `MDP_RGBA_8888` (`mdss_fb.c:1299`) is the later fbdev format, not
+  the ABL splash scanout: T-M1-16 retry-6 proved the ABL splash consumes
+  **BGRX8888** bytes `[B,G,R,X]`, corroborated by pinned
+  `drivers/video/fbdev/msm/splash.h:18-19` (`SPLASH_IMAGE_FORMAT
+  MDP_BGR_888`) and `mdss_mdp_splash_logo.c:435` (see T-M1-33 section);
 - active frame `stride * height = 10,108,800 = 0x9a3f80` bytes (page-rounded
   smem length `0x9a4000`), well inside the reserved region; the writer is
   bounded to `[0x9c000000, 0x9c000000 + 0x9a3f80)` and never touches the tail.
 
-Stage map (single source `drivers/common/early-stage/include/raphael_early_stage.h`):
+Stage map (single source `drivers/common/early-stage/include/raphael_early_stage.h`;
+colors are logical RGB encoded to BGRX8888 words — see the T-M1-33 section):
 
-| Boot chain event | Stage / color |
+| Boot chain event | Stage / logical color / BGRX word |
 | --- | --- |
-| `raphael_device_main` entered (entry.S already set stack/cleared bss) | `BOOT_ENTRY` white `0xffffffff` |
-| `raphael_device_validate_header` passed | `BOOT_HEADER_OK` yellow `0xff00ffff` |
-| `raphael_stage0_prepare` passed and `next_entry` matched | `BOOT_PAYLOAD_OK` cyan `0xffffff00` |
-| `raphael_device_stage1` entered (T-M1-32; persistent through handoff/prepare; storage failure = green + red band) | `BOOT_STAGE1_READY` green `0xff00ff00` |
-| stage1 prepare passed, immediately before XNU jump (`device_stage1_prepared` callback, T-M1-32) | `BOOT_STAGE1_PREPARED` light green `0xff80ff80` |
+| `raphael_device_main` entered (entry.S already set stack/cleared bss) | `BOOT_ENTRY` white `#ffffff` / `0xffffffff` |
+| `raphael_device_validate_header` passed | `BOOT_HEADER_OK` yellow `#ffff00` / `0xffffff00` |
+| `raphael_stage0_prepare` passed and `next_entry` matched | `BOOT_PAYLOAD_OK` cyan `#00ffff` / `0xff00ffff` |
+| `raphael_device_stage1` entered (T-M1-32; persistent through handoff/prepare; storage failure = green + red band) | `BOOT_STAGE1_READY` green `#00ff00` / `0xff00ff00` |
+| stage1 prepare passed, immediately before XNU jump (`device_stage1_prepared` callback, T-M1-32) | `BOOT_STAGE1_PREPARED` light green `#80ff80` / `0xff80ff80` |
 
 Any boot-chain validation failure in `raphael_device_main` calls
 `raphael_device_stage_fail()`, which draws a red failure stripe over the first
 128 rows of the active frame while preserving the last successful stage color
 in the rest of the screen. Stage1 failures draw a persistent failure-reason
 base color + the same red band (`RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF`
-green/`VALIDATE` mauve `0xff8060a0`/`RUNTIME` olive `0xff008060`/`MENU` indigo
-`0xff800040`/`DARWIN` periwinkle `0xffffa080`/`MAPPING` peach `0xff80c0ff`;
-see `drivers/common/early-stage/README.md`). A successful next stage write
-fills the whole frame and clears the stripe. The writer runs with the MMU
-off, so it uses the sourced physical base directly; no cache-maintenance
-instruction is issued on this path (Device-memory ordering; XNU side uses
-`ml_io_map` `VM_WIMG_IO`).
+green/`VALIDATE` mauve/`RUNTIME` olive/`MENU` indigo/`DARWIN`
+periwinkle/`MAPPING` peach; logical RGB + BGRX words in
+`drivers/common/early-stage/README.md`). A successful next stage write fills
+the whole frame and clears the stripe. The writer runs with the MMU off, so
+it uses the sourced physical base directly; no cache-maintenance instruction
+is issued on this path (Device-memory ordering; XNU side uses `ml_io_map`
+`VM_WIMG_IO`).
 
-## Exception vectors and persistent exception pattern (T-M1-32)
+## Color order correction and root cause of the retry-6 early exception (T-M1-33)
+
+**Pixel order**: T-M1-16 retry-6 proved the ABL continuous-splash scanout is
+BGRX/BGR, not RGBA8888: the code wrote FAILURE red RGBA word `0xff0000ff`
+(bytes `FF 00 00 FF`) and the panel displayed blue while pre-boot camera red
+was normal. `boards/raphael/board.toml [display].early_fb_pixel_format` is
+now `bgrx8888` (source `evidence:2026-12-30-m1-ram-smoke`), corroborated by
+the pinned raphael-dts splash path (`drivers/video/fbdev/msm/splash.h:18-19`
+`SPLASH_IMAGE_FORMAT MDP_BGR_888`, `mdss_mdp_splash_logo.c:435`; added to
+`pins/linux-reference.toml`). Logical RGB `0xRRGGBB` is written as
+`0xff000000 | RGB` (little-endian bytes `[B,G,R,0xff]`), e.g. red =
+`0xffff0000`, yellow = `0xffffff00`, cyan = `0xff00ffff`, blue =
+`0xff0000ff`. Retry-5b's observed "cyan" was therefore the `BOOT_HEADER_OK`
+yellow word (reached header OK, not payload OK); retry-6's blue/white bands
+were the old red FAILURE word + white under BGRX. RGBA views are rejected by
+the early-stage writer.
+
+**Root cause**: the boot chain runs with the MMU off, so data accesses are
+Device-nGnRnE and every unaligned multi-byte load/store raises an Alignment
+fault. `build.py` did not pass `-mstrict-align`, so clang emitted unaligned
+`LDUR/STUR` instructions for struct copies. The first such instruction on the
+boot path is `raphael_stage0_prepare()+0x40` (`ldur x9,[sp,#0xc]`, verified
+in the retry-6 ELF at `0x80081420`, plus `stur` at `+4/0x34/0x44` and 26
+more in other functions). Therefore:
+- retry-5b (T-M1-31) passed `BOOT_HEADER_OK` and then faulted there with no
+  custom VBAR -> black/reset;
+- retry-6 (T-M1-32) installed our VBAR, caught the same Alignment fault, and
+  painted the exception pattern (the `BOOT_HEADER_OK` paint lasted only
+  milliseconds and fell between camera frames).
+
+**Fix**: `build.py` compiles all boot-chain C with `-mstrict-align` and links
+the new freestanding `src/device_mem.c` (`memcpy`/`memset`/`memmove` byte
+loops) because strict alignment lowers large copies to those calls. The
+linked chain now contains zero unaligned unscaled loads/stores (regression
+test scans the ELF executable sections and a mutation removing
+`-mstrict-align` must recreate them).
+
+## Exception vectors and machine-readable fault page (T-M1-32, T-M1-33)
 
 - After the static stack and `.bss` are initialized (and before any C call),
-  `entry.S` reads `CurrentEL` and installs `raphael_device_exception_vectors`
-  in `VBAR_EL1`; when `CurrentEL == EL2` it also installs the same table in
-  `VBAR_EL2` (the pinned arm64 boot protocol permits non-secure EL2 or EL1:
+  `entry.S` publishes the runtime image base to
+  `raphael_device_runtime_base`, reads `CurrentEL` and installs
+  `raphael_device_exception_vectors` in `VBAR_EL1`; when `CurrentEL == EL2`
+  it also installs the same table in `VBAR_EL2` (the pinned arm64 boot
+  protocol permits non-secure EL2 or EL1:
   `Documentation/arch/arm64/booting.rst:169-172`, and XNU `start.s` only
   configures EL1 exceptions/MMU). `boot/device` does not change the incoming
   exception level.
 - The table has 16 128-byte slots (current EL SP0/SPx, lower EL AArch64/32;
-  sync/IRQ/FIQ/SError) all routed to the minimal handler. The handler masks
-  DAIF, selects SP_ELx, resets SP to the already-initialized static stack top
-  `__device_stack_top` (never relies on the interrupted/ABL stack), calls
-  `raphael_device_exception_report()` and halts forever in a `wfe` loop. The
-  C report paints the full-frame alternating red/white exception pattern
-  (`raphael_early_stage_exception()`), distinct from the normal red top
-  failure band, and never returns to the faulting path.
+  sync/IRQ/FIQ/SError). Every slot encodes its exact index in `x0`
+  (`mov x0, #slot`) and branches to one shared handler. The handler masks
+  DAIF, reads `ESR/ELR/FAR/SPSR` from the **EL2** bank when `CurrentEL>>2==2`
+  and from the **EL1** bank otherwise, selects SP_ELx, resets SP to the
+  already-initialized static stack top `__device_stack_top` (never relies on
+  the interrupted/ABL stack), calls
+  `raphael_device_exception_report(slot, esr, elr, far, spsr, el)` and halts
+  forever in a `wfe` loop. The C report records the current
+  `device_current_stage` (fine-grained boot-chain operation), computes
+  `elr - raphael_device_runtime_base` (`0xffffffff` if outside), encodes a
+  30-byte record, and paints the front-panel fault page; it never returns.
+- Fault page layout (also in `drivers/common/early-stage/README.md`): white
+  1080x2340 frame, outer white margin, 12x20 grid at `(60,170)` with
+  80x100 cells; cell `k = row*12+col` holds bit `k` of the 30-byte
+  little-endian record (bit 1 = black, 0 = white). Record: magic `0x544C4652`
+  (`RFLT`), version 1, vector slot (0..15), fault stage (0 unknown, 1
+  boot-entry, 2 header-validate, 3 header-ok, 4 payload-prepare, 5
+  payload-ok, 6 stage1-handoff, 7 stage1-prepare, 8 stage1-prepared), EL
+  (1/2), ESR u32, ELR offset u32, FAR u64, SPSR u32, CRC-16/CCITT-FALSE u16
+  over bytes 0..27. It replaces the T-M1-32 alternating red/white bands and
+  is distinct from stage colors and normal failure bands.
+- Decode a camera frame with
+  `tools/decode-stage-fault.py IMAGE [--crop X0,Y0,X1,Y1]
+  [--bbox X0,Y0,X1,Y1] [--rotate auto|0|90|180|270] [--threshold N]
+  [--image-base 0x80080000] [--json]`. Auto-rotation tries 0/90/180/270;
+  crop is in input-image coordinates before rotation; bbox is relative to
+  the cropped/rotated portrait image; PPM/PGM work without dependencies and
+  JPEG/PNG use Pillow. The decoder verifies magic/version/vector/EL/CRC and
+  prints vector name, stage name, ESR EC/ISS decode, ELR (relative and
+  optionally absolute), FAR and SPSR; bad images exit non-zero with a clear
+  error.
 - Coverage/limits: exceptions after vector installation during boot-chain C
-  code/stage1/jump are caught (at EL1 via our table; at EL2 XNU `start.s`
-  does not overwrite `VBAR_EL2`, so an EL2 fault during XNU start is also
-  caught and shown as the exception pattern). Before vector installation only
-  the tiny entry prologue (DAIF masked, stack/BSS setup) relies on ABL's
-  vector. Once XNU `start.s` runs at EL1 it overwrites `VBAR_EL1` with its
-  own `LowExceptionVectorBase` spin loop; a fault there leaves the last boot
+  code/stage1/jump are caught with exact register context (at EL1 via our
+  table; at EL2 XNU `start.s` does not overwrite `VBAR_EL2`, so an EL2 fault
+  during XNU start is also caught). Before vector installation only the tiny
+  entry prologue (DAIF masked, stack/BSS setup) relies on ABL's vector. Once
+  XNU `start.s` runs at EL1 it overwrites `VBAR_EL1` with its own
+  `LowExceptionVectorBase` spin loop; a fault there leaves the last boot
   chain color on screen until watchdog. No new boot-arg/switch exists.
 
 Observation: after `fastboot boot`, a solid screen color, a color + red top
-stripe, a failure-reason color + red top stripe, or the full-frame red/white
-exception pattern identifies the last completed checkpoint/failure class.
-Seeing the light-green `BOOT_STAGE1_PREPARED` (or blue `XNU_BOOT_ARGS` from
-the `arm_init` marker) is expected to persist longer than the 5 fps
-observation window; a high-frame-rate capture (retry-6) should sample
-cyan → green → light green → blue/exception pattern. Seeing no color means
-either ABL did not hand off to `raphael_device_entry` or the
-continuous-splash display pipeline is not scanning out this region (T-M1-16
-retry-5b confirmed white→cyan visibility, so the pipeline works at least
-through `BOOT_PAYLOAD_OK`).
+stripe, a failure-reason color + red top stripe, or the black/white 12x20
+fault page identifies the last completed checkpoint/failure class or the
+exact exception context. Seeing the light-green `BOOT_STAGE1_PREPARED` (or
+blue `XNU_BOOT_ARGS` from the `arm_init` marker) is expected to persist
+longer than the 5 fps observation window; retry-7 should read the screen
+with a high-frame-rate capture and decode any fault page. Seeing no color
+means either ABL did not hand off to `raphael_device_entry` or the
+continuous-splash display pipeline is not scanning out this region.
 
 ## Build and integration
 
@@ -506,9 +588,12 @@ vmaddr and top below image end), strict Mach-O fixture flattening (VM-offset
 relocation, BSS zero-fill, `__CTF` non-mapping, LC_UNIXTHREAD/LC_MAIN entry
 and malformed input matrix), XNU `start.s` mapping formula assertions and
 pinned source citations, deterministic linked chain builds with AArch64
-ELF/no undefined symbols/symbol offsets, T-M1-32 exception vector symbol/
-2 KiB alignment/16-slot branch group decode and entry VBAR_EL1+conditional
-VBAR_EL2 machine-code order, C host stage1 planner pass/failure matrix,
+ELF/no undefined symbols/symbol offsets, T-M1-32/T-M1-33 exception vector
+symbol/2 KiB alignment/16 slot `mov x0,#slot` index decode to one shared
+handler and entry runtime-base publish + VBAR_EL1+conditional VBAR_EL2
+machine-code order, T-M1-33 strict-alignment linked-ELF scanner (zero
+unaligned unscaled LDUR/STUR; mutation removing `-mstrict-align` must
+recreate them), C host stage1 planner pass/failure matrix,
 failure-step reporting API/old wrapper semantics, source mutations
 (runtime-base mismatch accepted, bad handoff version accepted, failed prepare
 still jumps, failure step always VALIDATE/wrong step/dropped, kernel entry
@@ -529,6 +614,11 @@ gzip-CRC/boot-id mutations, wrong base/board-id/model/compatible, missing/
 duplicate overlays, `--stock-boot` + `--dtbo` integration and manifest
 provenance/identity/header/summary tampering, old generic FDT/manifest
 rejection, CLI generate/inspect and tracked-path policy tests.
+`tests/test_early_stage.py` covers BGRX logical-RGB/word maps, board/pins/
+facts sync, stage/fault source mutations, entry.S slot-index/EL1-EL2 bank
+and handler halt checks; `tests/test_stage_fault_decode.py` covers header/
+decoder layout sync, C/Python record encoding, CRC/field validation and
+camera-like PPM/PGM/JPEG decode/crop/rotation/bad-image errors.
 `tests/test_boot_pack.py` additionally verifies `boot/pack` accepts
 gzip+FDT and distinct multi-FDT stock sequences while rejecting no-FDT,
 bad/truncated/out-of-bounds/duplicate FDT and gzip-swallowed FDT at the

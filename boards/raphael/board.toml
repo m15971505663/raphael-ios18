@@ -219,19 +219,25 @@ v_back_porch = 64
 v_pulse_width = 20
 te_enabled = true
 # T-M1-31 early ABL continuous-splash framebuffer facts: reserved memory
-# cont_splash_region (0x9c000000, 36 MiB) and the downstream msm fbdev
-# default MDP_RGBA_8888 layout (red byte 0 / green byte 1 / blue byte 2 /
-# alpha byte 3; bpp=4; line_length=xres*bpp; bits_per_pixel=32) for the
-# 1080x2340 panel timing. Device visibility after ABL fastboot boot remains
-# pending T-M1-16 retry-5; only the active frame [base, base+stride*height)
-# is written by the early stage writer (frame size 0x9a4000 <= reserved size).
+# cont_splash_region (0x9c000000, 36 MiB), 1080x2340 panel timing and 32 bpp
+# line_length=xres*bpp=4320 / bits_per_pixel=32 (downstream msm fbdev
+# mdss_fb.c:2661-2678,2710-2718). T-M1-33 corrects the pixel byte order from
+# RGBA8888 to BGRX8888 (little-endian word 0xAARRGGBB, memory bytes
+# [B,G,R,X]): T-M1-16 retry-6 wrote FAILURE red RGBA word 0xff0000ff (bytes
+# FF 00 00 FF) and the panel showed blue (camera pre-boot red verified), so
+# the ABL continuous-splash scanout consumes B,G,R,X bytes; the pinned
+# raphael-dts splash path also uses BGR (drivers/video/fbdev/msm/splash.h:18
+# SPLASH_IMAGE_FORMAT MDP_BGR_888, mdss_mdp_splash_logo.c:435), while the
+# downstream mdss_fb.c:1299 MDP_RGBA_8888 default is the later fbdev format,
+# not the ABL splash pipeline. Only the active frame
+# [base, base+stride*height) is written (frame size 0x9a4000 <= reserved).
 early_fb_base = "0x9c000000"
 early_fb_size = "0x02400000"
 early_fb_width = 1080
 early_fb_height = 2340
 early_fb_bpp = 32
 early_fb_stride = 4320
-early_fb_pixel_format = "rgba8888"
+early_fb_pixel_format = "bgrx8888"
 
 [display.sources]
 panel = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:20-23"
@@ -272,7 +278,7 @@ early_fb_width = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/comm
 early_fb_height = "linux:raphael-dts:arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:72-73"
 early_fb_bpp = "linux:raphael-dts:drivers/video/fbdev/msm/mdss_fb.c:2661-2678"
 early_fb_stride = "linux:raphael-dts:drivers/video/fbdev/msm/mdss_fb.c:2710-2718"
-early_fb_pixel_format = "linux:raphael-dts:drivers/video/fbdev/msm/mdss_fb.c:1299"
+early_fb_pixel_format = "evidence:2026-12-30-m1-ram-smoke"
 
 [touch]
 # GT9886 (DT compatible goodix,gt9889) on qupv3_se19 I2C; T-M2-07 adds the

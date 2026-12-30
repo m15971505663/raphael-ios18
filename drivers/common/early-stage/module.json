@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "early_stage",
   "subsystem": "core-kernel",
-  "description": "Shared early boot stage colors, failure-reason/exception patterns, bounded RGBA8888 ABL continuous-splash framebuffer writer, and earliest XNU arm_init entry marker for boot chain and XNU bring-up stage indication (T-M1-31/T-M1-32).",
+  "description": "Shared early boot stage logical RGB colors, BGRX8888 ABL continuous-splash framebuffer writer, failure-reason patterns, machine-readable fault page (vector/stage/EL/ESR/ELR/FAR/SPSR/CRC) and earliest XNU arm_init entry marker for boot chain and XNU bring-up stage indication (T-M1-31/T-M1-32/T-M1-33).",
   "sources": [
     "src/raphael_early_stage.c"
   ],

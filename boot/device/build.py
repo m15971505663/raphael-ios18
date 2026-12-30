@@ -164,6 +164,7 @@ def _sources(root: Path) -> list[tuple[Path, bool]]:
     return [
         (root / "drivers" / "common" / "early-stage" / "src" / "raphael_early_stage.c", True),
         (root / "boot" / "device" / "src" / "device_plan.c", True),
+        (root / "boot" / "device" / "src" / "device_mem.c", True),
         (root / "boot" / "device" / "src" / "device_main.c", True),
         (root / "boot" / "device" / "arch" / "aarch64" / "entry.S", False),
         (root / "boot" / "device" / "arch" / "aarch64" / "header.S", False),
@@ -245,6 +246,13 @@ def build_chain(
             "-fno-stack-protector",
             "-fno-asynchronous-unwind-tables",
             "-mgeneral-regs-only",
+            # The boot chain runs with the MMU off (Device-nGnRnE memory):
+            # every unaligned multi-byte load/store raises an Alignment
+            # fault.  T-M1-16 retry-5b/retry-6 crashed in the struct copy of
+            # raphael_stage0_prepare (ldur/stur at 4-byte offsets) before
+            # this flag was added; see device_mem.c for the resulting
+            # freestanding memcpy/memset/memmove.
+            "-mstrict-align",
         ]
         asm_flags = [
             "--target=aarch64-none-elf",

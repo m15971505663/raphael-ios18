@@ -179,7 +179,7 @@ early_fb_width = 1080
 early_fb_height = 2340
 early_fb_bpp = 32
 early_fb_stride = 4320
-early_fb_pixel_format = "rgba8888"
+early_fb_pixel_format = "bgrx8888"
 
 [display.sources]
 panel = "spec:docs/ARCHITECTURE.md#fixture"

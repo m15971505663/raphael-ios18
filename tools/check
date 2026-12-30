@@ -1495,13 +1495,13 @@ def validate_board_data(data: dict, root: Path) -> list[str]:
             fb_bpp = display.get("early_fb_bpp")
             fb_stride = display.get("early_fb_stride")
             fb_format = display.get("early_fb_pixel_format")
-            if fb_format not in ("rgba8888",):
+            if fb_format not in ("bgrx8888",):
                 errors.append(
-                    f"{rel}: [display].early_fb_pixel_format must be 'rgba8888', got {fb_format!r}"
+                    f"{rel}: [display].early_fb_pixel_format must be 'bgrx8888', got {fb_format!r}"
                 )
             if _is_int(fb_bpp) and fb_bpp != 32:
                 errors.append(
-                    f"{rel}: [display].early_fb_bpp must be 32 for rgba8888, got {fb_bpp!r}"
+                    f"{rel}: [display].early_fb_bpp must be 32 for bgrx8888, got {fb_bpp!r}"
                 )
             if _is_int(fb_width) and fb_width <= 0:
                 errors.append(f"{rel}: [display].early_fb_width must be > 0")

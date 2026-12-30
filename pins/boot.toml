@@ -28,6 +28,12 @@ title = "Booting AArch64 Linux (Linux arm64 boot protocol)"
 version = "v6.12 pinned in pins/linux-reference.toml [mainline]"
 url = "https://raw.githubusercontent.com/torvalds/linux/adc218676eef25575469234709c2d87185ca223a/Documentation/arch/arm64/booting.rst"
 
+[references.arm-a-profile-exception-model]
+title = "Arm A-profile Architecture Reference Manual (exception entry/vector table/ESR_ELx/ELR_ELx/FAR_ELx/SPSR_ELx)"
+version = "Armv8-A"
+url = "https://developer.arm.com/documentation/ddi0487/latest/"
+notes = "T-M1-33: VBAR_ELx requires 2 KiB alignment and selects a 16-entry vector table of 0x80-byte slots (current EL SP0/SPx, lower EL AArch64/AArch32; sync/IRQ/FIQ/SError). ESR_ELx/ELR_ELx/FAR_ELx/SPSR_ELx are banked per exception level; boot/device entry.S reads the EL2 bank when CurrentEL/4 == 2 and the EL1 bank otherwise. Hardware exception type/level is preserved in the encoded vector slot index and EL byte of the on-screen fault record."
+
 [references.libfdt-overlay]
 title = "libfdt overlay application (Linux scripts/dtc/libfdt/fdt_overlay.c)"
 version = "v6.12 pinned in pins/linux-reference.toml [mainline]"

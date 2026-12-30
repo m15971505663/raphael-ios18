@@ -686,6 +686,50 @@ def _undefined_symbols(nm_tool: str, path: Path) -> set[str]:
     return names
 
 
+def _elf_exec_sections(elf: bytes) -> list[bytes]:
+    """Return executable section payloads from a linked ELF64."""
+    if len(elf) < 64 or elf[:4] != b"\x7fELF" or elf[4] != 2:
+        raise AssertionError("not an ELF64 image")
+    e_shoff = struct.unpack_from("<Q", elf, 40)[0]
+    e_shentsize = struct.unpack_from("<H", elf, 58)[0]
+    e_shnum = struct.unpack_from("<H", elf, 60)[0]
+    sections: list[bytes] = []
+    for index in range(e_shnum):
+        off = e_shoff + index * e_shentsize
+        _name, sh_type, sh_flags, _addr, sh_offset, sh_size = struct.unpack_from(
+            "<IIQQQQ", elf, off
+        )
+        if (sh_flags & 0x4) and sh_type != 8 and sh_size:
+            sections.append(elf[sh_offset : sh_offset + sh_size])
+    return sections
+
+
+def _unaligned_load_store_count(elf: bytes) -> list[tuple[int, int]]:
+    """Find unscaled AArch64 LDUR/STUR immediates not naturally aligned.
+
+    The boot chain runs with the MMU off (Device-nGnRnE data): an unaligned
+    multi-byte access raises an Alignment fault.  Clang emits LDUR/STUR for
+    unaligned structure copies when -mstrict-align is missing; this scanner
+    catches such instructions in linked executable sections.
+    """
+    bad: list[tuple[int, int]] = []
+    for data in _elf_exec_sections(elf):
+        for offset in range(0, len(data) - 3, 4):
+            word = struct.unpack_from("<I", data, offset)[0]
+            if (word & 0x3F200C00) != 0x38000000:
+                continue
+            opc = (word >> 22) & 0x3
+            if opc not in (0, 1):
+                continue
+            size = 1 << ((word >> 30) & 0x3)
+            imm9 = (word >> 12) & 0x1FF
+            if imm9 & 0x100:
+                imm9 -= 0x200
+            if imm9 % size != 0:
+                bad.append((offset, word))
+    return bad
+
+
 class BootDeviceLayoutUnitTest(unittest.TestCase):
     def setUp(self) -> None:
         self.board = {
@@ -2649,10 +2693,19 @@ class BootDeviceChainBuildTest(DeviceFixture):
             "raphael_early_stage_write",
             "raphael_early_stage_fail",
             "raphael_early_stage_fail_reason",
-            "raphael_early_stage_exception",
+            "raphael_early_stage_fault",
+            "raphael_early_stage_rgb",
+            "raphael_early_fb_encode_color",
+            "raphael_early_fault_encode",
+            "raphael_early_fault_crc16",
             "raphael_early_stage_write_xnu_entry",
             "raphael_early_stage_mark_xnu_entry",
             "raphael_early_stage_color",
+            "raphael_device_runtime_base",
+            "device_current_stage",
+            "memcpy",
+            "memset",
+            "memmove",
             "raphael_device_validate_header",
             "raphael_device_handoff_storage",
             "raphael_stage0_arch_jump",
@@ -2672,36 +2725,48 @@ class BootDeviceChainBuildTest(DeviceFixture):
         self.assertEqual(
             symbols["__image_span_end"], IMAGE_BASE + span_end
         )
-        # T-M1-32 exception vectors: 2 KiB aligned VBAR target, 16 branches
-        # at 128-byte slots grouped sync/IRQ/FIQ/SError across all 4 groups.
+        # T-M1-32/T-M1-33 exception vectors: 2 KiB aligned VBAR target, 16
+        # 128-byte slots each encoding its exact slot index in x0 (mov x0,#i)
+        # and branching to the shared handler.
         vector_addr = symbols["raphael_device_exception_vectors"]
         self.assertEqual(vector_addr % 2048, 0, msg="VBAR must be 2 KiB aligned")
         vector_offset = vector_addr - IMAGE_BASE
         self.assertGreaterEqual(vector_offset, entry_offset)
         self.assertLessEqual(vector_offset + 2048, len(chain))
-        group_targets: list[list[int]] = [[], [], [], []]
+        handler_targets: set[int] = set()
         for index in range(16):
             slot_offset = vector_offset + index * 128
-            word = struct.unpack_from("<I", chain, slot_offset)[0]
-            target = _a64_branch_target(word, vector_addr + index * 128)
-            self.assertIsNotNone(
-                target, msg=f"vector slot {index} must be a B instruction"
-            )
-            self.assertGreater(target, vector_addr)
-            self.assertLess(target, IMAGE_BASE + span_end)
-            group_targets[index % 4].append(target)
-        for kind, targets in enumerate(group_targets):
+            mov_word = struct.unpack_from("<I", chain, slot_offset)[0]
             self.assertEqual(
-                len(set(targets)), 1,
-                msg=f"sync/irq/fiq/serror group {kind} must share one handler",
+                mov_word & 0xFFE0001F,
+                0xD2800000,
+                msg=f"vector slot {index} must start with movz x0,#slot",
             )
-            self.assertNotEqual(targets[0], vector_addr)
+            self.assertEqual(
+                (mov_word >> 5) & 0xFFFF,
+                index,
+                msg=f"vector slot {index} must encode its exact slot index",
+            )
+            branch_word = struct.unpack_from("<I", chain, slot_offset + 4)[0]
+            target = _a64_branch_target(
+                branch_word, vector_addr + index * 128 + 4
+            )
+            self.assertIsNotNone(
+                target, msg=f"vector slot {index} must branch to handler"
+            )
+            self.assertGreaterEqual(
+                target,
+                vector_addr + 2048,
+                msg="shared exception handler must follow the 2 KiB table",
+            )
+            self.assertLess(target, IMAGE_BASE + span_end)
+            handler_targets.add(target)
         self.assertEqual(
-            len({targets[0] for targets in group_targets}), 4,
-            msg="sync/IRQ/FIQ/SError handlers must be distinct",
+            len(handler_targets), 1,
+            msg="all 16 vector slots must share one common handler",
         )
-        # Entry installs VBAR_EL1 and conditionally VBAR_EL2 after SPSel/stack
-        # setup and before calling raphael_device_main.
+        # Entry publishes runtime base then installs VBAR_EL1 and
+        # conditionally VBAR_EL2 after SPSel/stack setup and before main.
         entry_words = [
             struct.unpack_from("<I", chain, entry_offset + 4 * i)[0]
             for i in range(0x70 // 4)
@@ -2709,6 +2774,7 @@ class BootDeviceChainBuildTest(DeviceFixture):
         expected_order = (
             0xD5034FDF,  # msr daifset, #0xf
             0xD50041BF,  # msr spsel, #1
+            0xF9000034,  # str x20, [x1] (runtime base publish)
             0xD5384240,  # mrs x0, CurrentEL
             0xD518C001,  # msr vbar_el1, x1
             0xD51CC001,  # msr vbar_el2, x1
@@ -2719,11 +2785,60 @@ class BootDeviceChainBuildTest(DeviceFixture):
             self.assertIn(word_value, entry_words)
             positions.append(entry_words.index(word_value))
         self.assertEqual(positions, sorted(positions))
+        # T-M1-33 root-cause regression: the linked chain must contain no
+        # unaligned unscaled load/store instruction (strict alignment).
+        self.assertEqual(
+            _unaligned_load_store_count(elf),
+            [],
+            msg="linked boot chain must not contain unaligned LDUR/STUR accesses",
+        )
+        build_py = (ROOT / "boot" / "device" / "build.py").read_text(encoding="utf-8")
+        self.assertIn('"-mstrict-align"', build_py)
+        self.assertIn('"src" / "device_mem.c"', build_py)
         self.assertEqual(
             _undefined_symbols(nm_tool, first / "raphael_device_chain.elf"),
             set(),
             msg="linked device chain must have no undefined symbols",
         )
+
+    def test_strict_alignment_mutation_catches_old_unaligned_behavior(self) -> None:
+        tools = _cross_tools()
+        if tools is None:
+            self.skipTest("clang/ld.lld/nm for aarch64-none-elf not available")
+        clang, ld_lld, nm_tool = tools
+        wrapper = self.root / "no_strict_align_cc.py"
+        wrapper.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            f"args = [a for a in sys.argv[1:] if a != '-mstrict-align']\n"
+            f"os.execv({clang!r}, [{clang!r}] + args)\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        out = self.root / "artifacts" / "chain-no-strict-align"
+        env = dict(os.environ)
+        env["CC"], env["LD"], env["NM"] = str(wrapper), ld_lld, nm_tool
+        cp = subprocess.run(
+            [
+                str(DEVICE_BUILD_SH),
+                str(out),
+                "--image-base",
+                hex(IMAGE_BASE),
+                "--config-root",
+                str(self.root),
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        elf = (out / "raphael_device_chain.elf").read_bytes()
+        bad = _unaligned_load_store_count(elf)
+        self.assertGreater(
+            len(bad), 0,
+            msg="removing -mstrict-align must recreate unaligned LDUR/STUR and be caught",
+        )
+        self.assertEqual(_undefined_symbols(nm_tool, out / "raphael_device_chain.elf"), set())
 
     def test_build_chain_failure_paths(self) -> None:
         tools = _cross_tools()

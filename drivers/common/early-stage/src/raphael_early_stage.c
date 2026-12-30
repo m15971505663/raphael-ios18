@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * Early boot stage display implementation (T-M1-31, T-M1-32).
+ * Early boot stage display implementation (T-M1-31, T-M1-32, T-M1-33).
  *
- * Bounded, freestanding, no libc/MMIO registers. Cache maintenance is used
- * only by the early XNU arm_init entry marker (identity V=P Write-Back
- * mapping); see include/raphael_early_stage.h for the full contract and
- * include/raphael_early_stage_facts.h for the board fact sources.
+ * Bounded, freestanding, no libc/MMIO registers.  Stage/failure colors are
+ * stored as logical RGB (0xRRGGBB) and encoded to the sourced BGRX8888
+ * framebuffer word on write; the exception fault page encodes a 30-byte
+ * machine-readable record into a 12x20 black/white grid.  Cache maintenance
+ * is used only by the early XNU arm_init entry marker (identity V=P
+ * Write-Back mapping); see include/raphael_early_stage.h for the full
+ * contract and include/raphael_early_stage_facts.h for the board fact
+ * sources.
  */
 #include <stddef.h>
 
@@ -15,21 +19,21 @@ __attribute__((used)) const char raphael_early_stage_marker[] =
     "raphael-ios18-early-stage-module";
 
 /*
- * RGBA8888 little-endian words (bits 0..7 R, 8..15 G, 16..23 B, 24..31 A):
- * alpha is opaque 0xff for every stage.
+ * Logical RGB colors (0x00RRGGBB), independent of framebuffer byte order.
+ * BGRX8888 encoding (0xff000000 | RGB) is applied by raphael_fb_word().
  */
-static const uint32_t raphael_stage_colors[RAPHAEL_EARLY_STAGE_COUNT] = {
-    [RAPHAEL_EARLY_STAGE_BOOT_ENTRY] = 0xffffffffu,        /* white */
-    [RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK] = 0xff00ffffu,    /* yellow */
-    [RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK] = 0xffffff00u,   /* cyan */
-    [RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY] = 0xff00ff00u, /* green */
-    [RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0xff80ff80u, /* light green */
-    [RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS] = 0xffff0000u,     /* blue */
-    [RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH] = 0xffff00ffu,    /* magenta */
-    [RAPHAEL_EARLY_STAGE_XNU_PLATFORM] = 0xff0080ffu,      /* orange */
-    [RAPHAEL_EARLY_STAGE_XNU_CPU] = 0xffff0080u,           /* purple */
-    [RAPHAEL_EARLY_STAGE_XNU_READY] = 0xff808000u,         /* teal */
-    [RAPHAEL_EARLY_STAGE_FAILURE] = 0xff0000ffu,           /* red */
+static const uint32_t raphael_stage_rgb[RAPHAEL_EARLY_STAGE_COUNT] = {
+    [RAPHAEL_EARLY_STAGE_BOOT_ENTRY] = 0xffffffu,        /* white */
+    [RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK] = 0xffff00u,    /* yellow */
+    [RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK] = 0x00ffffu,   /* cyan */
+    [RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY] = 0x00ff00u, /* green */
+    [RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0x80ff80u, /* light green */
+    [RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS] = 0x0000ffu,     /* blue */
+    [RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH] = 0xff00ffu,    /* magenta */
+    [RAPHAEL_EARLY_STAGE_XNU_PLATFORM] = 0xff8000u,      /* orange */
+    [RAPHAEL_EARLY_STAGE_XNU_CPU] = 0x8000ffu,           /* purple */
+    [RAPHAEL_EARLY_STAGE_XNU_READY] = 0x008080u,         /* teal */
+    [RAPHAEL_EARLY_STAGE_FAILURE] = 0xff0000u,           /* red */
 };
 
 static const char *const raphael_stage_names[RAPHAEL_EARLY_STAGE_COUNT] = {
@@ -47,18 +51,18 @@ static const char *const raphael_stage_names[RAPHAEL_EARLY_STAGE_COUNT] = {
 };
 
 /*
- * Failure-reason base colors (T-M1-32). HANDOFF intentionally reuses the
- * stage1-ready green so "reached stage1 then storage lookup failed" remains
- * green + failure band; the other five sub-steps use colors separated from
- * all stage colors and from each other.
+ * Failure-reason logical RGB colors (T-M1-32). HANDOFF intentionally reuses
+ * the stage1-ready green so "reached stage1 then storage lookup failed"
+ * remains green + failure band; the other five sub-steps use colors
+ * separated from all stage colors and from each other.
  */
-static const uint32_t raphael_failure_colors[RAPHAEL_EARLY_FAILURE_COUNT] = {
-    [RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF] = 0xff00ff00u,  /* green */
-    [RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xff8060a0u, /* mauve */
-    [RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME] = 0xff008060u,  /* olive */
-    [RAPHAEL_EARLY_FAILURE_STAGE1_MENU] = 0xff800040u,     /* indigo */
-    [RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN] = 0xffffa080u,   /* periwinkle */
-    [RAPHAEL_EARLY_FAILURE_STAGE1_MAPPING] = 0xff80c0ffu,  /* peach */
+static const uint32_t raphael_failure_rgb[RAPHAEL_EARLY_FAILURE_COUNT] = {
+    [RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF] = 0x00ff00u,  /* green */
+    [RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xa06080u, /* mauve */
+    [RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME] = 0x608000u,  /* olive */
+    [RAPHAEL_EARLY_FAILURE_STAGE1_MENU] = 0x400080u,     /* indigo */
+    [RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN] = 0x80a0ffu,   /* periwinkle */
+    [RAPHAEL_EARLY_FAILURE_STAGE1_MAPPING] = 0xffc080u,  /* peach */
 };
 
 static const char *const raphael_failure_names[RAPHAEL_EARLY_FAILURE_COUNT] = {
@@ -104,9 +108,15 @@ raphael_fb_validate(const struct raphael_early_fb_view *view)
     return RAPHAEL_EARLY_FB_OK;
 }
 
-static void raphael_fb_fill(const struct raphael_early_fb_view *view,
-                            uint32_t color)
+static uint32_t raphael_fb_word(uint32_t pixel_format, uint32_t rgb)
 {
+    return raphael_early_fb_encode_color(pixel_format, rgb);
+}
+
+static void raphael_fb_fill_rgb(const struct raphael_early_fb_view *view,
+                                uint32_t rgb)
+{
+    uint32_t color = raphael_fb_word(view->pixel_format, rgb);
     uint64_t frame_bytes;
     uint64_t words;
     uint64_t index;
@@ -118,9 +128,10 @@ static void raphael_fb_fill(const struct raphael_early_fb_view *view,
     }
 }
 
-static void raphael_fb_fill_band(const struct raphael_early_fb_view *view,
-                                 uint32_t color)
+static void raphael_fb_fill_band_rgb(const struct raphael_early_fb_view *view,
+                                     uint32_t rgb)
 {
+    uint32_t color = raphael_fb_word(view->pixel_format, rgb);
     uint64_t band_rows;
     uint64_t words;
     uint64_t index;
@@ -132,6 +143,23 @@ static void raphael_fb_fill_band(const struct raphael_early_fb_view *view,
     words = band_rows * ((uint64_t)view->stride_bytes / 4u);
     for (index = 0u; index < words; index++) {
         view->base[index] = color;
+    }
+}
+
+static void raphael_fb_fill_rect(const struct raphael_early_fb_view *view,
+                                 uint32_t rgb, uint32_t x, uint32_t y,
+                                 uint32_t width, uint32_t height)
+{
+    uint32_t color = raphael_fb_word(view->pixel_format, rgb);
+    uint64_t words_per_row = (uint64_t)view->stride_bytes / 4u;
+    uint64_t row;
+    uint64_t col;
+
+    for (row = 0u; row < (uint64_t)height; row++) {
+        uint64_t base_index = ((uint64_t)y + row) * words_per_row;
+        for (col = 0u; col < (uint64_t)width; col++) {
+            view->base[base_index + (uint64_t)x + col] = color;
+        }
     }
 }
 
@@ -180,13 +208,49 @@ enum raphael_early_fb_status raphael_early_fb_open_board(
                                       RAPHAEL_EARLY_FB_FORMAT);
 }
 
+uint32_t raphael_early_fb_encode_color(uint32_t pixel_format, uint32_t rgb)
+{
+    uint32_t red;
+    uint32_t green;
+    uint32_t blue;
+
+    if (pixel_format != RAPHAEL_EARLY_FB_FORMAT_BGRX8888) {
+        return 0u;
+    }
+    red = (rgb >> 16) & 0xffu;
+    green = (rgb >> 8) & 0xffu;
+    blue = rgb & 0xffu;
+    /* BGRX8888 memory bytes on little-endian: [blue, green, red, 0xff]. */
+    return 0xff000000u | (red << 16) | (green << 8) | blue;
+}
+
+uint32_t raphael_early_stage_rgb(enum raphael_early_stage stage)
+{
+    if ((unsigned int)stage >=
+        (unsigned int)RAPHAEL_EARLY_STAGE_COUNT) {
+        return 0u;
+    }
+    return raphael_stage_rgb[(unsigned int)stage];
+}
+
+uint32_t raphael_early_failure_rgb(
+    enum raphael_early_failure_reason reason)
+{
+    if ((unsigned int)reason >=
+        (unsigned int)RAPHAEL_EARLY_FAILURE_COUNT) {
+        return 0u;
+    }
+    return raphael_failure_rgb[(unsigned int)reason];
+}
+
 uint32_t raphael_early_stage_color(enum raphael_early_stage stage)
 {
     if ((unsigned int)stage >=
         (unsigned int)RAPHAEL_EARLY_STAGE_COUNT) {
         return 0u;
     }
-    return raphael_stage_colors[(unsigned int)stage];
+    return raphael_fb_word(RAPHAEL_EARLY_FB_FORMAT,
+                           raphael_stage_rgb[(unsigned int)stage]);
 }
 
 const char *raphael_early_stage_name(enum raphael_early_stage stage)
@@ -205,7 +269,8 @@ uint32_t raphael_early_failure_color(
         (unsigned int)RAPHAEL_EARLY_FAILURE_COUNT) {
         return 0u;
     }
-    return raphael_failure_colors[(unsigned int)reason];
+    return raphael_fb_word(RAPHAEL_EARLY_FB_FORMAT,
+                           raphael_failure_rgb[(unsigned int)reason]);
 }
 
 const char *raphael_early_failure_name(
@@ -231,7 +296,7 @@ enum raphael_early_fb_status raphael_early_stage_write(
         stage == RAPHAEL_EARLY_STAGE_FAILURE) {
         return RAPHAEL_EARLY_FB_ERR_INVALID_STAGE;
     }
-    raphael_fb_fill(view, raphael_stage_colors[(unsigned int)stage]);
+    raphael_fb_fill_rgb(view, raphael_stage_rgb[(unsigned int)stage]);
     return RAPHAEL_EARLY_FB_OK;
 }
 
@@ -244,8 +309,8 @@ enum raphael_early_fb_status raphael_early_stage_fail(
     if (status != RAPHAEL_EARLY_FB_OK) {
         return status;
     }
-    raphael_fb_fill_band(view,
-                         raphael_stage_colors[RAPHAEL_EARLY_STAGE_FAILURE]);
+    raphael_fb_fill_band_rgb(
+        view, raphael_stage_rgb[RAPHAEL_EARLY_STAGE_FAILURE]);
     return RAPHAEL_EARLY_FB_OK;
 }
 
@@ -263,39 +328,137 @@ enum raphael_early_fb_status raphael_early_stage_fail_reason(
         (unsigned int)RAPHAEL_EARLY_FAILURE_COUNT) {
         return RAPHAEL_EARLY_FB_ERR_INVALID_REASON;
     }
-    raphael_fb_fill(view, raphael_failure_colors[(unsigned int)reason]);
-    raphael_fb_fill_band(view,
-                         raphael_stage_colors[RAPHAEL_EARLY_STAGE_FAILURE]);
+    raphael_fb_fill_rgb(view, raphael_failure_rgb[(unsigned int)reason]);
+    raphael_fb_fill_band_rgb(
+        view, raphael_stage_rgb[RAPHAEL_EARLY_STAGE_FAILURE]);
     return RAPHAEL_EARLY_FB_OK;
 }
 
-enum raphael_early_fb_status raphael_early_stage_exception(
-    const struct raphael_early_fb_view *view)
+uint16_t raphael_early_fault_crc16(const uint8_t *data, uint64_t bytes)
+{
+    uint16_t crc = 0xffffu;
+    uint64_t index;
+    unsigned int bit;
+
+    if (data == NULL) {
+        return 0u;
+    }
+    for (index = 0u; index < bytes; index++) {
+        crc ^= (uint16_t)((uint16_t)data[index] << 8);
+        for (bit = 0u; bit < 8u; bit++) {
+            if ((crc & 0x8000u) != 0u) {
+                crc = (uint16_t)((uint16_t)(crc << 1) ^ 0x1021u);
+            } else {
+                crc = (uint16_t)(crc << 1);
+            }
+        }
+    }
+    return crc;
+}
+
+static void raphael_store_le16(uint8_t *out, uint32_t offset, uint32_t value)
+{
+    out[offset] = (uint8_t)(value & 0xffu);
+    out[offset + 1u] = (uint8_t)((value >> 8) & 0xffu);
+}
+
+static void raphael_store_le32(uint8_t *out, uint32_t offset, uint32_t value)
+{
+    out[offset] = (uint8_t)(value & 0xffu);
+    out[offset + 1u] = (uint8_t)((value >> 8) & 0xffu);
+    out[offset + 2u] = (uint8_t)((value >> 16) & 0xffu);
+    out[offset + 3u] = (uint8_t)((value >> 24) & 0xffu);
+}
+
+static void raphael_store_le64(uint8_t *out, uint32_t offset, uint64_t value)
+{
+    unsigned int index;
+
+    for (index = 0u; index < 8u; index++) {
+        out[offset + index] = (uint8_t)((value >> (8u * index)) & 0xffu);
+    }
+}
+
+enum raphael_early_fb_status raphael_early_fault_encode(
+    const struct raphael_early_fault_record *record,
+    uint8_t out[RAPHAEL_EARLY_FAULT_RECORD_BYTES])
+{
+    uint16_t crc;
+
+    if (record == NULL || out == NULL) {
+        return RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT;
+    }
+    raphael_store_le32(out, 0u, RAPHAEL_EARLY_FAULT_MAGIC);
+    out[4] = (uint8_t)RAPHAEL_EARLY_FAULT_VERSION;
+    out[5] = (uint8_t)(record->vector_slot & 0xffu);
+    out[6] = (uint8_t)(record->stage & 0xffu);
+    out[7] = (uint8_t)(record->el & 0xffu);
+    raphael_store_le32(out, 8u, record->esr);
+    raphael_store_le32(out, 12u, record->elr_offset);
+    raphael_store_le64(out, 16u, record->far);
+    raphael_store_le32(out, 24u, record->spsr);
+    crc = raphael_early_fault_crc16(out, 28u);
+    raphael_store_le16(out, 28u, (uint32_t)crc);
+    return RAPHAEL_EARLY_FB_OK;
+}
+
+enum raphael_early_fb_status raphael_early_stage_fault(
+    const struct raphael_early_fb_view *view,
+    const struct raphael_early_fault_record *record)
 {
     enum raphael_early_fb_status status;
-    uint64_t row;
-    uint64_t rows_per_band;
-    uint64_t words_per_row;
-    uint64_t index;
-    uint32_t failure_color;
-    uint32_t white_color;
+    uint8_t bytes[RAPHAEL_EARLY_FAULT_RECORD_BYTES];
+    uint32_t grid_x;
+    uint32_t grid_y;
+    uint32_t cell_width;
+    uint32_t cell_height;
+    uint32_t col;
+    uint32_t row;
 
     status = raphael_fb_validate(view);
     if (status != RAPHAEL_EARLY_FB_OK) {
         return status;
     }
-    rows_per_band = (uint64_t)RAPHAEL_EARLY_FB_FAILURE_BAND_ROWS;
-    words_per_row = (uint64_t)view->stride_bytes / 4u;
-    failure_color = raphael_stage_colors[RAPHAEL_EARLY_STAGE_FAILURE];
-    white_color = raphael_stage_colors[RAPHAEL_EARLY_STAGE_BOOT_ENTRY];
-    for (row = 0u; row < (uint64_t)view->height; row++) {
-        uint32_t color =
-            (((row / rows_per_band) & 1u) == 0u)
-                ? failure_color
-                : white_color;
-        uint64_t base_index = row * words_per_row;
-        for (index = 0u; index < words_per_row; index++) {
-            view->base[base_index + index] = color;
+    if (record == NULL) {
+        return RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT;
+    }
+    /*
+     * Scale the board fault grid (1080x2340: origin 60,170, cell 80x100)
+     * proportionally to the validated view geometry; reject views too small
+     * to hold the grid before touching the framebuffer.
+     */
+    grid_x = (uint32_t)(((uint64_t)view->width * RAPHAEL_EARLY_FAULT_GRID_X) /
+                        RAPHAEL_EARLY_FAULT_SCREEN_WIDTH);
+    grid_y = (uint32_t)(((uint64_t)view->height * RAPHAEL_EARLY_FAULT_GRID_Y) /
+                        RAPHAEL_EARLY_FAULT_SCREEN_HEIGHT);
+    if (grid_x == 0u || grid_y == 0u ||
+        (uint64_t)grid_x * 2u >= (uint64_t)view->width ||
+        (uint64_t)grid_y * 2u >= (uint64_t)view->height) {
+        return RAPHAEL_EARLY_FB_ERR_INVALID_GEOMETRY;
+    }
+    cell_width = (view->width - 2u * grid_x) /
+                 RAPHAEL_EARLY_FAULT_GRID_COLS;
+    cell_height = (view->height - 2u * grid_y) /
+                  RAPHAEL_EARLY_FAULT_GRID_ROWS;
+    if (cell_width == 0u || cell_height == 0u) {
+        return RAPHAEL_EARLY_FB_ERR_INVALID_GEOMETRY;
+    }
+    status = raphael_early_fault_encode(record, bytes);
+    if (status != RAPHAEL_EARLY_FB_OK) {
+        return status;
+    }
+    raphael_fb_fill_rgb(view, raphael_stage_rgb[RAPHAEL_EARLY_STAGE_BOOT_ENTRY]);
+    for (row = 0u; row < RAPHAEL_EARLY_FAULT_GRID_ROWS; row++) {
+        for (col = 0u; col < RAPHAEL_EARLY_FAULT_GRID_COLS; col++) {
+            uint32_t index = row * RAPHAEL_EARLY_FAULT_GRID_COLS + col;
+            uint32_t bit =
+                ((uint32_t)bytes[index / 8u] >> (index % 8u)) & 1u;
+            if (bit != 0u) {
+                raphael_fb_fill_rect(view, 0x000000u,
+                                     grid_x + col * cell_width,
+                                     grid_y + row * cell_height,
+                                     cell_width, cell_height);
+            }
         }
     }
     return RAPHAEL_EARLY_FB_OK;

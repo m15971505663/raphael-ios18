@@ -148,6 +148,26 @@ RAPHAEL_BOOT_STATIC_ASSERT(
     "stage1 state must fit post-kernel handoff storage with boot_args at offset 0");
 
 /*
+ * Fine-grained boot-chain fault stages (T-M1-33).  device_current_stage is
+ * updated before each boot-chain operation and encoded into the on-screen
+ * fault page, so an exception between two stage-color checkpoints (e.g.
+ * between BOOT_ENTRY and BOOT_HEADER_OK) reports the exact active operation.
+ * Values are mirrored by tools/decode-stage-fault.py and tests.
+ */
+enum raphael_device_fault_stage {
+    RAPHAEL_DEVICE_FAULT_STAGE_UNKNOWN = 0,
+    RAPHAEL_DEVICE_FAULT_STAGE_BOOT_ENTRY = 1,
+    RAPHAEL_DEVICE_FAULT_STAGE_HEADER_VALIDATE = 2,
+    RAPHAEL_DEVICE_FAULT_STAGE_HEADER_OK = 3,
+    RAPHAEL_DEVICE_FAULT_STAGE_PAYLOAD_PREPARE = 4,
+    RAPHAEL_DEVICE_FAULT_STAGE_PAYLOAD_OK = 5,
+    RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_HANDOFF = 6,
+    RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARE = 7,
+    RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARED = 8,
+    RAPHAEL_DEVICE_FAULT_STAGE_COUNT = 9
+};
+
+/*
  * Validate the device image header fields and that runtime_base (the actual
  * address where the image is executing) equals header->image_load_base.
  * Enforces the post-kernel layout (kernel/ADT/handoff ordering, boot_args

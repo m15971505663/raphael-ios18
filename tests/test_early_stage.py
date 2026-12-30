@@ -1,14 +1,18 @@
-"""Host tests for T-M1-31 early stage display and board framebuffer facts.
+"""Host tests for T-M1-31/T-M1-33 early stage display and board framebuffer facts.
 
 These tests catch:
   - board.toml [display].early_fb_* drift, missing/malformed pinned sources,
-    stride/format/frame-size/reserved-size inconsistencies;
-  - facts header constants drifting from board.toml;
-  - duplicate/wrong stage colors, unbounded framebuffer writes, invalid
-    view/stage writes touching memory, failure stripe clobbering the last
-    stage color (C host test mutations);
-  - missing or reordered boot-chain / XNU bring-up stage updates, missing
-    failure stripe calls or missing framebuffer mapping;
+    stride/format/frame-size/reserved-size inconsistencies, old RGBA format
+    regression (BGRX must be single-sourced with retry-6 evidence + splash pin);
+  - facts header constants drifting from board.toml and fault layout constants
+    drifting from the decoder;
+  - duplicate/wrong logical RGB colors or BGRX words, old RGBA encoding,
+    unbounded framebuffer writes, invalid view/stage writes touching memory,
+    failure stripe clobbering the last stage color, missing/wrong fault page
+    magic/CRC/polarity/background (C host test mutations);
+  - missing or reordered boot-chain / XNU bring-up stage updates/fault-stage
+    tracking, missing failure stripe/fault page calls or missing framebuffer
+    mapping, missing vector slot index/EL1-EL2 bank/context capture;
   - module contract/manifest/profile wiring gaps and accidental boot-arg or
     diagnostic switch additions for the stage display.
 """
@@ -57,27 +61,57 @@ DEFINE_RE = re.compile(
     r"^#define\s+([A-Z0-9_]+)\s+(0x[0-9A-Fa-f]+|\d+)u?\s*$", re.MULTILINE
 )
 
-EXPECTED_STAGE_COLORS = {
-    "RAPHAEL_EARLY_STAGE_BOOT_ENTRY": 0xFFFFFFFF,
-    "RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK": 0xFF00FFFF,
-    "RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK": 0xFFFFFF00,
-    "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY": 0xFF00FF00,
-    "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED": 0xFF80FF80,
-    "RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS": 0xFFFF0000,
-    "RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH": 0xFFFF00FF,
-    "RAPHAEL_EARLY_STAGE_XNU_PLATFORM": 0xFF0080FF,
-    "RAPHAEL_EARLY_STAGE_XNU_CPU": 0xFFFF0080,
-    "RAPHAEL_EARLY_STAGE_XNU_READY": 0xFF808000,
-    "RAPHAEL_EARLY_STAGE_FAILURE": 0xFF0000FF,
+# Logical RGB colors (0xRRGGBB); BGRX8888 framebuffer word = 0xff000000 | RGB.
+EXPECTED_STAGE_RGB = {
+    "RAPHAEL_EARLY_STAGE_BOOT_ENTRY": 0xFFFFFF,
+    "RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK": 0xFFFF00,
+    "RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK": 0x00FFFF,
+    "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY": 0x00FF00,
+    "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED": 0x80FF80,
+    "RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS": 0x0000FF,
+    "RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH": 0xFF00FF,
+    "RAPHAEL_EARLY_STAGE_XNU_PLATFORM": 0xFF8000,
+    "RAPHAEL_EARLY_STAGE_XNU_CPU": 0x8000FF,
+    "RAPHAEL_EARLY_STAGE_XNU_READY": 0x008080,
+    "RAPHAEL_EARLY_STAGE_FAILURE": 0xFF0000,
 }
 
-EXPECTED_FAILURE_COLORS = {
-    "RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF": 0xFF00FF00,
-    "RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE": 0xFF8060A0,
-    "RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME": 0xFF008060,
-    "RAPHAEL_EARLY_FAILURE_STAGE1_MENU": 0xFF800040,
-    "RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN": 0xFFFFA080,
-    "RAPHAEL_EARLY_FAILURE_STAGE1_MAPPING": 0xFF80C0FF,
+EXPECTED_FAILURE_RGB = {
+    "RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF": 0x00FF00,
+    "RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE": 0xA06080,
+    "RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME": 0x608000,
+    "RAPHAEL_EARLY_FAILURE_STAGE1_MENU": 0x400080,
+    "RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN": 0x80A0FF,
+    "RAPHAEL_EARLY_FAILURE_STAGE1_MAPPING": 0xFFC080,
+}
+
+# BGRX8888 words for the key retry-6 evidence colors.
+EXPECTED_STAGE_WORDS = {
+    "RAPHAEL_EARLY_STAGE_BOOT_ENTRY": 0xFFFFFFFF,
+    "RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK": 0xFFFFFF00,
+    "RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK": 0xFF00FFFF,
+    "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY": 0xFF00FF00,
+    "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED": 0xFF80FF80,
+    "RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS": 0xFF0000FF,
+    "RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH": 0xFFFF00FF,
+    "RAPHAEL_EARLY_STAGE_XNU_PLATFORM": 0xFFFF8000,
+    "RAPHAEL_EARLY_STAGE_XNU_CPU": 0xFF8000FF,
+    "RAPHAEL_EARLY_STAGE_XNU_READY": 0xFF008080,
+    "RAPHAEL_EARLY_STAGE_FAILURE": 0xFFFF0000,
+}
+
+EXPECTED_FAULT_CONSTANTS = {
+    "RAPHAEL_EARLY_FAULT_MAGIC": 0x544C4652,
+    "RAPHAEL_EARLY_FAULT_VERSION": 1,
+    "RAPHAEL_EARLY_FAULT_RECORD_BYTES": 30,
+    "RAPHAEL_EARLY_FAULT_GRID_COLS": 12,
+    "RAPHAEL_EARLY_FAULT_GRID_ROWS": 20,
+    "RAPHAEL_EARLY_FAULT_SCREEN_WIDTH": 1080,
+    "RAPHAEL_EARLY_FAULT_SCREEN_HEIGHT": 2340,
+    "RAPHAEL_EARLY_FAULT_GRID_X": 60,
+    "RAPHAEL_EARLY_FAULT_GRID_Y": 170,
+    "RAPHAEL_EARLY_FAULT_CELL_WIDTH": 80,
+    "RAPHAEL_EARLY_FAULT_CELL_HEIGHT": 100,
 }
 
 ENTRY_SOURCE = ROOT / "boot" / "device" / "arch" / "aarch64" / "entry.S"
@@ -96,7 +130,7 @@ def _compiler() -> str | None:
 
 
 def validate_boot_chain_source(text: str) -> list[str]:
-    """Return defects in the T-M1-31/T-M1-32 boot-chain stage sequence."""
+    """Return defects in the T-M1-31/T-M1-32/T-M1-33 boot-chain sequence."""
     errors: list[str] = []
     required = (
         "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);",
@@ -106,14 +140,24 @@ def validate_boot_chain_source(text: str) -> list[str]:
         "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED);",
         "raphael_early_stage_fail(&view);",
         "raphael_early_stage_fail_reason(&view, reason);",
-        "raphael_early_stage_exception(&view);",
+        "raphael_early_stage_fault(&view, &record);",
         "raphael_early_fb_open_board(",
         "raphael_device_stage1_enter_observed_steps(",
         "device_stage1_prepared",
         "device_stage_fail_reason(",
         "RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF",
         "device_stage1_failure_reason(failed_step)",
-        "raphael_device_exception_report",
+        "raphael_device_exception_report(",
+        "volatile uint64_t raphael_device_runtime_base;",
+        "volatile uint32_t device_current_stage",
+        "record.vector_slot = (uint32_t)vector_slot;",
+        "record.stage = (uint32_t)device_current_stage;",
+        "record.el = (uint32_t)el;",
+        "record.esr = (uint32_t)esr;",
+        "record.spsr = (uint32_t)spsr;",
+        "record.elr_offset = (uint32_t)elr_offset;",
+        "record.far = far;",
+        "uint64_t base = raphael_device_runtime_base;",
     )
     for token in required:
         if token not in text:
@@ -129,28 +173,40 @@ def validate_boot_chain_source(text: str) -> list[str]:
         return ["boot chain entry functions not found"]
     main = text[main_index:]
     stage1 = text[stage1_index:main_index]
-    callback = text[callback_index:report_index if report_index > callback_index else stage1_index]
-    report = text[report_index:stage1_index if stage1_index > report_index else len(text)]
+    callback = text[callback_index:stage1_index]
+    report = text[report_index:stage1_index]
 
     def pos(body: str, token: str) -> int:
         return body.find(token)
 
+    def before(body: str, first: str, second: str) -> bool:
+        a = pos(body, first)
+        b = pos(body, second)
+        return a >= 0 and b >= 0 and a < b
+
     checks = [
-        ("entry after dtb ignore", pos(main, "(void)dtb_phys;") < pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);")),
-        ("entry before header validation", pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);") < pos(main, "raphael_device_validate_header(header, runtime_base);")),
-        ("entry before runtime overflow check", pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);") < pos(main, "runtime_base >\n        0xffffffffffffffffull - RAPHAEL_DEVICE_IMAGE_HEADER_OFFSET")),
-        ("header color after header validation", pos(main, "raphael_device_validate_header(header, runtime_base);") < pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);")),
-        ("header color before payload validation", pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);") < pos(main, "raphael_stage0_prepare(payload, header->payload_size,")),
-        ("payload color after payload validation", pos(main, "raphael_stage0_prepare(payload, header->payload_size,") < pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK);")),
-        ("payload color after next_entry check", pos(main, "device_stage0_context.next_entry !=") < pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK);")),
-        ("payload color before stage0 jump", pos(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK);") < pos(main, "raphael_stage0_arch_jump(")),
-        ("stage1 green at entry before storage lookup", pos(stage1, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);") < pos(stage1, "raphael_device_handoff_storage(device_header, &storage);")),
-        ("stage1 handoff failure uses reason code", pos(stage1, "if (status != RAPHAEL_BOOT_OK) {") < pos(stage1, "device_stage_fail_reason(RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF);")),
-        ("stage1 observed steps registered", pos(stage1, "raphael_device_stage1_enter_observed_steps(") < pos(stage1, "device_stage1_prepared, NULL, &failed_step);")),
+        ("entry after dtb ignore", before(main, "(void)dtb_phys;", "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_BOOT_ENTRY;")),
+        ("fault stage set before entry paint", before(main, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_BOOT_ENTRY;", "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);")),
+        ("entry paint before header validation", before(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);", "raphael_device_validate_header(header, runtime_base);")),
+        ("header validation stage set before call", before(main, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_HEADER_VALIDATE;", "raphael_device_validate_header(header, runtime_base);")),
+        ("entry before runtime overflow check", before(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);", "runtime_base >\n        0xffffffffffffffffull - RAPHAEL_DEVICE_IMAGE_HEADER_OFFSET")),
+        ("header ok stage after validation", before(main, "raphael_device_validate_header(header, runtime_base);", "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_HEADER_OK;") and before(main, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_HEADER_OK;", "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);")),
+        ("header color before payload validation", before(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);", "raphael_stage0_prepare(payload, header->payload_size,")),
+        ("payload prepare stage set before prepare", before(main, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_PAYLOAD_PREPARE;", "raphael_stage0_prepare(payload, header->payload_size,")),
+        ("payload color after payload validation", before(main, "raphael_stage0_prepare(payload, header->payload_size,", "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK);")),
+        ("payload ok stage after next_entry check", before(main, "device_stage0_context.next_entry !=", "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_PAYLOAD_OK;") and before(main, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_PAYLOAD_OK;", "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK);")),
+        ("payload color before stage0 jump", before(main, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK);", "raphael_stage0_arch_jump(")),
+        ("stage1 green at entry before storage lookup", before(stage1, "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);", "raphael_device_handoff_storage(device_header, &storage);")),
+        ("stage1 handoff stage set before lookup", before(stage1, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_HANDOFF;", "raphael_device_handoff_storage(device_header, &storage);")),
+        ("stage1 handoff failure uses reason code", before(stage1, "if (status != RAPHAEL_BOOT_OK) {", "device_stage_fail_reason(RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF);")),
+        ("stage1 prepare stage set before enter", before(stage1, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARE;", "raphael_device_stage1_enter_observed_steps(")),
+        ("stage1 observed steps registered", before(stage1, "raphael_device_stage1_enter_observed_steps(", "device_stage1_prepared, NULL, &failed_step);")),
         ("stage1 prepare failure maps failed step", pos(stage1, "if (status != RAPHAEL_BOOT_OK) {\n        device_stage_fail_reason(device_stage1_failure_reason(failed_step));") > 0),
+        ("stage1 prepared stage before prepared color", before(callback, "device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARED;", "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED);")),
         ("stage1 prepared callback writes prepared color", "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED);" in callback),
         ("stage1 prepared callback does not write ready green", "device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);" not in callback),
-        ("exception reporter draws exception pattern", "raphael_early_stage_exception(&view);" in report),
+        ("exception reporter draws fault page", "raphael_early_stage_fault(&view, &record);" in report and "raphael_early_stage_exception(" not in text),
+        ("exception reporter computes ELR offset before encode", before(report, "raphael_device_runtime_base", "raphael_early_stage_fault(&view, &record);")),
         ("failure band helper calls early-stage fail", "raphael_early_stage_fail(&view);" in text),
         ("failure helper called in main failures", main.count("device_stage_fail();") == 5),
         ("failure reason helper called in stage1 failures", stage1.count("device_stage_fail_reason(") == 2),
@@ -159,7 +215,7 @@ def validate_boot_chain_source(text: str) -> list[str]:
     for label, ok in checks:
         if not ok:
             errors.append(f"boot chain stage order/binding defect: {label}")
-    forbidden = ("RAPHAEL_EARLY_STAGE_COUNT", "PE_parse_boot_argn", "getenv", "sysctl", "boot-arg")
+    forbidden = ("RAPHAEL_EARLY_STAGE_COUNT", "PE_parse_boot_argn", "getenv", "sysctl", "boot-arg", "raphael_early_stage_exception")
     for token in forbidden:
         if token in text:
             errors.append(f"boot chain must not add a switch/boot-arg ({token})")
@@ -171,45 +227,65 @@ def validate_entry_exception_source(text: str) -> list[str]:
     errors: list[str] = []
     required = (
         "mrs x0, CurrentEL",
+        "lsr x0, x0, #2",
         "msr vbar_el1, x1",
         "msr vbar_el2, x1",
         "msr spsel, #1",
         "msr daifset, #0xf",
         ".globl raphael_device_exception_vectors",
+        ".type raphael_device_exception_vectors, %object",
         ".balign 2048",
         "raphael_device_exception_report",
         "wfe",
         "b .Ldevice_exc_halt",
+        "raphael_device_runtime_base",
+        "str x20, [x1]",
+        ".macro raphael_vector_slot index",
+        "mov x0, #\\index",
+        "b .Ldevice_exc_common",
+        "mrs x10, CurrentEL",
+        "lsr x10, x10, #2",
+        "cmp x10, #2",
+        "b.eq .Ldevice_exc_el2",
+        "mrs x1, esr_el1",
+        "mrs x2, elr_el1",
+        "mrs x3, far_el1",
+        "mrs x4, spsr_el1",
+        "mrs x1, esr_el2",
+        "mrs x2, elr_el2",
+        "mrs x3, far_el2",
+        "mrs x4, spsr_el2",
+        "mov x0, x9",
+        "mov x5, x10",
+        "mov sp, x5",
     )
     for token in required:
         if token not in text:
             errors.append(f"entry.S missing {token!r}")
     if errors:
         return errors
-    # 16 branches in the table and four distinct exception-kind handlers.
     table_start = text.index("raphael_device_exception_vectors:")
     table_end = text.index(".size raphael_device_exception_vectors")
     table = text[table_start:table_end]
-    branches = re.findall(r"\bb \.Ldevice_exc_(sync|irq|fiq|serror)\b", table)
-    expected = ["sync", "irq", "fiq", "serror"] * 4
-    if branches != expected:
-        errors.append(f"vector table entries must be 4x(sync,irq,fiq,serror): {branches}")
-    for kind in ("sync", "irq", "fiq", "serror"):
-        if f".Ldevice_exc_{kind}:" not in text:
-            errors.append(f"missing {kind} handler label")
-    # Ordering: stack/BSS setup -> vector install -> C main; VBAR_EL2 is
-    # conditional on CurrentEL == 2; handlers never return.
+    slots = [int(value) for value in re.findall(r"raphael_vector_slot\s+(\d+)", table)]
+    if slots != list(range(16)):
+        errors.append(f"vector table must route slots 0..15 with encoded index: {slots}")
+    if ".Ldevice_exc_sync" in text or ".Ldevice_exc_serror" in text:
+        errors.append("old shared-kind vector handlers must be replaced by slot-indexed entries")
+    # Ordering: stack/BSS -> runtime base publish -> vector install -> C main;
+    # VBAR_EL2 is conditional on CurrentEL == 2.
     bss_done = text.find(".Ldevice_bss_done:")
+    runtime_base = text.find("str x20, [x1]")
     currentel = text.find("mrs x0, CurrentEL")
     vbar_el1 = text.find("msr vbar_el1, x1")
     vbar_el2 = text.find("msr vbar_el2, x1")
     isb = text.find("isb", vbar_el2)
     call_main = text.find("bl raphael_device_main")
-    if not (bss_done >= 0 and bss_done < currentel < vbar_el1 < vbar_el2 < isb < call_main):
-        errors.append("vector install must run after stack/BSS setup and before raphael_device_main")
+    if not (bss_done >= 0 and bss_done < runtime_base < currentel < vbar_el1 < vbar_el2 < isb < call_main):
+        errors.append("runtime base publish and vector install must run after stack/BSS and before raphael_device_main")
     if "cmp x0, #2" not in text or "b.ne .Ldevice_vectors_installed" not in text:
         errors.append("VBAR_EL2 write must be conditional on CurrentEL == EL2")
-    handler_start = text.find(".Ldevice_exc_sync:")
+    handler_start = text.find(".Ldevice_exc_common:")
     handler = text[handler_start:] if handler_start >= 0 else ""
     if "ret" in handler:
         errors.append("exception handler must not return")
@@ -219,10 +295,41 @@ def validate_entry_exception_source(text: str) -> list[str]:
         errors.append("exception handler must halt in a wfe loop")
     if handler.count("wfe") != 1:
         errors.append("exception handler must have one persistent wfe halt loop")
-    if "mov sp, x1" not in handler or "__device_stack_top" not in handler:
+    if "__device_stack_top" not in handler or "mov sp, x5" not in handler:
         errors.append("exception handler must reset SP to the static stack top")
     if "msr daifset, #0xf" not in handler or "msr spsel, #1" not in handler:
         errors.append("exception handler must mask DAIF and select SP_ELx")
+    order_tokens = [
+        "msr daifset, #0xf",
+        "mov x9, x0",
+        "mrs x10, CurrentEL",
+        "lsr x10, x10, #2",
+        "cmp x10, #2",
+        "b.eq .Ldevice_exc_el2",
+        "mrs x1, esr_el1",
+        "mrs x2, elr_el1",
+        "mrs x3, far_el1",
+        "mrs x4, spsr_el1",
+        "b .Ldevice_exc_regs",
+        ".Ldevice_exc_el2:",
+        "mrs x1, esr_el2",
+        "mrs x2, elr_el2",
+        "mrs x3, far_el2",
+        "mrs x4, spsr_el2",
+        ".Ldevice_exc_regs:",
+        "msr spsel, #1",
+        "__device_stack_top",
+        "mov sp, x5",
+        "mov x0, x9",
+        "mov x5, x10",
+        "bl raphael_device_exception_report",
+        ".Ldevice_exc_halt:",
+        "wfe",
+        "b .Ldevice_exc_halt",
+    ]
+    positions = [handler.find(token) for token in order_tokens]
+    if any(position < 0 for position in positions) or positions != sorted(positions):
+        errors.append("exception handler EL1/EL2 selection, register capture, call or halt order defect")
     return errors
 
 def validate_bringup_source(text: str) -> list[str]:
@@ -318,8 +425,12 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
             parsed = int(str(raw), 16) if isinstance(raw, str) else raw
             self.assertEqual(parsed, value, field)
             self.assertIn(field, display["sources"], f"missing source for {field}")
-        self.assertEqual(display["early_fb_pixel_format"], "rgba8888")
+        self.assertEqual(display["early_fb_pixel_format"], "bgrx8888")
         self.assertIn("early_fb_pixel_format", display["sources"])
+        self.assertEqual(
+            display["sources"]["early_fb_pixel_format"],
+            "evidence:2026-12-30-m1-ram-smoke",
+        )
         self.assertIn(
             "arch/arm64/boot/dts/qcom/sm8150.dtsi:687-690",
             display["sources"]["early_fb_base"],
@@ -328,10 +439,6 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
             "arch/arm64/boot/dts/qcom/xiaomi/overlay/common/display/"
             "dsi-panel-visionox-fhd-r66456-f11-cmd.dtsi:72-73",
             display["sources"]["early_fb_width"],
-        )
-        self.assertIn(
-            "drivers/video/fbdev/msm/mdss_fb.c:1299",
-            display["sources"]["early_fb_pixel_format"],
         )
         self.assertIn(
             "drivers/video/fbdev/msm/mdss_fb.c:2661-2678",
@@ -355,8 +462,14 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
             "arch/arm64/boot/dts/qcom/sm8150.dtsi",
             "drivers/video/fbdev/msm/mdss_fb.c",
             "drivers/video/fbdev/msm/mdss_mdp_splash_logo.c",
+            "drivers/video/fbdev/msm/splash.h",
         ):
             self.assertIn(rel, paths)
+        self.assertIn(
+            "SPLASH_IMAGE_FORMAT MDP_BGR_888", PINS_LINUX.read_text(encoding="utf-8")
+        )
+        boot_pins = tomllib.loads((ROOT / "pins" / "boot.toml").read_text(encoding="utf-8"))
+        self.assertIn("arm-a-profile-exception-model", boot_pins["references"])
         # T-M1-32 XNU arm_init entry marker requires the splash framebuffer
         # to lie inside the start.s TTBR0 V=P bootstrap window
         # [physBase, physBase+xnu_mem_size) used by the real device layout.
@@ -395,8 +508,13 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         self.assertEqual(facts["RAPHAEL_EARLY_FB_HEIGHT"], board["early_fb_height"])
         self.assertEqual(facts["RAPHAEL_EARLY_FB_BPP"], board["early_fb_bpp"])
         self.assertEqual(facts["RAPHAEL_EARLY_FB_STRIDE_BYTES"], board["early_fb_stride"])
-        self.assertEqual(facts["RAPHAEL_EARLY_FB_FORMAT_RGBA8888"], 1)
-        self.assertIn("#define RAPHAEL_EARLY_FB_FORMAT RAPHAEL_EARLY_FB_FORMAT_RGBA8888", FACTS_HEADER.read_text(encoding="utf-8"))
+        self.assertEqual(facts["RAPHAEL_EARLY_FB_FORMAT_BGRX8888"], 2)
+        facts_text = FACTS_HEADER.read_text(encoding="utf-8")
+        self.assertIn("#define RAPHAEL_EARLY_FB_FORMAT RAPHAEL_EARLY_FB_FORMAT_BGRX8888", facts_text)
+        self.assertNotIn("RAPHAEL_EARLY_FB_FORMAT_RGBA8888", facts_text)
+        header_fault_defines = _defines(PUBLIC_HEADER)
+        for key, value in EXPECTED_FAULT_CONSTANTS.items():
+            self.assertEqual(header_fault_defines.get(key), value, key)
         self.assertEqual(
             facts["RAPHAEL_EARLY_FB_FRAME_BYTES"],
             board["early_fb_stride"] * board["early_fb_height"],
@@ -442,10 +560,27 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         )
         self.assertEqual(
             {k: int(v, 16) for k, v in matches.items()},
-            EXPECTED_STAGE_COLORS,
+            EXPECTED_STAGE_RGB,
         )
-        self.assertEqual(len(set(EXPECTED_STAGE_COLORS.values())),
-                         len(EXPECTED_STAGE_COLORS))
+        self.assertEqual(len(set(EXPECTED_STAGE_RGB.values())),
+                         len(EXPECTED_STAGE_RGB))
+        for name, rgb in EXPECTED_STAGE_RGB.items():
+            self.assertEqual(0xFF000000 | rgb, EXPECTED_STAGE_WORDS[name], name)
+        # Old RGBA red word 0xff0000ff must display blue under BGRX scanout;
+        # the corrected failure word is 0xffff0000 (still logically red).
+        self.assertNotEqual(
+            EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_FAILURE"], 0xFF0000FF
+        )
+        self.assertEqual(
+            EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_FAILURE"], 0xFFFF0000
+        )
+        self.assertEqual(
+            EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS"], 0xFF0000FF
+        )
+        self.assertIn(
+            "return 0xff000000u | (red << 16) | (green << 8) | blue;",
+            source,
+        )
 
     def test_failure_reason_colors_and_names(self) -> None:
         source = EARLY_SOURCE.read_text(encoding="utf-8")
@@ -457,25 +592,28 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         )
         self.assertEqual(
             {k: int(v, 16) for k, v in matches.items()},
-            EXPECTED_FAILURE_COLORS,
+            EXPECTED_FAILURE_RGB,
         )
         self.assertEqual(
-            len(set(EXPECTED_FAILURE_COLORS.values())),
-            len(EXPECTED_FAILURE_COLORS),
+            len(set(EXPECTED_FAILURE_RGB.values())),
+            len(EXPECTED_FAILURE_RGB),
         )
-        stage_colors = set(EXPECTED_STAGE_COLORS.values())
-        for name, color in EXPECTED_FAILURE_COLORS.items():
+        stage_rgb = set(EXPECTED_STAGE_RGB.values())
+        for name, rgb in EXPECTED_FAILURE_RGB.items():
             if name == "RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF":
-                self.assertEqual(color, EXPECTED_STAGE_COLORS["RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY"])
+                self.assertEqual(rgb, EXPECTED_STAGE_RGB["RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY"])
             else:
-                self.assertNotIn(color, stage_colors, name)
-        self.assertNotIn(EXPECTED_STAGE_COLORS["RAPHAEL_EARLY_STAGE_FAILURE"],
-                         EXPECTED_FAILURE_COLORS.values())
+                self.assertNotIn(rgb, stage_rgb, name)
+        self.assertNotIn(EXPECTED_STAGE_RGB["RAPHAEL_EARLY_STAGE_FAILURE"],
+                         EXPECTED_FAILURE_RGB.values())
         header = PUBLIC_HEADER.read_text(encoding="utf-8")
         self.assertIn("enum raphael_early_failure_reason {", header)
         self.assertIn("raphael_early_stage_fail_reason(", header)
-        self.assertIn("raphael_early_stage_exception(", header)
+        self.assertIn("raphael_early_stage_fault(", header)
+        self.assertIn("raphael_early_fault_encode(", header)
+        self.assertIn("raphael_early_fault_crc16(", header)
         self.assertIn("raphael_early_stage_mark_xnu_entry(", header)
+        self.assertNotIn("raphael_early_stage_exception(", header)
 
 
 class ModuleWiringTest(unittest.TestCase):
@@ -567,11 +705,40 @@ class StageSequenceTest(unittest.TestCase):
              "    (void)raphael_early_stage_fail(&view);\n", ""),
             ("failure reason helper dropped",
              "    (void)raphael_early_stage_fail_reason(&view, reason);\n", ""),
-            ("exception reporter drops pattern",
-             "    (void)raphael_early_stage_exception(&view);\n", ""),
+            ("exception reporter drops fault page",
+             "    (void)raphael_early_stage_fault(&view, &record);\n", ""),
+            ("exception reporter reuses old exception pattern",
+             "    (void)raphael_early_stage_fault(&view, &record);\n",
+             "    (void)raphael_early_stage_exception(&view);\n"),
+            ("exception reporter drops stage field",
+             "    record.stage = (uint32_t)device_current_stage;\n", ""),
+            ("exception reporter drops fault vector field",
+             "    record.vector_slot = (uint32_t)vector_slot;\n", ""),
+            ("exception reporter drops EL field",
+             "    record.el = (uint32_t)el;\n", ""),
+            ("exception reporter drops ESR field",
+             "    record.esr = (uint32_t)esr;\n", ""),
+            ("exception reporter drops SPSR field",
+             "    record.spsr = (uint32_t)spsr;\n", ""),
+            ("exception reporter drops ELR offset field",
+             "    record.elr_offset = (uint32_t)elr_offset;\n", ""),
+            ("exception reporter drops FAR field",
+             "    record.far = far;\n", ""),
+            ("exception reporter drops runtime base",
+             "    uint64_t base = raphael_device_runtime_base;\n", ""),
+            ("payload prepare stage dropped",
+             "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_PAYLOAD_PREPARE;\n", ""),
+            ("header validate stage dropped",
+             "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_HEADER_VALIDATE;\n", ""),
+            ("stage1 handoff stage dropped",
+             "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_HANDOFF;\n", ""),
+            ("stage1 prepare stage dropped",
+             "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARE;\n", ""),
+            ("stage1 prepared stage dropped",
+             "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARED;\n", ""),
             ("a failure return loses stripe",
-             "        device_stage_fail();\n        return (int64_t)status;\n    }\n    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);",
-             "        return (int64_t)status;\n    }\n    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);"),
+             "        device_stage_fail();\n        return (int64_t)status;\n    }\n    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_HEADER_OK;\n    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);",
+             "        return (int64_t)status;\n    }\n    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_HEADER_OK;\n    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK);"),
             ("new diagnostic boot-arg switch",
              "    (void)dtb_phys;\n",
              "    (void)dtb_phys;\n    extern int PE_parse_boot_argn(const char *, void *, int);\n"),
@@ -589,8 +756,21 @@ class StageSequenceTest(unittest.TestCase):
         self.assertNotEqual(validate_boot_chain_source(mutated), [])
         # Wrong ordering: stage1 green after storage lookup must fail.
         mutated = boot.replace(
-            "    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);\n    status = raphael_device_handoff_storage(device_header, &storage);",
-            "    status = raphael_device_handoff_storage(device_header, &storage);\n    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);",
+            "    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);\n"
+            "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_HANDOFF;\n"
+            "    status = raphael_device_handoff_storage(device_header, &storage);",
+            "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_HANDOFF;\n"
+            "    status = raphael_device_handoff_storage(device_header, &storage);\n"
+            "    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);",
+            1,
+        )
+        self.assertNotEqual(validate_boot_chain_source(mutated), [])
+        # Wrong ordering: stage1 handoff assignment after lookup must fail.
+        mutated = boot.replace(
+            "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_HANDOFF;\n"
+            "    status = raphael_device_handoff_storage(device_header, &storage);",
+            "    status = raphael_device_handoff_storage(device_header, &storage);\n"
+            "    device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_HANDOFF;",
             1,
         )
         self.assertNotEqual(validate_boot_chain_source(mutated), [])
@@ -630,11 +810,30 @@ class StageSequenceTest(unittest.TestCase):
              ""),
             ("CurrentEL probe removed",
              "    mrs x0, CurrentEL\n    lsr x0, x0, #2\n", ""),
-            ("IRQ vector misrouted to sync",
-             "    b .Ldevice_exc_irq\n", "    b .Ldevice_exc_sync\n"),
-            ("vector table entry removed",
-             "    .balign 128\n    b .Ldevice_exc_serror\n    .balign 128\n    b .Ldevice_exc_sync\n    .balign 128\n    b .Ldevice_exc_irq\n    .balign 128\n    b .Ldevice_exc_fiq\n    .balign 128\n    b .Ldevice_exc_serror\n    .balign 128\n    b .Ldevice_exc_sync\n    .balign 128\n    b .Ldevice_exc_irq\n    .balign 128\n    b .Ldevice_exc_fiq\n    .balign 128\n    b .Ldevice_exc_serror\n    .balign 2048",
-             "    .balign 2048"),
+            ("runtime base publish removed",
+             "    adrp x1, raphael_device_runtime_base\n"
+             "    add x1, x1, :lo12:raphael_device_runtime_base\n"
+             "    str x20, [x1]\n", ""),
+            ("vector slot entry removed",
+             "    raphael_vector_slot 7\n", ""),
+            ("vector slot duplicate index",
+             "    raphael_vector_slot 9\n", "    raphael_vector_slot 8\n"),
+            ("handler EL2 branch removed",
+             "    cmp x10, #2\n    b.eq .Ldevice_exc_el2\n", ""),
+            ("EL2 ESR reads EL1 bank",
+             "    mrs x1, esr_el2\n", "    mrs x1, esr_el1\n"),
+            ("EL2 ELR reads EL1 bank",
+             "    mrs x2, elr_el2\n", "    mrs x2, elr_el1\n"),
+            ("EL2 FAR reads EL1 bank",
+             "    mrs x3, far_el2\n", "    mrs x3, far_el1\n"),
+            ("EL2 SPSR reads EL1 bank",
+             "    mrs x4, spsr_el2\n", "    mrs x4, spsr_el1\n"),
+            ("EL1 ESR reads EL2 bank",
+             "    mrs x1, esr_el1\n", "    mrs x1, esr_el2\n"),
+            ("EL1 SPSR dropped",
+             "    mrs x4, spsr_el1\n", ""),
+            ("handler passes wrong slot/el args",
+             "    mov x0, x9\n    mov x5, x10\n", "    mov x0, x10\n    mov x5, x9\n"),
             ("exception handler returns (transient screen)",
              "    bl raphael_device_exception_report\n.Ldevice_exc_halt:\n    wfe\n    b .Ldevice_exc_halt\n",
              "    bl raphael_device_exception_report\n    ret\n"),
@@ -644,11 +843,12 @@ class StageSequenceTest(unittest.TestCase):
             ("exception handler skips display report",
              "    bl raphael_device_exception_report\n", ""),
             ("handler masks DAIF removed",
-             "    msr daifset, #0xf\n    msr spsel, #1\n    adrp x1, __device_stack_top",
-             "    msr spsel, #1\n    adrp x1, __device_stack_top"),
+             "    msr daifset, #0xf\n    mov x9, x0\n",
+             "    mov x9, x0\n"),
             ("handler reuses interrupted SP",
-             "    msr spsel, #1\n    adrp x1, __device_stack_top\n    add x1, x1, :lo12:__device_stack_top\n    mov sp, x1\n",
-             ""),
+             "    msr spsel, #1\n    adrp x5, __device_stack_top\n"
+             "    add x5, x5, :lo12:__device_stack_top\n    mov sp, x5\n",
+             "    adrp x5, __device_stack_top\n    add x5, x5, :lo12:__device_stack_top\n"),
             ("C main called before vectors installed",
              "    isb\n    mov x0, x19\n    mov x1, x20\n    bl raphael_device_main",
              "    mov x0, x19\n    mov x1, x20\n    bl raphael_device_main\n    isb"),
@@ -713,13 +913,18 @@ class EarlyStageCHostMutationTest(unittest.TestCase):
         cases = (
             (
                 "duplicate stage color",
-                "[RAPHAEL_EARLY_STAGE_XNU_PLATFORM] = 0xff0080ffu",
-                "[RAPHAEL_EARLY_STAGE_XNU_PLATFORM] = 0xff00ff00u",
+                "[RAPHAEL_EARLY_STAGE_XNU_PLATFORM] = 0xff8000u",
+                "[RAPHAEL_EARLY_STAGE_XNU_PLATFORM] = 0x00ff00u",
             ),
             (
                 "wrong stage color",
-                "[RAPHAEL_EARLY_STAGE_BOOT_ENTRY] = 0xffffffffu",
-                "[RAPHAEL_EARLY_STAGE_BOOT_ENTRY] = 0xfffffff0u",
+                "[RAPHAEL_EARLY_STAGE_BOOT_ENTRY] = 0xffffffu",
+                "[RAPHAEL_EARLY_STAGE_BOOT_ENTRY] = 0xfffffeu",
+            ),
+            (
+                "old RGBA byte order restored (BGRX regression)",
+                "return 0xff000000u | (red << 16) | (green << 8) | blue;",
+                "return 0xff000000u | (blue << 16) | (green << 8) | red;",
             ),
             (
                 "capacity bounds check removed",
@@ -743,33 +948,53 @@ class EarlyStageCHostMutationTest(unittest.TestCase):
             ),
             (
                 "prepared stage uses green instead of light green",
-                "[RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0xff80ff80u",
-                "[RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0xff00ff00u",
+                "[RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0x80ff80u",
+                "[RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0x00ff00u",
             ),
             (
                 "failure reason color wrong",
-                "[RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xff8060a0u",
-                "[RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xffa0a0a0u",
+                "[RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xa06080u",
+                "[RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xa0a0a0u",
             ),
             (
                 "failure reason omits base-color fill",
-                "    raphael_fb_fill(view, raphael_failure_colors[(unsigned int)reason]);\n    raphael_fb_fill_band(view,\n                         raphael_stage_colors[RAPHAEL_EARLY_STAGE_FAILURE]);",
-                "    raphael_fb_fill_band(view,\n                         raphael_stage_colors[RAPHAEL_EARLY_STAGE_FAILURE]);",
+                "    raphael_fb_fill_rgb(view, raphael_failure_rgb[(unsigned int)reason]);\n    raphael_fb_fill_band_rgb(\n        view, raphael_stage_rgb[RAPHAEL_EARLY_STAGE_FAILURE]);",
+                "    raphael_fb_fill_band_rgb(\n        view, raphael_stage_rgb[RAPHAEL_EARLY_STAGE_FAILURE]);",
             ),
             (
                 "failure reason omits red band",
-                "    raphael_fb_fill(view, raphael_failure_colors[(unsigned int)reason]);\n    raphael_fb_fill_band(view,\n                         raphael_stage_colors[RAPHAEL_EARLY_STAGE_FAILURE]);",
-                "    raphael_fb_fill(view, raphael_failure_colors[(unsigned int)reason]);",
+                "    raphael_fb_fill_rgb(view, raphael_failure_rgb[(unsigned int)reason]);\n    raphael_fb_fill_band_rgb(\n        view, raphael_stage_rgb[RAPHAEL_EARLY_STAGE_FAILURE]);",
+                "    raphael_fb_fill_rgb(view, raphael_failure_rgb[(unsigned int)reason]);",
             ),
             (
-                "exception pattern all red (looks like normal failure)",
-                "    white_color = raphael_stage_colors[RAPHAEL_EARLY_STAGE_BOOT_ENTRY];",
-                "    white_color = raphael_stage_colors[RAPHAEL_EARLY_STAGE_FAILURE];",
+                "fault magic wrong",
+                "    raphael_store_le32(out, 0u, RAPHAEL_EARLY_FAULT_MAGIC);",
+                "    raphael_store_le32(out, 0u, RAPHAEL_EARLY_FAULT_MAGIC ^ 1u);",
             ),
             (
-                "exception band height wrong",
-                "        uint32_t color =\n            (((row / rows_per_band) & 1u) == 0u)",
-                "        uint32_t color =\n            (((row / (rows_per_band + 1u)) & 1u) == 0u)",
+                "fault CRC wrong",
+                "    raphael_store_le16(out, 28u, (uint32_t)crc);",
+                "    raphael_store_le16(out, 28u, (uint32_t)crc ^ 1u);",
+            ),
+            (
+                "fault page cell polarity inverted",
+                "            if (bit != 0u) {",
+                "            if (bit == 0u) {",
+            ),
+            (
+                "fault page cells painted white",
+                "                raphael_fb_fill_rect(view, 0x000000u,",
+                "                raphael_fb_fill_rect(view, 0xffffffu,",
+            ),
+            (
+                "fault page ignores record bits",
+                "                ((uint32_t)bytes[index / 8u] >> (index % 8u)) & 1u;",
+                "                ((uint32_t)bytes[index / 8u] >> (index % 8u)) & 0u;",
+            ),
+            (
+                "fault page omits white background fill",
+                "    raphael_fb_fill_rgb(view, raphael_stage_rgb[RAPHAEL_EARLY_STAGE_BOOT_ENTRY]);",
+                "    (void)0;",
             ),
             (
                 "XNU entry marker uses wrong stage color",
@@ -894,7 +1119,10 @@ class BoardValidationNegativeTest(unittest.TestCase):
              "early_fb_base must be 4 KiB aligned"),
             ("bad format",
              lambda d: d["display"].__setitem__("early_fb_pixel_format", "rgb565"),
-             "early_fb_pixel_format must be 'rgba8888'"),
+             "early_fb_pixel_format must be 'bgrx8888'"),
+            ("old rgba format rejected",
+             lambda d: d["display"].__setitem__("early_fb_pixel_format", "rgba8888"),
+             "early_fb_pixel_format must be 'bgrx8888'"),
             ("bad bpp",
              lambda d: d["display"].__setitem__("early_fb_bpp", 24),
              "early_fb_bpp must be 32"),

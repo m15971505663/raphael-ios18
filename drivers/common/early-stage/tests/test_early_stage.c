@@ -1,13 +1,16 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * Host tests for the shared early stage display (T-M1-31, T-M1-32).
+ * Host tests for the shared early stage display/codec (T-M1-31, T-M1-32,
+ * T-M1-33).
  *
- * Catches: board fact drift/overflow, duplicate or wrong stage colors,
+ * Catches: board fact drift/overflow, wrong BGRX pixel encoding or RGBA
+ * counterexample regression, duplicate or wrong logical RGB colors,
  * unbounded framebuffer writes into guard words, invalid view/stage writes
  * that still touch memory, failure stripe overwriting the last stage color,
  * failure stripe clamping/overflow, wrong/missing stage1 failure-reason
- * colors or failure band, exception pattern not alternating/overwriting the
- * frame, XNU entry marker not blue, and board-window capacity cap bugs.
+ * colors or failure band, fault record layout/CRC/bit-polarity/grid errors
+ * (magic, fields, CRC, black/white cells, margins), XNU entry marker not
+ * blue, and board-window capacity cap bugs.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -57,7 +60,7 @@ static void test_board_facts(void)
 {
     check((uint64_t)RAPHAEL_EARLY_FB_WIDTH * 4u ==
               (uint64_t)RAPHAEL_EARLY_FB_STRIDE_BYTES,
-          "board fact stride must equal width * 4 bytes (RGBA8888)");
+          "board fact stride must equal width * 4 bytes (BGRX8888)");
     check((uint64_t)RAPHAEL_EARLY_FB_STRIDE_BYTES *
                   RAPHAEL_EARLY_FB_HEIGHT ==
               (uint64_t)RAPHAEL_EARLY_FB_FRAME_BYTES,
@@ -68,8 +71,8 @@ static void test_board_facts(void)
     check((RAPHAEL_EARLY_FB_BASE & 0xfffu) == 0u,
           "early framebuffer base must be 4 KiB aligned");
     check(RAPHAEL_EARLY_FB_BPP == 32u &&
-              RAPHAEL_EARLY_FB_FORMAT == RAPHAEL_EARLY_FB_FORMAT_RGBA8888,
-          "early framebuffer format must be 32bpp RGBA8888");
+              RAPHAEL_EARLY_FB_FORMAT == RAPHAEL_EARLY_FB_FORMAT_BGRX8888,
+          "early framebuffer format must be 32bpp BGRX8888");
     check(RAPHAEL_EARLY_FB_FAILURE_BAND_ROWS > 0u &&
               RAPHAEL_EARLY_FB_FAILURE_BAND_ROWS <
                   RAPHAEL_EARLY_FB_HEIGHT,
@@ -78,23 +81,33 @@ static void test_board_facts(void)
 
 static void test_stage_colors_and_names(void)
 {
-    static const uint32_t expected[RAPHAEL_EARLY_STAGE_COUNT] = {
-        0xffffffffu, 0xff00ffffu, 0xffffff00u, 0xff00ff00u,
-        0xff80ff80u, 0xffff0000u, 0xffff00ffu, 0xff0080ffu,
-        0xffff0080u, 0xff808000u, 0xff0000ffu,
+    static const uint32_t expected_rgb[RAPHAEL_EARLY_STAGE_COUNT] = {
+        0xffffffu, 0xffff00u, 0x00ffffu, 0x00ff00u,
+        0x80ff80u, 0x0000ffu, 0xff00ffu, 0xff8000u,
+        0x8000ffu, 0x008080u, 0xff0000u,
+    };
+    static const uint32_t expected_word[RAPHAEL_EARLY_STAGE_COUNT] = {
+        0xffffffffu, 0xffffff00u, 0xff00ffffu, 0xff00ff00u,
+        0xff80ff80u, 0xff0000ffu, 0xffff00ffu, 0xffff8000u,
+        0xff8000ffu, 0xff008080u, 0xffff0000u,
     };
     unsigned int i;
     unsigned int j;
 
     for (i = 0u; i < (unsigned int)RAPHAEL_EARLY_STAGE_COUNT; i++) {
+        uint32_t rgb = raphael_early_stage_rgb((enum raphael_early_stage)i);
         uint32_t color = raphael_early_stage_color((enum raphael_early_stage)i);
         const char *name =
             raphael_early_stage_name((enum raphael_early_stage)i);
 
-        check(color == expected[i],
-              "stage color table drifted from documented RGBA8888 map");
+        check(rgb == expected_rgb[i],
+              "stage logical RGB table drifted from documented map");
+        check(color == expected_word[i],
+              "stage BGRX8888 word drifted from documented map");
+        check(color == (0xff000000u | rgb),
+              "stage word must be BGRX8888 encoding of logical RGB");
         check(color != 0u && (color >> 24) == 0xffu,
-              "stage color must be opaque RGBA8888");
+              "stage color must be opaque BGRX8888");
         check(name != NULL && name[0] != '\0' &&
                   strcmp(name, "unknown") != 0,
               "stage name missing");
@@ -104,8 +117,49 @@ static void test_stage_colors_and_names(void)
                   "stage colors must be unique");
         }
     }
+    /* BGRX counterexample: logical red must not be the old RGBA word. */
+    check(raphael_early_stage_rgb(RAPHAEL_EARLY_STAGE_FAILURE) == 0xff0000u,
+          "failure logical RGB must be red 0xff0000");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_FAILURE) == 0xffff0000u,
+          "failure BGRX word must be 0xffff0000 (bytes 00 00 ff ff)");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_FAILURE) != 0xff0000ffu,
+          "old RGBA red word 0xff0000ff displays blue under BGRX scanout");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_BOOT_HEADER_OK) ==
+              0xffffff00u,
+          "yellow BGRX word must be 0xffffff00 (bytes 00 ff ff ff)");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_BOOT_PAYLOAD_OK) ==
+              0xff00ffffu,
+          "cyan BGRX word must be 0xff00ffff (bytes ff ff 00 ff)");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS) ==
+              0xff0000ffu,
+          "blue BGRX word must be 0xff0000ff (bytes ff 00 00 ff)");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_PLATFORM) ==
+              0xffff8000u,
+          "orange BGRX word must be 0xffff8000 (bytes 00 80 ff ff)");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_CPU) ==
+              0xff8000ffu,
+          "purple BGRX word must be 0xff8000ff (bytes ff 00 80 ff)");
+    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_READY) ==
+              0xff008080u,
+          "teal BGRX word must be 0xff008080 (bytes 80 80 00 ff)");
+    {
+        uint8_t bytes[4];
+        uint32_t red_word = raphael_early_fb_encode_color(
+            RAPHAEL_EARLY_FB_FORMAT_BGRX8888, 0xff0000u);
+        bytes[0] = (uint8_t)(red_word & 0xffu);
+        bytes[1] = (uint8_t)((red_word >> 8) & 0xffu);
+        bytes[2] = (uint8_t)((red_word >> 16) & 0xffu);
+        bytes[3] = (uint8_t)((red_word >> 24) & 0xffu);
+        check(bytes[0] == 0x00u && bytes[1] == 0x00u &&
+                  bytes[2] == 0xffu && bytes[3] == 0xffu,
+              "BGRX red byte order must be [B=00,G=00,R=ff,A=ff]");
+    }
+    check(raphael_early_fb_encode_color(99u, 0xff0000u) == 0u,
+          "unsupported pixel format must not encode a color");
     check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_COUNT) == 0u,
           "out-of-range stage color must return 0");
+    check(raphael_early_stage_rgb(RAPHAEL_EARLY_STAGE_COUNT) == 0u,
+          "out-of-range stage RGB must return 0");
     check(strcmp(raphael_early_stage_name(RAPHAEL_EARLY_STAGE_COUNT),
                  "unknown") == 0,
           "out-of-range stage name must be unknown");
@@ -113,9 +167,13 @@ static void test_stage_colors_and_names(void)
 
 static void test_failure_reasons(void)
 {
-    static const uint32_t expected[RAPHAEL_EARLY_FAILURE_COUNT] = {
-        0xff00ff00u, 0xff8060a0u, 0xff008060u,
-        0xff800040u, 0xffffa080u, 0xff80c0ffu,
+    static const uint32_t expected_rgb[RAPHAEL_EARLY_FAILURE_COUNT] = {
+        0x00ff00u, 0xa06080u, 0x608000u,
+        0x400080u, 0x80a0ffu, 0xffc080u,
+    };
+    static const uint32_t expected_word[RAPHAEL_EARLY_FAILURE_COUNT] = {
+        0xff00ff00u, 0xffa06080u, 0xff608000u,
+        0xff400080u, 0xff80a0ffu, 0xffffc080u,
     };
     static const char *const names[RAPHAEL_EARLY_FAILURE_COUNT] = {
         "stage1-handoff", "stage1-validate", "stage1-runtime",
@@ -125,15 +183,21 @@ static void test_failure_reasons(void)
     unsigned int j;
 
     for (i = 0u; i < (unsigned int)RAPHAEL_EARLY_FAILURE_COUNT; i++) {
+        uint32_t rgb =
+            raphael_early_failure_rgb((enum raphael_early_failure_reason)i);
         uint32_t color =
             raphael_early_failure_color((enum raphael_early_failure_reason)i);
         const char *name =
             raphael_early_failure_name((enum raphael_early_failure_reason)i);
 
-        check(color == expected[i],
-              "failure reason color drifted from documented map");
+        check(rgb == expected_rgb[i],
+              "failure reason logical RGB drifted from documented map");
+        check(color == expected_word[i],
+              "failure reason BGRX word drifted from documented map");
+        check(color == (0xff000000u | rgb),
+              "failure BGRX word must encode logical RGB");
         check(color != 0u && (color >> 24) == 0xffu,
-              "failure reason color must be opaque RGBA8888");
+              "failure reason color must be opaque BGRX8888");
         check(color != raphael_early_stage_color(
                              RAPHAEL_EARLY_STAGE_FAILURE),
               "failure reason base must differ from the red failure band");
@@ -157,12 +221,14 @@ static void test_failure_reasons(void)
     }
     check(raphael_early_failure_color(RAPHAEL_EARLY_FAILURE_COUNT) == 0u,
           "out-of-range failure reason color must return 0");
+    check(raphael_early_failure_rgb(RAPHAEL_EARLY_FAILURE_COUNT) == 0u,
+          "out-of-range failure reason RGB must return 0");
     check(strcmp(raphael_early_failure_name(RAPHAEL_EARLY_FAILURE_COUNT),
                  "unknown") == 0,
           "out-of-range failure reason name must be unknown");
 }
 
-static void test_failure_reason_and_exception_patterns(void)
+static void test_failure_reason_patterns(void)
 {
     enum {
         GUARD = 16u,
@@ -179,7 +245,6 @@ static void test_failure_reason_and_exception_patterns(void)
     uint32_t row;
     uint32_t index;
     uint32_t red = raphael_early_stage_color(RAPHAEL_EARLY_STAGE_FAILURE);
-    uint32_t white = raphael_early_stage_color(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);
 
     for (index = 0u; index < GUARD + FRAME_WORDS + GUARD; index++) {
         buffer[index] = 0xdeadbeefu;
@@ -233,28 +298,6 @@ static void test_failure_reason_and_exception_patterns(void)
         buffer[index] = 0xdeadbeefu;
     }
 
-    /* Exception pattern alternates red/white bands over the whole frame. */
-    check(raphael_early_stage_exception(&view) == RAPHAEL_EARLY_FB_OK,
-          "exception pattern draw must succeed");
-    for (row = 0u; row < HEIGHT; row++) {
-        uint32_t expected =
-            (((row / RAPHAEL_EARLY_FB_FAILURE_BAND_ROWS) & 1u) == 0u)
-                ? red
-                : white;
-        for (index = 0u; index < ROW_WORDS; index++) {
-            if (base[row * ROW_WORDS + index] != expected) {
-                check(0, "exception pattern must alternate red/white bands");
-                row = HEIGHT;
-                break;
-            }
-        }
-    }
-    check(guards_intact(buffer, GUARD, FRAME_WORDS, 0xdeadbeefu),
-          "exception pattern must not touch guard words");
-    check(raphael_early_stage_exception(NULL) ==
-              RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT,
-          "NULL exception view must be rejected");
-
     /* XNU arm_init entry marker fills the frame blue (XNU_BOOT_ARGS). */
     check(raphael_early_stage_write_xnu_entry(&view) == RAPHAEL_EARLY_FB_OK,
           "XNU entry marker must succeed");
@@ -267,6 +310,163 @@ static void test_failure_reason_and_exception_patterns(void)
     check(raphael_early_stage_write_xnu_entry(NULL) ==
               RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT,
           "NULL XNU entry view must be rejected");
+}
+
+static uint32_t read_le32(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+           ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+}
+
+static uint64_t read_le64(const uint8_t *bytes)
+{
+    return (uint64_t)read_le32(bytes) |
+           ((uint64_t)read_le32(bytes + 4) << 32);
+}
+
+static void test_fault_page(void)
+{
+    enum {
+        GUARD = 16u,
+        WIDTH = 108u,
+        HEIGHT = 234u,
+        STRIDE = 432u,
+        FRAME_WORDS = (HEIGHT * STRIDE) / 4u,
+        ROW_WORDS = STRIDE / 4u,
+        SCREEN_GRID_X = 6u,
+        SCREEN_GRID_Y = 17u,
+        SCREEN_CELL_W = 8u,
+        SCREEN_CELL_H = 10u,
+    };
+    static uint32_t buffer[GUARD + FRAME_WORDS + GUARD];
+    uint32_t small_buffer[16];
+    struct raphael_early_fb_view view;
+    struct raphael_early_fb_view bad_view;
+    struct raphael_early_fb_view small_view;
+    struct raphael_early_fault_record record = {
+        .vector_slot = 5u,
+        .stage = 2u,
+        .el = 1u,
+        .esr = 0x96000021u,
+        .spsr = 0x60000005u,
+        .elr_offset = 0x1420u,
+        .far = 0x000000008008d3bcu,
+    };
+    struct raphael_early_fault_record record2 = record;
+    uint8_t bytes[RAPHAEL_EARLY_FAULT_RECORD_BYTES];
+    uint8_t bytes2[RAPHAEL_EARLY_FAULT_RECORD_BYTES];
+    static const uint8_t crc_vector[9] = "123456789";
+    uint32_t *base = &buffer[GUARD];
+    uint32_t white = raphael_early_stage_color(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);
+    uint32_t black = raphael_early_fb_encode_color(RAPHAEL_EARLY_FB_FORMAT, 0u);
+    uint32_t index;
+    uint32_t row;
+    uint32_t col;
+
+    check(raphael_early_fault_crc16(crc_vector, 9u) == 0x29b1u,
+          "CRC-16/CCITT-FALSE check value for '123456789' must be 0x29b1");
+    check(raphael_early_fault_crc16(NULL, 4u) == 0u,
+          "NULL CRC input must return 0");
+
+    check(raphael_early_fault_encode(&record, bytes) == RAPHAEL_EARLY_FB_OK,
+          "valid fault record must encode");
+    check(bytes[0] == 0x52u && bytes[1] == 0x46u && bytes[2] == 0x4cu &&
+              bytes[3] == 0x54u,
+          "encoded magic bytes must be 'RFLT'");
+    check(read_le32(bytes) == RAPHAEL_EARLY_FAULT_MAGIC,
+          "encoded magic word mismatch");
+    check(bytes[4] == RAPHAEL_EARLY_FAULT_VERSION &&
+              bytes[5] == 5u && bytes[6] == 2u && bytes[7] == 1u,
+          "encoded version/vector/stage/el bytes mismatch");
+    check(read_le32(bytes + 8) == record.esr &&
+              read_le32(bytes + 12) == record.elr_offset &&
+              read_le64(bytes + 16) == record.far &&
+              read_le32(bytes + 24) == record.spsr,
+          "encoded ESR/ELR offset/FAR/SPSR fields mismatch");
+    check(((uint32_t)bytes[28] | ((uint32_t)bytes[29] << 8)) ==
+              raphael_early_fault_crc16(bytes, 28u),
+          "encoded CRC must cover bytes 0..27");
+    check(raphael_early_fault_encode(NULL, bytes) ==
+              RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT &&
+              raphael_early_fault_encode(&record, NULL) ==
+                  RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT,
+          "NULL encode arguments must be rejected");
+
+    record2.esr ^= 1u;
+    check(raphael_early_fault_encode(&record2, bytes2) == RAPHAEL_EARLY_FB_OK,
+          "mutated fault record must encode");
+    check(memcmp(bytes, bytes2, RAPHAEL_EARLY_FAULT_RECORD_BYTES) != 0,
+          "ESR mutation must change encoded record/CRC");
+
+    for (index = 0u; index < GUARD + FRAME_WORDS + GUARD; index++) {
+        buffer[index] = 0xdeadbeefu;
+    }
+    check(raphael_early_fb_view_init(&view, base, FRAME_WORDS * 4u,
+                                     WIDTH, HEIGHT, STRIDE, 32u,
+                                     RAPHAEL_EARLY_FB_FORMAT) ==
+              RAPHAEL_EARLY_FB_OK,
+          "fault page test view must initialize");
+    check(raphael_early_stage_fault(&view, &record) == RAPHAEL_EARLY_FB_OK,
+          "fault page draw must succeed");
+    check(guards_intact(buffer, GUARD, FRAME_WORDS, 0xdeadbeefu),
+          "fault page must not touch guard words");
+    for (index = 0u; index < FRAME_WORDS; index++) {
+        if (base[index] != white && base[index] != black) {
+            check(0, "fault page must contain only white background and black cells");
+            break;
+        }
+    }
+    for (row = 0u; row < RAPHAEL_EARLY_FAULT_GRID_ROWS; row++) {
+        for (col = 0u; col < RAPHAEL_EARLY_FAULT_GRID_COLS; col++) {
+            uint32_t cell = row * RAPHAEL_EARLY_FAULT_GRID_COLS + col;
+            uint32_t bit = ((uint32_t)bytes[cell / 8u] >> (cell % 8u)) & 1u;
+            uint32_t expected = bit != 0u ? black : white;
+            uint32_t x = SCREEN_GRID_X + col * SCREEN_CELL_W +
+                         SCREEN_CELL_W / 2u;
+            uint32_t y = SCREEN_GRID_Y + row * SCREEN_CELL_H +
+                         SCREEN_CELL_H / 2u;
+            check(base[y * ROW_WORDS + x] == expected,
+                  "fault page cell must encode record bit (1=black, 0=white)");
+        }
+    }
+    check(base[0] == white && base[ROW_WORDS - 1u] == white &&
+              base[(HEIGHT - 1u) * ROW_WORDS] == white &&
+              base[HEIGHT * ROW_WORDS - 1u] == white,
+          "fault page outer margin must be white");
+    check(base[SCREEN_GRID_Y * ROW_WORDS + (SCREEN_GRID_X - 1u)] == white &&
+              base[(SCREEN_GRID_Y - 1u) * ROW_WORDS + SCREEN_GRID_X] == white,
+          "fault page grid margins must be white");
+
+    /* Invalid arguments/views must fail without writing any byte. */
+    for (index = 0u; index < GUARD + FRAME_WORDS + GUARD; index++) {
+        buffer[index] = 0xa5a5a5a5u;
+    }
+    check(raphael_early_stage_fault(NULL, &record) ==
+              RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT &&
+              raphael_early_stage_fault(&view, NULL) ==
+                  RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT,
+          "NULL fault page arguments must be rejected");
+    bad_view = view;
+    bad_view.pixel_format = 1u;
+    check(raphael_early_stage_fault(&bad_view, &record) ==
+              RAPHAEL_EARLY_FB_ERR_UNSUPPORTED_FORMAT,
+          "RGBA/unsupported format fault page view must be rejected");
+    check(all_words_equal(buffer, GUARD + FRAME_WORDS + GUARD, 0xa5a5a5a5u),
+          "invalid fault page draw must write nothing");
+    for (index = 0u; index < 16u; index++) {
+        small_buffer[index] = 0xa5a5a5a5u;
+    }
+    check(raphael_early_fb_view_init(&small_view,
+                                     (volatile uint32_t *)(void *)small_buffer,
+                                     64u, 4u, 4u, 16u, 32u,
+                                     RAPHAEL_EARLY_FB_FORMAT) ==
+              RAPHAEL_EARLY_FB_OK,
+          "tiny fault page fixture view must initialize");
+    check(raphael_early_stage_fault(&small_view, &record) ==
+              RAPHAEL_EARLY_FB_ERR_INVALID_GEOMETRY,
+          "view too small for fault grid must be rejected");
+    check(all_words_equal(small_buffer, 16u, 0xa5a5a5a5u),
+          "too-small fault page view must write nothing");
 }
 
 static void test_generic_view_and_writes(void)
@@ -511,7 +711,8 @@ int main(void)
     test_board_facts();
     test_stage_colors_and_names();
     test_failure_reasons();
-    test_failure_reason_and_exception_patterns();
+    test_failure_reason_patterns();
+    test_fault_page();
     test_generic_view_and_writes();
     test_board_view_bounds();
     if (failures != 0) {

@@ -98,6 +98,15 @@
 # line_length=xres*bpp and bits_per_pixel=32; splash memory region consumed
 # from reserved memory). The already pinned panel dtsi was re-checked for the
 # 1080x2340 panel timing.
+# T-M1-33 addition (ABL splash pixel byte order): raphael-dts
+# drivers/video/fbdev/msm/splash.h was verified HTTP 200 at the pinned
+# raphael-dts commit; lines 18-19 define SPLASH_IMAGE_FORMAT MDP_BGR_888 /
+# SPLASH_IMAGE_BPP 3 and the splash_bgr888_image payload stores B,G,R bytes,
+# consumed by mdss_mdp_splash_logo.c:435 (req->src.format =
+# SPLASH_IMAGE_FORMAT). This corroborates the T-M1-16 retry-6 empirical
+# result that the ABL continuous-splash framebuffer is BGRX/BGR
+# (memory bytes [B,G,R,X]); board.toml [display].early_fb_pixel_format is
+# sourced from evidence:2026-12-30-m1-ram-smoke (retry-6).
 # T-M1-29 additions (FDT overlay application, T-M1-29):
 # scripts/dtc/libfdt/fdt_overlay.c, scripts/dtc/libfdt/fdt_rw.c,
 # scripts/dtc/libfdt/fdt.h, scripts/dtc/libfdt/libfdt.h and
@@ -244,6 +253,7 @@ paths = [
   "arch/arm64/boot/dts/qcom/sm8150.dtsi",
   "drivers/video/fbdev/msm/mdss_fb.c",
   "drivers/video/fbdev/msm/mdss_mdp_splash_logo.c",
+  "drivers/video/fbdev/msm/splash.h",
   "arch/arm64/boot/dts/qcom/pm8150.dtsi",
   "arch/arm64/boot/dts/qcom/pm8150b.dtsi",
   "arch/arm64/boot/dts/qcom/sm8150-qupv3.dtsi",

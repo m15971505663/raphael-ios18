@@ -94,17 +94,27 @@ T-M1-16). Neither runs on device.
   (`boot/device/README.md`); it embeds the stage0 payload, flattened XNU
   kernel, ADT and post-kernel `boot_args` storage, validates the XNU
   bootstrap KVA mapping invariants and jumps to XNU `x0 = boot_args` through
-  `boot/darwin` only after full validation. T-M1-31/T-M1-32 add the early
-  stage updates on the sourced ABL continuous-splash framebuffer
+  `boot/darwin` only after full validation. T-M1-31/T-M1-32/T-M1-33 add the
+  early stage updates on the sourced ABL continuous-splash framebuffer
   (`BOOT_ENTRY`/`BOOT_HEADER_OK`/`BOOT_PAYLOAD_OK`/`BOOT_STAGE1_READY` at
-  stage1 entry/`BOOT_STAGE1_PREPARED` before XNU jump), persistent
-  failure-reason colors for stage1 sub-steps, a 2 KiB-aligned EL1 exception
-  vector table (with conditional EL2 VBAR) that paints a persistent
-  full-frame exception pattern and halts in `wfe`, shared writer in
+  stage1 entry/`BOOT_STAGE1_PREPARED` before XNU jump) in the empirically
+  confirmed **BGRX8888** scanout order (logical RGB encoded as
+  `0xff000000 | RGB`, e.g. red `0xffff0000`; retry-6 evidence + pinned
+  `splash.h` `MDP_BGR_888`), persistent failure-reason colors for stage1
+  sub-steps, a 2 KiB-aligned EL1 exception vector table (with conditional
+  EL2 VBAR) whose 16 slots preserve the exact slot index and read the
+  matching EL1/EL2 ESR/ELR/FAR/SPSR banks, and a machine-readable 12x20
+  black/white fault page (magic/vector/stage/EL/ESR/ELR offset/FAR/SPSR/CRC)
+  decoded by `tools/decode-stage-fault.py`; shared writer/codec in
   `drivers/common/early-stage`, facts in `boards/raphael/board.toml
-  [display].early_fb_*`, no new boot-arg. The same shared module provides the
-  earliest XNU `arm_init` entry marker (`XNU_BOOT_ARGS` blue via the start.s
-  TTBR0 V=P Write-Back mapping + cache clean; core/0001 patch).
+  [display].early_fb_*`, no new boot-arg. T-M1-33 also adds
+  `-mstrict-align` + freestanding `device_mem.c` (`memcpy`/`memset`/
+  `memmove`) to fix the MMU-off Device-nGnRnE unaligned `LDUR/STUR`
+  Alignment fault in `raphael_stage0_prepare` that caused the retry-5b
+  black/reset and retry-6 exception after `BOOT_ENTRY`. The same shared
+  module provides the earliest XNU `arm_init` entry marker (`XNU_BOOT_ARGS`
+  blue via the start.s TTBR0 V=P Write-Back mapping + cache clean; core/0001
+  patch).
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into
@@ -117,9 +127,12 @@ payloads/configs; there is no silent fallback to another profile/image and no
 timing/retry heuristic in the boot contracts. One-shot requests are consumed
 for a single boot attempt and are never persisted. stage0 leaves caller
 storage untouched on failure and never invokes the next-stage jump; the asm
-entry halts in a `wfe` loop instead. T-M1-32 exception vectors route
-sync/IRQ/FIQ/SError to a minimal handler that draws the persistent exception
-pattern and loops in `wfe` (normal success path unchanged).
+entry halts in a `wfe` loop instead. T-M1-32/T-M1-33 exception vectors route
+all 16 slots with their exact slot index to a minimal handler that captures
+EL1/EL2 ESR/ELR/FAR/SPSR and the current boot-chain stage, draws the
+persistent machine-readable fault page (decoded by
+`tools/decode-stage-fault.py`) and loops in `wfe` (normal success path
+unchanged).
 
 ## Host tests (T-M1-05)
 
@@ -397,10 +410,15 @@ device chain reuses `raphael_stage0_arch_jump` without the stage0 payload
 entry wrapper (`boot/stage0/build.sh` and `./boot/stage0/run_tests.sh` remain
 green and byte-deterministic). Host-only tests (`tests/test_boot_device.py`)
 cover layout/header/codec units, deterministic linked chain builds with no
-undefined symbols, C stage1 planner host tests and source mutations,
+undefined symbols, slot-indexed vector table/entry machine-code checks,
+strict-alignment linked-ELF scanner (T-M1-33 unaligned `LDUR/STUR`
+regression/mutation), C stage1 planner host tests and source mutations,
 device-target synthetic fixture end-to-end double builds, manifest tampering
-and non-canonical gzip rejection; real ABL load base/entry state and AVB
-behavior remain T-M1-16 device-evidence items (no fastboot/flash executed).
+and non-canonical gzip rejection; `tests/test_early_stage.py` and
+`tests/test_stage_fault_decode.py` cover BGRX colors, fault record
+encoding/decoding and camera-image decode errors; real ABL load base/entry
+state and AVB behavior remain T-M1-16 device-evidence items (no
+fastboot/flash executed).
 
 ## Boot-layout fix: Mach-O flatten and post-kernel boot_args/ADT (T-M1-27)
 
