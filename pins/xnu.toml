@@ -161,6 +161,16 @@ early_marker_arm_init_source = "osfmk/arm/arm_init.c:353-365,382,566"
 early_marker_bootstrap_source = "osfmk/arm64/start.s:560-583,585-619,740-749,795-813"
 early_marker_cache_source = "osfmk/arm64/proc_reg.h:667-671,1614-1621"
 early_marker_boot_el_source = "Documentation/arch/arm64/booting.rst:75-86,135-140,160-176"
+# T-M1-34 earliest XNU start.s stage markers (same pinned commit):
+# start_first_cpu entry (masks DAIF, x0=boot_args, before VBAR rewrite);
+# bootstrap V=P/KVA page-table creation and dsb ish; common_start SCTLR
+# M/C/I enable with x21==0 cold-boot guard; cache clean loop; and the
+# boot-chain/ABL MMU-off entry state (boot/device does not write SCTLR/TCR).
+start_marker_entry_source = "osfmk/arm64/start.s:229-232,460-478,481-486"
+start_marker_mapping_source = "osfmk/arm64/start.s:533-542,560-583,585-619,621-625,643-702"
+start_marker_mmu_on_source = "osfmk/arm64/start.s:643-755,781-783,795-813"
+start_marker_cache_source = "osfmk/arm64/proc_reg.h:609,638,644,667-671,1148,1155,1614-1621; osfmk/arm64/caches_asm.s:423-437"
+start_marker_boot_state_source = "Documentation/arch/arm64/booting.rst:75-86,160-176; boot/device/arch/aarch64/entry.S:38-77; boot/darwin/arch/aarch64/jump.S:23-27"
 # T-M1-31 stage display mapping anchors (same pinned commit): the bring-up hook
 # runs after arm_vm_init()/kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF)
 # while startup_phase < STARTUP_SUB_KMEM, so ml_io_map -> io_map early path

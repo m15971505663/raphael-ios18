@@ -2317,6 +2317,38 @@ class BootDeviceXnuMappingTest(unittest.TestCase):
         self.assertIn("ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITEBACK)", proc_reg)
         self.assertIn("MSR_SCTLR_EL1_X0", start_s)
         self.assertIn("MSR_TTBR1_EL1_X0", start_s)
+        for token in (
+            ".equ RAPHAEL_EARLY_FB_BASE, 0x9c000000",
+            ".equ RAPHAEL_EARLY_FB_END, 0x9c9a3f80",
+            ".equ RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD, 0xffff0080",
+            ".equ RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD, 0xff80ff00",
+            ".equ RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD, 0xff0080ff",
+            ".macro RAPHAEL_EARLY_STAGE_FILL_PHYS word",
+            ".macro RAPHAEL_EARLY_STAGE_FILL_CACHED word",
+            "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD",
+            "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_MAP_WORD",
+            "cbnz\tx21, Lraphael_skip_start_marker",
+            "RAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD",
+        ):
+            self.assertIn(token, start_s)
+        self.assertLess(
+            start_s.index("msr\t\tDAIFSet, #(DAIFSC_ALL)"),
+            start_s.index(
+                "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD"
+            ),
+        )
+        self.assertLess(
+            start_s.index(
+                "RAPHAEL_EARLY_STAGE_FILL_PHYS RAPHAEL_EARLY_STAGE_XNU_START_ENTRY_WORD"
+            ),
+            start_s.index("mov\t\tx20, x0\n"),
+        )
+        self.assertLess(
+            start_s.index("MSR_SCTLR_EL1_X0"),
+            start_s.index(
+                "RAPHAEL_EARLY_STAGE_FILL_CACHED RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON_WORD"
+            ),
+        )
 
 
 def _device_derived_params(

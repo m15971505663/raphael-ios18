@@ -1,15 +1,16 @@
-# early-stage (T-M1-31, T-M1-32, T-M1-33)
+# early-stage (T-M1-31, T-M1-32, T-M1-33, T-M1-34)
 
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
 
 Shared early boot stage display table (logical RGB colors encoded for the
 sourced BGRX8888 scanout order), failure-reason/patterns, machine-readable
-fault page codec/painter, bounded ABL continuous-splash framebuffer writer
-and earliest XNU `arm_init` entry marker. It is consumed by `boot/device`
-(boot-chain checkpoints, exception vectors/fault page, persistent stage1
-colors) and `drivers/board/raphael/bringup` (XNU bring-up checkpoints), and
-by the `core/0001` XNU patch (arm_init entry blue marker), so the color map,
-patterns and framebuffer geometry exist in one place.
+fault page codec/painter, bounded ABL continuous-splash framebuffer writer,
+XNU `start.s` earliest stage markers and earliest XNU `arm_init` entry
+marker. It is consumed by `boot/device` (boot-chain checkpoints, exception
+vectors/fault page, persistent stage1 colors), `drivers/board/raphael/bringup`
+(XNU bring-up checkpoints), and by the `core/0001` XNU patch (start.s
+entry/mapping/MMU-on stage colors and arm_init entry blue marker), so the
+color map, patterns and framebuffer geometry exist in one place.
 
 ## Hardware facts and sources
 
@@ -70,6 +71,9 @@ region.
 | `BOOT_PAYLOAD_OK` | stage0 payload parsed + next_entry checked | cyan `#00ffff` | `0xff00ffff` |
 | `BOOT_STAGE1_READY` | `raphael_device_stage1` entered (persistent through handoff storage/prepare; storage lookup failure uses green + failure band) | green `#00ff00` | `0xff00ff00` |
 | `BOOT_STAGE1_PREPARED` | stage1 prepare passed, about to jump XNU | light green `#80ff80` | `0xff80ff80` |
+| `XNU_START_ENTRY` | `start_first_cpu` entry (T-M1-34; after DAIF mask, before `mov x20,x0`; MMU/caches off, physical write) | rose `#ff0080` | `0xffff0080` |
+| `XNU_START_MAP` | V=P + KVA bootstrap page tables built and `dsb ish` complete (T-M1-34; MMU still off, physical write) | lime `#80ff00` | `0xff80ff00` |
+| `XNU_START_MMU_ON` | `SCTLR_EL1_DEFAULT` M/C/I enabled + `isb` (T-M1-34; cold boot only, cached fill + PoC clean) | azure `#0080ff` | `0xff0080ff` |
 | `XNU_BOOT_ARGS` | XNU `arm_init` entry reached and/or bringup boot_args accepted (written twice, idempotent) | blue `#0000ff` | `0xff0000ff` |
 | `XNU_CLOCK_RPMH` | clock-rpmh init completed | magenta `#ff00ff` | `0xffff00ff` |
 | `XNU_PLATFORM` | platform init completed | orange `#ff8000` | `0xffff8000` |
@@ -104,7 +108,46 @@ while still seeing the uniform failure band:
 The five non-handoff colors are distinct from every solid stage color and
 from each other; the handoff reason intentionally reuses green (semantics:
 reached stage1, then storage lookup failed). `FAILURE` red remains reserved
-for the top band.
+for the top band. The three T-M1-34 XNU start.s colors (rose/lime/azure) are
+also distinct from every boot-chain, failure-reason, band and bring-up color.
+
+## XNU start.s earliest markers (T-M1-34)
+
+Before T-M1-34, the first XNU indicator was the `arm_init()` entry marker
+(T-M1-32): a fault or stall inside `osfmk/arm64/start.s` (which replaces
+`VBAR_EL1` with its own spinning `LowExceptionVectorBase`) left only
+`BOOT_STAGE1_PREPARED` on screen. `core/0001` now adds three pure-assembly
+framebuffer fills on `osfmk/arm64/start.s` cold-boot paths, before and after
+the MMU switch, plus the existing arm_init blue marker:
+
+| Marker | Pinned start.s point | MMU / cache state | Safe-write argument |
+| --- | --- | --- | --- |
+| `XNU_START_ENTRY` rose `#ff0080` / `0xffff0080` | `start_first_cpu` after `msr DAIFSet,#(DAIFSC_ALL)` and before `mov x20,x0`/`MSR_VBAR_EL1_X0` (`start.s:460-478`) | MMU/caches off; boot/device never writes `SCTLR_EL1`/`TCR` (boot protocol `booting.rst:75-86,160-176`); boot chain runs Device-nGnRnE | 4-byte-aligned word stores to physical `0x9c000000..0x9c9a3f80` are Device-nGnRnE and directly visible (no cache clean); no stack use (SP not valid before MMU); only x9/x10/w11 scratch; x0 boot_args, DAIF and boot-chain VBAR are untouched; VBAR_EL1 has not yet been replaced so a fault here is caught by boot/device vectors |
+| `XNU_START_MAP` lime `#80ff00` / `0xff80ff00` | after both `create_bootstrap_mapping` calls and `dsb ish`, before `b common_start` (`start.s:533-542,560-625`) | MMU/caches still off | proves both V=P and KVA L1/L2 bootstrap tables were written; same physical word-store loop, no stack/memory loads; x20-x25 and lr (`arm_init` KVA) preserved |
+| `XNU_START_MMU_ON` azure `#0080ff` / `0xff0080ff` | immediately after `MSR_SCTLR_EL1_X0` + `isb sy` (`start.s:746-749`), guarded by `cbnz x21` cold-boot check | MMU/caches on: `SCTLR_EL1_DEFAULT` sets M/C/I (`proc_reg.h:609,638,644,667-671`); TTBR0 V=P blocks use `ARM_TTE_BOOT_BLOCK` / `CACHE_ATTRINDX_WRITEBACK` / `MAIR_WRITEBACK` (`proc_reg.h:1148,1155,1614-1621`) | cached stores are cleaned to PoC with `CTR_EL0.DminLine` (`line=4<<DminLine`), `dc civac` per active-frame line, `dsb sy`, `isb` (same sequence as `caches_asm.s:423-437` / arm_init marker); no stack or memory loads; guard skips secondary/warm CPUs (`x21 != 0`) so only cold boot paints; x0/x1 preserved for the optional SCTLR readback and x20-x25/lr preserved |
+| `XNU_BOOT_ARGS` blue `#0000ff` / `0xff0000ff` | `arm_init()` entry before slide rebase/`PE_init_platform`/`arm_vm_init` (`arm_init.c:377-388`) | MMU/caches on, V=P WB | existing T-M1-32 C marker via early-stage module + cache clean |
+
+The `.equ` color/framebuffer constants in the start.s patch are an assembly
+mirror of this table and `raphael_early_stage_facts.h`; `tests/test_early_stage.py`
+parses the exported `core/0001` patch and verifies every `.equ`, macro
+instruction/register/stack/cache-clean invariant, insertion order, x0/guard
+preservation and BGRX byte order, with mutations that must fail (missing/
+misordered markers, wrong color, non-scratch register clobber, stack use,
+wrong store width, missing `dc civac`/`dsb sy`/`ctr_el0`, missing warm-CPU
+guard, new boot-arg/switch). It also assembles the extracted macros with
+`clang --target=aarch64-none-elf` and inspects the disassembly.
+
+Coverage after T-M1-34 (retry-8 reading order): `BOOT_STAGE1_PREPARED`
+(light green) -> `XNU_START_ENTRY` (rose) -> `XNU_START_MAP` (lime) ->
+`XNU_START_MMU_ON` (azure) -> `XNU_BOOT_ARGS` (blue, arm_init) -> bring-up
+colors. A slow camera may miss the fast intermediate fills, so the **stable
+final color** identifies the last completed marker. Remaining blind spots: the
+tiny window between XNU jump and the first marker instruction (before
+`DAIFSet`, boot-chain VBAR still active; an EL2 fault is caught by
+`VBAR_EL2`), the `LowExceptionVectorBase` spin after start.s replaces
+`VBAR_EL1` (fault leaves the last marker color; no fault page while in XNU),
+and any failure after a marker before the next one (screen holds the last
+marker color). No boot-arg, diagnostic switch, delay or retry is added.
 
 ### Machine-readable fault page (`T-M1-33`)
 
@@ -200,6 +243,10 @@ message.
   bring-up maps the framebuffer with `ml_io_map()` (`osfmk/arm/io_map.c:88-135`,
   `osfmk/arm64/machine_routines.c:1788-1794`).
 - No libc/allocation/MMIO registers/timers/boot-args/switches are used.
+  Kernel CI compiles this module with `kernel/ci_modules.py` flags
+  (`-arch arm64e -mkernel -O2 ...`) unchanged; `-mstrict-align` is needed
+  only by the MMU-off freestanding `boot/device` build (T-M1-33), not by the
+  MMU-on XNU module.
 
 ## Verification
 
@@ -215,11 +262,12 @@ message.
   covers BGRX board/pins/facts sync, boot chain/bring-up stage order,
   failure reasons/source mutations, entry.S slot-index vector table and
   EL1/EL2 register selection/mutations, fault stage tracking, module wiring,
-  and C source mutations (duplicate/wrong color, old RGBA encoding, missing
+  XNU start.s marker patch validation/mutations/assembler disasm, and C
+  source mutations (duplicate/wrong color, old RGBA encoding, missing
   failure components, missing/wrong fault magic/CRC/polarity/background,
-  missing cache clean/wrong order, wrong XNU marker color, old transient
-  stage1 colors, missing VBAR, returning handler, missing slot/EL bank/
-  context fields, new boot-arg/switch).
+  missing cache clean/wrong order, wrong XNU start/arm_init marker color,
+  old transient stage1 colors, missing VBAR, returning handler, missing
+  slot/EL bank/context fields, new boot-arg/switch).
 - `tests/test_stage_fault_decode.py` covers header/decoder constant and
   stage-name sync, C/Python record encoding roundtrip, CRC-16 check value,
   invalid record rejection, PPM/PGM/JPEG decode with scale/border/crop/
@@ -233,8 +281,10 @@ DSI/MDP/panel/backlight and relies on the ABL continuous-splash display
 pipeline still scanning out the `cont_splash_region` framebuffer in BGRX
 order. Visibility after `fastboot boot` was observed on device in T-M1-16
 retry-5b/retry-6 (`调试记录/2026-12-30-m1-ram-smoke/retry-5b/`,
-`retry-6/`). T-M1-33 corrections and the fault page are host/CI verified
-until T-M1-16 retry-7; the XNU early marker assumes XNU `start.s` runs at
-EL1 as its code does (if ABL entered EL2 the boot chain's `VBAR_EL2` catches
-an EL2 fault, while EL1 XNU `start.s` overwrites `VBAR_EL1` with its own low
-vector until `arm_init` marker).
+`retry-6/`); retry-7 confirmed the BGRX light-green `BOOT_STAGE1_PREPARED`
+stage (`retry-7/`) after the T-M1-33 strict-align fix. T-M1-34 start.s
+markers and the T-M1-33 BGRX kernel rebuild are host/CI verified until
+T-M1-16 retry-8; the XNU early markers assume XNU `start.s` runs at EL1 as
+its code does (if ABL entered EL2 the boot chain's `VBAR_EL2` catches an
+EL2 fault, while EL1 XNU `start.s` overwrites `VBAR_EL1` with its own low
+vector after the entry marker; the entry marker runs before that rewrite).

@@ -114,7 +114,23 @@ T-M1-16). Neither runs on device.
   black/reset and retry-6 exception after `BOOT_ENTRY`. The same shared
   module provides the earliest XNU `arm_init` entry marker (`XNU_BOOT_ARGS`
   blue via the start.s TTBR0 V=P Write-Back mapping + cache clean; core/0001
-  patch).
+  patch). T-M1-34 extends that same `core/0001` patch with pure-assembly
+  `start.s` stage markers before `arm_init`: `XNU_START_ENTRY` rose
+  (`#ff0080`, `0xffff0080`) right after `start_first_cpu` masks DAIF and
+  before `mov x20,x0`/VBAR rewrite (MMU/caches off, physical Device-nGnRnE
+  word stores, no stack, x0 boot_args preserved), `XNU_START_MAP` lime
+  (`#80ff00`, `0xff80ff00`) after both bootstrap V=P/KVA mappings and
+  `dsb ish` (MMU still off), and `XNU_START_MMU_ON` azure (`#0080ff`,
+  `0xff0080ff`) right after `SCTLR_EL1_DEFAULT` M/C/I + `isb`, guarded by
+  `x21==0` for cold boot only and cleaning the Write-Back V=P cached frame
+  with `CTR_EL0.DminLine` + `dc civac` + `dsb sy` + `isb`. These close the
+  T-M1-32 retry-7 blind spot between the XNU jump and the `arm_init` blue
+  marker; colors are single-sourced in `drivers/common/early-stage`
+  (`common/early-stage` README, synced by `tests/test_early_stage.py`) and
+  no boot-arg/switch is added. Coverage/observation steps and remaining
+  `LowExceptionVectorBase`/pre-marker blind spots are documented in
+  `boot/device/README.md` and
+  `调试记录/2026-12-30-tm1-34-xnu-start-markers/README.md`.
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into

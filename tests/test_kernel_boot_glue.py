@@ -85,23 +85,29 @@ def _defines(path: Path) -> dict[str, int]:
 def validate_early_marker_patch(patch: str) -> list[str]:
     """Check T-M1-32 earliest arm_init marker stays at the intended point."""
     errors: list[str] = []
+    marker = "diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c\n"
+    start = patch.find(marker)
+    if start < 0:
+        return ["missing osfmk/arm/arm_init.c diff in core/0001 patch"]
+    next_diff = patch.find("\ndiff --git ", start + 1)
+    section = patch[start : next_diff if next_diff >= 0 else len(patch)]
     extern = "extern void raphael_early_stage_mark_xnu_entry(void);"
     call = "+\traphael_early_stage_mark_xnu_entry();"
-    if extern not in patch:
+    if extern not in section:
         errors.append("missing raphael_early_stage_mark_xnu_entry extern declaration")
-    if call not in patch:
+    if call not in section:
         errors.append("missing raphael_early_stage_mark_xnu_entry call")
-    if patch.count(call) != 1:
+    if section.count(call) != 1:
         errors.append("marker call must be added exactly once")
     setup = " \tarm_setup_pre_sign();"
     slide = " \tarm_slide_rebase_and_sign_image();"
     for token in (setup, slide):
-        if token not in patch:
+        if token not in section:
             errors.append(f"missing arm_init anchor {token!r}")
     if not errors:
-        i_setup = patch.index(setup)
-        i_call = patch.index(call)
-        i_slide = patch.index(slide)
+        i_setup = section.index(setup)
+        i_call = section.index(call)
+        i_slide = section.index(slide)
         if not (i_setup < i_call < i_slide):
             errors.append(
                 "early marker must run after arm_setup_pre_sign() and before "
@@ -109,7 +115,7 @@ def validate_early_marker_patch(patch: str) -> list[str]:
             )
     added_lines = [
         line[1:]
-        for line in patch.splitlines()
+        for line in section.splitlines()
         if line.startswith("+") and not line.startswith("+++")
     ]
     for forbidden in ("PE_parse_boot_argn", "getenv", "sysctl", "boot-arg"):
@@ -391,7 +397,13 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
         self.assertIn("int bringup_status = raphael_kernel_bringup(args);", patch)
         self.assertIn("panic(\"%s: raphael kernel bringup failed (%d)\"", patch)
         changed_files = re.findall(r"^diff --git a/(\S+) b/(\S+)$", patch, re.M)
-        self.assertEqual(changed_files, [("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c")])
+        self.assertEqual(
+            changed_files,
+            [
+                ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
+                ("osfmk/arm64/start.s", "osfmk/arm64/start.s"),
+            ],
+        )
         for forbidden in ("stage-", "fuzz", "--3way"):
             self.assertNotIn(forbidden, patch.lower())
 
