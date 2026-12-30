@@ -285,10 +285,10 @@
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 用户决策 2026-12-28：SSH/recovery 用户态载荷延后至 M2，不阻塞 M1 Gate |
-| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-23～29, T-M1-PRE-01 | 2026-12-30 用户确认；retry-1（无 FDT）→ Booting OKAY 无交接（`51b5fed`）；retry-2（stock base FDT #0，`c5f0efb`）→ ABL `Booting FAILED: Failed to load/authenticate boot image: Load Error`（`8b35d33`；仍 fastboot/无写入/无按键需求）；待 T-M1-29 RAPHAEL-specific FDT 单变量后重试 |
+| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | doing | T-M1-04, T-M1-09～14, T-M1-23～29, T-M1-PRE-01 | 2026-12-30 用户确认；retry-1 无 FDT→OKAY 无交接（`51b5fed`）；retry-2 stock base FDT #0→ABL Load Error（`8b35d33`）；T-M1-29 已验收（`b77ecb5`，RAPHAEL-specific FDT 镜像 5,738,496 B sha256 `5d35857e…`），现重新派发 retry-3 单次 RAM 冒烟（仅 `fastboot boot`，不写闪存） |
 | T-M1-27 | 引导链 XNU 镜像布局修复（Mach-O 段加载/flatten + boot_args/ADT 可映射重排） | done | T-M1-16 阻塞取证（`3484110`） | Mach-O 段 flatten（BSS/入口/哈希/manifest 校验）+ boot_args/ADT 可映射重排 + host tests/mutation + 真实 kernel artifact 构建/映射验证（已验收 `50d3c17`） |
 | T-M1-28 | ABL boot handoff 兼容修复（appended FDT 单变量 + 证据化镜像布局） | done | T-M1-16 retry-1（`51b5fed`） | stock 只读解析确认 appended FDT；device target 显式 `--fdt` + gzip 后追加/校验/manifest；真实 kernel 重建镜像 5,517,312 B sha256 `68b34ab6…`，仅 kernel_size/id 变化；host tests/mutation 通过（已验收 `c5f0efb`）；ABL 真机接受度待 T-M1-16 |
-| T-M1-29 | RAPHAEL-specific FDT 生成/叠加与镜像构建（FDT 兼容性单变量） | doing | T-M1-16 retry-2（`8b35d33`）, T-M1-28（`c5f0efb`） | 按 stock base FDT + dtbo #15 overlay（RAPHAEL/board-id 0x28）证据生成/校验 RAPHAEL-specific FDT（或验证 stock 4-FDT 序列/overlay 应用规则），纳入 `boot/device`/`boot/integrate` 显式 FDT 输入/manifest；host tests/mutation + 重建单变量镜像；待 T-M1-16 单次重试 |
+| T-M1-29 | RAPHAEL-specific FDT 生成/叠加与镜像构建（FDT 兼容性单变量） | done | T-M1-16 retry-2（`8b35d33`）, T-M1-28（`c5f0efb`） | stock base + dtbo #15 overlay 生成 RAPHAEL FDT（717,892 B sha256 `12e9f21d…`，board-id 0x28/msm-id 0x153/2042 节点等）并纳入 device manifest/校验；镜像 5,738,496 B sha256 `5d35857e…`，双构建一致（已验收 `b77ecb5`）；ABL 真机接受度待 T-M1-16 |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
@@ -309,7 +309,7 @@
 - [x] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14，验收 commit `32d5319`/`57317fe`/`61e2f94`/`eef349a`/`a01be3f`）
 - 延期至 M2（2026-12-28 用户决策，非 M1 Gate）：最小 recovery 诊断载荷 init/网络/SSH（`T-M1-15`）；M1 保留 USB ECM + 内核日志 UDP 5140（T-M1-14）
 - [x] 真机胶水任务线完成：`T-M1-23` 已验收（`dae4ac0`，引导镜像/ABL 入口）；`T-M1-24` 已验收（`f68e6b5`，kernel CI run `52438770108`）；`T-M1-25` 已验收（`e6273b4`，kernel CI run `52456949721`，UFS/HFS+ 只读挂载胶水）；`T-M1-26` 已验收（`cb8d22f`，kernel CI run `52469188788`，USB/ECM/UDP 5140 日志胶水）
-- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16 retry-1 无 FDT→OKAY 无交接；retry-2 stock base FDT #0→ABL `Booting FAILED: Load Error`；待 T-M1-29 RAPHAEL-specific FDT 单变量后重试）
+- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16 retry-1 无 FDT→OKAY 无交接；retry-2 stock base FDT #0→ABL Load Error；T-M1-29 RAPHAEL-specific FDT 已验收，待 retry-3 单次验证）
 
 ---
 
@@ -572,7 +572,7 @@
 
 ### T-M1-16 — M1 RAM 启动冒烟与 Gate 证据
 
-- **状态**：blocked（2026-12-30 用户确认；retry-1 无 FDT→`Booting OKAY` 无交接（`51b5fed`）；retry-2 追加 stock base FDT #0→ABL `Booting FAILED: Failed to load/authenticate boot image: Load Error`（`8b35d33`，fastboot_rc=1，100s UDP 0 包/USB 未枚举/仍 fastboot；未写闪存/持久 boot 未变；单变量证明 ABL 识别并处理了 FDT 但加载/认证拒绝；只读线索：stock base FDT #0 为通用 SM8150 v2/board-id 0，dtbo #15 为 RAPHAEL/board-id 0x28（270,064 B），旧验证镜像 FDT 为 RAPHAEL/board-id 0x28/msm-id 0x153 v2（664,150 B）+ `ramdisk_addr=0x800000`/64 MiB FAT32；证据 `../调试记录/2026-12-30-m1-ram-smoke/retry-2/`；待 `T-M1-29` RAPHAEL-specific FDT 单变量后重试；SSH 延后至 M2）
+- **状态**：doing（2026-12-30 用户确认；retry-1 无 FDT→OKAY 无交接（`51b5fed`）；retry-2 stock base FDT #0→ABL `Booting FAILED: Load Error`（`8b35d33`）；`T-M1-29` 已验收 `b77ecb5`，生成 RAPHAEL-specific FDT 单变量镜像 5,738,496 B sha256 `5d35857e…`；现派发 retry-3 单次 RAM-only `fastboot boot`；不写闪存；SSH 延后至 M2）
 - **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01（SSH/T-M1-15 已移出 M1 Gate）
 - **目标**：在真机上用 `fastboot boot` 临时启动完成 M1 Gate 验证并归档证据：自研引导链进入 XNU 内核日志、USB 日志/UDP 5140、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic；SSH 验证移至 M2。
 - **范围**：
@@ -785,7 +785,7 @@
 
 ### T-M1-29 — RAPHAEL-specific FDT 生成/叠加与镜像构建（FDT 兼容性单变量）
 
-- **状态**：doing（2026-12-30 主控派发；来源：T-M1-16 retry-2 `8b35d33` / `../调试记录/2026-12-30-m1-ram-smoke/retry-2/`）
+- **状态**：done（验收 commit `b77ecb5`；`./tools/check` 715 项全绿、boot 全部测试通过、`tools/xnu-tree verify` 7 patches、`tools/inputs` OK；RAPHAEL FDT 717,892 B sha256 `12e9f21d…`（board-id `0x28 0x0`/msm-id `0x153 0x20000`、4,042 节点/21,516 props），device daily 镜像 5,738,496 B sha256 `5d35857e…`/manifest sha256 `1dd5d571…`，双构建字节一致、`boot/pack validate`/manifest errors=[]；仅 FDT 内容/长度及联动 kernel_size/id/页对齐变化；ABL 真机接受度待 T-M1-16 retry-3）
 - **依赖**：T-M1-16 retry-2, T-M1-28（`c5f0efb`）
 - **目标**：解决 retry-2 的 ABL `Load Error` 中 FDT 兼容性变量：基于只读取证的 stock `boot.img` base FDT + `dtbo.img` overlay（RAPHAEL/board-id `0x28` #15）与旧验证镜像仅作格式线索，生成/校验 RAPHAEL-specific FDT（或实现/验证正确的 base+overlay/序列规则），以**只改 FDT 变量**的镜像重建供 T-M1-16 单次重试；不接触设备/不执行 fastboot。
 - **范围**：
@@ -797,14 +797,14 @@
 - **非目标**：不接触手机/不 `fastboot boot`/不写闪存（T-M1-16 重试）；不改 `ramdisk_addr`/ramdisk/加载基址（留后续单独变量）；不做早期日志/ECM MAC；不改 XNU 补丁/驱动；不提交私有 FDT/输入/旧仓产物/大产物；若 overlay/FDT 规则需大范围新工具或用户决策，立即停下报告主控拆分。
 - **验收**：
   - `./tools/check` 全绿；boot 测试与新增 mutation 通过；只读取证清楚、FDT 来源/规则有依据；真实 kernel 重建单变量镜像通过校验且 manifest 记录 FDT 摘要/哈希与原始输入来源；无私有内容入库。
-- **证据**：验收后由主控回填 commit、FDT 结构/hash、镜像/manifest 哈希、测试输出与证据路径。
+- **证据**：commit `b77ecb5`；`./tools/check` 715 项全绿；`tests/test_boot_device.py` 等 68 项通过；boot 各 run_tests 通过；`tools/xnu-tree verify` 7 patches tree `130a987c…`；FDT 717,892 B sha256 `12e9f21d870bc83b5ba228001657ec818752e1f3b2eb05620d8885b7e52959af`（`d00dfeed`/v17/last_comp 16；identity `RAPHAEL`/board-id `0x28 0x0`/msm-id `0x153 0x20000`/compatible 三串；4,042 节点/21,516 属性/1,826 phandle/3,346 base 节点保留/无 overlay plumbing）；FDT offset 5,008,781、kernel section 5,726,673 B sha256 `3293268d…`；镜像 `artifacts/m1-ram-fdt-raphael/boot-daily/boot-raphael-daily-device-0.1.0.img` 5,738,496 B sha256 `5d35857e7e3da922d27dce11353bb4e8e0441e6d322b27850add4bbd0725c3e2`、manifest 24,374 B sha256 `1dd5d571…`；单变量对比 flat/gzip/ADT/chain/layout/cmdline/bootargs/地址（`ramdisk_addr=0`）与 retry-2 完全一致；新增 `boot/device/fdt.py`（overlay 语义来源 AOSP libufdt `android-11.0.0_r1 bc3fce02…`、pinned Linux `fdt_overlay.c`、Devicetree Spec v0.4；本地 dtc/fdtoverlay 1.7.0-2build1 仅对照）、`boot/integrate.py`/`tools/build`/`board.toml [boot]`/pins/tests；证据 `调试记录/2026-12-30-tm1-29-fdt/`；未测/遗留：未接触设备/未 fastboot；ABL 真机接受度与 XNU/日志/8 核/RTC/UFS/HFS+/recovery 验证归 T-M1-16 retry-3；若仍 Load Error 下一变量按预注册为 `ramdisk_addr=0x800000`/合法 ramdisk 段；未改 XNU 补丁/驱动。
 
 ---
 
 ### T-M1-待决/风险登记
 
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证；2026-12-30 已在用户确认下完成主机侧镜像构建/校验，首轮因 T-M1-27 两项布局阻塞未 boot，T-M1-27 验收后 retry-1 一次 boot 返回 OKAY 但 ABL 未完成镜像交接（UDP 0 包/USB 未枚举，仍 fastboot；未写闪存），待 T-M1-28 修复后再单次重试。
-- **T-M1-16 阻塞（2026-12-30）**：第一轮阻塞（boot_args/ADT 映射 + kernel.macho raw 平铺）由 T-M1-27 `50d3c17` 修复；retry-1（无 FDT）`Booting OKAY` 但无交接 → T-M1-28 `c5f0efb` 增加 appended FDT；retry-2（stock base FDT #0）ABL `Booting FAILED: Failed to load/authenticate boot image: Load Error`（`8b35d33`，仍 fastboot/无写入），单变量说明 FDT 被处理但兼容性/加载认证拒绝；正在 `T-M1-29` 生成/校验 RAPHAEL-specific FDT（stock base FDT + dtbo #15 overlay，RAPHAEL/board-id 0x28）；若仍失败下一变量为 `ramdisk_addr=0x800000`/合法 ramdisk 段，之后才评估加载基址；另需注意 root mount 前无早期日志出口（评估项）与 host USB ECM MAC/日志帧目的 peer MAC 对齐（临时 NM profile 可绑定 UDP 5140；无 sudo/CAP_NET_ADMIN 限制已由 NM profile 方案规避）。
+- **T-M1-16 阻塞（2026-12-30）**：第一轮阻塞（boot_args/ADT 映射 + kernel.macho raw 平铺）由 T-M1-27 `50d3c17` 修复；retry-1（无 FDT）`Booting OKAY` 但无交接 → T-M1-28 `c5f0efb` 增加 appended FDT；retry-2（stock base FDT #0）ABL `Booting FAILED: Load Error`（`8b35d33`）；T-M1-29 `b77ecb5` 已生成 RAPHAEL-specific FDT 单变量镜像并验收，待 T-M1-16 retry-3 单次验证；若仍失败下一变量为 `ramdisk_addr=0x800000`/合法 ramdisk 段，之后才评估加载基址；另需注意 root mount 前无早期日志出口（评估项）与 host USB ECM MAC/日志帧目的 peer MAC 对齐（临时 NM profile 可绑定 UDP 5140；无 sudo/CAP_NET_ADMIN 限制已由 NM profile 方案规避）。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 已拆分为 `T-M2-01`（ABI/payload 契约与 ADR）→ `T-M2-02`（原 T-M1-15 最小诊断载荷实现），见第 6 节。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；2026-12-30 用户在设备上线后确认派发，执行会完成主机侧镜像构建/校验但按停止条件未执行真机 boot，源码级确认两项必现阻塞：`boot_args`/ADT 落在 XNU bootstrap 映射之前 + `kernel.macho` 未按 Mach-O 段加载/flatten；修复任务 `T-M1-27`，验收后重新进入 `T-M1-16` RAM 冒烟。另：早期 root-mount 前日志出口与 host USB ECM 网络配置（无 sudo/CAP_NET_ADMIN）需在重试前确认。
 - **真机胶水任务线与进度（2026-12-29）**：`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，受控 RAM-only `ram-boot`，mock 测试，未执行真机）；`T-M1-22` 已验收（`57cfdae`，host 合成后端串接 platform/clock/CPU/UFS/USB 初始化序列）；主控已拆分真机胶水线：`T-M1-23` 已验收（`dae4ac0`，真机引导镜像布局与 ABL→引导链入口集成）→ `T-M1-24` 已验收（`f68e6b5`，kernel CI run `52438770108` 成功；仓库 2026-12-29 改公开后标准 runner 免费，历史 billing 阻塞解除）→ `T-M1-25` 已验收（`e6273b4`，kernel CI run `52456949721` 成功，UFS/HFS+ 只读挂载胶水）→ `T-M1-26` 已验收（`cb8d22f`，kernel CI run `52469188788` 成功，USB DWC3/CDC-ECM + UDP 5140 日志胶水）；四张真机胶水任务已全部验收；`T-M1-16` 2026-12-30 因 T-M1-27 阻塞未执行真机 boot；`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
