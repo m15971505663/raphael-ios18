@@ -285,8 +285,8 @@
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 用户决策 2026-12-28：SSH/recovery 用户态载荷延后至 M2，不阻塞 M1 Gate |
-| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-23～27, T-M1-PRE-01 | 2026-12-30 主控准备/源码级验证确认两项必现阻塞（kernel Mach-O 未按段加载、boot_args/ADT 未落 XNU bootstrap 映射内），未执行 fastboot boot；待 T-M1-27 修复后重试（证据 `调试记录/2026-12-30-m1-ram-smoke/`） |
-| T-M1-27 | 引导链 XNU 镜像布局修复（Mach-O 段加载/flatten + boot_args/ADT 可映射重排） | doing | T-M1-16 阻塞取证（`3484110`） | 修复 `boot/device`/`boot/integrate.py`：解析/加载或确定性 flatten kernel Mach-O 段（含 BSS 零填充、入口/哈希/manifest 校验）；重排 boot_args/ADT 到 XNU bootstrap 映射区间并同步 `topOfKernelData`/`deviceTreeP`/memory-map 语义；host tests + mutation + 真实 kernel artifact 构建校验 |
+| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | doing | T-M1-04, T-M1-09～14, T-M1-23～27, T-M1-PRE-01 | 2026-12-30 用户确认；首轮因 T-M1-27 布局阻塞未 boot；T-M1-27 已验收（`50d3c17`），现重新派发 RAM 冒烟（仅 `fastboot boot`，不写闪存）+ Gate 证据 |
+| T-M1-27 | 引导链 XNU 镜像布局修复（Mach-O 段加载/flatten + boot_args/ADT 可映射重排） | done | T-M1-16 阻塞取证（`3484110`） | Mach-O 段 flatten（BSS/入口/哈希/manifest 校验）+ boot_args/ADT 可映射重排 + host tests/mutation + 真实 kernel artifact 构建/映射验证（已验收 `50d3c17`） |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
@@ -570,7 +570,7 @@
 
 ### T-M1-16 — M1 RAM 启动冒烟与 Gate 证据
 
-- **状态**：blocked（2026-12-30 用户确认后派发执行；主机侧镜像已构建/校验但**未执行 `fastboot boot`**；源码级确认两项必现阻塞：① `boot_args`/ADT 位于 kernel 之前，低于 XNU bootstrap KVA 映射起点；② `kernel.macho` 原样作为 kernel slice，未按 LC_SEGMENT_64 加载/flatten（`__BOOTDATA` 等段偏移不一致）。证据 `调试记录/2026-12-30-m1-ram-smoke/`、阻塞提交 `3484110`；待 `T-M1-27` 修复后重试；SSH 延后至 M2）
+- **状态**：doing（2026-12-30 用户确认；首轮因 T-M1-27 两项布局阻塞未 boot；`T-M1-27` 已验收 `50d3c17` 后重新派发 RAM 冒烟；仅 `fastboot boot`/不写闪存；SSH 延后至 M2）
 - **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01（SSH/T-M1-15 已移出 M1 Gate）
 - **目标**：在真机上用 `fastboot boot` 临时启动完成 M1 Gate 验证并归档证据：自研引导链进入 XNU 内核日志、USB 日志/UDP 5140、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic；SSH 验证移至 M2。
 - **范围**：
@@ -746,7 +746,7 @@
 
 ### T-M1-27 — 引导链 XNU 镜像布局修复（Mach-O 段加载/flatten + boot_args/ADT 可映射重排）
 
-- **状态**：doing（2026-12-30 主控派发；来源：T-M1-16 源码级阻塞取证 `3484110` / `调试记录/2026-12-30-m1-ram-smoke/`）
+- **状态**：done（验收 commit `50d3c17`；`./tools/check` 702 项全绿、`./boot/device/run_tests.sh` 及各 boot 测试通过、`tools/xnu-tree verify` 7 patches 未回归；真实 kernel artifact flatten 14,090,240 B sha256 `f57f6ea4…`，新 device daily 镜像 5,017,600 B sha256 `01deca76…` 双构建字节一致、`boot/pack validate`/manifest 校验通过；源码级映射：ADT `0x80dfd000`、`boot_args` `0x80e2b000` ≥ `kernel_base`/end_kern 映射内）
 - **依赖**：T-M1-23, T-M1-16 阻塞取证
 - **目标**：修复 `boot/device`/`boot/integrate.py` 的两项必现启动阻塞，使 device 目标镜像能把 XNU 的 Mach-O 段正确加载到链接地址对应位置，并让 `boot_args`/ADT 落在 XNU bootstrap KVA 映射可访问的物理区间；不接触设备、不执行 `fastboot boot`。
 - **范围**：
@@ -759,7 +759,7 @@
 - **非目标**：不接触设备/不执行 `fastboot boot`/不写手机；不做早期日志出口（若修复后仍无日志另拆任务）；不改 XNU 源码/补丁（除非需最小适配且先报告主控）；不实现驱动功能；不改已验收模块 API/安全策略。
 - **验收**：
   - `./tools/check` 全绿；`./boot/device/run_tests.sh` 与相关 boot 测试通过；真实 kernel artifact 可经 flatten 生成合法 device 镜像并通过 `boot/pack validate`/manifest 校验（双次构建字节一致）；源码级验证 `boot_args`/ADT 在映射区间、kernel 段按 VM 偏移/flatten 正确；新增 mutation 能捕获原阻塞（旧 raw copy/旧布局必须失败）。
-- **证据**：验收后由主控回填 commit、测试输出、镜像/manifest/kernel/flatten 哈希与证据路径。
+- **证据**：commit `50d3c17`；`./tools/check` 702 项全绿；`./boot/device/run_tests.sh`/boot 各测试通过；`tools/xnu-tree verify` 7 patches tree `130a987c…`；真实 kernel artifact `run-52623255807/kernel.macho` 14,006,248 B sha256 `7125251e…` → flattened 14,090,240 B sha256 `f57f6ea4…`（`__TEXT` vmaddr `0xfffffe0007004000`、LC_UNIXTHREAD pc `0xfffffe000727a488`/entry offset `0x276488`、`__DATA` BSS 802,816 B 零填充、`__BOOTDATA/__LINKINFO/__LINKEDIT` 按 VM 偏移重排、`__CTF` 校验不映射）；新 device daily 镜像 `artifacts/m1-ram-smoke-bootfix/boot-daily/boot-raphael-daily-device-0.1.0.img` 5,017,600 B sha256 `01deca76…`、manifest sha256 `a816e4e2…`，显式参数 `image-base 0x80080000`/`xnu-virt-base 0xfffffe0006f77000`/`xnu-top-of-kernel-data 0x80e2d000`/`xnu-entry-offset 0x276488`；源码级映射验证 ADT `0x80dfd000`→KVA `0xfffffe0007d74000`（end_kern）、`boot_args` `0x80e2b000`→KVA `0xfffffe0007da2000`、handoff 末端 `0x80e2d000` = top_of_kernel_data；新增 `boot/device/macho.py`、layout/device_plan/header/integrate 改动、10 个 device_plan.c mutation、manifest/flatten/旧 raw/旧参数负例；证据 `调试记录/2026-12-30-tm1-27-boot-layout/`；未测/遗留：未接触设备/未 boot，真机 ABL/入口/日志/8 核/RTC/UFS/HFS+ 与 recovery 验证仍归 T-M1-16；早期日志出口与 host USB ECM 网络配置待重试前确认；`xnu_owned_size` 仍暂定基线。
 
 ---
 
