@@ -7,10 +7,11 @@
  * stored as logical RGB (0xRRGGBB) and encoded to the sourced BGRX8888
  * framebuffer word on write; the exception fault page encodes a 30-byte
  * machine-readable record into a 12x20 black/white grid.  Cache maintenance
- * is used only by the early XNU markers (identity V=P Write-Back mapping:
- * start.s post-SCTLR marker and arm_init entry marker); see
- * include/raphael_early_stage.h for the full contract and
- * include/raphael_early_stage_facts.h for the board fact sources.
+ * is used only by the early XNU arm_init entry marker (identity V=P
+ * Write-Back mapping); the XNU entry stub runs with MMU/caches off and
+ * uses physical Device word stores.  See include/raphael_early_stage.h for
+ * the full contract and include/raphael_early_stage_facts.h for the board
+ * fact sources.
  */
 #include <stddef.h>
 
@@ -30,8 +31,6 @@ static const uint32_t raphael_stage_rgb[RAPHAEL_EARLY_STAGE_COUNT] = {
     [RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY] = 0x00ff00u, /* green */
     [RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0x80ff80u, /* light green */
     [RAPHAEL_EARLY_STAGE_XNU_START_ENTRY] = 0xff0080u,   /* rose */
-    [RAPHAEL_EARLY_STAGE_XNU_START_MAP] = 0x80ff00u,     /* lime */
-    [RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON] = 0x0080ffu,  /* azure */
     [RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS] = 0x0000ffu,     /* blue */
     [RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH] = 0xff00ffu,    /* magenta */
     [RAPHAEL_EARLY_STAGE_XNU_PLATFORM] = 0xff8000u,      /* orange */
@@ -47,8 +46,6 @@ static const char *const raphael_stage_names[RAPHAEL_EARLY_STAGE_COUNT] = {
     "boot-stage1-ready",
     "boot-stage1-prepared",
     "xnu-start-entry",
-    "xnu-start-map",
-    "xnu-start-mmu-on",
     "xnu-boot-args",
     "xnu-clock-rpmh",
     "xnu-platform",
@@ -473,13 +470,12 @@ enum raphael_early_fb_status raphael_early_stage_fault(
 
 /*
  * Clean+invalidate the written framebuffer lines to PoC. Only the XNU
- * markers after MMU/caches are enabled need this: start.s maps the V=P range
- * with ARM_TTE_BOOT_BLOCK containing ARM_TTE_BLOCK_ATTRINDX(
+ * arm_init entry path needs this: start.s maps the V=P range with
+ * ARM_TTE_BOOT_BLOCK containing ARM_TTE_BLOCK_ATTRINDX(
  * CACHE_ATTRINDX_WRITEBACK) / MAIR_WRITEBACK (Write-Back cacheable), so
  * cached stores are not visible to non-coherent display DMA until cleaned.
- * The start.s post-SCTLR marker implements the same sequence inline in
- * assembly (no stack while early); CTR_EL0.DminLine (bits 19:16, log2 words)
- * gives the cache line size without hard-coding a CPU line size.
+ * CTR_EL0.DminLine (bits 19:16, log2 words) gives the cache line size
+ * without hard-coding a CPU line size.
  */
 static void raphael_fb_clean_dcache(const struct raphael_early_fb_view *view)
 {

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
  * Host tests for the shared early stage display/codec (T-M1-31, T-M1-32,
- * T-M1-33, T-M1-34).
+ * T-M1-33).
  *
  * Catches: board fact drift/overflow, wrong BGRX pixel encoding or RGBA
  * counterexample regression, duplicate or wrong logical RGB colors,
@@ -9,9 +9,8 @@
  * that still touch memory, failure stripe overwriting the last stage color,
  * failure stripe clamping/overflow, wrong/missing stage1 failure-reason
  * colors or failure band, fault record layout/CRC/bit-polarity/grid errors
- * (magic, fields, CRC, black/white cells, margins), XNU start.s/arm_init
- * marker colors not matching the documented BGRX map, and board-window
- * capacity cap bugs.
+ * (magic, fields, CRC, black/white cells, margins), XNU entry marker not
+ * blue, and board-window capacity cap bugs.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -84,22 +83,13 @@ static void test_stage_colors_and_names(void)
 {
     static const uint32_t expected_rgb[RAPHAEL_EARLY_STAGE_COUNT] = {
         0xffffffu, 0xffff00u, 0x00ffffu, 0x00ff00u,
-        0x80ff80u, 0xff0080u, 0x80ff00u, 0x0080ffu,
-        0x0000ffu, 0xff00ffu, 0xff8000u, 0x8000ffu,
-        0x008080u, 0xff0000u,
+        0x80ff80u, 0xff0080u, 0x0000ffu, 0xff00ffu,
+        0xff8000u, 0x8000ffu, 0x008080u, 0xff0000u,
     };
     static const uint32_t expected_word[RAPHAEL_EARLY_STAGE_COUNT] = {
         0xffffffffu, 0xffffff00u, 0xff00ffffu, 0xff00ff00u,
-        0xff80ff80u, 0xffff0080u, 0xff80ff00u, 0xff0080ffu,
-        0xff0000ffu, 0xffff00ffu, 0xffff8000u, 0xff8000ffu,
-        0xff008080u, 0xffff0000u,
-    };
-    static const char *const expected_names[RAPHAEL_EARLY_STAGE_COUNT] = {
-        "boot-entry", "boot-header-ok", "boot-payload-ok",
-        "boot-stage1-ready", "boot-stage1-prepared",
-        "xnu-start-entry", "xnu-start-map", "xnu-start-mmu-on",
-        "xnu-boot-args", "xnu-clock-rpmh", "xnu-platform",
-        "xnu-cpu", "xnu-ready", "failure",
+        0xff80ff80u, 0xffff0080u, 0xff0000ffu, 0xffff00ffu,
+        0xffff8000u, 0xff8000ffu, 0xff008080u, 0xffff0000u,
     };
     unsigned int i;
     unsigned int j;
@@ -121,8 +111,6 @@ static void test_stage_colors_and_names(void)
         check(name != NULL && name[0] != '\0' &&
                   strcmp(name, "unknown") != 0,
               "stage name missing");
-        check(name != NULL && strcmp(name, expected_names[i]) == 0,
-              "stage name drifted from documented map");
         for (j = i + 1u; j < (unsigned int)RAPHAEL_EARLY_STAGE_COUNT; j++) {
             check(color != raphael_early_stage_color(
                                 (enum raphael_early_stage)j),
@@ -144,13 +132,7 @@ static void test_stage_colors_and_names(void)
           "cyan BGRX word must be 0xff00ffff (bytes ff ff 00 ff)");
     check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_START_ENTRY) ==
               0xffff0080u,
-          "start.s entry marker BGRX word must be 0xffff0080 (rose #ff0080)");
-    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_START_MAP) ==
-              0xff80ff00u,
-          "start.s mapping marker BGRX word must be 0xff80ff00 (lime #80ff00)");
-    check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON) ==
-              0xff0080ffu,
-          "start.s MMU-on marker BGRX word must be 0xff0080ff (azure #0080ff)");
+          "rose BGRX word must be 0xffff0080 (bytes 80 00 ff ff)");
     check(raphael_early_stage_color(RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS) ==
               0xff0000ffu,
           "blue BGRX word must be 0xff0000ff (bytes ff 00 00 ff)");

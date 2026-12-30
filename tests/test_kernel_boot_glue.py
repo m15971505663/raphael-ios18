@@ -400,10 +400,16 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
         self.assertEqual(
             changed_files,
             [
+                ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
                 ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
-                ("osfmk/arm64/start.s", "osfmk/arm64/start.s"),
+                ("osfmk/arm64/raphael_start.s", "osfmk/arm64/raphael_start.s"),
+                ("osfmk/conf/files.arm64", "osfmk/conf/files.arm64"),
             ],
         )
+        self.assertNotIn("diff --git a/osfmk/arm64/start.s", patch)
+        self.assertIn("KERNEL_ENTRY_SYMBOL", patch)
+        self.assertIn("_raphael_start", patch)
+        self.assertIn("osfmk/arm64/raphael_start.s\tstandard", patch)
         for forbidden in ("stage-", "fuzz", "--3way"):
             self.assertNotIn(forbidden, patch.lower())
 

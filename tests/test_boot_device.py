@@ -2317,32 +2317,6 @@ class BootDeviceXnuMappingTest(unittest.TestCase):
         self.assertIn("ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITEBACK)", proc_reg)
         self.assertIn("MSR_SCTLR_EL1_X0", start_s)
         self.assertIn("MSR_TTBR1_EL1_X0", start_s)
-        for token in (
-            "movz\tx9, #0x9c00, lsl #16",
-            "movz\tx10, #0x9c9a, lsl #16",
-            "movk\tx10, #0x3f80",
-            "movz\tw11, #0xffff, lsl #16",
-            "movk\tw11, #0x0080",
-            "movz\tw11, #0xff80, lsl #16",
-            "movk\tw11, #0xff00",
-            "movz\tw11, #0xff00, lsl #16",
-            "movk\tw11, #0x80ff",
-            "cbnz\tx21, Lraphael_skip_start_marker",
-            "mrs\tx12, ctr_el0",
-            "dc\tcivac, x9",
-            "dsb\tsy",
-            "Lraphael_skip_start_marker:",
-        ):
-            self.assertIn(token, start_s)
-        first_fill = start_s.index("movz\tx9, #0x9c00, lsl #16")
-        self.assertLess(
-            start_s.index("msr\t\tDAIFSet, #(DAIFSC_ALL)"), first_fill
-        )
-        self.assertLess(first_fill, start_s.index("mov\t\tx20, x0\n"))
-        self.assertLess(
-            start_s.index("MSR_SCTLR_EL1_X0"),
-            start_s.index("movz\tw11, #0xff00, lsl #16"),
-        )
 
 
 def _device_derived_params(

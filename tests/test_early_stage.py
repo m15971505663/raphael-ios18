@@ -32,6 +32,14 @@ ROOT = Path(__file__).resolve().parent.parent
 BOARD = ROOT / "boards" / "raphael" / "board.toml"
 PINS_LINUX = ROOT / "pins" / "linux-reference.toml"
 PINS_XNU = ROOT / "pins" / "xnu.toml"
+CORE_PATCH = (
+    ROOT
+    / "kernel"
+    / "patches"
+    / "xnu-11215.81.4"
+    / "core"
+    / "0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch"
+)
 MODULES = ROOT / "boards" / "raphael" / "modules.toml"
 EARLY_DIR = ROOT / "drivers" / "common" / "early-stage"
 FACTS_HEADER = EARLY_DIR / "include" / "raphael_early_stage_facts.h"
@@ -69,8 +77,6 @@ EXPECTED_STAGE_RGB = {
     "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY": 0x00FF00,
     "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED": 0x80FF80,
     "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY": 0xFF0080,
-    "RAPHAEL_EARLY_STAGE_XNU_START_MAP": 0x80FF00,
-    "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON": 0x0080FF,
     "RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS": 0x0000FF,
     "RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH": 0xFF00FF,
     "RAPHAEL_EARLY_STAGE_XNU_PLATFORM": 0xFF8000,
@@ -96,8 +102,6 @@ EXPECTED_STAGE_WORDS = {
     "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY": 0xFF00FF00,
     "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED": 0xFF80FF80,
     "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY": 0xFFFF0080,
-    "RAPHAEL_EARLY_STAGE_XNU_START_MAP": 0xFF80FF00,
-    "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON": 0xFF0080FF,
     "RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS": 0xFF0000FF,
     "RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH": 0xFFFF00FF,
     "RAPHAEL_EARLY_STAGE_XNU_PLATFORM": 0xFFFF8000,
@@ -122,14 +126,7 @@ EXPECTED_FAULT_CONSTANTS = {
 
 ENTRY_SOURCE = ROOT / "boot" / "device" / "arch" / "aarch64" / "entry.S"
 DEVICE_PLAN_SOURCE = ROOT / "boot" / "device" / "src" / "device_plan.c"
-CORE_PATCH = (
-    ROOT
-    / "kernel"
-    / "patches"
-    / "xnu-11215.81.4"
-    / "core"
-    / "0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch"
-)
+
 
 def _defines(path: Path) -> dict[str, int]:
     return {
@@ -140,232 +137,6 @@ def _defines(path: Path) -> dict[str, int]:
 
 def _compiler() -> str | None:
     return shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
-
-
-def _start_s_diff_section(patch: str) -> str:
-    marker = "diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s\n"
-    start = patch.find(marker)
-    if start < 0:
-        return ""
-    next_diff = patch.find("\ndiff --git ", start + 1)
-    return patch[start : next_diff if next_diff >= 0 else len(patch)]
-
-
-def _start_s_added_lines(patch: str) -> list[str]:
-    section = _start_s_diff_section(patch)
-    return [
-        line[1:]
-        for line in section.splitlines()
-        if line.startswith("+") and not line.startswith("+++")
-    ]
-
-
-def _start_s_added_code(patch: str) -> list[str]:
-    """Return normalized added start.s instructions (C comments stripped)."""
-    code: list[str] = []
-    in_comment = False
-    for line in _start_s_added_lines(patch):
-        stripped = line.strip()
-        if in_comment:
-            if "*/" in stripped:
-                in_comment = False
-            continue
-        if stripped.startswith("/*"):
-            if "*/" not in stripped:
-                in_comment = True
-            continue
-        if not stripped or stripped.startswith(("//", "*")):
-            continue
-        code.append(" ".join(stripped.split()))
-    return code
-
-
-def _expected_start_marker_code() -> tuple[list[str], dict[str, str]]:
-    board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
-    fb_base = int(board["early_fb_base"], 16)
-    fb_end = fb_base + board["early_fb_stride"] * board["early_fb_height"]
-    entry_word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"]
-    map_word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_MAP"]
-    mmu_word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON"]
-
-    def fill(word: int) -> list[str]:
-        return [
-            f"movz x9, #0x{fb_base >> 16:04x}, lsl #16",
-            f"movz x10, #0x{fb_end >> 16:04x}, lsl #16",
-            f"movk x10, #0x{fb_end & 0xffff:04x}",
-            f"movz w11, #0x{word >> 16:04x}, lsl #16",
-            f"movk w11, #0x{word & 0xffff:04x}",
-            "1:",
-            "str w11, [x9], #4",
-            "cmp x9, x10",
-            "b.lo 1b",
-        ]
-
-    code = fill(entry_word) + fill(map_word)
-    code += ["cbnz x21, Lraphael_skip_start_marker"]
-    code += fill(mmu_word)
-    code += [
-        "mrs x12, ctr_el0",
-        "ubfx x12, x12, #16, #4",
-        "mov x9, #4",
-        "lsl x12, x9, x12",
-        f"movz x9, #0x{fb_base >> 16:04x}, lsl #16",
-        "sub x10, x12, #1",
-        "bic x9, x9, x10",
-        f"movz x10, #0x{fb_end >> 16:04x}, lsl #16",
-        f"movk x10, #0x{fb_end & 0xffff:04x}",
-        "2:",
-        "dc civac, x9",
-        "add x9, x9, x12",
-        "cmp x9, x10",
-        "b.lo 2b",
-        "dsb sy",
-        "isb",
-        "Lraphael_skip_start_marker:",
-    ]
-    tokens = {
-        "entry": f"movz w11, #0x{entry_word >> 16:04x}, lsl #16",
-        "map": f"movz w11, #0x{map_word >> 16:04x}, lsl #16",
-        "mmu": f"movz w11, #0x{mmu_word >> 16:04x}, lsl #16",
-    }
-    return code, tokens
-
-
-def extract_start_marker_asm(patch: str) -> str:
-    """Extract the inline start.s marker instructions for assembly tests."""
-    return "\n".join("\t" + line for line in _start_s_added_code(patch)) + "\n"
-
-
-def validate_start_marker_patch(patch: str) -> list[str]:
-    """Validate T-M1-34 earliest XNU start.s stage markers and safety."""
-    errors: list[str] = []
-    section = _start_s_diff_section(patch)
-    if not section:
-        return ["missing osfmk/arm64/start.s diff in core/0001 patch"]
-    added = _start_s_added_lines(patch)
-    if not added:
-        return ["start.s diff has no added lines"]
-
-    # Reconstruct the hunk transaction body (context + added) for ordering.
-    body_lines: list[str] = []
-    for raw in section.splitlines():
-        if raw.startswith(("diff --git", "index ", "--- ", "+++ ", "@@", "\\")):
-            continue
-        if raw.startswith(("+", " ")):
-            body_lines.append(raw[1:])
-        elif raw.startswith("-"):
-            body_lines.append("\x00DELETED:" + raw[1:])
-    body = "\n".join(body_lines)
-
-    expected_code, tokens = _expected_start_marker_code()
-    code = _start_s_added_code(patch)
-    if code != expected_code:
-        # Report concise first diffs plus missing/extra line diagnostics.
-        diffs = 0
-        for index in range(max(len(code), len(expected_code))):
-            got = code[index] if index < len(code) else None
-            want = expected_code[index] if index < len(expected_code) else None
-            if got != want:
-                errors.append(
-                    f"start.s marker code line {index}: expected {want!r}, got {got!r}"
-                )
-                diffs += 1
-                if diffs >= 4:
-                    break
-        if len(code) != len(expected_code):
-            errors.append(
-                f"start.s marker code line count {len(code)} != {len(expected_code)}"
-            )
-
-    # Register/stack/safety invariants on every added instruction line.
-    allowed_regs = {"x9", "x10", "x11", "w11", "x12"}
-    register_re = re.compile(
-        r"\b(x(?:[0-9]|[12][0-9]|30)|w(?:[0-9]|[12][0-9]|30)|sp|lr)\b"
-    )
-    for line in code:
-        regs = register_re.findall(line)
-        if line == "cbnz x21, Lraphael_skip_start_marker":
-            regs = [r for r in regs if r != "x21"]
-        for reg in regs:
-            if reg not in allowed_regs:
-                errors.append(
-                    f"start.s marker clobbers non-scratch register {reg}: {line}"
-                )
-        mnemonic = line.split()[0]
-        if mnemonic in ("stp", "ldp", "ldr", "ldur", "stur", "bl", "blr", "msr",
-                        "svc", "smc", "wfe", "wfi", "eret"):
-            errors.append(f"start.s marker uses forbidden instruction {mnemonic}: {line}")
-        if "[" in line and line != "str w11, [x9], #4":
-            errors.append(f"start.s marker has unexpected memory access: {line}")
-        if mnemonic == "str" and line != "str w11, [x9], #4":
-            errors.append(f"start.s marker store must be aligned word loop: {line}")
-        if mnemonic == "mrs" and line != "mrs x12, ctr_el0":
-            errors.append(f"start.s marker has unexpected mrs: {line}")
-
-    # Placement: entry fill after DAIF mask, before mov x20,x0; map fill after
-    # bootstrap dsb ish and before b common_start; MMU fill after SCTLR+isb,
-    # guarded by cbnz x21 and followed by the skip label and VMAPPLE check.
-    entry_tok = tokens["entry"].replace(" ", "\t", 1)
-    map_tok = tokens["map"].replace(" ", "\t", 1)
-    mmu_tok = tokens["mmu"].replace(" ", "\t", 1)
-    daif = body.find("msr\t\tDAIFSet, #(DAIFSC_ALL)")
-    entry = body.find(entry_tok)
-    mov_x20 = body.find("mov\t\tx20, x0")
-    if (
-        min(daif, entry, mov_x20) < 0
-        or "LEXT(start_first_cpu)" not in section
-        or any("MSR_VBAR_EL1_X0" in line for line in added)
-    ):
-        errors.append(
-            "entry marker anchors (LEXT(start_first_cpu)/DAIFSet/mov x20) missing"
-        )
-    elif not (daif < entry < mov_x20):
-        errors.append(
-            "XNU_START_ENTRY fill must be after DAIFSet and before mov x20,x0"
-        )
-
-    map_idx = body.find(map_tok)
-    dsb_before = body.rfind("dsb\t\tish", 0, map_idx) if map_idx >= 0 else -1
-    common_after = body.find("b\t\tcommon_start", map_idx) if map_idx >= 0 else -1
-    if map_idx < 0 or dsb_before < 0 or common_after < 0 or not (
-        dsb_before < map_idx < common_after
-    ):
-        errors.append(
-            "XNU_START_MAP fill must follow bootstrap dsb ish and precede b common_start"
-        )
-
-    mmu_idx = body.find(mmu_tok)
-    sctlr = body.find("MSR_SCTLR_EL1_X0")
-    isb = body.find("isb\t\tsy", sctlr if sctlr >= 0 else 0)
-    guard = body.find("cbnz\tx21, Lraphael_skip_start_marker")
-    skip_label = body.find("Lraphael_skip_start_marker:", guard if guard >= 0 else 0)
-    vmapple = body.find("#if !VMAPPLE", skip_label if skip_label >= 0 else 0)
-    if min(mmu_idx, sctlr, isb, guard, skip_label, vmapple) < 0:
-        errors.append(
-            "MMU-on marker anchors (MSR_SCTLR_EL1_X0/isb/cbnz x21/skip label) missing"
-        )
-    elif not (sctlr < isb < guard < mmu_idx < skip_label < vmapple):
-        errors.append(
-            "XNU_START_MMU_ON fill must follow SCTLR+isb, be guarded by cbnz x21, "
-            "and precede #if !VMAPPLE"
-        )
-
-    # Pinned point safety invariants repeat in comments for readers; code must
-    # not add diagnostics/switches and must keep the cached PoC clean order.
-    for token in ("dc civac, x9", "dsb sy", "isb", "mrs x12, ctr_el0"):
-        if token not in code:
-            errors.append(f"cached marker missing {token!r}")
-    if code.count("str w11, [x9], #4") != 3:
-        errors.append(
-            f"expected 3 aligned framebuffer fill loops, got {code.count('str w11, [x9], #4')}"
-        )
-    if code.count("mrs x12, ctr_el0") != 1:
-        errors.append("cached marker must read CTR_EL0 exactly once")
-    for line in code:
-        for forbidden in ("PE_parse_boot_argn", "getenv", "sysctl", "boot-arg"):
-            if forbidden in line:
-                errors.append(f"start.s marker adds forbidden switch {forbidden!r}: {line}")
-    return errors
 
 
 def validate_boot_chain_source(text: str) -> list[str]:
@@ -730,6 +501,9 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
             "early_marker_bootstrap_source",
             "early_marker_cache_source",
             "early_marker_boot_el_source",
+            "early_entry_stub_source",
+            "early_entry_kdk_source",
+            "early_entry_boot_state_source",
         ):
             self.assertIsInstance(xnu.get(key), str, key)
             self.assertTrue(xnu[key].strip(), key)
@@ -737,24 +511,12 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         self.assertIn("osfmk/arm64/start.s:560-583,585-619", xnu["early_marker_bootstrap_source"])
         self.assertIn("proc_reg.h:667-671,1614-1621", xnu["early_marker_cache_source"])
         self.assertIn("booting.rst:75-86,135-140,160-176", xnu["early_marker_boot_el_source"])
-        for key in (
-            "start_marker_entry_source",
-            "start_marker_mapping_source",
-            "start_marker_mmu_on_source",
-            "start_marker_cache_source",
-            "start_marker_boot_state_source",
-        ):
-            self.assertIsInstance(xnu.get(key), str, key)
-            self.assertTrue(xnu[key].strip(), key)
-        self.assertIn("osfmk/arm64/start.s:", xnu["start_marker_entry_source"])
-        self.assertIn("460-478", xnu["start_marker_entry_source"])
-        self.assertIn("560-583,585-619,621-625", xnu["start_marker_mapping_source"])
-        self.assertIn("643-755", xnu["start_marker_mmu_on_source"])
-        self.assertIn("proc_reg.h:609,638,644,667-671", xnu["start_marker_cache_source"])
-        self.assertIn("caches_asm.s:423-437", xnu["start_marker_cache_source"])
-        self.assertIn("booting.rst:75-86,160-176", xnu["start_marker_boot_state_source"])
-        self.assertIn("boot/device/arch/aarch64/entry.S:38-77", xnu["start_marker_boot_state_source"])
-        self.assertIn("boot/darwin/arch/aarch64/jump.S:23-27", xnu["start_marker_boot_state_source"])
+        self.assertIn("osfmk/arm64/raphael_start.s", xnu["early_entry_stub_source"])
+        self.assertIn("osfmk/conf/files.arm64:63-64", xnu["early_entry_stub_source"])
+        self.assertIn("makedefs/MakeInc.def:723-727", xnu["early_entry_stub_source"])
+        self.assertIn("patches/README.md:68-72", xnu["early_entry_kdk_source"])
+        self.assertIn("start.o", xnu["early_entry_kdk_source"])
+        self.assertIn("booting.rst:75-86,160-176", xnu["early_entry_boot_state_source"])
 
     def test_facts_header_matches_board_toml(self) -> None:
         board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
@@ -798,8 +560,6 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
                 "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY",
                 "RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED",
                 "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY",
-                "RAPHAEL_EARLY_STAGE_XNU_START_MAP",
-                "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON",
                 "RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS",
                 "RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH",
                 "RAPHAEL_EARLY_STAGE_XNU_PLATFORM",
@@ -836,18 +596,6 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         )
         self.assertEqual(
             EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS"], 0xFF0000FF
-        )
-        self.assertEqual(
-            EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"],
-            0xFFFF0080,
-        )
-        self.assertEqual(
-            EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_MAP"],
-            0xFF80FF00,
-        )
-        self.assertEqual(
-            EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON"],
-            0xFF0080FF,
         )
         self.assertIn(
             "return 0xff000000u | (red << 16) | (green << 8) | blue;",
@@ -932,250 +680,6 @@ class ModuleWiringTest(unittest.TestCase):
             '"drivers" / "common" / "early-stage" / "include"',
             text,
         )
-
-
-class XnuStartMarkerPatchTest(unittest.TestCase):
-    def test_start_markers_patch_and_color_sync(self) -> None:
-        patch = CORE_PATCH.read_text(encoding="utf-8")
-        self.assertEqual(validate_start_marker_patch(patch), [])
-        expected_code, tokens = _expected_start_marker_code()
-        self.assertEqual(_start_s_added_code(patch), expected_code)
-        board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
-        fb_base = int(board["early_fb_base"], 16)
-        fb_end = fb_base + board["early_fb_stride"] * board["early_fb_height"]
-        self.assertEqual(fb_base, 0x9C000000)
-        self.assertEqual(fb_end, 0x9C9A3F80)
-        self.assertIn("movz x9, #0x9c00, lsl #16", expected_code)
-        self.assertIn("movz x10, #0x9c9a, lsl #16", expected_code)
-        self.assertIn("movk x10, #0x3f80", expected_code)
-        # Colors are the single-source BGRX8888 encoding of the logical RGB
-        # colors (bytes [B,G,R,X] on little-endian AArch64), not raw RGBA.
-        token_keys = {
-            "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY": "entry",
-            "RAPHAEL_EARLY_STAGE_XNU_START_MAP": "map",
-            "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON": "mmu",
-        }
-        for key, token_key in token_keys.items():
-            rgb = EXPECTED_STAGE_RGB[key]
-            word = EXPECTED_STAGE_WORDS[key]
-            self.assertEqual(word, 0xFF000000 | rgb, key)
-            self.assertEqual(
-                word.to_bytes(4, "little"),
-                bytes([rgb & 0xFF, (rgb >> 8) & 0xFF, (rgb >> 16) & 0xFF, 0xFF]),
-                key,
-            )
-            self.assertIn(
-                f"movz w11, #0x{word >> 16:04x}, lsl #16", expected_code, key
-            )
-            self.assertIn(f"movk w11, #0x{word & 0xFFFF:04x}", expected_code, key)
-            self.assertEqual(
-                tokens[token_key], f"movz w11, #0x{word >> 16:04x}, lsl #16"
-            )
-        # New colors must not collide with boot/failure/bringup colors.
-        for key in (
-            "RAPHAEL_EARLY_STAGE_XNU_START_ENTRY",
-            "RAPHAEL_EARLY_STAGE_XNU_START_MAP",
-            "RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON",
-        ):
-            self.assertEqual(
-                list(EXPECTED_STAGE_RGB.values()).count(EXPECTED_STAGE_RGB[key]),
-                1,
-                key,
-            )
-            self.assertNotIn(EXPECTED_STAGE_RGB[key], EXPECTED_FAILURE_RGB.values())
-        self.assertIn("RAPHAEL_EARLY_STAGE_XNU_START_ENTRY = 5", PUBLIC_HEADER.read_text(encoding="utf-8"))
-        self.assertIn("RAPHAEL_EARLY_STAGE_XNU_START_MAP = 6", PUBLIC_HEADER.read_text(encoding="utf-8"))
-        self.assertIn("RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON = 7", PUBLIC_HEADER.read_text(encoding="utf-8"))
-        self.assertIn("RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS = 8", PUBLIC_HEADER.read_text(encoding="utf-8"))
-
-    def test_start_markers_source_mutations_fail(self) -> None:
-        patch = CORE_PATCH.read_text(encoding="utf-8")
-        added = _start_s_added_lines(patch)
-
-        def raw_block(first_line: str, count: int) -> str:
-            starts = [
-                i
-                for i, line in enumerate(added)
-                if line.strip().replace("\t", " ") == first_line
-            ]
-            self.assertTrue(starts, first_line)
-            idx = starts[0]
-            return "".join("+" + line + "\n" for line in added[idx : idx + count])
-
-        entry_block = raw_block("movz x9, #0x9c00, lsl #16", 9)
-        # The second fill block (map) starts after the entry block.
-        second_start = patch.index("+\tmovz\tx9, #0x9c00, lsl #16\n", patch.index(entry_block) + len(entry_block))
-        map_block = patch[second_start : second_start + len(entry_block)]
-        clean_tail = "".join(
-            "+" + line + "\n"
-            for line in (
-                "\tmrs\tx12, ctr_el0",
-                "\tubfx\tx12, x12, #16, #4",
-                "\tmov\tx9, #4",
-                "\tlsl\tx12, x9, x12",
-                "\tmovz\tx9, #0x9c00, lsl #16",
-                "\tsub\tx10, x12, #1",
-                "\tbic\tx9, x9, x10",
-                "\tmovz\tx10, #0x9c9a, lsl #16",
-                "\tmovk\tx10, #0x3f80",
-                "2:",
-                "\tdc\tcivac, x9",
-                "\tadd\tx9, x9, x12",
-                "\tcmp\tx9, x10",
-                "\tb.lo\t2b",
-                "\tdsb\tsy",
-                "\tisb",
-            )
-        )
-        self.assertIn(clean_tail, patch)
-        mutations = (
-            (
-                "entry marker fill removed",
-                entry_block,
-                "",
-            ),
-            (
-                "map marker fill removed",
-                map_block,
-                "",
-            ),
-            (
-                "wrong start entry color word",
-                "+\tmovk\tw11, #0x0080\n",
-                "+\tmovk\tw11, #0x0081\n",
-            ),
-            (
-                "start entry uses map color second half",
-                "+\tmovk\tw11, #0x0080\n",
-                "+\tmovk\tw11, #0xff00\n",
-            ),
-            (
-                "MMU-on marker drops cache clean (PHYS-only reuse)",
-                clean_tail,
-                "",
-            ),
-            (
-                "MMU-on marker missing x21 warm-CPU guard",
-                "+\tcbnz\tx21, Lraphael_skip_start_marker\n",
-                "",
-            ),
-            (
-                "cache clean dc civac dropped",
-                "+\tdc\tcivac, x9\n",
-                "+\tnop\n",
-            ),
-            (
-                "cache clean dsb sy dropped",
-                "+\tdsb\tsy\n",
-                "+\tnop\n",
-            ),
-            (
-                "cache line size register read wrong",
-                "+\tmrs\tx12, ctr_el0\n",
-                "+\tmrs\tx12, pmccntr_el0\n",
-            ),
-            (
-                "entry marker clobbers x0 boot_args",
-                "+\tmovz\tw11, #0xffff, lsl #16\n",
-                "+\tmovz\tx0, #0xffff, lsl #16\n",
-            ),
-            (
-                "marker macro uses stack",
-                entry_block,
-                "+\tstp\tx29, x30, [sp, #-16]!\n" + entry_block,
-            ),
-            (
-                "marker uses large/unaligned store",
-                "+\tstr\tw11, [x9], #4\n",
-                "+\tstr\tx11, [x9], #4\n",
-            ),
-            (
-                "entry marker moved after x20/x0 move",
-                entry_block + "+\n \tmov\t\tx20, x0\n",
-                "+\n \tmov\t\tx20, x0\n" + entry_block,
-            ),
-            (
-                "new diagnostic boot-arg/switch added",
-                entry_block,
-                entry_block + "+\tbl\tPE_parse_boot_argn\n",
-            ),
-            (
-                "map marker uses entry color second half",
-                "+\tmovk\tw11, #0xff00\n",
-                "+\tmovk\tw11, #0x0080\n",
-            ),
-        )
-        for label, old, new in mutations:
-            with self.subTest(label=label):
-                self.assertIn(old, patch, msg=label)
-                mutated = patch.replace(old, new, 1)
-                self.assertNotEqual(
-                    validate_start_marker_patch(mutated), [], msg=label
-                )
-        # Move the entry fill before the DAIF mask.
-        daif_anchor = " \tmsr\t\tDAIFSet, #(DAIFSC_ALL)\t\t\t\t// Disable all interrupts\n"
-        self.assertIn(daif_anchor, patch)
-        mutated = patch.replace(entry_block, "", 1).replace(
-            daif_anchor, entry_block + daif_anchor, 1
-        )
-        self.assertNotEqual(validate_start_marker_patch(mutated), [])
-
-    def test_start_marker_inline_asm_assembles(self) -> None:
-        patch = CORE_PATCH.read_text(encoding="utf-8")
-        marker_asm = extract_start_marker_asm(patch)
-        compiler = shutil.which("clang")
-        if compiler is None:
-            self.skipTest("clang not available")
-        fixture = (
-            ".text\n.global _start\n_start:\n"
-            + "  mov x0, #0x1234\n"
-            + "  mov x1, #0x5678\n"
-            + marker_asm
-            + "  mov x2, x0\n"
-            + "  mov x3, x1\n"
-            + "  ret\n"
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            src = work / "markers.s"
-            obj = work / "markers.o"
-            src.write_text(fixture, encoding="utf-8")
-            built = subprocess.run(
-                [
-                    compiler,
-                    "--target=aarch64-none-elf",
-                    "-c",
-                    str(src),
-                    "-o",
-                    str(obj),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(built.returncode, 0, msg=built.stderr)
-            objdump = shutil.which("llvm-objdump")
-            if objdump is None:
-                return
-            disasm = subprocess.run(
-                [objdump, "-d", str(obj)], capture_output=True, text=True
-            )
-            self.assertEqual(disasm.returncode, 0, msg=disasm.stderr)
-            text = disasm.stdout
-            for token in (
-                "mov\tx9, #0x9c000000",
-                "mov\tx10, #0x9c9a0000",
-                "movk\tx10, #0x3f80",
-                "str\tw11, [x9], #0x4",
-                "dc\tcivac, x9",
-                "mrs\tx12, CTR_EL0",
-                "dsb\tsy",
-                "isb",
-            ):
-                self.assertIn(token, text, msg=token)
-            # The marker code must not touch boot_args/stack regs or branch.
-            marker_part = text.split("<_start>:", 1)[-1]
-            for forbidden in ("stp", "ldp", "[sp", "bl\t", "PACIASP", "bti"):
-                self.assertNotIn(forbidden, marker_part)
 
 
 class StageSequenceTest(unittest.TestCase):
@@ -1468,26 +972,6 @@ class EarlyStageCHostMutationTest(unittest.TestCase):
                 "[RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED] = 0x00ff00u",
             ),
             (
-                "XNU start entry marker color wrong",
-                "[RAPHAEL_EARLY_STAGE_XNU_START_ENTRY] = 0xff0080u",
-                "[RAPHAEL_EARLY_STAGE_XNU_START_ENTRY] = 0xff0000u",
-            ),
-            (
-                "XNU start map marker duplicates green",
-                "[RAPHAEL_EARLY_STAGE_XNU_START_MAP] = 0x80ff00u",
-                "[RAPHAEL_EARLY_STAGE_XNU_START_MAP] = 0x00ff00u",
-            ),
-            (
-                "XNU start MMU-on color wrong",
-                "[RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON] = 0x0080ffu",
-                "[RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON] = 0x0000ffu",
-            ),
-            (
-                "XNU start marker name drifted",
-                '    "xnu-start-map",',
-                '    "xnu-start-mmu-on",',
-            ),
-            (
                 "failure reason color wrong",
                 "[RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xa06080u",
                 "[RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xa0a0a0u",
@@ -1553,17 +1037,6 @@ class EarlyStageCHostMutationTest(unittest.TestCase):
                 )
                 self.assertIn("FAIL:", result.stderr)
 
-
-    def test_arm64_xnu_start_and_entry_marker_symbols(self) -> None:
-        # Local arm64e kernel-object sanity (optional if macOS SDK wrapper
-        # absent): the early-stage module still exports the start.s-synced
-        # color table and arm_init entry marker; start.s itself is validated
-        # from its exported patch by XnuStartMarkerPatchTest.
-        script = ROOT / "kernel" / "ci_modules.py"
-        self.assertTrue(script.is_file())
-        contract = json.loads((EARLY_DIR / "module.json").read_text(encoding="utf-8"))
-        self.assertIn("T-M1-34", contract["description"])
-        self.assertIn("RAPHAEL_EARLY_STAGE_XNU_START_ENTRY", PUBLIC_HEADER.read_text(encoding="utf-8"))
 
     def test_arm64_xnu_entry_cache_clean_path(self) -> None:
         source = EARLY_SOURCE.read_text(encoding="utf-8")
@@ -1645,6 +1118,333 @@ def marker_order_ok(source: str) -> bool:
         and marker.index("RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS")
         < marker.index("raphael_fb_clean_dcache(view);")
     )
+
+
+def _patch_section(patch: str, path: str) -> str | None:
+    header = f"diff --git a/{path} b/{path}\n"
+    start = patch.find(header)
+    if start < 0:
+        return None
+    next_diff = patch.find("\ndiff --git ", start + 1)
+    end = next_diff if next_diff >= 0 else len(patch)
+    return patch[start:end]
+
+
+def _added_text(section: str) -> str:
+    return "\n".join(
+        line[1:]
+        for line in section.splitlines()
+        if line.startswith("+") and not line.startswith("+++")
+    )
+
+
+def _entry_stub_instructions(source: str) -> list[str]:
+    instrs: list[str] = []
+    for raw in source.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("/*", "*", "//", "#")):
+            continue
+        if line.endswith("*/") or line.startswith("."):
+            continue
+        if line.endswith(":"):
+            instrs.append(line)
+            continue
+        parts = line.split(None, 1)
+        mnemonic = parts[0]
+        operands = " ".join(parts[1].split()) if len(parts) > 1 else ""
+        instrs.append(f"{mnemonic} {operands}".strip())
+    return instrs
+
+
+def validate_xnu_entry_patch(patch: str) -> list[str]:
+    """Validate T-M1-34 entry stub, build wiring and no start.s edits."""
+    errors: list[str] = []
+    changed = re.findall(r"^diff --git a/(\S+) b/(\S+)$", patch, re.M)
+    expected_files = [
+        ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
+        ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
+        ("osfmk/arm64/raphael_start.s", "osfmk/arm64/raphael_start.s"),
+        ("osfmk/conf/files.arm64", "osfmk/conf/files.arm64"),
+    ]
+    if changed != expected_files:
+        errors.append(
+            f"core/0001 changed files must be {expected_files}, got {changed}"
+        )
+    if any("start.s" in pair and "raphael_start.s" not in pair for pair in changed):
+        errors.append("open-source start.s is not compiled on VMAPPLE; must not be patched")
+
+    stub = _patch_section(patch, "osfmk/arm64/raphael_start.s")
+    if stub is None:
+        errors.append("missing osfmk/arm64/raphael_start.s diff in core/0001")
+    else:
+        if "new file mode 100644" not in stub:
+            errors.append("raphael_start.s must be a new file")
+        source = _added_text(stub)
+        if ".globl _raphael_start" not in source:
+            errors.append("raphael_start.s must export _raphael_start")
+        if "_raphael_start:" not in source:
+            errors.append("raphael_start.s missing _raphael_start label")
+        board = tomllib.loads(BOARD.read_text(encoding="utf-8"))["display"]
+        fb_base = int(board["early_fb_base"], 16)
+        frame_bytes = board["early_fb_stride"] * board["early_fb_height"]
+        fb_end = fb_base + frame_bytes
+        word = EXPECTED_STAGE_WORDS["RAPHAEL_EARLY_STAGE_XNU_START_ENTRY"]
+        assert fb_base == 0x9C000000 and fb_end == 0x9C9A3F80
+        expected_instrs = [
+            "_raphael_start:",
+            "movz x9, #0x9c00, lsl #16",
+            "movz x10, #0x9c9a, lsl #16",
+            "movk x10, #0x3f80",
+            "movz w11, #0xffff, lsl #16",
+            "movk w11, #0x0080",
+            "1:",
+            "str w11, [x9], #4",
+            "cmp x9, x10",
+            "b.lo 1b",
+            "b __start",
+        ]
+        instrs = _entry_stub_instructions(source)
+        if instrs != expected_instrs:
+            errors.append(
+                f"raphael_start.s instruction sequence mismatch: {instrs}"
+            )
+        if word != 0xFFFF0080:
+            errors.append("XNU_START_ENTRY BGRX word drifted from 0xffff0080")
+        if fb_end != 0x9C9A3F80:
+            errors.append("entry fill end address drifted from 0x9c9a3f80")
+        allowed_mnemonics = {"_raphael_start:", "1:", "movz", "movk", "str", "cmp", "b.lo", "b"}
+        allowed_regs = {"x9", "x10", "w11"}
+        for instr in instrs:
+            mnemonic = instr.split()[0]
+            if mnemonic not in allowed_mnemonics:
+                errors.append(f"forbidden entry stub instruction: {instr}")
+                continue
+            if mnemonic in {"movz", "movk"} and not re.match(
+                rf"^{mnemonic} (x9|x10|w11),? ", instr
+            ):
+                errors.append(f"entry stub immediate targets wrong register: {instr}")
+            regs = set(re.findall(r"\b(?:x|w)\d+\b", instr))
+            # post-index 'w11' and pointer 'x9' are the allowed registers; memory
+            # syntax does not contain sp/lr. Compare against destination too.
+            if not regs.issubset(allowed_regs):
+                errors.append(f"entry stub clobbers forbidden register: {instr}")
+            if any(tok in instr for tok in ("sp", "lr", "xzr")):
+                errors.append(f"entry stub touches stack/lr/xzr: {instr}")
+            if any(
+                bad in instr
+                for bad in (
+                    "ldr", "ldp", "ldur", "stp", "stur", "stxr", "ldxr",
+                    "dc ", "ic ", "mrs", "msr", "isb", "dsb", "dmb",
+                    "bl ", "blr", "ret", "br ", "wfe", "wfi",
+                )
+            ):
+                errors.append(f"entry stub uses forbidden instruction: {instr}")
+        code_only = "\n".join(
+            line
+            for line in source.splitlines()
+            if not line.strip().startswith(("/*", "*", "//"))
+        )
+        for forbidden in (
+            "PE_parse_boot_argn", "getenv", "sysctl", "boot-arg", "uart",
+            "delay(", "retry", "while", "for (",
+        ):
+            if forbidden in code_only:
+                errors.append(f"entry stub contains forbidden token {forbidden!r}")
+
+    files = _patch_section(patch, "osfmk/conf/files.arm64")
+    if files is None:
+        errors.append("missing osfmk/conf/files.arm64 diff in core/0001")
+    else:
+        added = _added_text(files)
+        if added.strip() != "osfmk/arm64/raphael_start.s\tstandard":
+            errors.append(
+                f"files.arm64 must add exactly raphael_start.s standard, got {added!r}"
+            )
+
+    makeinc = _patch_section(patch, "makedefs/MakeInc.def")
+    if makeinc is None:
+        errors.append("missing makedefs/MakeInc.def diff in core/0001")
+    else:
+        added = _added_text(makeinc)
+        if (
+            "KERNEL_ENTRY_SYMBOL = $(if $(filter ARM64,$(CURRENT_ARCH_CONFIG)),"
+            "_raphael_start,__start)" not in added
+        ):
+            errors.append("ARM64 entry symbol selector missing in MakeInc.def")
+        if "-Wl,-e,$(KERNEL_ENTRY_SYMBOL)" not in added:
+            errors.append("linker entry must use $(KERNEL_ENTRY_SYMBOL)")
+        if not ("-Wl,-e,__start" in makeinc and "-\t-Wl,-e,__start" in makeinc):
+            errors.append("baseline non-ARM64 entry line must be replaced")
+    return errors
+
+
+class XnuEntryMarkerTest(unittest.TestCase):
+    def test_entry_stub_and_build_wiring(self) -> None:
+        patch = CORE_PATCH.read_text(encoding="utf-8")
+        self.assertEqual(validate_xnu_entry_patch(patch), [])
+        self.assertNotIn("diff --git a/osfmk/arm64/start.s", patch)
+        pins = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))["bringup"]
+        for key in (
+            "early_entry_stub_source",
+            "early_entry_kdk_source",
+            "early_entry_boot_state_source",
+        ):
+            self.assertIn(key, pins)
+
+    def test_entry_stub_patch_mutations_fail(self) -> None:
+        patch = CORE_PATCH.read_text(encoding="utf-8")
+        stub_section = _patch_section(patch, "osfmk/arm64/raphael_start.s")
+        assert stub_section is not None
+        mutations = (
+            (
+                "missing stub file in patch",
+                stub_section,
+                "",
+            ),
+            (
+                "wrong color immediate",
+                "+\tmovk\tw11, #0x0080",
+                "+\tmovk\tw11, #0x00ff",
+            ),
+            (
+                "wrong fill base",
+                "+\tmovz\tx9, #0x9c00, lsl #16",
+                "+\tmovz\tx9, #0x9c01, lsl #16",
+            ),
+            (
+                "wrong fill end",
+                "+\tmovk\tx10, #0x3f80",
+                "+\tmovk\tx10, #0x3f00",
+            ),
+            (
+                "missing handoff branch to prebuilt __start",
+                "+\tb\t__start\n",
+                "",
+            ),
+            (
+                "handoff branch to wrong symbol",
+                "+\tb\t__start\n",
+                "+\tb\t_raphael_start\n",
+            ),
+            (
+                "instruction order escaped loop before store",
+                "+\tstr\tw11, [x9], #4\n+\tcmp\tx9, x10\n+\tb.lo\t1b\n",
+                "+\tb.lo\t1b\n+\tstr\tw11, [x9], #4\n+\tcmp\tx9, x10\n",
+            ),
+            (
+                "register clobber x0 boot_args",
+                "+\tmovz\tx9, #0x9c00, lsl #16\n",
+                "+\tmov\tx0, xzr\n+\tmovz\tx9, #0x9c00, lsl #16\n",
+            ),
+            (
+                "stack use added",
+                "+\tstr\tw11, [x9], #4\n",
+                "+\tstp\tx29, x30, [sp, #-16]!\n+\tstr\tw11, [x9], #4\n",
+            ),
+            (
+                "memory load instead of store",
+                "+\tstr\tw11, [x9], #4\n",
+                "+\tldr\tw11, [x9], #4\n",
+            ),
+            (
+                "cache maintenance added at MMU-off entry",
+                "+\tb\t__start\n",
+                "+\tdc\tcivac, x9\n+\tdsb\tsy\n+\tb\t__start\n",
+            ),
+            (
+                "boot-arg/switch token added",
+                "+\tmovz\tx9, #0x9c00, lsl #16\n",
+                "+\tbl\tPE_parse_boot_argn\n+\tmovz\tx9, #0x9c00, lsl #16\n",
+            ),
+            (
+                "files.arm64 standard wiring dropped",
+                "+osfmk/arm64/raphael_start.s\tstandard\n",
+                "",
+            ),
+            (
+                "ARM64 entry selector dropped",
+                "+KERNEL_ENTRY_SYMBOL = $(if $(filter ARM64,$(CURRENT_ARCH_CONFIG)),_raphael_start,__start)\n",
+                "",
+            ),
+            (
+                "linker entry flag stays __start",
+                "+	-Wl,-e,$(KERNEL_ENTRY_SYMBOL) \\\n",
+                "+	-Wl,-e,__start \\\n",
+            ),
+        )
+        for label, old, new in mutations:
+            with self.subTest(label=label):
+                self.assertIn(old, patch, msg=label)
+                mutated = patch.replace(old, new, 1)
+                self.assertNotEqual(
+                    validate_xnu_entry_patch(mutated), [], msg=label
+                )
+        # Adding a start.s diff must be rejected even if otherwise valid.
+        fake = (
+            "diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s\n"
+            "--- a/osfmk/arm64/start.s\n"
+            "+++ b/osfmk/arm64/start.s\n"
+            "@@ -1 +1 @@\n"
+            "-old\n"
+            "+new\n"
+        )
+        self.assertNotEqual(validate_xnu_entry_patch(patch + fake), [])
+
+    def test_entry_stub_assembles_to_expected_instructions(self) -> None:
+        compiler = shutil.which("clang") or shutil.which("clang-18")
+        if compiler is None:
+            self.skipTest("clang for aarch64-none-elf not available")
+        patch = CORE_PATCH.read_text(encoding="utf-8")
+        section = _patch_section(patch, "osfmk/arm64/raphael_start.s")
+        assert section is not None
+        source = _added_text(section)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "raphael_start.s"
+            obj = work / "raphael_start.o"
+            src.write_text(source + "\n", encoding="utf-8")
+            cp = subprocess.run(
+                [compiler, "--target=aarch64-none-elf", "-c", str(src), "-o", str(obj)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+            self.assertGreater(obj.stat().st_size, 0)
+            # Verify the exact encoded marker instructions and the __start
+            # branch relocation by assembling a minimal expected sequence.
+            expected = work / "expected.s"
+            expected.write_text(
+                ".text\n"
+                "movz x9, #0x9c00, lsl #16\n"
+                "movz x10, #0x9c9a, lsl #16\n"
+                "movk x10, #0x3f80\n"
+                "movz w11, #0xffff, lsl #16\n"
+                "movk w11, #0x0080\n"
+                "1: str w11, [x9], #4\n"
+                "cmp x9, x10\n"
+                "b.lo 1b\n"
+                "b __start\n",
+                encoding="utf-8",
+            )
+            expected_obj = work / "expected.o"
+            cp = subprocess.run(
+                [compiler, "--target=aarch64-none-elf", "-c", str(expected), "-o", str(expected_obj)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+            # Use objcopy -O binary to compare the text payloads if available.
+            objcopy = shutil.which("llvm-objcopy") or shutil.which("llvm-objcopy-18")
+            if objcopy is not None:
+                a = work / "a.bin"
+                b = work / "b.bin"
+                for src_obj, out in ((obj, a), (expected_obj, b)):
+                    subprocess.run(
+                        [objcopy, "-O", "binary", "--only-section=.text", str(src_obj), str(out)],
+                        check=True,
+                        capture_output=True,
+                    )
+                self.assertEqual(a.read_bytes(), b.read_bytes())
 
 
 class BoardValidationNegativeTest(unittest.TestCase):

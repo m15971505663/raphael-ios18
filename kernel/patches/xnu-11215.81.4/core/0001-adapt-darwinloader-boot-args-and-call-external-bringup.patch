@@ -27,31 +27,50 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
   0x9c000000 lies inside it. The external early-stage module writes the
   XNU_BOOT_ARGS blue stage and cleans the cache lines to PoC; the call is
   best-effort and never affects startup.
-- T-M1-34 earliest start.s stage markers: add pure-assembly physical
-  framebuffer fills at three provably safe cold-boot points:
-  XNU_START_ENTRY after start_first_cpu masks DAIF and before moving x0
-  (boot_args preserved) or replacing VBAR_EL1 (start.s:460-478; MMU/caches
-  off from boot/device entry.S:38-77, so Device-nGnRnE aligned stores need
-  no cache clean); XNU_START_MAP after both bootstrap V=P/KVA mappings are
-  built and dsb ish completes (start.s:533-542,560-625; MMU still off);
-  and XNU_START_MMU_ON after SCTLR_EL1_DEFAULT M/C/I + isb
-  (start.s:643-755), guarded by x21==0 so secondary/warm CPUs skip it and
-  using CTR_EL0.DminLine + dc civac + dsb sy + isb to clean the Write-Back
-  V=P framing (proc_reg.h:609,638,644,667-671,1148,1155,1614-1621;
-  caches_asm.s:423-437). The macros use only x9-x12, never touch stack or
-  load memory, preserve x0/x20-x25/lr/sp/EL/DAIF and add no boot-arg,
-  switch, delay or retry. Colors are the BGRX8888 words of the shared
-  early-stage table (XNU_START_ENTRY #ff0080 -> 0xffff0080, XNU_START_MAP
-  #80ff00 -> 0xff80ff00, XNU_START_MMU_ON #0080ff -> 0xff0080ff), synced
-  by tests/test_early_stage.py.
+- T-M1-34 earliest XNU kernel entry stage marker: the VMAPPLE build uses
+  Apple's prebuilt KDK start.o (osfmk/conf/files.arm64 marks start.s
+  "optional nos_arm_asm config_pmap_ppl"; nos_arm_asm is not defined by
+  config/MASTER.arm64.MacOSX and the KDK force-load supplies start.o), so
+  patching osfmk/arm64/start.s never reaches kernel.macho. Add
+  osfmk/arm64/raphael_start.s as the ARM64 linker entry (_raphael_start via
+  KERNEL_ENTRY_SYMBOL in makedefs/MakeInc.def) and branch to the prebuilt
+  __start. The stub paints XNU_START_ENTRY rose (#ff0080 -> BGRX8888 word
+  0xffff0080) at physical splash framebuffer [0x9c000000, 0x9c9a3f80) with
+  MMU/caches off using only x9/x10/w11 (aligned Device-nGnRnE word stores,
+  no stack or loads), preserving x0 boot_args, all other registers, SP, EL
+  and DAIF; no boot-arg, switch, delay or retry. The shared early-stage
+  table gains XNU_START_ENTRY; internal KDK start.o stages remain a
+  documented blind spot until arm_init's blue marker.
 
 Sources: pinned XNU commit above (osfmk/arm/arm_init.c:363,545-563,677;
 osfmk/arm64/start.s:229-232,460-478,481-486,533-542,560-625,643-755,795-813;
+osfmk/conf/files.arm64:51,57-70; makedefs/MakeInc.def:723-727;
 proc_reg.h:609,638,644,667-671,1148,1155,1614-1621;
 osfmk/arm64/caches_asm.s:423-437; Documentation/arch/arm64/booting.rst:75-86,
-160-176); T-M1-18 boot_args ABI verification. Verified by tools/xnu-tree
-verify and the macOS kernel CI build/link (T-M1-24/T-M1-32/T-M1-34).
+160-176); darwin-xnu-build 663906528d1c patches/15.0/link_kdk.patch and
+patches/README.md (KDK libVMAPPLE.os.RELEASE.a supplies start.o, no source
+instrumentation); T-M1-18 boot_args ABI verification. Verified by
+tools/xnu-tree verify and the macOS kernel CI build/link
+(T-M1-24/T-M1-32/T-M1-34).
 
+diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
+index 94fd4fdcd325f2c057d29839f1696f9f1f3a77a5..6165892ff18085c4d100f363b6c5d8eba2a9d01d 100644
+--- a/makedefs/MakeInc.def
++++ b/makedefs/MakeInc.def
+@@ -720,10 +720,12 @@ LD	= $(KC++) -nostdlib
+ # ctf_insert creates the CTF section.  It needs reserved padding in the
+ # headers for the load command segment and the CTF section structures.
+ #
++KERNEL_ENTRY_SYMBOL = $(if $(filter ARM64,$(CURRENT_ARCH_CONFIG)),_raphael_start,__start)
++
+ LDFLAGS_KERNEL_GEN = \
+ 	-nostdlib \
+ 	-fapple-kext \
+-	-Wl,-e,__start \
++	-Wl,-e,$(KERNEL_ENTRY_SYMBOL) \
+ 	-Wl,-sectalign,__TEXT,__text,0x1000 \
+ 	-Wl,-sectalign,__DATA,__common,0x1000 \
+ 	-Wl,-sectalign,__DATA,__bss,0x1000 \
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 index f96a24595c2abd134f7af2526b88808514d61252..079d436471ce7c45497fa91ab8cc0e056ebbd114 100644
 --- a/osfmk/arm/arm_init.c
@@ -142,49 +161,41 @@ index f96a24595c2abd134f7af2526b88808514d61252..079d436471ce7c45497fa91ab8cc0e05
  	machine_startup(args);
  }
  
-diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
-index d491b9151855141aeb9e309820a9ee3dad8e4cec..caba8b97b86483e58be1ad8efb0381b51d73573f 100644
---- a/osfmk/arm64/start.s
-+++ b/osfmk/arm64/start.s
-@@ -40,7 +40,24 @@
- #include <arm/pmap.h>
- #endif /* __ARM_KERNEL_PROTECT__ */
- 
--
+diff --git a/osfmk/arm64/raphael_start.s b/osfmk/arm64/raphael_start.s
+new file mode 100644
+index 0000000000000000000000000000000000000000..54c94de71de3827f2165e36f319c72b4d35cea80
+--- /dev/null
++++ b/osfmk/arm64/raphael_start.s
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
 +/*
-+ * raphael-ios18 T-M1-34 earliest XNU start.s stage markers.
++ * raphael-ios18 T-M1-34 earliest XNU kernel entry stage marker.
 + *
-+ * Writes the logical stage colors from the shared early-stage table
-+ * (drivers/common/early-stage/include/raphael_early_stage.h) in the sourced
-+ * BGRX8888 scanout order to the ABL continuous-splash framebuffer
-+ * (boards/raphael/board.toml [display].early_fb_*, 1080x2340, stride 4320,
-+ * active frame [0x9c000000, 0x9c9a3f80) = 0x9a3f80 bytes).  The inline
-+ * immediate words mirror that single source and are test-synced by
-+ * tests/test_early_stage.py:
-+ *   XNU_START_ENTRY  #ff0080 -> 0xffff0080
-+ *   XNU_START_MAP    #80ff00 -> 0xff80ff00
-+ *   XNU_START_MMU_ON #0080ff -> 0xff0080ff
-+ * The fill loops use only x9/x10/w11 (plus x12 in the cached clean loop) as
-+ * scratch, never touch the stack or load from memory, issue only
-+ * 4-byte-aligned word stores, and preserve x0 (boot_args at entry), x20-x25,
-+ * lr, sp, EL and DAIF.  No boot-arg, switch, delay or retry is added.
++ * On the VMAPPLE build pinned by darwin-xnu-build the macOS KDK force-loads
++ * Apple's prebuilt start.o (libVMAPPLE.os.RELEASE.a): osfmk/arm64/start.s
++ * is marked "optional nos_arm_asm config_pmap_ppl" in osfmk/conf/files.arm64
++ * and nos_arm_asm is not defined by config/MASTER.arm64.MacOSX, so the
++ * open-source start.s is not compiled into kernel.macho.  The first
++ * open-source-controlled instruction that actually executes is therefore the
++ * kernel entry symbol selected by the linker.  Set the ARM64 entry to
++ * _raphael_start in makedefs/MakeInc.def and hand off to Apple's prebuilt
++ * __start after painting the earliest diagnostic color.
++ *
++ * Writes the XNU_START_ENTRY rose stage (#ff0080 -> BGRX8888 word
++ * 0xffff0080) to the ABL continuous-splash framebuffer at physical
++ * [0x9c000000, 0x9c9a3f80) (boards/raphael/board.toml [display]
++ * early_fb_*, 1080x2340 stride 4320).  MMU/caches are off at kernel entry
++ * (boot/device never writes SCTLR_EL1/TCR): the 4-byte-aligned physical
++ * V=P word stores are Device-nGnRnE and visible without cache maintenance.
++ * Only x9/x10/w11 are clobbered (caller-saved scratch), no stack or memory
++ * loads are used, and x0 (boot_args) plus x1-x8, x12-x30, SP, EL and DAIF
++ * are preserved for Apple's prebuilt __start.  No boot-arg, switch, delay
++ * or retry is added.
 + */
- 
- .macro MSR_VBAR_EL1_X0
- #if defined(KERNEL_INTEGRITY_KTRR)
-@@ -469,6 +486,25 @@ LEXT(start_first_cpu)
- 	msr		OSLAR_EL1, xzr
- 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
- 
-+	/*
-+	 * raphael-ios18 T-M1-34 earliest safe XNU marker (XNU_START_ENTRY,
-+	 * rose #ff0080 -> BGRX word 0xffff0080).  MMU/caches are still off:
-+	 * boot/device never writes SCTLR_EL1/TCR and enters via the arm64
-+	 * Image protocol with MMU off; physical V=P word stores are
-+	 * Device-nGnRnE and need no cache clean.  No stack is used, DAIF is
-+	 * masked, the boot-chain VBAR is still active and x0 (boot_args) is
-+	 * preserved for the move below.
-+	 */
++	.text
++	.p2align 2
++	.globl _raphael_start
++_raphael_start:
 +	movz	x9, #0x9c00, lsl #16
 +	movz	x10, #0x9c9a, lsl #16
 +	movk	x10, #0x3f80
@@ -194,73 +205,16 @@ index d491b9151855141aeb9e309820a9ee3dad8e4cec..caba8b97b86483e58be1ad8efb0381b5
 +	str	w11, [x9], #4
 +	cmp	x9, x10
 +	b.lo	1b
-+
- 	mov		x20, x0
- 	mov		x21, #0
- 
-@@ -621,6 +657,21 @@ Lkernelcache_base_found:
- 	/* Ensure TTEs are visible */
- 	dsb		ish
- 
-+	/*
-+	 * raphael-ios18 T-M1-34 XNU_START_MAP marker (lime #80ff00 -> BGRX
-+	 * word 0xff80ff00): both the V=P and KVA bootstrap mappings are built
-+	 * and visible, the MMU is still off.  Physical write uses x9/x10/w11
-+	 * only; x20-x25 and lr (arm_init KVA) are preserved for common_start.
-+	 */
-+	movz	x9, #0x9c00, lsl #16
-+	movz	x10, #0x9c9a, lsl #16
-+	movk	x10, #0x3f80
-+	movz	w11, #0xff80, lsl #16
-+	movk	w11, #0xff00
-+1:
-+	str	w11, [x9], #4
-+	cmp	x9, x10
-+	b.lo	1b
- 
- 	b		common_start
- 
-@@ -748,6 +799,43 @@ common_start:
- 	MSR_SCTLR_EL1_X0
- 	isb		sy
- 
-+	/*
-+	 * raphael-ios18 T-M1-34 XNU_START_MMU_ON marker (azure #0080ff ->
-+	 * BGRX word 0xff0080ff): SCTLR_EL1_DEFAULT (M/C/I) is active and the
-+	 * TTBR0 V=P Write-Back bootstrap map is live.  Only the cold-boot CPU
-+	 * (x21 == 0) paints; secondary/warm CPUs sharing common_start have
-+	 * x21 != 0 and must not overwrite the stage.  The cached fill cleans
-+	 * the written lines to PoC and preserves x0/x1 for the optional SCTLR
-+	 * readback below.
-+	 */
-+	cbnz	x21, Lraphael_skip_start_marker
-+	movz	x9, #0x9c00, lsl #16
-+	movz	x10, #0x9c9a, lsl #16
-+	movk	x10, #0x3f80
-+	movz	w11, #0xff00, lsl #16
-+	movk	w11, #0x80ff
-+1:
-+	str	w11, [x9], #4
-+	cmp	x9, x10
-+	b.lo	1b
-+	mrs	x12, ctr_el0
-+	ubfx	x12, x12, #16, #4
-+	mov	x9, #4
-+	lsl	x12, x9, x12
-+	movz	x9, #0x9c00, lsl #16
-+	sub	x10, x12, #1
-+	bic	x9, x9, x10
-+	movz	x10, #0x9c9a, lsl #16
-+	movk	x10, #0x3f80
-+2:
-+	dc	civac, x9
-+	add	x9, x9, x12
-+	cmp	x9, x10
-+	b.lo	2b
-+	dsb	sy
-+	isb
-+Lraphael_skip_start_marker:
-+
- #if !VMAPPLE
- 	MOV64   x1, SCTLR_EL1_DEFAULT
- 	cmp		x0, x1
++	b	__start
+diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
+index 08e03e5ff0c57cc3b4fe747df273b8dbd695e6eb..c3d470b26e3ec91b12d4cdf981f1a835c69e6d91 100644
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -61,6 +61,7 @@ osfmk/arm64/gxf_exceptions.s	optional nos_arm_asm
+ osfmk/arm64/lowmem_vectors.c	standard
+ osfmk/arm64/sleh.c			standard
+ osfmk/arm64/start.s	optional nos_arm_asm config_pmap_ppl
++osfmk/arm64/raphael_start.s	standard
+ osfmk/arm64/pinst.s	optional nos_arm_asm
+ osfmk/arm64/cswitch.s	optional nos_arm_asm
+ osfmk/arm/machine_cpuid.c	standard

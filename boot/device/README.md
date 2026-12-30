@@ -380,18 +380,6 @@ colors are logical RGB encoded to BGRX8888 words — see the T-M1-33 section):
 | `raphael_device_stage1` entered (T-M1-32; persistent through handoff/prepare; storage failure = green + red band) | `BOOT_STAGE1_READY` green `#00ff00` / `0xff00ff00` |
 | stage1 prepare passed, immediately before XNU jump (`device_stage1_prepared` callback, T-M1-32) | `BOOT_STAGE1_PREPARED` light green `#80ff80` / `0xff80ff80` |
 
-XNU `start.s` earliest markers (T-M1-34, `core/0001` patch; same BGRX8888
-encoding, written by pure-assembly loops in `osfmk/arm64/start.s`; detailed
-safety proof and pinned line numbers in
-`drivers/common/early-stage/README.md`):
-
-| XNU start.s event | Marker / logical color / BGRX word |
-| --- | --- |
-| `start_first_cpu` after `DAIFSet` and before `mov x20,x0`/`VBAR_EL1` rewrite (MMU/caches off, x0 boot_args preserved) | `XNU_START_ENTRY` rose `#ff0080` / `0xffff0080` |
-| both bootstrap V=P/KVA mappings built + `dsb ish` (MMU still off) | `XNU_START_MAP` lime `#80ff00` / `0xff80ff00` |
-| `SCTLR_EL1_DEFAULT` M/C/I + `isb` (cold boot `x21==0` only; cached stores cleaned to PoC) | `XNU_START_MMU_ON` azure `#0080ff` / `0xff0080ff` |
-| `arm_init()` entry before slide rebase/`PE_init_platform()`/`arm_vm_init()` (T-M1-32, V=P Write-Back + cache clean) | `XNU_BOOT_ARGS` blue `#0000ff` / `0xff0000ff` |
-
 Any boot-chain validation failure in `raphael_device_main` calls
 `raphael_device_stage_fail()`, which draws a red failure stripe over the first
 128 rows of the active frame while preserving the last successful stage color
@@ -487,54 +475,36 @@ test scans the ELF executable sections and a mutation removing
   error.
 - Coverage/limits: exceptions after vector installation during boot-chain C
   code/stage1/jump are caught with exact register context (at EL1 via our
-  table; at EL2 XNU `start.s` does not overwrite `VBAR_EL2`, so an EL2 fault
-  during XNU start is also caught). Before vector installation only the tiny
-  entry prologue (DAIF masked, stack/BSS setup) relies on ABL's vector. Once
-  XNU `start.s` runs at EL1 it overwrites `VBAR_EL1` with its own
-  `LowExceptionVectorBase` spin loop; a fault there leaves the last marker
-  color on screen until watchdog. T-M1-34 narrows that blind spot with
-  `XNU_START_ENTRY`/`XNU_START_MAP`/`XNU_START_MMU_ON` before the `arm_init`
-  blue marker; the tiny pre-marker window (between the XNU jump and the
-  first marker after `DAIFSet`) still relies on the boot-chain VBAR/EL2
-  vectors, and there is no fault page while XNU's low vectors are active.
-  No new boot-arg/switch exists.
+  table; at EL2 KDK `start.o`/XNU `start.s` do not overwrite `VBAR_EL2`, so
+  an EL2 fault during XNU start is also caught). Before vector installation
+  only the tiny entry prologue (DAIF masked, stack/BSS setup) relies on
+  ABL's vector. On the pinned VMAPPLE build Apple's KDK force-loads prebuilt
+  `start.o` and never compiles `osfmk/arm64/start.s` (`optional nos_arm_asm
+  config_pmap_ppl`; `nos_arm_asm` absent from `MASTER.arm64.MacOSX`), so
+  T-M1-34 adds the linker entry stub `osfmk/arm64/raphael_start.s`
+  (`KERNEL_ENTRY_SYMBOL = _raphael_start`). It paints `XNU_START_ENTRY` rose
+  physically before branching to the prebuilt `__start`; the boot-chain
+  vectors still cover any fault before KDK swaps `VBAR_EL1` (including an
+  EL2 fault). Once KDK `start.o` installs its own `LowExceptionVectorBase`
+  spin loop, a fault leaves rose on screen until watchdog; the `arm_init`
+  entry marker paints `XNU_BOOT_ARGS` blue once compiled XNU code is reached.
+  KDK `start.o` internal page-table/MMU-on stages cannot be instrumented
+  from open-source patches; rose-to-blue is the finest source-controlled
+  coverage. No new boot-arg/switch exists.
 
 Observation: after `fastboot boot`, a solid screen color, a color + red top
 stripe, a failure-reason color + red top stripe, or the black/white 12x20
 fault page identifies the last completed checkpoint/failure class or the
-exact exception context. T-M1-16 retry-7 confirmed the T-M1-33 boot chain
-reaches `BOOT_STAGE1_PREPARED` light green and stays there (old kernel
-`0deb8c00…` predated T-M1-33 BGRX changes and had no usable start.s marker).
-T-M1-34 rebuilds the kernel with the BGRX early-stage table and adds the
-`XNU_START_ENTRY` rose / `XNU_START_MAP` lime / `XNU_START_MMU_ON` azure /
-`XNU_BOOT_ARGS` blue sequence. Retry-8 observation procedure:
-
-1. Confirm the new kernel artifact manifest `git_commit` includes T-M1-34
-   and hashes match the CI run; rebuild the device daily image with the
-   existing boot chain and layout parameters (new kernel changes flattened
-   size/entry offset/layout values derived by `boot/device/macho.py`, so
-   re-derive `xnu-virt-base`/`top-of-kernel-data`/entry offset as in
-   retry-7, do not reuse old offsets blindly).
-2. High-frame-rate camera (30–60 fps, pre-boot 2 s, through boot +25 s)
-   covering the whole screen; read the **stable final color** because the
-   per-stage fills are fast and intermediate colors may fall between frames.
-   The expected progression is light green `BOOT_STAGE1_PREPARED` -> rose
-   `XNU_START_ENTRY` -> lime `XNU_START_MAP` -> azure `XNU_START_MMU_ON` ->
-   blue `XNU_BOOT_ARGS` -> magenta `XNU_CLOCK_RPMH` -> orange
-   `XNU_PLATFORM` -> purple `XNU_CPU` -> teal `XNU_READY`.
-3. Interpretation of a stall: rose only = stalled/faulted between
-   `start_first_cpu` entry and bootstrap mapping completion (MMU off); lime
-   only = stalled between mapping `dsb ish` and SCTLR enable/isb; azure only
-   = stalled after MMU/cache enable before `arm_init` entry (start.s low
-   vector/tunables/ret); blue = `arm_init` entered, stalled before bringup
-   clock; later colors map to the corresponding bringup stage. A fault page
-   is only possible before start.s replaces `VBAR_EL1` (entry marker runs
-   before the rewrite; EL2 faults remain caught by the boot-chain
-   `VBAR_EL2` while XNU start.s runs at EL2); after the rewrite a fault
-   leaves the last marker color (no fault page). Decode any 12x20 grid with
-   `tools/decode-stage-fault.py`.
-4. See no color at all: ABL did not hand off or the display pipeline is not
-   scanning out the splash region. One attempt per change; stop on failure.
+exact exception context. Expected T-M1-34 progression after light-green
+`BOOT_STAGE1_PREPARED` is rose `XNU_START_ENTRY` (linker entry stub reached;
+persists through the uninstrumented KDK `start.o` startup/low-vector spin)
+then blue `XNU_BOOT_ARGS` (`arm_init` reached). Staying light green means
+the XNU entry marker was not reached; rose with no blue localizes the stall
+inside KDK `start.o` before `arm_init`; the 12x20 fault page before rose
+means an exception before KDK overwrites `VBAR_EL1`. Read the screen with a
+high-frame-rate capture and decode any fault page. Seeing no color means
+either ABL did not hand off to `raphael_device_entry` or the
+continuous-splash display pipeline is not scanning out this region.
 
 ## Build and integration
 

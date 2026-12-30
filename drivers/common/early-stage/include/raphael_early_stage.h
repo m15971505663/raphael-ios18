@@ -2,13 +2,13 @@
 /*
  * Shared early boot stage display for the ABL continuous-splash framebuffer
  * (T-M1-31, T-M1-32, BGRX color order + machine-readable fault page T-M1-33,
- * XNU start.s earliest markers T-M1-34).
+ * earliest XNU kernel entry marker T-M1-34).
  * Single source of truth for the stage enum, logical RGB stage/failure
  * colors, the BGRX8888 pixel encoder, failure-reason colors, the fault-page
  * record codec/painter and bounded framebuffer writer used by the
- * self-developed device boot chain (boot/device), the XNU start.s assembly
- * markers (test-synced BGRX words) and the XNU bring-up glue
- * (drivers/board/raphael/bringup) plus the earliest XNU arm_init entry
+ * self-developed device boot chain (boot/device), the XNU linker entry stub
+ * (osfmk/arm64/raphael_start.s, test-synced BGRX word) and the XNU bring-up
+ * glue (drivers/board/raphael/bringup) plus the earliest XNU arm_init entry
  * marker.
  *
  * Design constraints:
@@ -40,16 +40,15 @@
  *     (osfmk/arm/io_map.c:88-135,
  *     osfmk/arm64/machine_routines.c:1788-1794), so volatile word stores are
  *     uncached Device writes directly visible to display DMA;
- *   - the T-M1-34 XNU start.s markers at start_first_cpu entry and after the
- *     bootstrap V=P/KVA page tables run with the MMU/caches off: physical
- *     V=P word stores are Device-nGnRnE and directly visible (no stack, no
- *     cache clean). The post-SCTLR marker and the T-M1-32 arm_init entry
- *     marker run after XNU start.s enables caches/MMU and write the
- *     framebuffer through the TTBR0 V=P identity mapping, which is normal
- *     Write-Back cacheable (start.s:585-619, proc_reg.h:1614-1621
- *     ARM_TTE_BOOT_BLOCK / MAIR_WRITEBACK). Those paths therefore
- *     clean+invalidate each written cache line to PoC via CTR_EL0.DminLine
- *     and `dc civac`/`dsb sy` before returning.
+ *   - the T-M1-34 XNU kernel entry stub runs before Apple's prebuilt KDK
+ *     start.o with the MMU/caches still off: physical V=P word stores are
+ *     Device-nGnRnE and directly visible, so no cache maintenance is done;
+ *   - the T-M1-32 XNU arm_init entry marker runs after XNU start.s enables
+ *     caches/MMU and writes the framebuffer through the TTBR0 V=P identity
+ *     mapping, which is normal Write-Back cacheable (start.s:585-619,
+ *     proc_reg.h:1614-1621 ARM_TTE_BOOT_BLOCK / MAIR_WRITEBACK). That one
+ *     path therefore cleans+invalidates each written cache line to PoC via
+ *     CTR_EL0.DminLine and `dc civac`/`dsb sy` before returning.
  */
 #ifndef RAPHAEL_EARLY_STAGE_H
 #define RAPHAEL_EARLY_STAGE_H
@@ -72,15 +71,10 @@ extern "C" {
  *                                              (locate storage/prepare)
  *   BOOT_STAGE1_PREPARED light green 0x80FF80  stage1 prepare passed, about
  *                                              to jump to XNU
- *   XNU_START_ENTRY      rose        0xFF0080  start.s start_first_cpu entry
- *                                              marker (MMU/caches off,
- *                                              boot_args x0 preserved)
- *   XNU_START_MAP        lime        0x80FF00  V=P + KVA bootstrap mapping
- *                                              built and dsb ish complete
- *                                              (MMU still off)
- *   XNU_START_MMU_ON     azure       0x0080FF  SCTLR_EL1 M/C/I enabled and
- *                                              isb complete (cold boot
- *                                              only; cached write cleaned)
+ *   XNU_START_ENTRY      rose        0xFF0080  XNU linker entry
+ *                                              _raphael_start reached before
+ *                                              KDK start.o (MMU/caches off,
+ *                                              x0 boot_args preserved)
  *   XNU_BOOT_ARGS        blue        0x0000FF  XNU arm_init entry reached /
  *                                              boot_args accepted in raphael
  *                                              bringup (written twice;
@@ -100,15 +94,13 @@ enum raphael_early_stage {
     RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY = 3,
     RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED = 4,
     RAPHAEL_EARLY_STAGE_XNU_START_ENTRY = 5,
-    RAPHAEL_EARLY_STAGE_XNU_START_MAP = 6,
-    RAPHAEL_EARLY_STAGE_XNU_START_MMU_ON = 7,
-    RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS = 8,
-    RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH = 9,
-    RAPHAEL_EARLY_STAGE_XNU_PLATFORM = 10,
-    RAPHAEL_EARLY_STAGE_XNU_CPU = 11,
-    RAPHAEL_EARLY_STAGE_XNU_READY = 12,
-    RAPHAEL_EARLY_STAGE_FAILURE = 13,
-    RAPHAEL_EARLY_STAGE_COUNT = 14
+    RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS = 6,
+    RAPHAEL_EARLY_STAGE_XNU_CLOCK_RPMH = 7,
+    RAPHAEL_EARLY_STAGE_XNU_PLATFORM = 8,
+    RAPHAEL_EARLY_STAGE_XNU_CPU = 9,
+    RAPHAEL_EARLY_STAGE_XNU_READY = 10,
+    RAPHAEL_EARLY_STAGE_FAILURE = 11,
+    RAPHAEL_EARLY_STAGE_COUNT = 12
 };
 
 /*
