@@ -285,10 +285,11 @@
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 用户决策 2026-12-28：SSH/recovery 用户态载荷延后至 M2，不阻塞 M1 Gate |
-| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | doing | T-M1-04, T-M1-09～14, T-M1-23～29, T-M1-PRE-01 | 2026-12-30 用户确认；retry-1 无 FDT→OKAY 无交接（`51b5fed`）；retry-2 stock base FDT #0→ABL Load Error（`8b35d33`）；T-M1-29 已验收（`b77ecb5`，RAPHAEL-specific FDT 镜像 5,738,496 B sha256 `5d35857e…`），现重新派发 retry-3 单次 RAM 冒烟（仅 `fastboot boot`，不写闪存） |
+| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-23～30, T-M1-PRE-01 | 2026-12-30 用户确认；retry-1 无 FDT→OKAY 无交接（`51b5fed`）；retry-2 base FDT→Load Error（`8b35d33`）；retry-3 RAPHAEL FDT→ABL 接受并离开 fastboot，但 post-handoff 复位回持久旧 iOS、无新日志（`6c81236`）；待 T-M1-30 早期日志/诊断后重试 |
 | T-M1-27 | 引导链 XNU 镜像布局修复（Mach-O 段加载/flatten + boot_args/ADT 可映射重排） | done | T-M1-16 阻塞取证（`3484110`） | Mach-O 段 flatten（BSS/入口/哈希/manifest 校验）+ boot_args/ADT 可映射重排 + host tests/mutation + 真实 kernel artifact 构建/映射验证（已验收 `50d3c17`） |
 | T-M1-28 | ABL boot handoff 兼容修复（appended FDT 单变量 + 证据化镜像布局） | done | T-M1-16 retry-1（`51b5fed`） | stock 只读解析确认 appended FDT；device target 显式 `--fdt` + gzip 后追加/校验/manifest；真实 kernel 重建镜像 5,517,312 B sha256 `68b34ab6…`，仅 kernel_size/id 变化；host tests/mutation 通过（已验收 `c5f0efb`）；ABL 真机接受度待 T-M1-16 |
-| T-M1-29 | RAPHAEL-specific FDT 生成/叠加与镜像构建（FDT 兼容性单变量） | done | T-M1-16 retry-2（`8b35d33`）, T-M1-28（`c5f0efb`） | stock base + dtbo #15 overlay 生成 RAPHAEL FDT（717,892 B sha256 `12e9f21d…`，board-id 0x28/msm-id 0x153/2042 节点等）并纳入 device manifest/校验；镜像 5,738,496 B sha256 `5d35857e…`，双构建一致（已验收 `b77ecb5`）；ABL 真机接受度待 T-M1-16 |
+| T-M1-29 | RAPHAEL-specific FDT 生成/叠加与镜像构建（FDT 兼容性单变量） | done | T-M1-16 retry-2（`8b35d33`）, T-M1-28（`c5f0efb`） | stock base + dtbo #15 overlay 生成 RAPHAEL FDT（717,892 B sha256 `12e9f21d…`，board-id 0x28/msm-id 0x153/2042 节点等）并纳入 device manifest/校验；镜像 5,738,496 B sha256 `5d35857e…`，双构建一致（已验收 `b77ecb5`）；retry-3 证明 ABL 接受并离开 fastboot |
+| T-M1-30 | Post-handoff 早期可观测性：root mount 前 USB 内核日志通道/阶段诊断 | doing | T-M1-16 retry-3（`6c81236`）、T-M1-24/26/27/29 | 把 USB DWC3/CDC-ECM + kernel-log UDP 5140 sink 在 XNU 安全可达的最早阶段启动/刷新（目标：`bsd_init` root mount 前，务必先证明 IOKit/thread/DMA 可用），使 bringup/root mount 前日志可见；更新 XNU 补丁/series/verify、host tests/mutation、kernel CI；不接触设备 |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
@@ -309,7 +310,7 @@
 - [x] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14，验收 commit `32d5319`/`57317fe`/`61e2f94`/`eef349a`/`a01be3f`）
 - 延期至 M2（2026-12-28 用户决策，非 M1 Gate）：最小 recovery 诊断载荷 init/网络/SSH（`T-M1-15`）；M1 保留 USB ECM + 内核日志 UDP 5140（T-M1-14）
 - [x] 真机胶水任务线完成：`T-M1-23` 已验收（`dae4ac0`，引导镜像/ABL 入口）；`T-M1-24` 已验收（`f68e6b5`，kernel CI run `52438770108`）；`T-M1-25` 已验收（`e6273b4`，kernel CI run `52456949721`，UFS/HFS+ 只读挂载胶水）；`T-M1-26` 已验收（`cb8d22f`，kernel CI run `52469188788`，USB/ECM/UDP 5140 日志胶水）
-- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16 retry-1 无 FDT→OKAY 无交接；retry-2 stock base FDT #0→ABL Load Error；T-M1-29 RAPHAEL-specific FDT 已验收，待 retry-3 单次验证）
+- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16 retry-3 RAPHAEL FDT 后 ABL 已接受并离开 fastboot，但 post-handoff 复位回持久旧 iOS、无新日志；待 T-M1-30 早期可观测性后诊断重试）
 
 ---
 
@@ -572,7 +573,7 @@
 
 ### T-M1-16 — M1 RAM 启动冒烟与 Gate 证据
 
-- **状态**：doing（2026-12-30 用户确认；retry-1 无 FDT→OKAY 无交接（`51b5fed`）；retry-2 stock base FDT #0→ABL `Booting FAILED: Load Error`（`8b35d33`）；`T-M1-29` 已验收 `b77ecb5`，生成 RAPHAEL-specific FDT 单变量镜像 5,738,496 B sha256 `5d35857e…`；现派发 retry-3 单次 RAM-only `fastboot boot`；不写闪存；SSH 延后至 M2）
+- **状态**：blocked（2026-12-30 用户确认；retry-1 无 FDT→OKAY 无交接（`51b5fed`）；retry-2 stock base FDT #0→Load Error（`8b35d33`）；retry-3 RAPHAEL FDT→ABL `Booting OKAY`、fastboot USB t≈6.59s 断开（Load Error 解除），但 t≈17.69s 重新枚举持久旧 iOS `1209:0001`，无新内核 USB/0525:a4a1、UDP 5140 仅旧系统日志（新内核标记 0），说明 post-handoff 阶段复位；未写闪存/持久 boot 未变/设备当前运行旧 iOS；证据 `../调试记录/2026-12-30-m1-ram-smoke/retry-3/`、提交 `6c81236`；因 root mount 前无早期日志出口无法区分 ABL 跳转异常/引导链失败/XNU early panic；需先 `T-M1-30` 早期可观测性，之后再单变量重试；SSH 延后至 M2）
 - **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01（SSH/T-M1-15 已移出 M1 Gate）
 - **目标**：在真机上用 `fastboot boot` 临时启动完成 M1 Gate 验证并归档证据：自研引导链进入 XNU 内核日志、USB 日志/UDP 5140、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic；SSH 验证移至 M2。
 - **范围**：
@@ -801,10 +802,27 @@
 
 ---
 
+### T-M1-30 — Post-handoff 早期可观测性：root mount 前 USB 内核日志通道/阶段诊断
+
+- **状态**：doing（2026-12-30 主控派发；来源：T-M1-16 retry-3 `6c81236` / `../调试记录/2026-12-30-m1-16...` 实际 `../调试记录/2026-12-30-m1-ram-smoke/retry-3/`）
+- **依赖**：T-M1-16 retry-3 阻塞取证, T-M1-24（kernel-log/ring）, T-M1-26（USB glue）, T-M1-27/29（布局/FDT）
+- **目标**：在 XNU 安全可达的最早阶段启动 USB DWC3/CDC-ECM + kernel-log UDP 5140 sink（目标：`bsd_init` 中 root mount 前），使 `raphael_kernel_bringup` 的 ring 日志及 root mount 前/期间日志能够输出到主机，定位 retry-3 的 post-handoff 复位点；不接触设备、不执行 `fastboot boot`。
+- **范围**：
+  - 读 pinned XNU `bsd/kern/bsd_init.c`（当前 patch `core/0004` 在 mountroot 后调用 `raphael_kernel_usb_start`）与 IOKit/thread/DMA 证据（`osfmk/kern/kern_start.c`/IOKit 初始化次序、`IOCreateThread`/`IOMallocContiguous`/`ml_io_map`/`SecureDT` 可用点），确定最早安全位置（候选：`bsd_init` 完成 `bsd_bufferinit`/`IOKitInitializeTime`/`vfsinit` 后、调用 `raphael_kernel_mount_root`/`vfs_mountroot` 之前；或证明必须更早/更晚并说明依据）。
+  - 实现 root mount 前日志通道：调整 `kernel/patches/.../core/0004-*.patch`（遵循“改原补丁而非叠新补丁”，经 `tools/xnu-tree` 提交/导出/verify，保持 `.license`/series 干净）或必要的 USB glue 最小改动（不改已验收可移植 API/行为，若必须改动先说明；保持单一路径，不保留重复启动/无需要的开关；不新增 boot-arg/诊断开关），在安全点启动 USB glue 并 flush `kernel-log` ring（包含 bringup/boot_args/clock/platform/cpu 等既有日志），确保 USB 启动/输出失败不阻止 XNU 继续 root mount，且不影响已验收的 USB/UDP 行为；host 测试/mutation 覆盖调用位置/失败不吞/重复调用/幂等/无新开关；构建/本地对象/符号/marker 检查；`tools/xnu-tree verify` 可复现。
+  - 若 root mount 前 `IOCreateThread`/DMA/IOKit 尚不可用，给出源码证据并实现替代的最小轮询/同步发送路径（复用既有 `sm8150_usb_xfer`/`sm8150_usb_glue` 可移植逻辑，不臆造硬件序列/延迟），或明确报告该路径阻塞点并提交最小安全诊断方案（如 boot chain stage 可观测方式）供主控决策，不伪造可运行。
+  - 确保 kernel CI 成功、manifest validate OK、12 模块 marker 保持、无私有内容入库；更新 `kernel/subsystems/{core-kernel,usb}.manifest`/模块 README/`pins/xnu.toml` 引用（如需行号更新）、`docs/STATUS.md`/`docs/SUBSYSTEMS.md`；不改 `docs/TASKS.md`。
+- **非目标**：不接触设备/不 `fastboot boot`/不写闪存（验证仍由 T-M1-16 retry-4 执行）；不改 root mount/UFS 语义；不改 display/touch/GPU；不把 MAC/私有值写入日志/仓库；不弱化现有检查/安全策略。
+- **验收**：
+  - `./tools/check` 全绿、`./tools/build drivers` 通过、`tools/xnu-tree verify` 通过、kernel CI 成功且 manifest validate OK；host tests/mutation 能捕获回归（如日志在 root mount 前未 flush/失败吞掉/重复输出/新增未登记开关）；源码/证据清晰说明启动时机安全性；未测真机项登记。
+- **证据**：验收后由主控回填 commit、CI run、kernel/补丁/树哈希、测试输出与证据路径。
+
+---
+
 ### T-M1-待决/风险登记
 
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证；2026-12-30 已在用户确认下完成主机侧镜像构建/校验，首轮因 T-M1-27 两项布局阻塞未 boot，T-M1-27 验收后 retry-1 一次 boot 返回 OKAY 但 ABL 未完成镜像交接（UDP 0 包/USB 未枚举，仍 fastboot；未写闪存），待 T-M1-28 修复后再单次重试。
-- **T-M1-16 阻塞（2026-12-30）**：第一轮阻塞（boot_args/ADT 映射 + kernel.macho raw 平铺）由 T-M1-27 `50d3c17` 修复；retry-1（无 FDT）`Booting OKAY` 但无交接 → T-M1-28 `c5f0efb` 增加 appended FDT；retry-2（stock base FDT #0）ABL `Booting FAILED: Load Error`（`8b35d33`）；T-M1-29 `b77ecb5` 已生成 RAPHAEL-specific FDT 单变量镜像并验收，待 T-M1-16 retry-3 单次验证；若仍失败下一变量为 `ramdisk_addr=0x800000`/合法 ramdisk 段，之后才评估加载基址；另需注意 root mount 前无早期日志出口（评估项）与 host USB ECM MAC/日志帧目的 peer MAC 对齐（临时 NM profile 可绑定 UDP 5140；无 sudo/CAP_NET_ADMIN 限制已由 NM profile 方案规避）。
+- **T-M1-16 阻塞（2026-12-30）**：第一轮阻塞（boot_args/ADT 映射 + kernel.macho raw 平铺）由 T-M1-27 `50d3c17` 修复；retry-1（无 FDT）`Booting OKAY` 但无交接 → T-M1-28 `c5f0efb` 增加 appended FDT；retry-2（stock base FDT #0）ABL `Load Error`（`8b35d33`）；T-M1-29 `b77ecb5` RAPHAEL FDT 使 ABL 接受并离开 fastboot（retry-3 `6c81236`），但 post-handoff 复位回持久旧 iOS（无新内核 USB/UDP 日志）；因 root mount 前无早期日志出口无法定位阶段，先 `T-M1-30` 早期 USB 日志/阶段诊断，之后才重试 T-M1-16；若仍失败后续单变量为 `ramdisk_addr=0x800000`/合法 ramdisk 段、装载基址核查等；host USB ECM 临时 NM profile 可绑定 UDP 5140（已规避无 sudo/CAP_NET_ADMIN）。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 已拆分为 `T-M2-01`（ABI/payload 契约与 ADR）→ `T-M2-02`（原 T-M1-15 最小诊断载荷实现），见第 6 节。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；2026-12-30 用户在设备上线后确认派发，执行会完成主机侧镜像构建/校验但按停止条件未执行真机 boot，源码级确认两项必现阻塞：`boot_args`/ADT 落在 XNU bootstrap 映射之前 + `kernel.macho` 未按 Mach-O 段加载/flatten；修复任务 `T-M1-27`，验收后重新进入 `T-M1-16` RAM 冒烟。另：早期 root-mount 前日志出口与 host USB ECM 网络配置（无 sudo/CAP_NET_ADMIN）需在重试前确认。
 - **真机胶水任务线与进度（2026-12-29）**：`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，受控 RAM-only `ram-boot`，mock 测试，未执行真机）；`T-M1-22` 已验收（`57cfdae`，host 合成后端串接 platform/clock/CPU/UFS/USB 初始化序列）；主控已拆分真机胶水线：`T-M1-23` 已验收（`dae4ac0`，真机引导镜像布局与 ABL→引导链入口集成）→ `T-M1-24` 已验收（`f68e6b5`，kernel CI run `52438770108` 成功；仓库 2026-12-29 改公开后标准 runner 免费，历史 billing 阻塞解除）→ `T-M1-25` 已验收（`e6273b4`，kernel CI run `52456949721` 成功，UFS/HFS+ 只读挂载胶水）→ `T-M1-26` 已验收（`cb8d22f`，kernel CI run `52469188788` 成功，USB DWC3/CDC-ECM + UDP 5140 日志胶水）；四张真机胶水任务已全部验收；`T-M1-16` 2026-12-30 因 T-M1-27 阻塞未执行真机 boot；`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
