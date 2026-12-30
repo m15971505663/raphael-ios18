@@ -119,6 +119,30 @@ url = "https://files.pythonhosted.org/packages/bf/96/b3ec0dfc3cd408e3bdd2f28f1bf
 sha256 = "4120481728af8a1d12e73b59173ccf1941896bf2fb593b7758aec99e60a16ced"
 license = "MIT"
 
+[dtc_crosscheck]
+# T-M1-29 local FDT cross-check tool recorded for reproducibility; boot/device/fdt.py
+# is pure Python and does not invoke these binaries at build time.  The host
+# dtc 1.7.0 libfdt predates upstream prevent_phandle_overwrite (present in the
+# pinned Linux v6.12 fdt_overlay.c), so the semantic cross-check accounts for
+# that documented delta.  Verified locally 2026-12-30 (sha256/size/version).
+name = "dtc"
+package = "device-tree-compiler"
+package_version = "1.7.0-2build1"
+version = "v1.7.0"
+source_url = "https://github.com/dgibson/dtc"
+tag = "v1.7.0"
+tag_object = "66dbfc5bbbbc2aade889881a2b4358eab6b4fac7"
+commit = "039a99414e778332d8f9c04cbd3072e1dcc62798"
+license = "GPL-2.0-or-later (dtc) / BSD-2-Clause (libfdt)"
+linux_reference = "pins/linux-reference.toml [mainline] scripts/dtc/libfdt/fdt_overlay.c (v6.12) is the generation rule pin; host fdtoverlay 1.7.0 is only a read-only local cross-check"
+dtc_size = 144760
+dtc_sha256 = "0ef74efe9f0de6c50a9792050247e55a18e0f674219bd4bb09927cd3c653f388"
+fdtoverlay_size = 14728
+fdtoverlay_sha256 = "d588c52cbf7c6ae70669a98c492398ce3d0a25b0b82627c3731861beb17b76c4"
+libfdt_size = 39064
+libfdt_sha256 = "66c111808e61c7f6be6715b4b03d0fe75beb5bc5b3a8809608d58d99a6bc9828"
+verified_with = "git ls-remote <source_url> refs/tags/v1.7.0 -> tag 66dbfc5b.../commit 039a9941...; dpkg-query device-tree-compiler/libfdt1 1.7.0-2build1; sha256sum/stat /usr/bin/dtc /usr/bin/fdtoverlay /usr/lib/x86_64-linux-gnu/libfdt-1.7.0.so"
+
 [host_baseline]
 os = "Ubuntu 24.04"
 os_version = "24.04.4"

@@ -674,6 +674,70 @@ class BoardSchemaTest(unittest.TestCase):
             any("dram_base must be page-aligned" in e for e in errors)
         )
 
+    def test_boot_fdt_identity_requires_fields_sources_and_types(self) -> None:
+        cases = (
+            ("fdt_model", "[boot].fdt_model must be a non-empty string"),
+            (
+                "fdt_compatible",
+                "[boot].fdt_compatible must be a non-empty list of non-empty strings",
+            ),
+            (
+                "fdt_board_id",
+                "[boot].fdt_board_id must be a two-cell list of 32-bit 0x... hex strings",
+            ),
+            (
+                "fdt_msm_id",
+                "[boot].fdt_msm_id must be a two-cell list of 32-bit 0x... hex strings",
+            ),
+        )
+        for field, message in cases:
+            data = copy.deepcopy(self.data)
+            del data["boot"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(message in err for err in errors), (field, errors)
+            )
+            data = copy.deepcopy(self.data)
+            del data["boot"]["sources"][field]
+            errors = self.validate(data)
+            self.assertTrue(
+                any(
+                    f"[boot].sources missing source for {field}" in err
+                    for err in errors
+                ),
+                (field, errors),
+            )
+            data = copy.deepcopy(self.data)
+            data["boot"]["sources"][field] = "not-a-source"
+            errors = self.validate(data)
+            self.assertTrue(
+                any("invalid source reference format" in err for err in errors),
+                (field, errors),
+            )
+
+        mutations = (
+            ("model empty", "fdt_model", ""),
+            ("compatible string", "fdt_compatible", "qcom,sm8150"),
+            ("compatible empty list", "fdt_compatible", []),
+            ("compatible empty item", "fdt_compatible", [""]),
+            ("board id one cell", "fdt_board_id", ["0x28"]),
+            ("board id three cells", "fdt_board_id", ["0x28", "0x0", "0x1"]),
+            ("board id not hex", "fdt_board_id", ["0x28", "40"]),
+            (
+                "board id exceeds 32 bits",
+                "fdt_board_id",
+                ["0x100000000", "0x0"],
+            ),
+            ("msm id one cell", "fdt_msm_id", ["0x153"]),
+            ("msm id not list", "fdt_msm_id", "0x153"),
+        )
+        for label, field, value in mutations:
+            with self.subTest(mutation=label):
+                data = copy.deepcopy(self.data)
+                data["boot"][field] = value
+                errors = self.validate(data)
+                self.assertNotEqual(errors, [], msg=label)
+
     def test_boot_lba_range_must_match_storage_boot_size(self) -> None:
         data = copy.deepcopy(self.data)
         data["boot"]["partition_lba_end"] = data["boot"]["partition_lba_end"] - 1

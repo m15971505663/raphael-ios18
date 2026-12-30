@@ -8,22 +8,26 @@ profiles, subsystem manifests, menu policy, module enablement and VERSION) are
 validated, packed into a deterministic boot-chain tar payload and an Android
 boot v2 image through boot/pack, with boot-manifest.json next to the image.
 
-Device target (T-M1-23/T-M1-27/T-M1-28, ``--target device``): a linked arm64
-Image boot-chain binary (boot/device/build.py) plus a strictly parsed and
-VM-offset-flattened XNU kernel Mach-O, ADT and post-kernel stage1/boot_args
-storage are laid out in the sourced physical memory map and packed as an
-Android boot v0 image (gzip arm64 Image followed by an explicit validated
-flattened FDT in the kernel section) with a device boot-manifest.json.
-Layout order is chain -> stage0 payload -> flattened kernel -> ADT ->
-boot_args/handoff storage, so boot_args and deviceTreeP lie at or after
-kernel_end inside the XNU arm64 bootstrap KVA mapping
+Device target (T-M1-23/T-M1-27/T-M1-28/T-M1-29, ``--target device``): a
+linked arm64 Image boot-chain binary (boot/device/build.py) plus a strictly
+parsed and VM-offset-flattened XNU kernel Mach-O, ADT and post-kernel
+stage1/boot_args storage are laid out in the sourced physical memory map and
+packed as an Android boot v0 image (gzip arm64 Image followed by one
+validated flattened FDT in the kernel section) with a device
+boot-manifest.json.  Layout order is chain -> stage0 payload -> flattened
+kernel -> ADT -> boot_args/handoff storage, so boot_args and deviceTreeP lie
+at or after kernel_end inside the XNU arm64 bootstrap KVA mapping
 (osfmk/arm64/start.s:560-619,795-797; arm_vm_init.c:1599).  Explicit
-image-base/XNU window parameters and --fdt are required until T-M1-16
-RAM-boot evidence lands; --xnu-entry-offset must match the Mach-O entry
-(LC_UNIXTHREAD pc or LC_MAIN), --xnu-virt-base must satisfy virtBase +
+image-base/XNU window parameters and one FDT source are required until
+T-M1-16 RAM-boot evidence lands; --xnu-entry-offset must match the Mach-O
+entry (LC_UNIXTHREAD pc or LC_MAIN), --xnu-virt-base must satisfy virtBase +
 (kernel_base - phys_base) == __TEXT vmaddr, --xnu-top-of-kernel-data must
-cover the whole device image end, and --fdt supplies a private/workspace
-flattened FDT appended after the gzip stream (never copied into the repo).
+cover the whole device image end.  The appended FDT is either an explicit
+private/workspace flattened FDT (--fdt) or generated deterministically from
+the explicit stock boot image + DTBO table (--stock-boot + --dtbo) by
+applying the matching stock base FDT and RAPHAEL overlay #15; both are
+validated against the sourced board.toml [boot] FDT identity and never
+copied into the repo.
 
 It never writes into tracked repository paths and never prints or embeds
 private input contents.
@@ -146,6 +150,34 @@ STAGE0_PAYLOAD = _load_module(
 DEVICE_LAYOUT = _load_module(
     "raphael_boot_integrate_device_layout", _HERE / "device" / "layout.py"
 )
+DEVICE_FDT = _load_module(
+    "raphael_boot_integrate_device_fdt", _HERE / "device" / "fdt.py"
+)
+FDT_SOURCE_EXPLICIT = "explicit-file"
+FDT_SOURCE_STOCK_DTBO = "stock-boot+dtbo-overlay"
+FDT_IDENTITY_KEYS = ("model", "compatible", "board_id", "msm_id")
+FDT_HEADER_KEYS = (
+    "totalsize",
+    "version",
+    "last_comp_version",
+    "off_mem_rsvmap",
+    "off_dt_struct",
+    "size_dt_struct",
+    "off_dt_strings",
+    "size_dt_strings",
+)
+FDT_SUMMARY_KEYS = ("nodes", "properties", "root_children")
+FDT_BASE_KEYS = (
+    "source",
+    "offset",
+    "size",
+    "sha256",
+    "magic",
+    "identity",
+    "header",
+    "summary",
+)
+FDT_PROVENANCE_KEYS = ("rule", "stock_boot", "dtbo", "overlay")
 
 
 def _sha256(data: bytes) -> str:
@@ -750,8 +782,371 @@ def _validate_device_kernel_flattened(
     }
 
 
+def _validate_hex_cell_list(
+    value: object,
+    where: str,
+    errors: list[str],
+    *,
+    allow_empty: bool = False,
+) -> None:
+    if not isinstance(value, list):
+        errors.append(f"{where} must be a list of 0x... hex cell strings")
+        return
+    if not value:
+        if not allow_empty:
+            errors.append(f"{where} must not be empty")
+        return
+    for item in value:
+        if (
+            not isinstance(item, str)
+            or not re.fullmatch(r"0x[0-9a-f]+", item)
+            or int(item, 16) > 0xFFFFFFFF
+        ):
+            errors.append(
+                f"{where} entries must be lowercase 32-bit 0x... hex strings"
+            )
+            return
+    if len(value) % 2 != 0:
+        errors.append(f"{where} must contain cell pairs")
+
+
+def _validate_fdt_identity_obj(
+    entry: object,
+    where: str,
+    errors: list[str],
+    *,
+    require_msm: bool,
+) -> None:
+    if not isinstance(entry, dict):
+        errors.append(f"{where} must be an object")
+        return
+    if set(entry) != set(FDT_IDENTITY_KEYS):
+        errors.append(
+            f"{where} must contain exactly " + ", ".join(FDT_IDENTITY_KEYS)
+        )
+        return
+    model = entry.get("model")
+    if not isinstance(model, str) or not model.strip():
+        errors.append(f"{where}.model must be a non-empty string")
+    compatible = entry.get("compatible")
+    if (
+        not isinstance(compatible, list)
+        or not compatible
+        or not all(isinstance(item, str) and item.strip() for item in compatible)
+    ):
+        errors.append(f"{where}.compatible must be a non-empty string list")
+    _validate_hex_cell_list(entry.get("board_id"), f"{where}.board_id", errors)
+    _validate_hex_cell_list(
+        entry.get("msm_id"),
+        f"{where}.msm_id",
+        errors,
+        allow_empty=not require_msm,
+    )
+
+
+def _validate_fdt_header_obj(entry: object, where: str, errors: list[str]) -> None:
+    if not isinstance(entry, dict):
+        errors.append(f"{where} must be an object")
+        return
+    if set(entry) != set(FDT_HEADER_KEYS):
+        errors.append(
+            f"{where} must contain exactly " + ", ".join(FDT_HEADER_KEYS)
+        )
+        return
+    for key in FDT_HEADER_KEYS:
+        value = entry.get(key)
+        if type(value) is not int or value < 0:
+            errors.append(f"{where}.{key} must be a non-negative integer")
+    if entry.get("version") != BOOTIMG.FDT_VERSION:
+        errors.append(f"{where}.version must be {BOOTIMG.FDT_VERSION}")
+    if entry.get("last_comp_version") != BOOTIMG.FDT_LAST_COMP_VERSION:
+        errors.append(
+            f"{where}.last_comp_version must be "
+            f"{BOOTIMG.FDT_LAST_COMP_VERSION}"
+        )
+    if isinstance(entry.get("totalsize"), int) and entry["totalsize"] < 40:
+        errors.append(f"{where}.totalsize must be >= 40")
+    for key in ("size_dt_struct", "size_dt_strings"):
+        value = entry.get(key)
+        if type(value) is int and value <= 0:
+            errors.append(f"{where}.{key} must be > 0")
+
+
+def _validate_fdt_summary_obj(entry: object, where: str, errors: list[str]) -> None:
+    if not isinstance(entry, dict):
+        errors.append(f"{where} must be an object")
+        return
+    if set(entry) != set(FDT_SUMMARY_KEYS):
+        errors.append(
+            f"{where} must contain exactly " + ", ".join(FDT_SUMMARY_KEYS)
+        )
+        return
+    for key in FDT_SUMMARY_KEYS:
+        value = entry.get(key)
+        minimum = 0 if key == "root_children" else 1
+        if type(value) is not int or value < minimum:
+            errors.append(f"{where}.{key} must be >= {minimum}")
+
+
+def _validate_fdt_provenance_obj(
+    entry: object,
+    identity: object,
+    where: str,
+    errors: list[str],
+) -> None:
+    if not isinstance(entry, dict):
+        errors.append(f"{where} must be an object")
+        return
+    if set(entry) != set(FDT_PROVENANCE_KEYS):
+        errors.append(
+            f"{where} must contain exactly " + ", ".join(FDT_PROVENANCE_KEYS)
+        )
+        return
+    if entry.get("rule") != DEVICE_FDT.OVERLAY_RULE:
+        errors.append(f"{where}.rule must be {DEVICE_FDT.OVERLAY_RULE!r}")
+
+    stock_boot = entry.get("stock_boot")
+    base_identity = None
+    if not isinstance(stock_boot, dict):
+        errors.append(f"{where}.stock_boot must be an object")
+    else:
+        expected_keys = (
+            "size",
+            "sha256",
+            "boot_header_version",
+            "page_size",
+            "base_fdt_index",
+            "base_fdt_size",
+            "base_fdt_sha256",
+            "base_fdt_identity",
+        )
+        if set(stock_boot) != set(expected_keys):
+            errors.append(
+                f"{where}.stock_boot must contain exactly "
+                + ", ".join(expected_keys)
+            )
+        else:
+            for key in ("size", "base_fdt_size"):
+                value = stock_boot.get(key)
+                if type(value) is not int or value <= 0:
+                    errors.append(
+                        f"{where}.stock_boot.{key} must be a positive integer"
+                    )
+            for key in ("sha256", "base_fdt_sha256"):
+                value = stock_boot.get(key)
+                if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+                    errors.append(
+                        f"{where}.stock_boot.{key} must be a 64-char lowercase sha256"
+                    )
+            if stock_boot.get("boot_header_version") not in (
+                BOOTIMG.BOOT_HEADER_V0_VERSION,
+                BOOTIMG.BOOT_HEADER_V2_VERSION,
+            ):
+                errors.append(
+                    f"{where}.stock_boot.boot_header_version must be 0 or 2"
+                )
+            page_size = stock_boot.get("page_size")
+            if (
+                type(page_size) is not int
+                or page_size < BOOTIMG.MIN_PAGE_SIZE
+                or page_size > BOOTIMG.MAX_PAGE_SIZE
+                or (page_size & (page_size - 1)) != 0
+            ):
+                errors.append(
+                    f"{where}.stock_boot.page_size must be a power of two "
+                    "in 2048..65536"
+                )
+            base_index = stock_boot.get("base_fdt_index")
+            if type(base_index) is not int or base_index < 0:
+                errors.append(
+                    f"{where}.stock_boot.base_fdt_index must be a non-negative integer"
+                )
+            base_identity = stock_boot.get("base_fdt_identity")
+            _validate_fdt_identity_obj(
+                base_identity,
+                f"{where}.stock_boot.base_fdt_identity",
+                errors,
+                require_msm=True,
+            )
+
+    dtbo = entry.get("dtbo")
+    dtbo_count = None
+    if not isinstance(dtbo, dict):
+        errors.append(f"{where}.dtbo must be an object")
+    else:
+        expected_keys = (
+            "size",
+            "sha256",
+            "header_size",
+            "entry_size",
+            "entry_count",
+            "total_size",
+        )
+        if set(dtbo) != set(expected_keys):
+            errors.append(
+                f"{where}.dtbo must contain exactly " + ", ".join(expected_keys)
+            )
+        else:
+            if not isinstance(dtbo.get("sha256"), str) or not SHA256_RE.fullmatch(
+                dtbo.get("sha256", "")
+            ):
+                errors.append(
+                    f"{where}.dtbo.sha256 must be a 64-char lowercase sha256"
+                )
+            for key in ("size", "header_size", "entry_size", "entry_count", "total_size"):
+                value = dtbo.get(key)
+                if type(value) is not int or value <= 0:
+                    errors.append(
+                        f"{where}.dtbo.{key} must be a positive integer"
+                    )
+            if type(dtbo.get("header_size")) is int and dtbo["header_size"] < 32:
+                errors.append(f"{where}.dtbo.header_size must be >= 32")
+            if type(dtbo.get("entry_size")) is int and dtbo["entry_size"] < 32:
+                errors.append(f"{where}.dtbo.entry_size must be >= 32")
+            if type(dtbo.get("entry_count")) is int:
+                dtbo_count = dtbo["entry_count"]
+                if dtbo_count <= 0:
+                    dtbo_count = None
+            if (
+                type(dtbo.get("size")) is int
+                and type(dtbo.get("total_size")) is int
+                and dtbo["total_size"] > dtbo["size"]
+            ):
+                errors.append(f"{where}.dtbo.total_size must be <= size")
+            if all(
+                type(dtbo.get(key)) is int
+                for key in ("header_size", "entry_size", "entry_count", "total_size")
+            ) and dtbo["total_size"] < (
+                dtbo["header_size"] + dtbo["entry_count"] * dtbo["entry_size"]
+            ):
+                errors.append(
+                    f"{where}.dtbo.total_size must cover the table header and entries"
+                )
+            if (
+                type(stock_boot) is dict
+                and type(stock_boot.get("size")) is int
+                and type(stock_boot.get("base_fdt_size")) is int
+                and stock_boot["base_fdt_size"] >= stock_boot["size"]
+            ):
+                errors.append(
+                    f"{where}.stock_boot.base_fdt_size must be smaller than size"
+                )
+
+    overlay = entry.get("overlay")
+    overlay_identity = None
+    if not isinstance(overlay, dict):
+        errors.append(f"{where}.overlay must be an object")
+    else:
+        expected_keys = (
+            "index",
+            "size",
+            "sha256",
+            "id",
+            "rev",
+            "identity",
+        )
+        if set(overlay) != set(expected_keys):
+            errors.append(
+                f"{where}.overlay must contain exactly "
+                + ", ".join(expected_keys)
+            )
+        else:
+            index = overlay.get("index")
+            if type(index) is not int or index < 0:
+                errors.append(
+                    f"{where}.overlay.index must be a non-negative integer"
+                )
+            elif dtbo_count is not None and index >= dtbo_count:
+                errors.append(
+                    f"{where}.overlay.index must be < dtbo.entry_count"
+                )
+            size = overlay.get("size")
+            if type(size) is not int or size <= 0:
+                errors.append(
+                    f"{where}.overlay.size must be a positive integer"
+                )
+            elif (
+                isinstance(dtbo, dict)
+                and type(dtbo.get("total_size")) is int
+                and dtbo["total_size"] > 0
+                and size >= dtbo["total_size"]
+            ):
+                errors.append(
+                    f"{where}.overlay.size must be smaller than dtbo.total_size"
+                )
+            if not isinstance(overlay.get("sha256"), str) or not SHA256_RE.fullmatch(
+                overlay.get("sha256", "")
+            ):
+                errors.append(
+                    f"{where}.overlay.sha256 must be a 64-char lowercase sha256"
+                )
+            for key in ("id", "rev"):
+                value = overlay.get(key)
+                if not isinstance(value, str) or not re.fullmatch(
+                    r"0x[0-9a-f]+", value
+                ):
+                    errors.append(
+                        f"{where}.overlay.{key} must be a lowercase 0x... hex string"
+                    )
+            overlay_identity = overlay.get("identity")
+            _validate_fdt_identity_obj(
+                overlay_identity,
+                f"{where}.overlay.identity",
+                errors,
+                require_msm=False,
+            )
+
+    if not isinstance(identity, dict):
+        return
+    if isinstance(base_identity, dict) and isinstance(identity.get("msm_id"), list):
+        if base_identity.get("msm_id") != identity.get("msm_id"):
+            errors.append(
+                f"{where}.stock_boot.base_fdt_identity.msm_id must equal "
+                "the generated FDT identity msm_id"
+            )
+    if isinstance(overlay_identity, dict):
+        for key in ("model", "compatible", "board_id"):
+            if overlay_identity.get(key) != identity.get(key):
+                errors.append(
+                    f"{where}.overlay.identity.{key} must equal the "
+                    "generated FDT identity"
+                )
+        overlay_msm = overlay_identity.get("msm_id")
+        if isinstance(overlay_msm, list) and overlay_msm:
+            if overlay_msm != identity.get("msm_id"):
+                errors.append(
+                    f"{where}.overlay.identity.msm_id must be empty or "
+                    "equal the generated FDT identity msm_id"
+                )
+
+
+def _load_expected_fdt_identity_from_manifest(
+    manifest: dict, root: Path | None, errors: list[str]
+):
+    board = manifest.get("board")
+    board_rel = board.get("path") if isinstance(board, dict) else None
+    base_root = root if root is not None else _REPO
+    if board_rel != "boards/raphael/board.toml":
+        errors.append("board.path must be boards/raphael/board.toml")
+        return None
+    board_path = base_root / board_rel
+    if not board_path.is_file():
+        errors.append(f"missing board configuration for FDT identity: {board_path}")
+        return None
+    try:
+        board_data = tomllib.loads(board_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"cannot parse board configuration for FDT identity: {exc}")
+        return None
+    try:
+        return DEVICE_FDT.parse_board_fdt_identity(board_data)
+    except DEVICE_FDT.FdtError as exc:
+        errors.append(f"board.toml [boot] FDT identity invalid: {exc}")
+        return None
+
+
 def _validate_device_boot_manifest(
-    manifest: dict, image_bytes: bytes | None
+    manifest: dict, image_bytes: bytes | None, root: Path | None = None
 ) -> list[str]:
     errors: list[str] = []
     _validate_params_block(manifest, errors)
@@ -834,14 +1229,19 @@ def _validate_device_boot_manifest(
         if not isinstance(fdt, dict):
             errors.append("device_image.fdt must be an object")
         else:
-            if set(fdt) != {"source", "offset", "size", "sha256", "magic"}:
+            source = fdt.get("source")
+            if source not in (FDT_SOURCE_EXPLICIT, FDT_SOURCE_STOCK_DTBO):
                 errors.append(
-                    "device_image.fdt must contain exactly source, offset, "
-                    "size, sha256, magic"
+                    "device_image.fdt.source must be 'explicit-file' or "
+                    "'stock-boot+dtbo-overlay'"
                 )
-            if fdt.get("source") != "explicit-file":
+            expected_keys = set(FDT_BASE_KEYS)
+            if source == FDT_SOURCE_STOCK_DTBO:
+                expected_keys.update({"provenance", "provenance_sha256"})
+            if set(fdt) != expected_keys:
                 errors.append(
-                    "device_image.fdt.source must be 'explicit-file'"
+                    "device_image.fdt must contain exactly "
+                    + ", ".join(sorted(expected_keys))
                 )
             if fdt.get("magic") != f"0x{BOOTIMG.FDT_MAGIC:08x}":
                 errors.append(
@@ -874,6 +1274,46 @@ def _validate_device_boot_manifest(
                 )
             else:
                 fdt_sha = raw_sha
+            _validate_fdt_identity_obj(
+                fdt.get("identity"),
+                "device_image.fdt.identity",
+                errors,
+                require_msm=True,
+            )
+            _validate_fdt_header_obj(
+                fdt.get("header"), "device_image.fdt.header", errors
+            )
+            _validate_fdt_summary_obj(
+                fdt.get("summary"), "device_image.fdt.summary", errors
+            )
+            if source == FDT_SOURCE_STOCK_DTBO:
+                _validate_fdt_provenance_obj(
+                    fdt.get("provenance"),
+                    fdt.get("identity"),
+                    "device_image.fdt.provenance",
+                    errors,
+                )
+                prov_sha = fdt.get("provenance_sha256")
+                if not isinstance(prov_sha, str) or not SHA256_RE.fullmatch(prov_sha):
+                    errors.append(
+                        "device_image.fdt.provenance_sha256 must be a "
+                        "64-char lowercase sha256"
+                    )
+                else:
+                    try:
+                        canonical_prov = json.dumps(
+                            fdt.get("provenance"),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    except (TypeError, ValueError):
+                        canonical_prov = b""
+                    if _sha256(canonical_prov) != prov_sha:
+                        errors.append(
+                            "device_image.fdt.provenance_sha256 does not match "
+                            "device_image.fdt.provenance"
+                        )
             compressed_size = device_image.get("compressed_size")
             if (
                 fdt_offset is not None
@@ -2173,10 +2613,39 @@ def _validate_device_boot_manifest(
             "appended FDT sha256 does not match device_image.fdt.sha256"
         )
     try:
-        BOOTIMG.parse_fdt(appended_fdt)
-    except BOOTIMG.BootPackError as exc:
+        actual_fdt_desc = DEVICE_FDT.describe_fdt_data(appended_fdt)
+    except DEVICE_FDT.FdtError as exc:
         errors.append(f"appended FDT is invalid: {exc}")
         return errors
+    if actual_fdt_desc["identity"] != fdt.get("identity"):
+        errors.append(
+            "appended FDT identity does not match device_image.fdt.identity"
+        )
+    if actual_fdt_desc["header"] != fdt.get("header"):
+        errors.append(
+            "appended FDT header does not match device_image.fdt.header"
+        )
+    if actual_fdt_desc["summary"] != fdt.get("summary"):
+        errors.append(
+            "appended FDT summary does not match device_image.fdt.summary"
+        )
+    expected_identity = _load_expected_fdt_identity_from_manifest(
+        manifest, root, errors
+    )
+    if expected_identity is not None:
+        expected_identity_manifest = expected_identity.as_manifest(
+            require_msm=True
+        )
+        if actual_fdt_desc["identity"] != expected_identity_manifest:
+            errors.append(
+                "appended FDT identity does not match board.toml [boot] "
+                "FDT identity"
+            )
+        if fdt.get("identity") != expected_identity_manifest:
+            errors.append(
+                "device_image.fdt.identity does not match board.toml [boot] "
+                "FDT identity"
+            )
     try:
         flat = DEVICE_LAYOUT.deterministic_gunzip(gzip_stream)
     except DEVICE_LAYOUT.DeviceLayoutError as exc:
@@ -2339,7 +2808,7 @@ def _validate_device_boot_manifest(
 
 
 def validate_boot_manifest(
-    manifest: object, image_bytes: bytes | None = None
+    manifest: object, image_bytes: bytes | None = None, root: Path | None = None
 ) -> list[str]:
     """Validate boot-manifest.json fields and (when given) cross-check the image."""
     errors: list[str] = []
@@ -2347,7 +2816,7 @@ def validate_boot_manifest(
         return ["boot manifest must be a JSON object"]
     target = manifest.get("target")
     if target == DEVICE_TARGET:
-        return _validate_device_boot_manifest(manifest, image_bytes)
+        return _validate_device_boot_manifest(manifest, image_bytes, root=root)
     if target not in (None, HOST_TARGET):
         return [f"unknown boot manifest target: {target!r}"]
     if manifest.get("schema_version") != SCHEMA_VERSION:
@@ -2612,6 +3081,8 @@ def _build_device_boot(
     boot_chain: str | None = None,
     boot_chain_meta: str | None = None,
     fdt: str | None = None,
+    stock_boot: str | None = None,
+    dtbo: str | None = None,
     image_base: object = None,
     xnu_virt_base: object = None,
     xnu_top_of_kernel_data: object = None,
@@ -2639,6 +3110,10 @@ def _build_device_boot(
         facts = DEVICE_LAYOUT.parse_board_boot_facts(board.data)
     except DEVICE_LAYOUT.DeviceLayoutError as exc:
         raise BootBuildError(f"device board facts invalid: {exc}") from exc
+    try:
+        expected_fdt_identity = DEVICE_FDT.parse_board_fdt_identity(board.data)
+    except DEVICE_FDT.FdtError as exc:
+        raise BootBuildError(f"board FDT identity invalid: {exc}") from exc
 
     image_base_int = _device_int_arg(image_base, "--image-base", required=True)
     xnu_virt_base_int = _device_int_arg(
@@ -2665,16 +3140,48 @@ def _build_device_boot(
     boot_flags_arg = _device_int_arg(xnu_boot_flags, "--xnu-boot-flags", required=False)
     boot_flags_int = 0 if boot_flags_arg is None else boot_flags_arg
 
-    if fdt is None:
-        raise BootBuildError("device target requires --fdt")
+    if fdt is not None and (stock_boot is not None or dtbo is not None):
+        raise BootBuildError(
+            "use either --fdt or --stock-boot with --dtbo, not both"
+        )
+    if (stock_boot is None) != (dtbo is None):
+        raise BootBuildError("--stock-boot and --dtbo must be provided together")
+    if fdt is None and stock_boot is None:
+        raise BootBuildError(
+            "device target requires --fdt or --stock-boot with --dtbo"
+        )
     _, kernel_bytes = _read_input(root, kernel, "kernel")
     _, adt_bytes = _read_input(root, adt, "adt")
     _, chain_bytes = _read_input(root, boot_chain, "boot_chain")
-    _, fdt_bytes = _read_input(root, fdt, "fdt")
-    try:
-        BOOTIMG.parse_fdt(fdt_bytes)
-    except BOOTIMG.BootPackError as exc:
-        raise BootBuildError(f"FDT validation failed: {exc}") from exc
+    if fdt is not None:
+        _, fdt_bytes = _read_input(root, fdt, "fdt")
+        try:
+            fdt_desc = DEVICE_FDT.describe_fdt_data(
+                fdt_bytes, expected=expected_fdt_identity
+            )
+        except DEVICE_FDT.FdtError as exc:
+            raise BootBuildError(f"FDT validation failed: {exc}") from exc
+        fdt_source = FDT_SOURCE_EXPLICIT
+        fdt_identity = fdt_desc["identity"]
+        fdt_header = fdt_desc["header"]
+        fdt_summary = fdt_desc["summary"]
+        fdt_provenance = None
+    else:
+        assert stock_boot is not None and dtbo is not None
+        _, stock_bytes = _read_input(root, stock_boot, "stock_boot")
+        _, dtbo_bytes = _read_input(root, dtbo, "dtbo")
+        try:
+            generated_fdt = DEVICE_FDT.generate_from_stock(
+                stock_bytes, dtbo_bytes, expected_fdt_identity
+            )
+        except DEVICE_FDT.FdtError as exc:
+            raise BootBuildError(f"RAPHAEL FDT generation failed: {exc}") from exc
+        fdt_bytes = generated_fdt.data
+        fdt_source = FDT_SOURCE_STOCK_DTBO
+        fdt_identity = generated_fdt.identity.as_manifest(require_msm=True)
+        fdt_header = generated_fdt.header
+        fdt_summary = generated_fdt.summary
+        fdt_provenance = generated_fdt.provenance
     meta = _read_json_input(root, boot_chain_meta, "boot_chain_meta")
     try:
         kernel_image = DEVICE_LAYOUT.parse_kernel_image(kernel_bytes)
@@ -3083,11 +3590,29 @@ def _build_device_boot(
                 "sha256": _sha256(kernel_section),
             },
             "fdt": {
-                "source": "explicit-file",
+                "source": fdt_source,
                 "offset": len(compressed_kernel),
                 "size": len(fdt_bytes),
                 "sha256": _sha256(fdt_bytes),
                 "magic": f"0x{BOOTIMG.FDT_MAGIC:08x}",
+                "identity": fdt_identity,
+                "header": fdt_header,
+                "summary": fdt_summary,
+                **(
+                    {
+                        "provenance": fdt_provenance,
+                        "provenance_sha256": _sha256(
+                            json.dumps(
+                                fdt_provenance,
+                                ensure_ascii=False,
+                                sort_keys=True,
+                                separators=(",", ":"),
+                            ).encode("utf-8")
+                        ),
+                    }
+                    if fdt_provenance is not None
+                    else {}
+                ),
             },
             "arm64_header": {
                 "text_offset": hex(facts.arm64_text_offset),
@@ -3132,7 +3657,7 @@ def _build_device_boot(
     manifest_bytes = (
         json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     ).encode("utf-8")
-    errors = validate_boot_manifest(manifest, image_bytes)
+    errors = validate_boot_manifest(manifest, image_bytes, root=root)
     if errors:
         raise BootBuildError(
             "generated device boot manifest failed validation: " + "; ".join(errors)
@@ -3171,6 +3696,8 @@ def build_boot(
     boot_chain: str | None = None,
     boot_chain_meta: str | None = None,
     fdt: str | None = None,
+    stock_boot: str | None = None,
+    dtbo: str | None = None,
     image_base: object = None,
     xnu_virt_base: object = None,
     xnu_top_of_kernel_data: object = None,
@@ -3198,6 +3725,8 @@ def build_boot(
             boot_chain=boot_chain,
             boot_chain_meta=boot_chain_meta,
             fdt=fdt,
+            stock_boot=stock_boot,
+            dtbo=dtbo,
             image_base=image_base,
             xnu_virt_base=xnu_virt_base,
             xnu_top_of_kernel_data=xnu_top_of_kernel_data,
@@ -3216,6 +3745,8 @@ def build_boot(
             boot_chain,
             boot_chain_meta,
             fdt,
+            stock_boot,
+            dtbo,
             image_base,
             xnu_virt_base,
             xnu_top_of_kernel_data,
@@ -3443,8 +3974,26 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "device target explicit flattened FDT (d00dfeed, totalsize == "
-            "file size) appended after the gzip kernel stream; required "
-            "(private inputs stay in gitignored inputs/ or artifacts/)"
+            "file size, RAPHAEL board identity) appended after the gzip "
+            "kernel stream (private inputs stay in gitignored inputs/ or "
+            "artifacts/); mutually exclusive with --stock-boot/--dtbo"
+        ),
+    )
+    parser.add_argument(
+        "--stock-boot",
+        default=None,
+        help=(
+            "device target explicit stock Android boot image; with --dtbo, "
+            "selects the matching base FDT and applies the RAPHAEL DTBO "
+            "overlay (read-only private input)"
+        ),
+    )
+    parser.add_argument(
+        "--dtbo",
+        default=None,
+        help=(
+            "device target explicit stock DTBO image; with --stock-boot, "
+            "applies the overlay matching board.toml [boot] FDT identity"
         ),
     )
     parser.add_argument(
@@ -3502,6 +4051,8 @@ def main(argv: list[str] | None = None) -> int:
             boot_chain=args.boot_chain,
             boot_chain_meta=args.boot_chain_meta,
             fdt=args.fdt,
+            stock_boot=args.stock_boot,
+            dtbo=args.dtbo,
             image_base=args.image_base,
             xnu_virt_base=args.xnu_virt_base,
             xnu_top_of_kernel_data=args.xnu_top_of_kernel_data,

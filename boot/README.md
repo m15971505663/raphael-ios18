@@ -354,13 +354,31 @@ off, non-secure EL2/EL1) and runtime flow are documented in
   --adt artifacts/adt/kernel.adt \
   --boot-chain artifacts/boot-device/raphael_device_chain.bin \
   --boot-chain-meta artifacts/boot-device/raphael_device_chain.json \
-  --fdt <explicit flattened FDT path (gitignored/private or outside repo)> \
+  --stock-boot <stock boot.img (read-only private input)> \
+  --dtbo <stock dtbo.img (read-only private input)> \
   --image-base 0x80080000 \
   --xnu-virt-base 0xfffffe0007000000 \
   --xnu-top-of-kernel-data <page-aligned-top> \
   --xnu-entry-offset <4-byte-aligned-entry-offset>
+# alternative explicit pre-built RAPHAEL FDT: --fdt <path>
 python3 -m unittest tests/test_boot_device.py -v
 ```
+
+`T-M1-29` adds the RAPHAEL-specific FDT path: `boot/device/fdt.py`
+pure-Python FDT v17 tree parse/serialize, Qualcomm DTBO table parsing,
+stock boot v0/v2 appended base FDT extraction and libfdt v6.12 overlay
+application (phandle delta/local fixups/`__fixups__`/prevent overwrite/
+fragment merge/symbol update plus Qualcomm overlay root metadata merge),
+validated against `board.toml [boot]` FDT identity (`RAPHAEL`, board-id
+`0x28 0x0`, msm-id `0x153 0x20000`). Device target accepts either
+`--stock-boot` + `--dtbo` (generates in memory, manifest source
+`stock-boot+dtbo-overlay` with provenance/provenance_sha256) or explicit
+`--fdt` (source `explicit-file`); both reject non-RAPHAEL old generic FDTs
+and tracked paths. Rebuilt single-variable image:
+`5,738,496 B` sha256 `5d35857e…`, FDT `717,892 B` sha256 `12e9f21d…` at
+offset `5,008,781`, manifest `1dd5d571…`; flat/gzip/ADT/chain identical to
+retry-2, double build identical, `boot/pack validate` OK, manifest errors=[].
+Evidence `调试记录/2026-12-30-tm1-29-fdt/`; device retry remains T-M1-16.
 
 `boot/stage0/arch/aarch64/jump.S` is split from `entry.S` so the linked
 device chain reuses `raphael_stage0_arch_jump` without the stage0 payload
@@ -434,3 +452,41 @@ are addressed in `boot/device/` and `boot/integrate.py`:
   double build image `5,517,312 B` sha256 `68b34ab6…`, manifest
   `c931fc32…`, `boot/pack validate` OK, manifest errors=[]; evidence
   `调试记录/2026-12-30-tm1-28-abl-handoff/`.
+
+## RAPHAEL-specific FDT generation (T-M1-29)
+
+- `boot/device/fdt.py` adds pure-Python FDT v17 parse/serialize, Qualcomm
+  DTBO table parsing (AOSP `libufdt` `dt_table_header`, 32-byte header/entry,
+  version 0), stock boot v0/v2 appended base FDT extraction and overlay
+  application following pinned Linux v6.12 `scripts/dtc/libfdt/fdt_overlay.c`
+  (phandle delta, `__local_fixups__`, `__fixups__` via base `/__symbols__`,
+  `prevent_phandle_overwrite`, fragment merge, symbol update) plus Qualcomm
+  overlay root metadata merge (`model`/`compatible`/`qcom,board-id` override
+  base root, base `qcom,msm-id` preserved; evidenced by the read-only
+  verified-image FDT root format clue). No external binary is invoked at
+  build time; host dtc 1.7.0 `fdtoverlay` is recorded in
+  `pins/tooling.toml [dtc_crosscheck]` only for local cross-check.
+- `board.toml [boot]` now records the sourced FDT identity (`fdt_model =
+  "RAPHAEL"`, `fdt_compatible`, `fdt_board_id = 0x28 0x0`, `fdt_msm_id =
+  0x153 0x20000`) and is validated by `tools/check`; `--fdt` and the new
+  `--stock-boot` + `--dtbo` pair are mutually exclusive explicit inputs,
+  must match that identity and stay out of tracked paths.
+  `device_image.fdt` records `identity`/`header`/`summary`, and for
+  `stock-boot+dtbo-overlay` a path-free `provenance` object plus
+  `provenance_sha256`; `validate_boot_manifest` re-parses the embedded FDT
+  identity/header/summary, enforces the board identity and validates
+  provenance cross-fields/digest, rejecting old generic-base FDTs and old
+  T-M1-28 manifests/images.
+- Local smoke (real kernel artifact `run-52623255807`, read-only stock
+  boot/dtbo): generated FDT `717,892 B` sha256
+  `12e9f21d870bc83b5ba228001657ec818752e1f3b2eb05620d8885b7e52959af`
+  (identity RAPHAEL / board-id `0x28 0x0` / msm-id `0x153 0x20000`, 4,042
+  nodes / 21,516 properties / 1,826 unique phandles / 1,882 resolved
+  symbols), appended at offset `5,008,781` after the identical gzip stream;
+  image `5,738,496 B` sha256
+  `5d35857e7e3da922d27dce11353bb4e8e0441e6d322b27850add4bbd0725c3e2`,
+  manifest sha256
+  `1dd5d5711ab973d79ef58d9ccf37903c0c4670e78098ea1091e9adfe61277767`,
+  double build byte-identical, `boot/pack validate` OK, manifest errors=[];
+  evidence `调试记录/2026-12-30-tm1-29-fdt/`. No device/fastboot/flash
+  action; T-M1-16 retry remains pending main-controller decision.

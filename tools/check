@@ -162,7 +162,11 @@ CPU_DVFS_BITFIELDS = (
 CPU_DVFS_SCALAR_FIELDS = (
     CPU_DVFS_STRING_FIELDS + CPU_DVFS_HEX_FIELDS + CPU_DVFS_INT_FIELDS
 )
-BOOT_STRING_FIELDS = ("vbmeta_partition", "vbmeta_hash_algorithm")
+BOOT_STRING_FIELDS = (
+    "vbmeta_partition",
+    "vbmeta_hash_algorithm",
+    "fdt_model",
+)
 BOOT_HEX_FIELDS = (
     "kernel_addr",
     "ramdisk_addr",
@@ -175,6 +179,7 @@ BOOT_HEX_FIELDS = (
     "arm64_image_base_align",
     "vbmeta_partition_size",
 )
+BOOT_LIST_FIELDS = ("fdt_compatible", "fdt_board_id", "fdt_msm_id")
 BOOT_INT_FIELDS = (
     "page_size",
     "header_version",
@@ -183,7 +188,11 @@ BOOT_INT_FIELDS = (
 )
 BOOT_BOOL_FIELDS = ("avb_footer_present", "vbmeta_boot_hash_descriptor")
 BOOT_SCALAR_FIELDS = (
-    BOOT_STRING_FIELDS + BOOT_HEX_FIELDS + BOOT_INT_FIELDS + BOOT_BOOL_FIELDS
+    BOOT_STRING_FIELDS
+    + BOOT_HEX_FIELDS
+    + BOOT_LIST_FIELDS
+    + BOOT_INT_FIELDS
+    + BOOT_BOOL_FIELDS
 )
 BOOT_HASH_ALGORITHMS = ("sha1", "sha256", "sha512")
 UFS_STRING_FIELDS = ("controller", "phy")
@@ -2353,6 +2362,31 @@ def _validate_boot_section(
     for field in BOOT_BOOL_FIELDS:
         if type(boot.get(field)) is not bool:
             errors.append(f"{rel}.{field} must be a boolean, got {boot.get(field)!r}")
+
+    fdt_compatible = boot.get("fdt_compatible")
+    if (
+        not isinstance(fdt_compatible, list)
+        or not fdt_compatible
+        or not all(_is_nonempty_str(item) for item in fdt_compatible)
+    ):
+        errors.append(
+            f"{rel}.fdt_compatible must be a non-empty list of non-empty strings"
+        )
+    for field in ("fdt_board_id", "fdt_msm_id"):
+        value = boot.get(field)
+        if (
+            not isinstance(value, list)
+            or len(value) != 2
+            or not all(
+                _is_nonempty_str(item)
+                and HEX_STRING_RE.fullmatch(str(item))
+                and int(str(item), 16) <= 0xFFFFFFFF
+                for item in value
+            )
+        ):
+            errors.append(
+                f"{rel}.{field} must be a two-cell list of 32-bit 0x... hex strings"
+            )
 
     base_align = boot.get("arm64_image_base_align")
     if _is_nonempty_str(base_align) and HEX_STRING_RE.fullmatch(str(base_align)):

@@ -28,6 +28,30 @@ title = "Booting AArch64 Linux (Linux arm64 boot protocol)"
 version = "v6.12 pinned in pins/linux-reference.toml [mainline]"
 url = "https://raw.githubusercontent.com/torvalds/linux/adc218676eef25575469234709c2d87185ca223a/Documentation/arch/arm64/booting.rst"
 
+[references.libfdt-overlay]
+title = "libfdt overlay application (Linux scripts/dtc/libfdt/fdt_overlay.c)"
+version = "v6.12 pinned in pins/linux-reference.toml [mainline]"
+url = "https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/scripts/dtc/libfdt/fdt_overlay.c"
+license = "GPL-2.0-or-later OR BSD-2-Clause"
+paths = [
+  "scripts/dtc/libfdt/fdt_overlay.c",
+  "scripts/dtc/libfdt/fdt_rw.c",
+  "scripts/dtc/libfdt/fdt.h",
+  "scripts/dtc/libfdt/libfdt.h",
+  "Documentation/devicetree/overlay-notes.rst",
+]
+verified_with = "raw file fetch HTTP 200 at pinned Linux v6.12 commit adc21867... (2026-12-30)"
+
+[references.android-dtbo]
+title = "Android DTB/DTBO partition format (dt_table_header/dt_table_entry)"
+version = "Android 11 (AOSP libufdt android-11.0.0_r1)"
+tag = "android-11.0.0_r1"
+revision = "bc3fce025fa0eb6b302f3594516a32de7b32d569"
+url = "https://source.android.com/docs/core/architecture/dto/partitions"
+source_url = "https://android.googlesource.com/platform/system/libufdt"
+license = "Apache-2.0"
+verified_with = "git ls-remote <source_url> refs/tags/android-11.0.0_r1 -> bc3fce02...; public AOSP doc dt_table_header/dt_table_entry layout matches stock raphael dtbo (#header 32, entry 32, version 0)"
+
 [apple.d22ap]
 logical_name = "apple-d22ap-adt-template"
 kind = "private-input"
@@ -82,4 +106,4 @@ test_baseline = "Host tests for Android boot v0/v2 headers, page alignment, sect
 name = "device"
 owner = "boot/device"
 external_source = false
-test_baseline = "Host tests for real-device boot image layout (Android boot v0 stock header facts, arm64 Image entry header/ABI, embedded flat boot-chain executable plus payload/ADT/kernel slices, page-aligned memory map, deterministic gzip/kernel image and manifest cross-checks), device runtime memory-map handoff/menu/DarwinLoader/XNU entry planning with failure/no-jump semantics, source mutations, and reproducible aarch64-none-elf linked image build."
+test_baseline = "Host tests for real-device boot image layout (Android boot v0 stock header facts, arm64 Image entry header/ABI, embedded flat boot-chain executable plus payload/ADT/kernel slices, page-aligned memory map, deterministic gzip/kernel image and manifest cross-checks), RAPHAEL-specific FDT generation/validation (stock base FDT + DTBO overlay phandle/local-fixup/__fixups__/prevent-overwrite/symbol/root-metadata semantics, DTBO/stock-boot header/checksum/bounds negative mutations, board identity enforcement, manifest provenance digest tampering), device runtime memory-map handoff/menu/DarwinLoader/XNU entry planning with failure/no-jump semantics, source mutations, and reproducible aarch64-none-elf linked image build."

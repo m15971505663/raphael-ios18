@@ -234,6 +234,8 @@ def run_boot(
     boot_chain: str | None = None,
     boot_chain_meta: str | None = None,
     fdt: str | None = None,
+    stock_boot: str | None = None,
+    dtbo: str | None = None,
     image_base: int | None = None,
     xnu_virt_base: int | None = None,
     xnu_top_of_kernel_data: int | None = None,
@@ -260,6 +262,8 @@ def run_boot(
             boot_chain=boot_chain,
             boot_chain_meta=boot_chain_meta,
             fdt=fdt,
+            stock_boot=stock_boot,
+            dtbo=dtbo,
             image_base=image_base,
             xnu_virt_base=xnu_virt_base,
             xnu_top_of_kernel_data=xnu_top_of_kernel_data,
@@ -824,8 +828,26 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "device target explicit flattened FDT (d00dfeed, totalsize == "
-            "file size) appended after the gzip kernel stream; required "
-            "(gitignored/explicit inputs only)"
+            "file size, RAPHAEL board identity) appended after the gzip "
+            "kernel stream (gitignored/explicit inputs only; mutually "
+            "exclusive with --stock-boot/--dtbo)"
+        ),
+    )
+    boot.add_argument(
+        "--stock-boot",
+        default=None,
+        help=(
+            "device target explicit stock Android boot image; with --dtbo, "
+            "generates the RAPHAEL FDT from the matching stock base FDT + "
+            "DTBO overlay (read-only private input)"
+        ),
+    )
+    boot.add_argument(
+        "--dtbo",
+        default=None,
+        help=(
+            "device target explicit stock DTBO image; with --stock-boot, "
+            "selects the overlay matching board.toml [boot] FDT identity"
         ),
     )
     boot.add_argument(
@@ -1099,6 +1121,8 @@ def main(argv: list[str] | None = None) -> int:
             boot_chain=args.boot_chain,
             boot_chain_meta=args.boot_chain_meta,
             fdt=args.fdt,
+            stock_boot=args.stock_boot,
+            dtbo=args.dtbo,
             image_base=args.image_base,
             xnu_virt_base=args.xnu_virt_base,
             xnu_top_of_kernel_data=args.xnu_top_of_kernel_data,

@@ -138,6 +138,15 @@ vbmeta_partition = "vbmeta"
 vbmeta_partition_size = "0x20000"
 vbmeta_hash_algorithm = "sha256"
 vbmeta_boot_hash_descriptor = true
+# RAPHAEL-specific FDT identity (T-M1-29 read-only evidence): stock dtbo
+# overlay #15 root metadata is model RAPHAEL, compatible
+# qcom,sm8150-cdp/qcom,sm8150/qcom,cdp, qcom,board-id 0x28 0x0; the matching
+# stock base FDT #0 (SM8150 v2) carries qcom,msm-id 0x153 0x20000. The
+# read-only verified-image FDT format clue has the same root identity.
+fdt_model = "RAPHAEL"
+fdt_compatible = ["qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp"]
+fdt_board_id = ["0x28", "0x0"]
+fdt_msm_id = ["0x153", "0x20000"]
 
 [boot.sources]
 page_size = "evidence:2026-12-29-boot-layout"
@@ -158,6 +167,10 @@ vbmeta_partition = "evidence:2026-12-29-boot-layout"
 vbmeta_partition_size = "evidence:2026-12-29-boot-layout"
 vbmeta_hash_algorithm = "evidence:2026-12-29-boot-layout"
 vbmeta_boot_hash_descriptor = "evidence:2026-12-29-boot-layout"
+fdt_model = "evidence:2026-12-30-tm1-29-fdt"
+fdt_compatible = "evidence:2026-12-30-tm1-29-fdt"
+fdt_board_id = "evidence:2026-12-30-tm1-29-fdt"
+fdt_msm_id = "evidence:2026-12-30-tm1-29-fdt"
 
 
 [display]

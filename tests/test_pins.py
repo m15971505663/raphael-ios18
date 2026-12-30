@@ -467,6 +467,40 @@ def _validate_tooling(data: dict, errors: list[str]) -> None:
                 f"{where} [dropbear]: archive_url must reference tag {dropbear['tag']}"
             )
 
+    dtc = _require_table(data, "dtc_crosscheck", where, errors)
+    if dtc:
+        for key in (
+            "name",
+            "package",
+            "package_version",
+            "version",
+            "source_url",
+            "tag",
+            "license",
+            "linux_reference",
+            "verified_with",
+        ):
+            _require_str(dtc, key, f"{where} [dtc_crosscheck]", errors)
+        tag_object = _require_commit(
+            dtc, "tag_object", f"{where} [dtc_crosscheck]", errors
+        )
+        commit = _require_commit(
+            dtc, "commit", f"{where} [dtc_crosscheck]", errors
+        )
+        if tag_object and commit and tag_object == commit:
+            errors.append(
+                f"{where} [dtc_crosscheck]: annotated tag_object and "
+                "dereferenced commit must differ"
+            )
+        for key in ("dtc_sha256", "fdtoverlay_sha256", "libfdt_sha256"):
+            _require_sha256(dtc, key, f"{where} [dtc_crosscheck]", errors)
+        for key in ("dtc_size", "fdtoverlay_size", "libfdt_size"):
+            value = dtc.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                errors.append(
+                    f"{where} [dtc_crosscheck]: {key} must be a positive integer"
+                )
+
     host = _require_table(data, "host_baseline", where, errors)
     for key in (
         "os",
@@ -786,6 +820,54 @@ class PinsValidationTest(unittest.TestCase):
                 path.write_text(pattern.sub(lambda m: replacement, text, count=1), encoding="utf-8")
                 errors = validate_pins(root)
                 self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_dtc_crosscheck_pin_mutations_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "tooling.toml"
+            text = path.read_text(encoding="utf-8")
+            pattern = re.compile(
+                r"^(dtc_sha256 = ).*$", re.MULTILINE
+            )
+            self.assertRegex(text, pattern)
+            path.write_text(
+                pattern.sub(
+                    lambda m: m.group(1) + '"not-a-sha"', text, count=1
+                ),
+                encoding="utf-8",
+            )
+            errors = validate_pins(root)
+            self.assertTrue(
+                any(
+                    "pins/tooling.toml [dtc_crosscheck]" in e
+                    and "dtc_sha256 must be" in e
+                    for e in errors
+                ),
+                errors,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "boot.toml"
+            text = path.read_text(encoding="utf-8")
+            path.write_text(
+                text.replace(
+                    'url = "https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/scripts/dtc/libfdt/fdt_overlay.c"',
+                    'url = ""',
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            errors = validate_pins(root)
+            self.assertTrue(
+                any(
+                    "references.libfdt-overlay" in e and "missing or empty url" in e
+                    for e in errors
+                ),
+                errors,
+            )
 
     def test_ldid_macos_asset_mutations_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

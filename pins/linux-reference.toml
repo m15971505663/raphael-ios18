@@ -90,6 +90,15 @@
 # nodes, and the already pinned raphael-dts base sm8150.dtsi and
 # raphael-sm8150.dtsi overlay were re-checked (HTTP 200) for CPU/cpufreq
 # overrides (none; the vendor tree uses the legacy OSM clock driver).
+# T-M1-29 additions (FDT overlay application, T-M1-29):
+# scripts/dtc/libfdt/fdt_overlay.c, scripts/dtc/libfdt/fdt_rw.c,
+# scripts/dtc/libfdt/fdt.h, scripts/dtc/libfdt/libfdt.h and
+# Documentation/devicetree/overlay-notes.rst were verified HTTP 200 at the
+# same pinned mainline v6.12 commit (adc21867...).  The pure-Python FDT
+# overlay implementation in boot/device/fdt.py follows the pinned v6.12
+# fdt_overlay.c order (delta, local refs, __fixups__, prevent overwrite,
+# merge, symbols); the older host dtc 1.7.0 fdtoverlay is only used for local
+# cross-check evidence.
 schema_version = 1
 
 [mainline]
@@ -199,6 +208,11 @@ paths = [
   "drivers/interconnect/qcom/osm-l3.c",
   "include/dt-bindings/interconnect/qcom,osm-l3.h",
   "Documentation/devicetree/bindings/cpufreq/cpufreq-qcom-hw.yaml",
+  "scripts/dtc/libfdt/fdt_overlay.c",
+  "scripts/dtc/libfdt/fdt_rw.c",
+  "scripts/dtc/libfdt/fdt.h",
+  "scripts/dtc/libfdt/libfdt.h",
+  "Documentation/devicetree/overlay-notes.rst",
 ]
 
 [raphael-dts]

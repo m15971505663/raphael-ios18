@@ -128,20 +128,25 @@ MACHO_ENTRY_CMD_OFFSET = MACHO_HEADER_SIZE + MACHO_SEGMENT_CMD_SIZE * MACHO_SEGM
 SYNTHETIC_TEXT_VMADDR = 0xFFFFFE0007000000
 
 
-def synthetic_fdt(
+IDENTITY_MODEL = "RAPHAEL"
+IDENTITY_COMPATIBLE = ("qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp")
+IDENTITY_BOARD_ID = (0x28, 0x0)
+IDENTITY_MSM_ID = (0x153, 0x20000)
+
+
+def _u32s(*values: int) -> bytes:
+    return struct.pack(f">{len(values)}I", *values)
+
+
+def _fdt_encode_tree(
+    root: tuple[str, list[tuple[str, bytes]], list[tuple]],
     *,
-    model: bytes = b"raphael\0",
-    extra_prop: tuple[str, bytes] | None = None,
+    boot_cpuid_phys: int = 0,
+    rsvmap: tuple[tuple[int, int], ...] = (),
     version: int = 17,
     last_comp_version: int = 16,
 ) -> bytes:
-    """Build a minimal valid flattened device tree (version 17).
-
-    Layout: 40-byte header | 16-byte empty reservation map terminator |
-    4-byte aligned structure block (root node + model property + end) |
-    NUL-terminated strings block.  Contents make no claim about raphael; it
-    is only a format fixture for T-M1-28 append/validation tests.
-    """
+    """Encode a synthetic FDT tree tuple (independent of production code)."""
     strings = bytearray()
     offsets: dict[str, int] = {}
 
@@ -153,27 +158,26 @@ def synthetic_fdt(
 
     tokens = bytearray()
 
-    def begin_node(name: str) -> None:
+    def emit(node: tuple[str, list[tuple[str, bytes]], list[tuple]]) -> None:
+        name, props, children = node
         tokens.extend(struct.pack(">I", 1))
         raw = name.encode("ascii") + b"\0"
         tokens.extend(raw + b"\0" * ((-len(raw)) & 3))
-
-    def add_prop(name: str, value: bytes) -> None:
-        tokens.extend(struct.pack(">III", 3, len(value), add_string(name)))
-        tokens.extend(value + b"\0" * ((-len(value)) & 3))
-
-    def end_node() -> None:
+        for prop_name, value in props:
+            tokens.extend(struct.pack(">III", 3, len(value), add_string(prop_name)))
+            tokens.extend(value + b"\0" * ((-len(value)) & 3))
+        for child in children:
+            emit(child)
         tokens.extend(struct.pack(">I", 2))
 
-    begin_node("")
-    add_prop("model", model)
-    if extra_prop is not None:
-        add_prop(*extra_prop)
-    end_node()
+    emit(root)
     tokens.extend(struct.pack(">I", 9))
     off_rsvmap = 40
-    rsvmap = b"\0" * 16
-    off_struct = 56
+    rsv = bytearray()
+    for addr, size in rsvmap:
+        rsv.extend(struct.pack(">QQ", addr, size))
+    rsv.extend(b"\0" * 16)
+    off_struct = off_rsvmap + len(rsv)
     off_strings = off_struct + len(tokens)
     totalsize = off_strings + len(strings)
     header = struct.pack(
@@ -185,11 +189,277 @@ def synthetic_fdt(
         off_rsvmap,
         version,
         last_comp_version,
-        0,
+        boot_cpuid_phys,
         len(strings),
         len(tokens),
     )
-    return header + rsvmap + bytes(tokens) + bytes(strings)
+    return header + bytes(rsv) + bytes(tokens) + bytes(strings)
+
+
+def _identity_props(
+    *,
+    model: str = IDENTITY_MODEL,
+    compatible: tuple[str, ...] = IDENTITY_COMPATIBLE,
+    board_id: tuple[int, ...] = IDENTITY_BOARD_ID,
+    msm_id: tuple[int, ...] | None = IDENTITY_MSM_ID,
+) -> list[tuple[str, bytes]]:
+    props: list[tuple[str, bytes]] = [
+        ("model", _s(model)),
+        ("compatible", b"".join(_s(item) for item in compatible)),
+        ("qcom,board-id", _u32s(*board_id)),
+    ]
+    if msm_id is not None:
+        props.append(("qcom,msm-id", _u32s(*msm_id)))
+    return props
+
+
+def synthetic_fdt(
+    *,
+    model: bytes = b"RAPHAEL\0",
+    extra_prop: tuple[str, bytes] | None = None,
+    version: int = 17,
+    last_comp_version: int = 16,
+    compatible: tuple[str, ...] = IDENTITY_COMPATIBLE,
+    board_id: tuple[int, ...] = IDENTITY_BOARD_ID,
+    msm_id: tuple[int, ...] | None = IDENTITY_MSM_ID,
+) -> bytes:
+    """Build a minimal valid RAPHAEL-identity FDT (version 17) fixture."""
+    props: list[tuple[str, bytes]] = [("model", model)]
+    if extra_prop is not None:
+        props.append(extra_prop)
+    if compatible:
+        props.append(("compatible", b"".join(_s(item) for item in compatible)))
+    if board_id:
+        props.append(("qcom,board-id", _u32s(*board_id)))
+    if msm_id is not None:
+        props.append(("qcom,msm-id", _u32s(*msm_id)))
+    return _fdt_encode_tree(
+        ("", props, []),
+        version=version,
+        last_comp_version=last_comp_version,
+    )
+
+
+def synthetic_base_fdt(
+    *,
+    model: str = "Qualcomm Technologies, Inc. SM8150 v2 SoC",
+    compatible: tuple[str, ...] = ("qcom,sm8150",),
+    board_id: tuple[int, ...] = (0x0, 0x0),
+    msm_id: tuple[int, ...] | None = (0x153, 0x20000),
+) -> bytes:
+    """Synthetic generic base FDT with labels/phandles for overlay tests."""
+    props = _identity_props(
+        model=model,
+        compatible=compatible,
+        board_id=board_id,
+        msm_id=msm_id,
+    )
+    props.append(("#address-cells", _u32s(1)))
+    props.append(("#size-cells", _u32s(1)))
+    intc = (
+        "intc",
+        [("phandle", _u32s(1)), ("compatible", _s("qcom,intc"))],
+        [],
+    )
+    pin0 = (
+        "pin@0",
+        [("phandle", _u32s(3)), ("status", _s("okay"))],
+        [],
+    )
+    pinctrl = (
+        "pinctrl@2",
+        [("phandle", _u32s(2)), ("compatible", _s("qcom,pinctrl"))],
+        [pin0],
+    )
+    serial = (
+        "serial@4",
+        [
+            ("phandle", _u32s(4)),
+            ("pinctrl-0", _u32s(2, 3)),
+            ("status", _s("okay")),
+        ],
+        [],
+    )
+    soc = (
+        "soc",
+        [("phandle", _u32s(5)), ("compatible", _s("simple-bus"))],
+        [intc, pinctrl, serial],
+    )
+    symbols = (
+        "__symbols__",
+        [
+            ("intc", _s("/soc/intc")),
+            ("pinctrl", _s("/soc/pinctrl@2")),
+            ("pin0", _s("/soc/pinctrl@2/pin@0")),
+            ("i2c0", _s("/soc/serial@4")),
+        ],
+        [],
+    )
+    return _fdt_encode_tree(("", props, [soc, symbols]))
+
+
+def synthetic_overlay_fdt(
+    *,
+    model: str = IDENTITY_MODEL,
+    compatible: tuple[str, ...] = IDENTITY_COMPATIBLE,
+    board_id: tuple[int, ...] = IDENTITY_BOARD_ID,
+    msm_id: tuple[int, ...] | None = None,
+    extra_root_prop: tuple[str, bytes] | None = None,
+) -> bytes:
+    """Synthetic DTBO overlay exercising fixups/local refs/symbols/merge."""
+    root_props = _identity_props(
+        model=model,
+        compatible=compatible,
+        board_id=board_id,
+        msm_id=msm_id,
+    )
+    if extra_root_prop is not None:
+        root_props.append(extra_root_prop)
+    newdev = (
+        "newdev@5",
+        [
+            ("phandle", _u32s(0x20)),
+            ("compatible", _s("qcom,newdev")),
+            ("pinctrl-0", _u32s(0x10)),
+            ("base-handle", _u32s(0xFFFFFFFF)),
+            ("local-fixup-ref", _u32s(0x20)),
+        ],
+        [],
+    )
+    fragment0 = (
+        "fragment@0",
+        [("target", _u32s(5))],
+        [
+            (
+                "__overlay__",
+                [("newprop", _s("added")), ("soc-extra", _u32s(7))],
+                [newdev],
+            )
+        ],
+    )
+    fragment1 = (
+        "fragment@1",
+        [("target-path", _s("/soc/pinctrl@2"))],
+        [
+            (
+                "__overlay__",
+                [("status", _s("disabled"))],
+                [
+                    (
+                        "pin@0",
+                        [
+                            ("phandle", _u32s(0x10)),
+                            ("status", _s("disabled")),
+                        ],
+                        [],
+                    )
+                ],
+            )
+        ],
+    )
+    symbols = (
+        "__symbols__",
+        [
+            ("newdev", _s("/fragment@0/__overlay__/newdev@5")),
+        ],
+        [],
+    )
+    fixups = (
+        "__fixups__",
+        [
+            ("i2c0", _s("/fragment@0/__overlay__/newdev@5:base-handle:0")),
+        ],
+        [],
+    )
+    local_fixups = (
+        "__local_fixups__",
+        [],
+        [
+            (
+                "fragment@0",
+                [],
+                [
+                    (
+                        "__overlay__",
+                        [],
+                        [
+                            (
+                                "newdev@5",
+                                [
+                                    ("pinctrl-0", _u32s(0)),
+                                    ("local-fixup-ref", _u32s(0)),
+                                ],
+                                [],
+                            )
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+    return _fdt_encode_tree(
+        (
+            "",
+            root_props,
+            [fragment0, fragment1, symbols, fixups, local_fixups],
+        )
+    )
+
+
+def synthetic_dtbo(overlays: list[bytes], *, version: int = 0) -> bytes:
+    """Build a synthetic Qualcomm DTBO table image."""
+    header_size = 32
+    entry_size = 32
+    count = len(overlays)
+    entries_offset = header_size
+    table_end = entries_offset + count * entry_size
+    offsets: list[int] = []
+    cursor = (table_end + 4095) & ~4095
+    for overlay in overlays:
+        offsets.append(cursor)
+        cursor += len(overlay)
+    total_size = cursor
+    out = bytearray(total_size)
+    struct.pack_into(
+        ">8I",
+        out,
+        0,
+        0xD7B7AB1E,
+        total_size,
+        header_size,
+        entry_size,
+        count,
+        entries_offset,
+        4096,
+        version,
+    )
+    for index, (overlay, offset) in enumerate(zip(overlays, offsets)):
+        struct.pack_into(
+            ">IIII", out, entries_offset + index * entry_size, len(overlay), offset, 0, 0
+        )
+        out[offset:offset + len(overlay)] = overlay
+    return bytes(out)
+
+
+def synthetic_stock_boot(base_fdts: list[bytes], *, max_size: int | None = None) -> bytes:
+    """Build a synthetic stock Android boot v0 image with appended FDTS."""
+    flat = b"stock-kernel-flat-fixture" * 8
+    kernel = layout.deterministic_gzip(flat) + b"".join(base_fdts)
+    image = bootimg.pack_boot_image(
+        kernel=kernel,
+        ramdisk=b"STOCK-RAMDISK",
+        header_version=0,
+        base=0,
+        kernel_offset=0x8000,
+        ramdisk_offset=0x0,
+        tags_offset=0x100,
+        page_size=4096,
+        name="raphael",
+        cmdline="",
+        extra_cmdline="",
+        max_size=max_size,
+    )
+    return image
 
 
 def synthetic_macho(
@@ -304,6 +574,10 @@ dram_base = "0x80000000"
 arm64_text_offset = "0x80000"
 arm64_image_flags = "0xa"
 arm64_image_base_align = "0x200000"
+fdt_model = "RAPHAEL"
+fdt_compatible = ["qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp"]
+fdt_board_id = ["0x28", "0x0"]
+fdt_msm_id = ["0x153", "0x20000"]
 """
 
 PROFILES = {
@@ -824,7 +1098,7 @@ class BootDeviceFdtTest(unittest.TestCase):
         struct.pack_into(">I", bad, 56, 0x99)
         mutations["unknown structure token"] = bytes(bad)
         bad = bytearray(good)
-        end_struct = 56 + struct.unpack_from(">I", good, 32)[0]
+        end_struct = 56 + struct.unpack_from(">I", good, 36)[0]
         struct.pack_into(">I", bad, end_struct - 4, 4)
         mutations["missing end token"] = bytes(bad)
         bad = bytearray(good)
@@ -872,6 +1146,860 @@ class BootDeviceFdtTest(unittest.TestCase):
             bootimg.split_gzip_stream(fdt_a + gzip_stream)
         with self.assertRaises(bootimg.BootPackError):
             bootimg.split_gzip_stream(b"not-gzip")
+
+
+class BootDeviceFdtOverlayTest(unittest.TestCase):
+    """T-M1-29 FDT overlay/local fixup/symbol/DTBO/stock-boot tests."""
+
+    def setUp(self) -> None:
+        self.fdt = integrate.DEVICE_FDT
+        board_data = tomllib.loads(
+            (ROOT / "boards" / "raphael" / "board.toml").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.expected = self.fdt.parse_board_fdt_identity(board_data)
+        self.assertEqual(
+            self.expected.as_manifest(),
+            {
+                "model": IDENTITY_MODEL,
+                "compatible": list(IDENTITY_COMPATIBLE),
+                "board_id": ["0x28", "0x0"],
+                "msm_id": ["0x153", "0x20000"],
+            },
+        )
+
+    def _node(self, root, path: str):
+        if path == "/":
+            return root
+        current = root
+        for part in path[1:].split("/"):
+            matches = [child for child in current.children if child.name == part]
+            self.assertEqual(len(matches), 1, msg=f"missing/duplicate node {path}")
+            current = matches[0]
+        return current
+
+    def _nodes(self, root) -> dict[str, object]:
+        result = {}
+
+        def walk(node, prefix: str) -> None:
+            result[prefix] = node
+            for child in node.children:
+                walk(child, prefix + "/" + child.name)
+
+        walk(root, "")
+        result["/"] = result.pop("")
+        return result
+
+    def _minimal_overlay(self, children: list[tuple]) -> bytes:
+        return _fdt_encode_tree(("", _identity_props(), children))
+
+    def test_parse_serialize_identity_and_tree_strictness(self) -> None:
+        base = synthetic_fdt()
+        tree, _ = self.fdt.parse_tree(base)
+        encoded = self.fdt.serialize_tree(tree)
+        tree2, info = self.fdt.parse_tree(encoded)
+        self.assertEqual(self.fdt.serialize_tree(tree2), encoded)
+        self.assertEqual(info.totalsize, len(encoded))
+        self.assertEqual(info.version, 17)
+        self.assertEqual(info.last_comp_version, 16)
+        self.assertEqual(
+            self.fdt.read_identity(tree2.root).as_manifest(),
+            self.expected.as_manifest(),
+        )
+        self.fdt.validate_tree_integrity(tree2)
+        base = synthetic_base_fdt()
+
+        duplicate_prop = _fdt_encode_tree(
+            ("", [("model", _s("RAPHAEL")), ("model", _s("X"))], [])
+        )
+        with self.assertRaises(self.fdt.FdtError) as ctx:
+            self.fdt.parse_tree(duplicate_prop)
+        self.assertIn("duplicate FDT property", str(ctx.exception))
+
+        duplicate_child = _fdt_encode_tree(
+            ("", [("model", _s("X"))], [("a", [], []), ("a", [], [])])
+        )
+        with self.assertRaises(self.fdt.FdtError) as ctx:
+            self.fdt.parse_tree(duplicate_child)
+        self.assertIn("duplicate sibling FDT node", str(ctx.exception))
+
+        for raw, needle in (
+            (b"BAD!" + base[4:], "bad FDT magic"),
+            (base[:-1], "truncated"),
+            (base + b"tail", "trailing"),
+        ):
+            with self.subTest(needle=needle):
+                with self.assertRaises(self.fdt.FdtError) as ctx:
+                    self.fdt.describe_fdt_data(raw)
+                self.assertIn(needle, str(ctx.exception))
+
+        generic = synthetic_base_fdt()
+        with self.assertRaises(self.fdt.FdtError) as ctx:
+            self.fdt.describe_fdt_data(generic, expected=self.expected)
+        self.assertIn("model mismatch", str(ctx.exception))
+
+        wrong_board = synthetic_fdt(
+            compatible=IDENTITY_COMPATIBLE,
+            board_id=(0x29, 0x0),
+            msm_id=IDENTITY_MSM_ID,
+        )
+        with self.assertRaises(self.fdt.FdtError) as ctx:
+            self.fdt.describe_fdt_data(wrong_board, expected=self.expected)
+        self.assertIn("qcom,board-id mismatch", str(ctx.exception))
+
+        no_msm = _fdt_encode_tree(
+            ("", _identity_props(msm_id=None), [])
+        )
+        with self.assertRaises(self.fdt.FdtError) as ctx:
+            self.fdt.describe_fdt_data(no_msm)
+        self.assertIn("missing qcom,msm-id", str(ctx.exception))
+
+        no_identity = _fdt_encode_tree(("", [("model", _s("RAPHAEL"))], []))
+        with self.assertRaises(self.fdt.FdtError) as ctx:
+            self.fdt.describe_fdt_data(no_identity)
+        self.assertIn("missing compatible", str(ctx.exception))
+
+    def test_overlay_apply_semantics_metadata_and_symbols(self) -> None:
+        base = synthetic_base_fdt()
+        overlay = synthetic_overlay_fdt()
+        result = self.fdt.apply_overlay_data(
+            base, overlay, expected=self.expected
+        )
+        again = self.fdt.apply_overlay_data(
+            base, overlay, expected=self.expected
+        )
+        self.assertEqual(result.data, again.data)
+        self.assertEqual(result.header, again.header)
+        self.assertEqual(result.summary, again.summary)
+        self.assertEqual(
+            result.identity.as_manifest(), self.expected.as_manifest()
+        )
+
+        tree, info = self.fdt.parse_tree(result.data)
+        self.fdt.validate_tree_integrity(tree)
+        root = tree.root
+        self.assertEqual(
+            self.fdt.read_identity(root).as_manifest(),
+            {
+                "model": "RAPHAEL",
+                "compatible": list(IDENTITY_COMPATIBLE),
+                "board_id": ["0x28", "0x0"],
+                "msm_id": ["0x153", "0x20000"],
+            },
+        )
+        self.assertEqual(root.props["#address-cells"], _u32s(1))
+        self.assertEqual(root.props["qcom,msm-id"], _u32s(0x153, 0x20000))
+        self.assertEqual(root.props["qcom,board-id"], _u32s(0x28, 0x0))
+        self.assertEqual(
+            [child.name for child in root.children], ["soc", "__symbols__"]
+        )
+        nodes = self._nodes(root)
+        for path in (
+            "/soc",
+            "/soc/intc",
+            "/soc/pinctrl@2",
+            "/soc/pinctrl@2/pin@0",
+            "/soc/serial@4",
+            "/soc/newdev@5",
+        ):
+            self.assertIn(path, nodes)
+        soc = nodes["/soc"]
+        self.assertEqual(soc.props["newprop"], _s("added"))
+        self.assertEqual(soc.props["soc-extra"], _u32s(7))
+        newdev = nodes["/soc/newdev@5"]
+        self.assertEqual(newdev.props["phandle"], _u32s(0x25))
+        self.assertEqual(newdev.props["base-handle"], _u32s(4))
+        self.assertEqual(newdev.props["pinctrl-0"], _u32s(3))
+        self.assertEqual(newdev.props["local-fixup-ref"], _u32s(0x25))
+        pin = nodes["/soc/pinctrl@2/pin@0"]
+        self.assertEqual(pin.props["phandle"], _u32s(3))
+        self.assertEqual(pin.props["status"], _s("disabled"))
+        serial = nodes["/soc/serial@4"]
+        self.assertEqual(serial.props["pinctrl-0"], _u32s(2, 3))
+        symbols = nodes["/__symbols__"]
+        self.assertEqual(symbols.props["newdev"], _s("/soc/newdev@5"))
+        self.assertEqual(symbols.props["i2c0"], _s("/soc/serial@4"))
+        self.assertEqual(symbols.props["pin0"], _s("/soc/pinctrl@2/pin@0"))
+        self.assertNotIn("/__fixups__", nodes)
+        self.assertNotIn("/__local_fixups__", nodes)
+        self.assertEqual(result.header["totalsize"], len(result.data))
+        self.assertEqual(result.summary["nodes"], 8)
+        self.assertGreater(result.summary["properties"], 20)
+
+    def test_overlay_and_dtbo_negative_mutations(self) -> None:
+        base = synthetic_base_fdt()
+        overlay = synthetic_overlay_fdt()
+        unrelated = synthetic_overlay_fdt(
+            model="OTHER", board_id=(0x29, 0x0)
+        )
+
+        def must_fail(label: str, fn, needle: str | None = None) -> None:
+            with self.subTest(mutation=label):
+                with self.assertRaises(self.fdt.FdtError) as ctx:
+                    fn()
+                if needle is not None:
+                    self.assertIn(needle, str(ctx.exception))
+
+        # Wrong base: msm-id mismatch, no base, or ambiguous matching bases.
+        wrong_base = synthetic_base_fdt(msm_id=(0x153, 0x10000))
+        must_fail(
+            "wrong base msm-id",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot([wrong_base]),
+                synthetic_dtbo([overlay]),
+                self.expected,
+            ),
+            "no base FDT matching expected qcom,msm-id",
+        )
+        must_fail(
+            "duplicate matching base",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot(
+                    [base, synthetic_base_fdt(model="Other SM8150 v2")]
+                ),
+                synthetic_dtbo([overlay]),
+                self.expected,
+            ),
+            "multiple base FDTs",
+        )
+
+        # Wrong / missing / duplicate overlays.
+        must_fail(
+            "wrong overlay board-id",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot([base]),
+                synthetic_dtbo([unrelated]),
+                self.expected,
+            ),
+            "no RAPHAEL overlay",
+        )
+        must_fail(
+            "wrong overlay model",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot([base]),
+                synthetic_dtbo(
+                    [synthetic_overlay_fdt(model="NOT-RAPHAEL")]
+                ),
+                self.expected,
+            ),
+            "no RAPHAEL overlay",
+        )
+        must_fail(
+            "wrong overlay compatible",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot([base]),
+                synthetic_dtbo(
+                    [synthetic_overlay_fdt(compatible=("qcom,other",))]
+                ),
+                self.expected,
+            ),
+            "no RAPHAEL overlay",
+        )
+        must_fail(
+            "missing dtbo entries",
+            lambda: self.fdt.parse_dtbo_table(synthetic_dtbo([])),
+            "no entries",
+        )
+        must_fail(
+            "duplicate dtbo entry",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot([base]),
+                synthetic_dtbo([overlay, overlay]),
+                self.expected,
+            ),
+            "duplicates",
+        )
+        must_fail(
+            "multiple matching overlays",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot([base]),
+                synthetic_dtbo(
+                    [
+                        overlay,
+                        synthetic_overlay_fdt(
+                            extra_root_prop=("distinct", _s("yes"))
+                        ),
+                    ]
+                ),
+                self.expected,
+            ),
+            "multiple RAPHAEL overlays",
+        )
+        must_fail(
+            "overlay msm-id mismatch",
+            lambda: self.fdt.generate_from_stock(
+                synthetic_stock_boot([base]),
+                synthetic_dtbo(
+                    [
+                        synthetic_overlay_fdt(
+                            msm_id=(0x169, 0x20000)
+                        )
+                    ]
+                ),
+                self.expected,
+            ),
+            "no RAPHAEL overlay",
+        )
+
+        # Stock boot validation, checksum and trailing-byte failures.
+        good_stock = synthetic_stock_boot([base])
+        flat = b"stock-kernel-flat-fixture" * 8
+        no_fdt_kernel = layout.deterministic_gzip(flat)
+        no_fdt_boot = bootimg.pack_boot_image(
+            kernel=no_fdt_kernel,
+            ramdisk=b"STOCK-RAMDISK",
+            header_version=0,
+            base=0,
+            kernel_offset=0x8000,
+            ramdisk_offset=0x0,
+            tags_offset=0x100,
+            page_size=4096,
+            name="raphael",
+            cmdline="",
+            extra_cmdline="",
+            max_size=None,
+        )
+        must_fail(
+            "stock boot missing appended FDT",
+            lambda: self.fdt.parse_stock_boot_fdts(no_fdt_boot),
+            "no appended FDT",
+        )
+        bad_crc = bytearray(good_stock)
+        kernel_off = 4096
+        gzip_len = len(no_fdt_kernel)
+        bad_crc[kernel_off + gzip_len - 1] ^= 0xFF
+        must_fail(
+            "bad gzip checksum",
+            lambda: self.fdt.parse_stock_boot_fdts(bytes(bad_crc)),
+            "validation failed",
+        )
+        bad_id = bytearray(good_stock)
+        bad_id[576] ^= 0x01
+        must_fail(
+            "bad boot image id checksum",
+            lambda: self.fdt.parse_stock_boot_fdts(bytes(bad_id)),
+            "id SHA-1 mismatch",
+        )
+        must_fail(
+            "stock boot nonzero trailing bytes",
+            lambda: self.fdt.parse_stock_boot_fdts(good_stock + b"\x01"),
+            "non-zero trailing",
+        )
+        padded = good_stock + b"\0" * 4096
+        parsed = self.fdt.parse_stock_boot_fdts(padded)
+        self.assertEqual(len(parsed.bases), 1)
+        self.assertEqual(parsed.header_version, 0)
+        self.assertEqual(parsed.page_size, 4096)
+        self.assertEqual(parsed.sha256, _sha256(padded))
+        must_fail(
+            "stock boot bad magic",
+            lambda: self.fdt.parse_stock_boot_fdts(b"BAD!" + good_stock[4:]),
+            "bad magic",
+        )
+
+        # DTBO header/table bounds and checksum-like consistency failures.
+        good_dtbo = bytearray(synthetic_dtbo([overlay]))
+
+        def mutate_dtbo(offset: int, fmt: str, value: int, needle: str) -> None:
+            raw = bytearray(good_dtbo)
+            struct.pack_into(fmt, raw, offset, value)
+            must_fail(
+                f"dtbo {needle}",
+                lambda: self.fdt.parse_dtbo_table(bytes(raw)),
+                needle,
+            )
+
+        mutate_dtbo(0, ">I", 0, "bad DTBO magic")
+        mutate_dtbo(4, ">I", len(good_dtbo) + 1, "total_size is out of bounds")
+        mutate_dtbo(8, ">I", 16, "header_size is out of bounds")
+        mutate_dtbo(12, ">I", 16, "entry_size")
+        mutate_dtbo(16, ">I", 0, "no entries")
+        mutate_dtbo(20, ">I", 16, "entries_offset precedes")
+        mutate_dtbo(24, ">I", 1000, "page_size")
+        mutate_dtbo(28, ">I", 1, "unsupported DTBO table version")
+        entry_offset = 32
+        mutate_dtbo(entry_offset + 4, ">I", 32, "overlaps the table header")
+        mutate_dtbo(
+            entry_offset + 4,
+            ">I",
+            len(good_dtbo) - 10,
+            "exceeds total_size",
+        )
+        # Truncated entry FDT (shrink entry and total size).
+        raw = bytearray(good_dtbo)
+        dt_size, dt_off = struct.unpack_from(">II", raw, entry_offset)
+        struct.pack_into(">I", raw, entry_offset, dt_size - 1)
+        struct.pack_into(">I", raw, 4, dt_off + dt_size - 1)
+        must_fail(
+            "dtbo entry truncated FDT",
+            lambda: self.fdt.parse_dtbo_table(bytes(raw[: dt_off + dt_size - 1])),
+        )
+        # Overlapping entries.
+        two = bytearray(
+            synthetic_dtbo(
+                [overlay, synthetic_overlay_fdt(extra_root_prop=("x", _s("y")))]
+            )
+        )
+        size0, off0 = struct.unpack_from(">II", two, entry_offset)
+        struct.pack_into(">I", two, entry_offset + 32 + 4, off0)
+        must_fail(
+            "dtbo entry overlap",
+            lambda: self.fdt.parse_dtbo_table(bytes(two)),
+            "overlaps another entry",
+        )
+
+        # Overlay application structural failures.
+        fixed_fragment = (
+            "fragment@0",
+            [("target-path", _s("/soc"))],
+            [("__overlay__", [("x", _s("y"))], [])],
+        )
+        must_fail(
+            "fragment target-path missing",
+            lambda: self.fdt.apply_overlay_data(
+                base,
+                self._minimal_overlay(
+                    [
+                        (
+                            "fragment@0",
+                            [("target-path", _s("/no/such/node"))],
+                            [("__overlay__", [], [])],
+                        )
+                    ]
+                ),
+            ),
+            "FDT path not found",
+        )
+        must_fail(
+            "fragment target phandle missing",
+            lambda: self.fdt.apply_overlay_data(
+                base,
+                self._minimal_overlay(
+                    [
+                        (
+                            "fragment@0",
+                            [("target", _u32s(0x99))],
+                            [("__overlay__", [], [])],
+                        )
+                    ]
+                ),
+            ),
+            "target phandle",
+        )
+        must_fail(
+            "fragment unresolved target",
+            lambda: self.fdt.apply_overlay_data(
+                base,
+                self._minimal_overlay(
+                    [
+                        (
+                            "fragment@0",
+                            [("target", _u32s(0xFFFFFFFF))],
+                            [("__overlay__", [], [])],
+                        )
+                    ]
+                ),
+            ),
+            "unresolved",
+        )
+        must_fail(
+            "fragment without target",
+            lambda: self.fdt.apply_overlay_data(
+                base,
+                self._minimal_overlay(
+                    [("fragment@0", [], [("__overlay__", [], [])])]
+                ),
+            ),
+            "no target",
+        )
+        # Add dev node prop so fixup reaches the missing-symbol check.
+        missing_symbol = self._minimal_overlay(
+            [
+                (
+                    "fragment@0",
+                    [("target-path", _s("/soc"))],
+                    [
+                        (
+                            "__overlay__",
+                            [],
+                            [("dev", [("prop", _u32s(0xFFFFFFFF))], [])],
+                        )
+                    ],
+                ),
+                (
+                    "__fixups__",
+                    [
+                        (
+                            "missing_label",
+                            _s("/fragment@0/__overlay__/dev:prop:0"),
+                        )
+                    ],
+                    [],
+                ),
+            ]
+        )
+        must_fail(
+            "fixup symbol missing",
+            lambda: self.fdt.apply_overlay_data(base, missing_symbol),
+            "missing overlay fixup symbol",
+        )
+        fixup_oob = self._minimal_overlay(
+            [
+                (
+                    "fragment@0",
+                    [("target-path", _s("/soc"))],
+                    [
+                        (
+                            "__overlay__",
+                            [],
+                            [("dev", [("prop", _u32s(0xFFFFFFFF))], [])],
+                        )
+                    ],
+                ),
+                (
+                    "__fixups__",
+                    [
+                        (
+                            "i2c0",
+                            _s("/fragment@0/__overlay__/dev:prop:8"),
+                        )
+                    ],
+                    [],
+                ),
+            ]
+        )
+        must_fail(
+            "fixup offset out of bounds",
+            lambda: self.fdt.apply_overlay_data(base, fixup_oob),
+            "exceeds property value",
+        )
+        local_oob = self._minimal_overlay(
+            [
+                (
+                    "fragment@0",
+                    [("target-path", _s("/soc"))],
+                    [
+                        (
+                            "__overlay__",
+                            [],
+                            [
+                                (
+                                    "dev",
+                                    [
+                                        ("phandle", _u32s(0x20)),
+                                        ("prop", _u32s(0x20)),
+                                    ],
+                                    [],
+                                )
+                            ],
+                        )
+                    ],
+                ),
+                (
+                    "__local_fixups__",
+                    [],
+                    [
+                        (
+                            "fragment@0",
+                            [],
+                            [
+                                (
+                                    "__overlay__",
+                                    [],
+                                    [
+                                        (
+                                            "dev",
+                                            [("prop", _u32s(4))],
+                                            [],
+                                        )
+                                    ],
+                                )
+                            ],
+                        )
+                    ],
+                ),
+            ]
+        )
+        must_fail(
+            "local fixup offset out of bounds",
+            lambda: self.fdt.apply_overlay_data(base, local_oob),
+            "exceeds property value",
+        )
+        bad_symbol = self._minimal_overlay(
+            [
+                fixed_fragment,
+                (
+                    "__symbols__",
+                    [("bad", _s("/fragment@99/__overlay__/dev"))],
+                    [],
+                ),
+            ]
+        )
+        must_fail(
+            "overlay symbol missing fragment",
+            lambda: self.fdt.apply_overlay_data(base, bad_symbol),
+            "missing fragment",
+        )
+        duplicate_phandle_base = _fdt_encode_tree(
+            (
+                "",
+                _identity_props(),
+                [
+                    ("a", [("phandle", _u32s(7))], []),
+                    ("b", [("phandle", _u32s(7))], []),
+                ],
+            )
+        )
+        must_fail(
+            "duplicate base phandle",
+            lambda: self.fdt.apply_overlay_data(
+                duplicate_phandle_base,
+                self._minimal_overlay(
+                    [
+                        (
+                            "fragment@0",
+                            [("target-path", _s("/"))],
+                            [("__overlay__", [("z", _s("y"))], [])],
+                        )
+                    ]
+                ),
+            ),
+            "duplicate FDT phandle",
+        )
+        must_fail(
+            "result identity mismatch",
+            lambda: self.fdt.apply_overlay_data(
+                base,
+                synthetic_overlay_fdt(board_id=(0x29, 0x0)),
+                expected=self.expected,
+            ),
+            "qcom,board-id mismatch",
+        )
+
+    def test_stock_boot_dtbo_selection_and_provenance(self) -> None:
+        base0 = synthetic_base_fdt()
+        base1 = synthetic_base_fdt(
+            model="Qualcomm Technologies, Inc. SM8150 v1 SoC",
+            msm_id=(0x153, 0x10000),
+        )
+        unrelated = synthetic_overlay_fdt(model="OTHER", board_id=(0x29, 0x0))
+        overlay = synthetic_overlay_fdt()
+        stock = synthetic_stock_boot([base1, base0])
+        dtbo = synthetic_dtbo([unrelated, overlay])
+        generated = self.fdt.generate_from_stock(
+            stock, dtbo, self.expected
+        )
+        again = self.fdt.generate_from_stock(stock, dtbo, self.expected)
+        self.assertEqual(generated.data, again.data)
+        self.assertEqual(generated.provenance, again.provenance)
+        self.assertEqual(
+            generated.identity.as_manifest(), self.expected.as_manifest()
+        )
+        provenance = generated.provenance
+        self.assertEqual(
+            provenance["rule"],
+            "libfdt-overlay-apply-v1+root-metadata",
+        )
+        self.assertEqual(provenance["stock_boot"]["base_fdt_index"], 1)
+        self.assertEqual(
+            provenance["stock_boot"]["base_fdt_sha256"], _sha256(base0)
+        )
+        self.assertEqual(provenance["dtbo"]["entry_count"], 2)
+        self.assertEqual(provenance["overlay"]["index"], 1)
+        self.assertEqual(
+            provenance["overlay"]["sha256"], _sha256(overlay)
+        )
+        self.assertEqual(
+            provenance["overlay"]["identity"]["board_id"], ["0x28", "0x0"]
+        )
+        self.assertEqual(
+            provenance["overlay"]["identity"]["msm_id"], []
+        )
+        self.assertEqual(provenance["stock_boot"]["sha256"], _sha256(stock))
+        self.assertEqual(provenance["dtbo"]["sha256"], _sha256(dtbo))
+        self.assertNotIn("/", json.dumps(provenance))
+        self.assertEqual(
+            generated.summary,
+            self.fdt.describe_fdt_data(generated.data)["summary"],
+        )
+        # Trailing partition bytes after total_size are allowed (stock dtbo).
+        parsed = self.fdt.parse_dtbo_table(dtbo + b"\xAA" * 64)
+        self.assertEqual(parsed.entry_count, 2)
+        self.assertEqual(parsed.sha256, _sha256(dtbo + b"\xAA" * 64))
+
+    def test_cli_generate_inspect_and_path_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "boards" / "raphael").mkdir(parents=True)
+            (root / "inputs").mkdir()
+            (root / "boards" / "raphael" / "board.toml").write_text(
+                '[boot]\n'
+                'fdt_model = "RAPHAEL"\n'
+                'fdt_compatible = ["qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp"]\n'
+                'fdt_board_id = ["0x28", "0x0"]\n'
+                'fdt_msm_id = ["0x153", "0x20000"]\n',
+                encoding="utf-8",
+            )
+            stock = synthetic_stock_boot([synthetic_base_fdt()])
+            dtbo = synthetic_dtbo([synthetic_overlay_fdt()])
+            stock_path = root / "inputs" / "stock_boot.img"
+            dtbo_path = root / "inputs" / "dtbo.img"
+            stock_path.write_bytes(stock)
+            dtbo_path.write_bytes(dtbo)
+            out_a = root / "artifacts" / "out-a.dtb"
+            man_a = root / "artifacts" / "out-a.json"
+            out_b = root / "artifacts" / "out-b.dtb"
+            man_b = root / "artifacts" / "out-b.json"
+            tool = ROOT / "boot" / "device" / "fdt.py"
+
+            def run(*args: str) -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    [sys.executable, str(tool), *args],
+                    capture_output=True,
+                    text=True,
+                )
+
+            cp = run(
+                "generate",
+                "--root",
+                str(root),
+                "--stock-boot",
+                str(stock_path),
+                "--dtbo",
+                str(dtbo_path),
+                "--output",
+                str(out_a),
+                "--manifest",
+                str(man_a),
+            )
+            self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+            cp2 = run(
+                "generate",
+                "--root",
+                str(root),
+                "--stock-boot",
+                str(stock_path),
+                "--dtbo",
+                str(dtbo_path),
+                "--output",
+                str(out_b),
+                "--manifest",
+                str(man_b),
+            )
+            self.assertEqual(cp2.returncode, 0, msg=cp2.stderr)
+            self.assertEqual(out_a.read_bytes(), out_b.read_bytes())
+            self.assertEqual(man_a.read_bytes(), man_b.read_bytes())
+            manifest = json.loads(man_a.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["kind"], "raphael-fdt")
+            self.assertEqual(manifest["size"], len(out_a.read_bytes()))
+            self.assertEqual(
+                manifest["sha256"], _sha256(out_a.read_bytes())
+            )
+            self.assertEqual(
+                manifest["identity"],
+                {
+                    "model": "RAPHAEL",
+                    "compatible": list(IDENTITY_COMPATIBLE),
+                    "board_id": ["0x28", "0x0"],
+                    "msm_id": ["0x153", "0x20000"],
+                },
+            )
+            self.assertNotIn(str(root), man_a.read_text(encoding="utf-8"))
+            self.assertNotIn("/home", man_a.read_text(encoding="utf-8"))
+
+            cp = run(
+                "inspect",
+                "--root",
+                str(root),
+                "--fdt",
+                str(out_a),
+            )
+            self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+            info = json.loads(cp.stdout)
+            self.assertEqual(info["identity"], manifest["identity"])
+            self.assertEqual(info["header"], manifest["header"])
+            self.assertEqual(info["summary"], manifest["summary"])
+
+            wrong_fdt = root / "inputs" / "generic.dtb"
+            wrong_fdt.write_bytes(synthetic_base_fdt())
+            cp = run(
+                "inspect",
+                "--root",
+                str(root),
+                "--fdt",
+                str(wrong_fdt),
+            )
+            self.assertEqual(cp.returncode, 1)
+            self.assertIn("model mismatch", cp.stderr)
+
+            tracked_out = root / "boards" / "raphael" / "out.dtb"
+            cp = run(
+                "generate",
+                "--root",
+                str(root),
+                "--stock-boot",
+                str(stock_path),
+                "--dtbo",
+                str(dtbo_path),
+                "--output",
+                str(tracked_out),
+                "--manifest",
+                str(man_a),
+            )
+            self.assertEqual(cp.returncode, 1)
+            self.assertIn("tracked repository path", cp.stderr)
+            self.assertFalse(tracked_out.exists())
+
+            tracked_input = root / "boards" / "raphael" / "stock.img"
+            tracked_input.write_bytes(stock)
+            cp = run(
+                "generate",
+                "--root",
+                str(root),
+                "--stock-boot",
+                str(tracked_input),
+                "--dtbo",
+                str(dtbo_path),
+                "--output",
+                str(out_a),
+                "--manifest",
+                str(man_a),
+            )
+            self.assertEqual(cp.returncode, 1)
+            self.assertIn("tracked repository path", cp.stderr)
+
+            cp = run(
+                "generate",
+                "--root",
+                str(root),
+                "--stock-boot",
+                str(stock_path),
+                "--dtbo",
+                str(dtbo_path),
+                "--output",
+                str(out_a),
+                "--manifest",
+                str(out_a),
+            )
+            self.assertEqual(cp.returncode, 1)
+            self.assertIn("different paths", cp.stderr)
+
+            cp = run(
+                "generate",
+                "--root",
+                str(root),
+                "--stock-boot",
+                str(root / "inputs" / "missing.img"),
+                "--dtbo",
+                str(dtbo_path),
+                "--output",
+                str(out_a),
+                "--manifest",
+                str(man_a),
+            )
+            self.assertEqual(cp.returncode, 1)
+            self.assertIn("missing", cp.stderr)
 
 
 class BootDeviceMachOTest(unittest.TestCase):
@@ -1291,6 +2419,8 @@ class DeviceFixture(unittest.TestCase):
         kernel: Path | None = None,
         adt: Path | None = None,
         fdt: Path | None = None,
+        stock_boot: Path | None = None,
+        dtbo: Path | None = None,
         root: Path | None = None,
     ) -> subprocess.CompletedProcess:
         actual_root = root if root is not None else self.root
@@ -1354,8 +2484,15 @@ class DeviceFixture(unittest.TestCase):
             str(chain_bin),
             "--boot-chain-meta",
             str(chain_meta),
-            "--fdt",
-            str(actual_fdt),
+        ]
+        if stock_boot is not None or dtbo is not None:
+            if stock_boot is not None:
+                args += ["--stock-boot", str(stock_boot)]
+            if dtbo is not None:
+                args += ["--dtbo", str(dtbo)]
+        else:
+            args += ["--fdt", str(actual_fdt)]
+        args += [
             "--image-base",
             hex(IMAGE_BASE),
             "--xnu-virt-base",
@@ -1786,13 +2923,27 @@ class BootDeviceIntegrateTest(DeviceFixture):
         else:
             if fdt_meta is None:
                 assert fdt_bytes is not None
-                fdt_meta = {
-                    "source": "explicit-file",
-                    "offset": len(gzip_stream),
-                    "size": len(fdt_bytes),
-                    "sha256": _sha256(fdt_bytes),
-                    "magic": "0xd00dfeed",
-                }
+                fdt_meta = copy.deepcopy(manifest["device_image"]["fdt"])
+                fdt_meta.update(
+                    {
+                        "offset": len(gzip_stream),
+                        "size": len(fdt_bytes),
+                        "sha256": _sha256(fdt_bytes),
+                        "magic": "0xd00dfeed",
+                    }
+                )
+                try:
+                    desc = integrate.DEVICE_FDT.describe_fdt_data(fdt_bytes)
+                except Exception:  # noqa: BLE001 - invalid FDT rejection tests
+                    pass
+                else:
+                    fdt_meta.update(
+                        {
+                            "identity": desc["identity"],
+                            "header": desc["header"],
+                            "summary": desc["summary"],
+                        }
+                    )
             bad["device_image"]["fdt"] = fdt_meta
         return bad, image_bytes
 
@@ -2019,6 +3170,7 @@ class BootDeviceIntegrateTest(DeviceFixture):
         self.assertEqual(
             _sha256(kernel_section), device_image["kernel_section"]["sha256"]
         )
+        fdt_desc = integrate.DEVICE_FDT.describe_fdt_data(self.fdt_bytes)
         self.assertEqual(
             device_image["fdt"],
             {
@@ -2027,6 +3179,9 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 "size": len(self.fdt_bytes),
                 "sha256": _sha256(self.fdt_bytes),
                 "magic": "0xd00dfeed",
+                "identity": fdt_desc["identity"],
+                "header": fdt_desc["header"],
+                "summary": fdt_desc["summary"],
             },
         )
         self.assertEqual(len(gzip_stream), device_image["compressed_size"])
@@ -2239,6 +3394,31 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 "device fdt magic",
                 ("device_image", "fdt", "magic"),
                 "0x0",
+            ),
+            (
+                "device fdt identity model",
+                ("device_image", "fdt", "identity", "model"),
+                "SM8150",
+            ),
+            (
+                "device fdt identity board-id",
+                ("device_image", "fdt", "identity", "board_id"),
+                ["0x0", "0x0"],
+            ),
+            (
+                "device fdt identity msm-id",
+                ("device_image", "fdt", "identity", "msm_id"),
+                ["0x153", "0x10000"],
+            ),
+            (
+                "device fdt header totalsize",
+                ("device_image", "fdt", "header", "totalsize"),
+                manifest["device_image"]["fdt"]["header"]["totalsize"] + 1,
+            ),
+            (
+                "device fdt summary nodes",
+                ("device_image", "fdt", "summary", "nodes"),
+                manifest["device_image"]["fdt"]["summary"]["nodes"] + 1,
             ),
             (
                 "arm64 text offset",
@@ -2807,6 +3987,361 @@ class BootDeviceIntegrateTest(DeviceFixture):
         bad_manifest["device_image"]["sha256"] = _sha256(flat + fdt_bytes)
         errors = integrate.validate_boot_manifest(bad_manifest, bad_image)
         self.assertNotEqual(errors, [])
+
+    def test_raphael_fdt_overlay_generation_and_manifest_checks(self) -> None:
+        base0 = synthetic_base_fdt()
+        base1 = synthetic_base_fdt(
+            model="Qualcomm Technologies, Inc. SM8150 v1 SoC",
+            msm_id=(0x153, 0x10000),
+        )
+        overlay = synthetic_overlay_fdt()
+        unrelated = synthetic_overlay_fdt(model="OTHER", board_id=(0x29, 0x0))
+        stock_bytes = synthetic_stock_boot([base1, base0])
+        dtbo_bytes = synthetic_dtbo([unrelated, overlay])
+        stock_path = self.inputs / "stock_boot.img"
+        dtbo_path = self.inputs / "dtbo.img"
+        stock_path.write_bytes(stock_bytes)
+        dtbo_path.write_bytes(dtbo_bytes)
+
+        out1 = self.root / "artifacts" / "fdt-overlay-out1"
+        out2 = self.root / "artifacts" / "fdt-overlay-out2"
+        cp1 = self._build(out1, stock_boot=stock_path, dtbo=dtbo_path)
+        self.assertEqual(cp1.returncode, 0, msg=cp1.stderr)
+        cp2 = self._build(out2, stock_boot=stock_path, dtbo=dtbo_path)
+        self.assertEqual(cp2.returncode, 0, msg=cp2.stderr)
+        image_name = "boot-raphael-daily-device-0.1.0.img"
+        image_bytes = (out1 / image_name).read_bytes()
+        manifest_bytes = (out1 / "boot-manifest.json").read_bytes()
+        self.assertEqual(image_bytes, (out2 / image_name).read_bytes())
+        self.assertEqual(
+            manifest_bytes, (out2 / "boot-manifest.json").read_bytes()
+        )
+        self.assertNotIn(str(self.root), manifest_bytes.decode("utf-8"))
+        self.assertNotIn(str(ROOT), manifest_bytes.decode("utf-8"))
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+        self.assertEqual(
+            integrate.validate_boot_manifest(
+                manifest, image_bytes, root=self.root
+            ),
+            [],
+        )
+        self.assertEqual(
+            integrate.validate_boot_manifest(manifest, image_bytes), []
+        )
+        device_image = manifest["device_image"]
+        fdt = device_image["fdt"]
+        self.assertEqual(fdt["source"], "stock-boot+dtbo-overlay")
+        expected = integrate.DEVICE_FDT.parse_board_fdt_identity(
+            tomllib.loads(
+                (ROOT / "boards" / "raphael" / "board.toml").read_text(
+                    encoding="utf-8"
+                )
+            )
+        )
+        self.assertEqual(
+            fdt["identity"], expected.as_manifest(require_msm=True)
+        )
+        provenance = fdt["provenance"]
+        self.assertEqual(
+            provenance["rule"],
+            "libfdt-overlay-apply-v1+root-metadata",
+        )
+        self.assertEqual(provenance["stock_boot"]["base_fdt_index"], 1)
+        self.assertEqual(
+            provenance["stock_boot"]["base_fdt_sha256"], _sha256(base0)
+        )
+        self.assertEqual(provenance["dtbo"]["entry_count"], 2)
+        self.assertEqual(provenance["overlay"]["index"], 1)
+        self.assertEqual(
+            provenance["overlay"]["sha256"], _sha256(overlay)
+        )
+        parsed_image = integrate.BOOTIMG.validate_boot_image(
+            image_bytes, max_size=0x8000000
+        )
+        gzip_stream, appended_fdt = integrate.BOOTIMG.split_gzip_stream(
+            parsed_image.kernel
+        )
+        generated = integrate.DEVICE_FDT.generate_from_stock(
+            stock_bytes, dtbo_bytes, expected
+        )
+        self.assertEqual(appended_fdt, generated.data)
+        self.assertEqual(fdt["size"], len(generated.data))
+        self.assertEqual(fdt["sha256"], _sha256(generated.data))
+        self.assertEqual(
+            fdt["header"],
+            integrate.DEVICE_FDT.describe_fdt_data(generated.data)["header"],
+        )
+        self.assertEqual(fdt["offset"], len(gzip_stream))
+
+        def must_reject(
+            label: str, mutate, *, root: Path | None = self.root
+        ) -> None:
+            bad = copy.deepcopy(manifest)
+            mutate(bad)
+            errors = integrate.validate_boot_manifest(
+                bad, image_bytes, root=root
+            )
+            self.assertNotEqual(errors, [], msg=f"tamper not rejected: {label}")
+
+        def set_path(obj, path, value) -> None:
+            target = obj
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+
+        def drop_path(obj, path) -> None:
+            target = obj
+            for key in path[:-1]:
+                target = target[key]
+            target.pop(path[-1], None)
+
+        tamper_paths = (
+            ("fdt identity model", ("device_image", "fdt", "identity", "model"), "SM8150"),
+            ("fdt identity board-id", ("device_image", "fdt", "identity", "board_id"), ["0x29", "0x0"]),
+            ("fdt identity msm-id", ("device_image", "fdt", "identity", "msm_id"), ["0x153", "0x10000"]),
+            ("fdt identity compatible", ("device_image", "fdt", "identity", "compatible"), ["qcom,other"]),
+            ("fdt header totalsize", ("device_image", "fdt", "header", "totalsize"), fdt["header"]["totalsize"] + 1),
+            ("fdt header version", ("device_image", "fdt", "header", "version"), 16),
+            ("fdt summary nodes", ("device_image", "fdt", "summary", "nodes"), fdt["summary"]["nodes"] + 1),
+            ("fdt summary properties", ("device_image", "fdt", "summary", "properties"), fdt["summary"]["properties"] + 1),
+            ("fdt summary root_children", ("device_image", "fdt", "summary", "root_children"), 0),
+            ("provenance rule", ("device_image", "fdt", "provenance", "rule"), "other"),
+            (
+                "provenance base index",
+                ("device_image", "fdt", "provenance", "stock_boot", "base_fdt_index"),
+                0,
+            ),
+            (
+                "provenance stock sha",
+                ("device_image", "fdt", "provenance", "stock_boot", "sha256"),
+                "0" * 64,
+            ),
+            (
+                "provenance base identity msm",
+                (
+                    "device_image",
+                    "fdt",
+                    "provenance",
+                    "stock_boot",
+                    "base_fdt_identity",
+                    "msm_id",
+                ),
+                ["0x153", "0x10000"],
+            ),
+            (
+                "provenance dtbo count",
+                ("device_image", "fdt", "provenance", "dtbo", "entry_count"),
+                1,
+            ),
+            (
+                "provenance dtbo total",
+                ("device_image", "fdt", "provenance", "dtbo", "total_size"),
+                1,
+            ),
+            (
+                "provenance overlay index",
+                ("device_image", "fdt", "provenance", "overlay", "index"),
+                2,
+            ),
+            (
+                "provenance overlay identity board-id",
+                (
+                    "device_image",
+                    "fdt",
+                    "provenance",
+                    "overlay",
+                    "identity",
+                    "board_id",
+                ),
+                ["0x29", "0x0"],
+            ),
+            (
+                "provenance overlay identity msm",
+                (
+                    "device_image",
+                    "fdt",
+                    "provenance",
+                    "overlay",
+                    "identity",
+                    "msm_id",
+                ),
+                ["0x153", "0x10000"],
+            ),
+            (
+                "provenance overlay sha",
+                ("device_image", "fdt", "provenance", "overlay", "sha256"),
+                "0" * 64,
+            ),
+        )
+        for label, path, value in tamper_paths:
+            with self.subTest(mutation=label):
+                must_reject(label, lambda bad, p=path, v=value: set_path(bad, p, v))
+
+        must_reject(
+            "fdt source unknown",
+            lambda bad: set_path(
+                bad, ("device_image", "fdt", "source"), "unknown-source"
+            ),
+        )
+        must_reject(
+            "fdt source stock missing provenance",
+            lambda bad: drop_path(bad, ("device_image", "fdt", "provenance")),
+        )
+        must_reject(
+            "fdt provenance digest tamper",
+            lambda bad: set_path(
+                bad, ("device_image", "fdt", "provenance_sha256"), "0" * 64
+            ),
+        )
+        must_reject(
+            "fdt extra provenance field",
+            lambda bad: set_path(
+                bad, ("device_image", "fdt", "provenance", "extra"), 1
+            ),
+        )
+        must_reject(
+            "fdt extra identity field",
+            lambda bad: set_path(
+                bad, ("device_image", "fdt", "identity", "extra"), "x"
+            ),
+        )
+        must_reject(
+            "fdt source explicit with provenance",
+            lambda bad: set_path(
+                bad, ("device_image", "fdt", "source"), "explicit-file"
+            ),
+        )
+        must_reject(
+            "old manifest missing FDT schema fields",
+            lambda bad: [
+                drop_path(bad, ("device_image", "fdt", key))
+                for key in (
+                    "identity",
+                    "header",
+                    "summary",
+                    "provenance",
+                    "provenance_sha256",
+                )
+            ],
+        )
+        # Old generic base FDT appended + consistently updated explicit-file
+        # manifest metadata must be rejected against board.toml identity.
+        generic_fdt = synthetic_base_fdt()
+        generic_desc = integrate.DEVICE_FDT.describe_fdt_data(generic_fdt)
+        bad_manifest, bad_image = self._repack_with_kernel_section(
+            manifest,
+            kernel_section=gzip_stream + generic_fdt,
+            gzip_stream=gzip_stream,
+            fdt_bytes=generic_fdt,
+            fdt_meta={
+                "source": "explicit-file",
+                "offset": len(gzip_stream),
+                "size": len(generic_fdt),
+                "sha256": _sha256(generic_fdt),
+                "magic": "0xd00dfeed",
+                "identity": generic_desc["identity"],
+                "header": generic_desc["header"],
+                "summary": generic_desc["summary"],
+            },
+        )
+        errors = integrate.validate_boot_manifest(
+            bad_manifest, bad_image, root=self.root
+        )
+        self.assertTrue(
+            any("FDT identity" in err for err in errors), errors
+        )
+
+        # Legacy stock base FDT #0 (generic board-id 0) via --fdt must fail.
+        generic_path = self.inputs / "legacy-base.dtb"
+        generic_path.write_bytes(generic_fdt)
+        out_bad = self.root / "artifacts" / "legacy-fdt-explicit"
+        cp = self._build(out_bad, fdt=generic_path)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("FDT validation failed", cp.stderr)
+        self.assertFalse(out_bad.exists())
+
+        # Input contract failures.
+        out_pair = self.root / "artifacts" / "stock-without-dtbo"
+        cp = self._build(out_pair, stock_boot=stock_path)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("must be provided together", cp.stderr)
+        self.assertFalse(out_pair.exists())
+        out_pair2 = self.root / "artifacts" / "dtbo-without-stock"
+        cp = self._build(out_pair2, dtbo=dtbo_path)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("must be provided together", cp.stderr)
+        self.assertFalse(out_pair2.exists())
+        out_both = self.root / "artifacts" / "both-fdt-sources"
+        cp = self._build(
+            out_both,
+            stock_boot=stock_path,
+            dtbo=dtbo_path,
+            extra=["--fdt", str(self.paths["fdt"])],
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("not both", cp.stderr)
+        self.assertFalse(out_both.exists())
+
+        tracked_stock = self.root / "boards" / "raphael" / "stock.img"
+        tracked_stock.write_bytes(stock_bytes)
+        out_tracked = self.root / "artifacts" / "tracked-stock"
+        cp = self._build(out_tracked, stock_boot=tracked_stock, dtbo=dtbo_path)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("tracked repository path", cp.stderr)
+        self.assertFalse(out_tracked.exists())
+
+        bad_dtbo_path = self.inputs / "bad-dtbo.img"
+        bad_dtbo_path.write_bytes(b"BAD!" + dtbo_bytes[4:])
+        out_bad_dtbo = self.root / "artifacts" / "bad-dtbo"
+        cp = self._build(out_bad_dtbo, stock_boot=stock_path, dtbo=bad_dtbo_path)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("bad DTBO magic", cp.stderr)
+        self.assertFalse(out_bad_dtbo.exists())
+
+        wrong_base_stock = self.inputs / "wrong-base-stock.img"
+        wrong_base_stock.write_bytes(synthetic_stock_boot([base1]))
+        out_wrong_base = self.root / "artifacts" / "wrong-base-stock"
+        cp = self._build(
+            out_wrong_base, stock_boot=wrong_base_stock, dtbo=dtbo_path
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("no base FDT matching", cp.stderr)
+        self.assertFalse(out_wrong_base.exists())
+
+        only_unrelated = self.inputs / "unrelated.dtbo"
+        only_unrelated.write_bytes(synthetic_dtbo([unrelated]))
+        out_no_overlay = self.root / "artifacts" / "no-raphael-overlay"
+        cp = self._build(
+            out_no_overlay, stock_boot=stock_path, dtbo=only_unrelated
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("no RAPHAEL overlay", cp.stderr)
+        self.assertFalse(out_no_overlay.exists())
+
+        # Host target rejects the device-only stock-boot/dtbo flags.
+        cp = subprocess.run(
+            [
+                sys.executable,
+                str(BUILD),
+                "boot",
+                "--target",
+                "host",
+                "--root",
+                str(self.root),
+                "--profile",
+                "daily",
+                "--stock-boot",
+                str(stock_path),
+                "--dtbo",
+                str(dtbo_path),
+                "--git-commit",
+                "a" * 40,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("device-only options require --target device", cp.stderr)
 
     def test_repository_config_with_synthetic_inputs_builds(self) -> None:
         board = tomllib.loads(

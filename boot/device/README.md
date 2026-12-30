@@ -2,14 +2,14 @@
 
 Real-device boot image layout, ABL entry contract and linked boot-chain
 executable for raphael (`T-M1-23`, layout/Mach-O fix `T-M1-27`, appended FDT
-handoff fix `T-M1-28`, `docs/ARCHITECTURE.md` 3.2/4.2, ADR-0003). It turns
-the host-only placeholder layout of `boot/integrate.py` into a sourced,
-deterministic Android boot v0 image whose kernel section holds a
-gzip-compressed arm64 Linux `Image` (embedded flat boot chain, stage0 payload,
-VM-offset-flattened XNU kernel, ADT and post-kernel `boot_args`/stage1
-storage) followed by an explicitly supplied validated flattened FDT
-(`T-M1-28`). No upstream boot-loader code, private Apple/kernel inputs or
-device flash operations are used.
+handoff fix `T-M1-28`, RAPHAEL-specific FDT overlay generation `T-M1-29`,
+`docs/ARCHITECTURE.md` 3.2/4.2, ADR-0003). It turns the host-only placeholder
+layout of `boot/integrate.py` into a sourced, deterministic Android boot v0
+image whose kernel section holds a gzip-compressed arm64 Linux `Image`
+(embedded flat boot chain, stage0 payload, VM-offset-flattened XNU kernel,
+ADT and post-kernel `boot_args`/stage1 storage) followed by one validated
+flattened RAPHAEL-identity FDT (`T-M1-28`/`T-M1-29`). No upstream boot-loader
+code, private Apple/kernel inputs or device flash operations are used.
 
 ## Files
 
@@ -41,6 +41,32 @@ device flash operations are used.
     not mapped (XNU `arm_vm_init.c:2029-2058` does not read `__CTF`);
   - records mapped/unmapped segment descriptors for `boot-manifest.json` and
     exposes the raw artifact hash separately from the flattened image hash.
+- `fdt.py`: RAPHAEL-specific FDT generation/validation (`T-M1-29`):
+  - strict FDT v17/last_comp 16 tree parse/serialize with duplicate
+    property/sibling rejection, deterministic strings/struct layout and
+    phandle/symbol integrity validation; optional `inspect`/`generate` CLI;
+  - Qualcomm DTBO table parser (`dt_table_header` magic `0xd7b7ab1e`,
+    32-byte header/entry, version 0, entry bounds/overlap/duplicate FDT
+    rejection, trailing partition bytes ignored after `total_size`);
+  - stock Android boot v0/v2 appended base FDT extraction (strict boot image
+    SHA-1 id, gzip CRC/ISIZE and FDT sequence validation via
+    `boot/pack/bootimg.py`; rejects non-zero trailing bytes);
+  - pure-Python overlay application following pinned Linux v6.12
+    `scripts/dtc/libfdt/fdt_overlay.c` order: shift overlay phandles by base
+    max phandle, update `__local_fixups__` references, resolve `__fixups__`
+    through base `/__symbols__`, prevent base phandle overwrite, merge
+    fragments (`target` phandle or `target-path`), update `/__symbols__`,
+    then merge Qualcomm overlay root identity metadata (`model`,
+    `compatible`, `qcom,board-id` override base root; base `qcom,msm-id`
+    and other base properties/nodes preserved). No hidden state or external
+    binary is invoked at build time.
+  - `generate_from_stock()` selects the unique stock base FDT matching the
+    expected `qcom,msm-id` and the unique DTBO overlay matching the expected
+    model/compatible/board-id (and msm-id when present), applies it, checks
+    that every base node path survives, phandles are unique and all symbols
+    resolve, and returns deterministic bytes plus a path-free provenance
+    object (stock boot/base/DTBO/overlay indices, sizes, SHA-256, identities,
+    rule id `libfdt-overlay-apply-v1+root-metadata`).
 - `layout.py`: shared Python ABI/planner/codec mirror:
   - `parse_board_boot_facts` consumes `boards/raphael/board.toml [boot]` and
     `[memory].xnu_owned_size`;
@@ -283,28 +309,35 @@ the payload/ADT/kernel are embedded.
   --adt artifacts/adt/kernel.adt \
   --boot-chain artifacts/boot-device/raphael_device_chain.bin \
   --boot-chain-meta artifacts/boot-device/raphael_device_chain.json \
-  --fdt <explicit flattened FDT path (gitignored/private or outside repo)> \
+  --stock-boot <stock boot.img (read-only private input)> \
+  --dtbo <stock dtbo.img (read-only private input)> \
   --image-base 0x80080000 \
   --xnu-virt-base <kernel __TEXT vmaddr - (kernel_base - dram_base)> \
   --xnu-top-of-kernel-data <page-aligned image end including ADT + handoff> \
   --xnu-entry-offset <Mach-O entry offset> \
   --output artifacts/boot-device/daily
+# alternative explicit pre-built FDT: --fdt <RAPHAEL-identity flattened FDT>
 # optional: --xnu-mem-size (default board [memory].xnu_owned_size)
 #           --xnu-mem-size-actual --xnu-boot-flags
 ```
 
-Required explicit parameters (`--fdt`, `--image-base`, `--xnu-virt-base`,
+Required explicit parameters (one FDT source: either `--fdt` or the pair
+`--stock-boot` + `--dtbo`; plus `--image-base`, `--xnu-virt-base`,
 `--xnu-top-of-kernel-data`, `--xnu-entry-offset`) are validated against the
-sourced board facts, the linked chain metadata and the parsed kernel Mach-O;
-they have no invented defaults because device RAM window/entry values and the
-FDT source are not built into the repository (T-M1-16). `--fdt` is mandatory
-for `--target device`: it must be a complete flattened device tree
-(`d00dfeed`, version 17/last_comp 16, header/block bounds, reservation
-terminator, structure tokens/END, NUL-terminated strings; `totalsize ==` file
-size) and must live outside tracked repository paths (gitignored `inputs/`/
-`artifacts/` or outside the repo); missing/invalid/tracked paths fail before
-any output is written and FDT bytes/paths are never embedded in the manifest.
-`--xnu-entry-offset` must equal the Mach-O parsed entry offset;
+sourced board facts (including `board.toml [boot]` FDT identity:
+`fdt_model = "RAPHAEL"`, `fdt_compatible`, `fdt_board_id = 0x28 0x0`,
+`fdt_msm_id = 0x153 0x20000`), the linked chain metadata and the parsed kernel
+Mach-O; they have no invented defaults because device RAM window/entry values
+and the FDT source are not built into the repository (T-M1-16). `--fdt` must
+be a complete RAPHAEL-identity flattened device tree (`d00dfeed`, version
+17/last_comp 16, header/block bounds, reservation terminator, structure
+tokens/END, NUL-terminated strings; `totalsize ==` file size); `--stock-boot`
++ `--dtbo` generate the FDT in memory from the matching stock base FDT and
+DTBO overlay (see the `T-M1-29` section below). All FDT source paths must live
+outside tracked repository paths (gitignored `inputs/`/`artifacts/` or outside
+the repo); missing/invalid/tracked paths fail before any output is written and
+FDT bytes/input paths are never embedded in the manifest. `--xnu-entry-offset`
+must equal the Mach-O parsed entry offset;
 `--xnu-virt-base` must satisfy the `start.s` bootstrap KVA relation
 (`virtBase + (kernel_base - phys_base) == __TEXT vmaddr`);
 `--xnu-top-of-kernel-data` must be >= the page-aligned end of the flat image
@@ -316,24 +349,33 @@ flatten metadata (`flattened.{size,sha256,entry_offset,entry_va,text_vmaddr,
 entry_source,segments}`), flat image and canonical gzip hashes
 (`device_image.{size,sha256,compressed_size,compressed_sha256}`),
 `device_image.kernel_section.{size,sha256}`, appended FDT metadata
-(`device_image.fdt.{source,offset,size,sha256,magic}`, where `source` is the
-logical `explicit-file` id—never a private path), arm64 header facts, full
-layout/memory map (kernel/ADT/handoff/xnu mapping), boot v0 image fields and
-module hashes; `validate_boot_manifest` re-parses the image, splits the gzip
-stream and appended FDT at the manifest offset, validates the single FDT
-bounds/hash, re-encodes the canonical gzip over the gzip stream only, parses
-both headers and the embedded stage0 payload, cross-checks flattened
-kernel/ADT slices, KVA mapping invariants and reconstructs the original
-boot-chain hash.
+(`device_image.fdt.{source,offset,size,sha256,magic,identity,header,summary}`
+plus, for `source = "stock-boot+dtbo-overlay"`, a path-free `provenance`
+object with `rule`/`stock_boot`/`dtbo`/`overlay` indices/hashes/identities
+and `provenance_sha256` digest; `source` is a logical id, never a private
+path), arm64 header facts, full layout/memory map (kernel/ADT/handoff/xnu
+mapping), boot v0 image fields and module hashes; `validate_boot_manifest`
+re-parses the image, splits the gzip stream and appended FDT at the manifest
+offset, validates the single FDT bounds/hash and re-parses its tree identity,
+header and node/property/root-children summary against both the manifest and
+`board.toml [boot]` FDT identity (rejecting legacy generic base FDTs and old
+manifests without the T-M1-29 schema), re-encodes the canonical gzip over the
+gzip stream only, parses both headers and the embedded stage0 payload,
+cross-checks flattened kernel/ADT slices, KVA mapping invariants and
+reconstructs the original boot-chain hash.
 
-Single-variable plan (`T-M1-28`): the device daily image keeps the T-M1-27
-retry layout and all other boot header fields unchanged (`ramdisk_addr=0`,
-92-byte ramdisk marker, `kernel_addr=0x8000`, `tags_addr=0x100`, daily
-bootargs empty) and only appends the validated FDT after the gzip stream.
-If T-M1-16's next single RAM attempt still shows no ABL handoff, evaluate
-`ramdisk_addr=0x800000`/a legal ramdisk section as the next single variable,
-then the ABL-chosen arm64 Image load base; this task performs no device
-access or `fastboot boot`.
+Single-variable plan (`T-M1-28`/`T-M1-29`): the device daily image keeps the
+T-M1-27 retry layout and all non-FDT boot inputs/layout unchanged
+(`ramdisk_addr=0`, 92-byte ramdisk marker, `kernel_addr=0x8000`,
+`tags_addr=0x100`, daily bootargs empty, identical flat image/gzip/ADT/chain).
+`T-M1-28` appended the stock generic base FDT #0; `T-M1-29` changes only the
+FDT content to the RAPHAEL-specific base #0 + DTBO #15 merged FDT. Because
+the FDT is larger, the boot header's `kernel_size`/`id` and the page-aligned
+ramdisk section offset/imagesize change as unavoidable consequences; all
+other header fields and boot bytes are unchanged. If T-M1-16's next single
+RAM attempt still shows no ABL handoff, evaluate `ramdisk_addr=0x800000`/a
+legal ramdisk section as the next single variable, then the ABL-chosen arm64
+Image load base; this task performs no device access or `fastboot boot`.
 
 ## Tests
 
@@ -363,10 +405,92 @@ mapping tamper rejection, old no-FDT image rejection, FDT-before-gzip /
 junk-between / duplicate-FDT rejection, non-canonical gzip rejection,
 metadata tamper rejection, bad Mach-O/wrong explicit parameters/missing or
 malformed or tracked FDT paths and repository-config + synthetic-input device
-build.  `tests/test_boot_pack.py` additionally verifies `boot/pack` accepts
+build. T-M1-29 adds FDT overlay/local-fixup/fixup/prevent-overwrite/symbol/
+root-metadata semantics, DTBO/stock-boot header/bounds/overlap/duplicate/
+gzip-CRC/boot-id mutations, wrong base/board-id/model/compatible, missing/
+duplicate overlays, `--stock-boot` + `--dtbo` integration and manifest
+provenance/identity/header/summary tampering, old generic FDT/manifest
+rejection, CLI generate/inspect and tracked-path policy tests.
+`tests/test_boot_pack.py` additionally verifies `boot/pack` accepts
 gzip+FDT and distinct multi-FDT stock sequences while rejecting no-FDT,
 bad/truncated/out-of-bounds/duplicate FDT and gzip-swallowed FDT at the
 `validate`/`inspect` CLI level.
+
+## RAPHAEL-specific FDT generation and overlay rules (T-M1-29)
+
+`T-M1-29` resolves the FDT compatibility variable from the T-M1-16 retry-2
+ABL `Load Error` by generating a RAPHAEL-identity FDT from the read-only stock
+inputs instead of appending the generic base FDT #0:
+
+- Read-only stock evidence (MANIFEST verified, bytes never copied into the
+  repository): stock `boot.img` (128 MiB partition, sha256 `f68f1842…`) kernel
+  section has a gzip stream followed by 4 base FDTs; base #0 is 500,282 B,
+  sha256 `53b0a70f…`, model `Qualcomm Technologies, Inc. SM8150 v2 SoC`,
+  `qcom,msm-id = <0x153 0x20000>`, generic `qcom,board-id = <0x0 0x0>`.
+  Stock `dtbo.img` (32 MiB partition, sha256 `812c3adf…`) has a 32-byte
+  `dt_table_header` (`total_size=5,087,449`, 20 entries × 32 B, version 0);
+  entry #15 is 270,064 B, sha256 `f55f7805…`, root model `RAPHAEL`,
+  `compatible = "qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp"`,
+  `qcom,board-id = <0x28 0x0>` (no root `qcom,msm-id`; the base contributes
+  it). Entries #0..#14/#16..#19 are other boards/SoCs.
+- Overlay rule (pinned sources: Devicetree Specification v0.4 in
+  `pins/boot.toml [references.devicetree]`; AOSP `libufdt`
+  `android-11.0.0_r1` revision `bc3fce02…` and Android DTB/DTBO partition
+  format in `[references.android-dtbo]`; Linux v6.12 commit `adc21867…`
+  `scripts/dtc/libfdt/fdt_overlay.c` in
+  `pins/boot.toml [references.libfdt-overlay]` /
+  `pins/linux-reference.toml [mainline]`): parse base/overlay trees, compute
+  base max phandle delta, shift overlay `phandle`/`linux,phandle` properties,
+  add delta to `__local_fixups__` referenced cells, resolve `__fixups__`
+  entries through base `/__symbols__` phandles, apply
+  `prevent_phandle_overwrite` (preserve base phandles and rewrite overlay
+  local references that conflicted), merge fragments (`target` phandle or
+  `target-path`, `__overlay__` props/subnodes) into base,
+  update base `/__symbols__` from overlay symbols, then override base root
+  properties with the overlay root metadata (`model`, `compatible`,
+  `qcom,board-id`; base `qcom,msm-id` and other base root props remain).
+  The root-metadata step follows the read-only workspace verified-image FDT
+  format clue (664,150 B, sha256 `4b1bc030…`, different base tree): its root
+  model/compatible/board-id/msm-id exactly equal the overlay #15 metadata
+  merged over base #0; its bytes are never used as a build input.
+- Result validation: strict FDT v17/last_comp 16, unique 32-bit phandles
+  (1,826 unique, max `0x72d`), all 1,882 `/__symbols__` entries resolve, all
+  3,346 base node paths preserved, no overlay plumbing nodes left, identity
+  equals `board.toml [boot]` (`RAPHAEL`, compatible list, board-id
+  `0x28 0x0`, msm-id `0x153 0x20000`). FDT v17 has no checksum field;
+  integrity is enforced by the boot image SHA-1 id, gzip CRC32/ISIZE and
+  manifest SHA-256 hashes plus the provenance digest.
+- Tool cross-check (documented in `pins/tooling.toml [dtc_crosscheck]`):
+  host Ubuntu `device-tree-compiler 1.7.0-2build1` `fdtoverlay` (sha256
+  `d588c52c…`) applies the overlay with the same 4,042 node paths/21,516
+  properties; its 14 non-root property differences (`phandle`/`pinctrl-*`)
+  are the known absence of upstream `prevent_phandle_overwrite` in dtc 1.7.0
+  (present in the pinned Linux v6.12 source used by `boot/device/fdt.py`),
+  and its root keeps the generic base metadata (no Qualcomm root metadata
+  merge). `boot/device/fdt.py` never invokes `fdtoverlay` at build time.
+- Generated FDT CLI: `python3 boot/device/fdt.py generate --root . --stock-boot
+  <path> --dtbo <path> --output <artifact.dtb> --manifest <artifact.json>`
+  (outputs must be gitignored/outside; manifest has identity/header/summary/
+  provenance/provenance_sha256 and never paths or FDT bytes) and
+  `python3 boot/device/fdt.py inspect --root . --fdt <artifact.dtb>`.
+- Device build: `--stock-boot <path> --dtbo <path>` is mutually exclusive
+  with `--fdt` (both require a RAPHAEL-identity FDT matching `board.toml`);
+  old generic base FDTs, wrong board-id/base/msm-id, missing/duplicate
+  overlays, bad DTBO headers/bounds/overlap/duplicate entries and bad
+  stock-boot gzip/boot-id checks fail before output written. Manifest source
+  is `stock-boot+dtbo-overlay` with `provenance` + `provenance_sha256`;
+  `validate_boot_manifest` re-derives identity/header/summary from the
+  embedded FDT, enforces `board.toml [boot]` identity and validates the
+  provenance digest/cross-fields, rejecting old T-M1-28 manifests/images.
+- Local smoke (private inputs read-only, outputs only gitignored
+  `artifacts/m1-ram-fdt-raphael/`): generated FDT 717,892 B, sha256
+  `12e9f21d…`, offset 5,008,781 (same gzip stream 5,008,781 B `a507faae…`
+  as retry-2), kernel section 5,726,673 B sha256 `3293268d…`, image
+  5,738,496 B sha256 `5d35857e…`, manifest sha256 `1dd5d571…`; flat
+  image/gzip/ADT (`07bc1a39…`)/chain (`d57d0568…`)/layout/memory map/cmdline
+  identical to retry-2, double build byte-identical, `boot/pack validate` OK,
+  `validate_boot_manifest` errors=[]; evidence
+  `调试记录/2026-12-30-tm1-29-fdt/`. No device/fastboot/flash action.
 
 ## Appended FDT evidence and source policy (T-M1-28)
 
@@ -400,9 +524,11 @@ repository files.  Tests use only synthetic FDT fixtures.
 ## Not implemented / pending device evidence (T-M1-16)
 
 - Actual ABL-chosen load address, entry register/state and whether ABL
-  accepts this v0 image with appended FDT (single-variable `T-M1-28` retry)
-  are not verified on device; no `fastboot boot`/flash/erase was executed
-  here.
+  accepts this v0 image with the RAPHAEL-specific appended FDT
+  (single-variable `T-M1-29` retry) are not verified on device; no
+  `fastboot boot`/flash/erase was executed here. T-M1-28's generic base FDT
+  retry-2 returned ABL `Load Error`; the RAPHAEL FDT image is prepared for
+  the next T-M1-16 single RAM attempt.
 - `xnu_virt_base`, `xnu_phys_base` (board `dram_base`), `xnu_top_of_kernel_data`
   and `xnu_entry_offset` remain explicit build inputs; `mem_size` defaults to
   the provisional `[memory].xnu_owned_size` baseline and needs device
