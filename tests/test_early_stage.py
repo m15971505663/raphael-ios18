@@ -1218,6 +1218,7 @@ def _entry_marker_instructions(source: str) -> list[str]:
 
 EXPECTED_CORE0001_FILES = [
     ("config/MASTER.arm64.raphael", "config/MASTER.arm64.raphael"),
+    ("libkern/libkern/Block_private.h", "libkern/libkern/Block_private.h"),
     ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
     ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
     ("osfmk/arm64/generic_arm64_support.c", "osfmk/arm64/generic_arm64_support.c"),
@@ -1229,6 +1230,7 @@ EXPECTED_CORE0001_FILES = [
     ("osfmk/conf/files.arm64", "osfmk/conf/files.arm64"),
     ("pexpert/pexpert/arm64/Makefile", "pexpert/pexpert/arm64/Makefile"),
     ("pexpert/pexpert/arm64/RAPHAEL.h", "pexpert/pexpert/arm64/RAPHAEL.h"),
+    ("pexpert/pexpert/arm64/apple_arm64_cpu.h", "pexpert/pexpert/arm64/apple_arm64_cpu.h"),
     ("pexpert/pexpert/arm64/board_config.h", "pexpert/pexpert/arm64/board_config.h"),
 ]
 
@@ -1543,6 +1545,25 @@ def validate_xnu_entry_patch(patch: str) -> list[str]:
                 if forbidden in code_only:
                     errors.append(f"entry marker contains forbidden token {forbidden!r}")
 
+    # Compile-gap fixes for shared headers used by bare-metal RAPHAEL.
+    block = _patch_section(patch, "libkern/libkern/Block_private.h")
+    if block is None:
+        errors.append("missing libkern/libkern/Block_private.h diff in core/0001")
+    else:
+        added = _added_text(block)
+        if added.count(
+            "#if __has_feature(ptrauth_calls) && __has_feature(ptrauth_signed_block_descriptors)"
+        ) != 2:
+            errors.append(
+                "Block_private.h must gate both signed-block-descriptor paths on "
+                "__has_feature(ptrauth_calls) && __has_feature(ptrauth_signed_block_descriptors)"
+            )
+    cpu = _patch_section(patch, "pexpert/pexpert/arm64/apple_arm64_cpu.h")
+    if cpu is None:
+        errors.append("missing pexpert/pexpert/arm64/apple_arm64_cpu.h diff in core/0001")
+    elif "+#include <pexpert/arm64/apple_arm64_regs.h>\n" not in cpu:
+        errors.append("apple_arm64_cpu.h must include apple_arm64_regs.h for MPIDR_CORETYPE macros")
+
     # Compile-gap support files.
     gen = _patch_section(patch, "osfmk/arm64/generic_arm64_support.c")
     if gen is None:
@@ -1679,7 +1700,10 @@ class XnuEntryMarkerTest(unittest.TestCase):
         files_sec = _patch_section(patch, "osfmk/conf/files.arm64")
         makeinc_sec = _patch_section(patch, "makedefs/MakeInc.def")
         gen_sec = _patch_section(patch, "osfmk/arm64/generic_arm64_support.c")
+        block_sec = _patch_section(patch, "libkern/libkern/Block_private.h")
+        cpu_sec = _patch_section(patch, "pexpert/pexpert/arm64/apple_arm64_cpu.h")
         assert config_sec and rheader_sec and start_sec and files_sec and makeinc_sec and gen_sec
+        assert block_sec and cpu_sec
         mutations = (
             ("missing MASTER.arm64.raphael", config_sec, ""),
             (
@@ -1800,6 +1824,16 @@ class XnuEntryMarkerTest(unittest.TestCase):
             (
                 "generic support drops ml_enable_monitor",
                 "+void\n+ml_enable_monitor(void)\n+{\n+}\n",
+                "",
+            ),
+            (
+                "Block_private.h drops ptrauth_calls guard on signed block descriptors",
+                "+#if __has_feature(ptrauth_calls) && __has_feature(ptrauth_signed_block_descriptors)\n",
+                "+#if __has_feature(ptrauth_signed_block_descriptors)\n",
+            ),
+            (
+                "apple_arm64_cpu.h drops apple_arm64_regs.h include",
+                "+#include <pexpert/arm64/apple_arm64_regs.h>\n",
                 "",
             ),
             (

@@ -45,7 +45,11 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
     enable ptrauth calls/returns/intrinsics that require ARMv8.3 PAuth) and
     restores the linker entry to -Wl,-e,__start; the T-M1-34 raphael_start.s
     entry override is removed.
-  * fill the open-source build gaps: remove the missing Apple-only
+  * fill the open-source build gaps: apple_arm64_cpu.h includes
+    apple_arm64_regs.h so MPIDR_CORETYPE macros resolve without Apple board
+    headers, and Block_private.h gates signed block descriptor PAC inline asm
+    on __has_feature(ptrauth_calls) too (no autda/paciza with -fno-ptrauth-*);
+    remove the missing Apple-only
     amcc_rorgn_*.c list entries (Apple configs do not define nos_arm_asm and
     receive them from the KDK archive), add the omitted PPL sart/uat
     bootstrap no-ops for RAPHAEL (extern KDK declarations for other configs),
@@ -205,6 +209,28 @@ index 0000000000000000000000000000000000000000..1bb365e62040262258ae2667eff93c56
 +options   CONFIG_RESLIDE_SHARED_CACHE		# <reslide_shared_cache>
 +options   CONFIG_KERNEL_TBI		# <kernel_tbi>
 +options   CONFIG_KERNEL_TAGGING		# <kernel_tagging>
+diff --git a/libkern/libkern/Block_private.h b/libkern/libkern/Block_private.h
+index d1f1a3686b91fdea9b3e0153857428f4a9df940c..9d186e3f50990105334f3dd45150f56cdd5f6fd7 100644
+--- a/libkern/libkern/Block_private.h
++++ b/libkern/libkern/Block_private.h
+@@ -230,7 +230,7 @@ typedef uintptr_t BlockByrefDestroyFunction;
+ #endif
+ 
+ #if BLOCK_SMALL_DESCRIPTOR_SUPPORTED
+-#if __has_feature(ptrauth_signed_block_descriptors)
++#if __has_feature(ptrauth_calls) && __has_feature(ptrauth_signed_block_descriptors)
+ #define _Block_get_relative_function_pointer(aBlock, field, type) \
+ 	({ \
+ 	        __typeof__(type) _fn; \
+@@ -436,7 +436,7 @@ _Block_set_invoke_fn(struct Block_layout *block, void (*fn)(void *, ...))
+ static inline void *
+ _Block_get_descriptor(struct Block_layout *aBlock)
+ {
+-#if __has_feature(ptrauth_signed_block_descriptors)
++#if __has_feature(ptrauth_calls) && __has_feature(ptrauth_signed_block_descriptors)
+ 	uintptr_t disc = ptrauth_blend_discriminator(
+ 		&aBlock->descriptor, _Block_descriptor_ptrauth_discriminator);
+ 	return ptrauth_auth_data(aBlock->descriptor, ptrauth_key_asda, disc);
 diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
 index 94fd4fdcd325f2c057d29839f1696f9f1f3a77a5..465c3130437b61eb2efee4f3865135a0297215b2 100644
 --- a/makedefs/MakeInc.def
@@ -583,6 +609,18 @@ index 0000000000000000000000000000000000000000..fb4f5c5227040e3bd6c054c24ac78a9f
 +#define __ARM_DEBUG__                    7
 +
 +#endif /* !_PEXPERT_ARM64_RAPHAEL_H */
+diff --git a/pexpert/pexpert/arm64/apple_arm64_cpu.h b/pexpert/pexpert/arm64/apple_arm64_cpu.h
+index 7a2c90f9374e48a6a95f64687375fb67e9458a7a..43721b1f7f9b6a3cfd6d8d3149967de7b33fc727 100644
+--- a/pexpert/pexpert/arm64/apple_arm64_cpu.h
++++ b/pexpert/pexpert/arm64/apple_arm64_cpu.h
+@@ -31,6 +31,7 @@
+ #if !defined(__ASSEMBLER__)
+ 
+ #include <stdbool.h>
++#include <pexpert/arm64/apple_arm64_regs.h>
+ 
+ __enum_closed_decl(arm64_core_type_t, unsigned int, {
+ 	E_CORE = MPIDR_CORETYPE_ACC_E,
 diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
 index 1579352386615f19ac5db3b8a072a5304e5d80b2..1e6776ab626edea9aac33a1b6a907a34da4af4e4 100644
 --- a/pexpert/pexpert/arm64/board_config.h

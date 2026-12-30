@@ -401,6 +401,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             changed_files,
             [
                 ("config/MASTER.arm64.raphael", "config/MASTER.arm64.raphael"),
+                ("libkern/libkern/Block_private.h", "libkern/libkern/Block_private.h"),
                 ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
                 ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
                 ("osfmk/arm64/generic_arm64_support.c", "osfmk/arm64/generic_arm64_support.c"),
@@ -412,6 +413,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 ("osfmk/conf/files.arm64", "osfmk/conf/files.arm64"),
                 ("pexpert/pexpert/arm64/Makefile", "pexpert/pexpert/arm64/Makefile"),
                 ("pexpert/pexpert/arm64/RAPHAEL.h", "pexpert/pexpert/arm64/RAPHAEL.h"),
+                ("pexpert/pexpert/arm64/apple_arm64_cpu.h", "pexpert/pexpert/arm64/apple_arm64_cpu.h"),
                 ("pexpert/pexpert/arm64/board_config.h", "pexpert/pexpert/arm64/board_config.h"),
             ],
         )
@@ -428,6 +430,9 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             "uat_bootstrap",
             "b\tEXT(start_first_cpu)",
             "config/MASTER.arm64.raphael",
+            "Block_private.h",
+            "__has_feature(ptrauth_calls) && __has_feature(ptrauth_signed_block_descriptors)",
+            "apple_arm64_regs.h",
         ):
             self.assertIn(marker, patch_body)
         for forbidden in ("stage-", "fuzz", "--3way"):
