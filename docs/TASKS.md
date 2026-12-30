@@ -285,12 +285,12 @@
 | T-M1-13 | `storage`：UFS + HFS+ 只读根卷 | done | T-M1-10, T-M1-11 | UFS 最小驱动、HFS+ 只读根卷挂载（复用 XNU HFS+）（已验收 `eef349a`） |
 | T-M1-14 | `usb`：DWC3 device + CDC-ECM + UDP 日志 | done | T-M1-10, T-M1-11 | DWC3 device、CDC-ECM、内核日志 UDP 5140 传输（已验收 `a01be3f`） |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | T-M1-13, T-M1-14 | 用户决策 2026-12-28：SSH/recovery 用户态载荷延后至 M2，不阻塞 M1 Gate |
-| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | blocked | T-M1-04, T-M1-09～14, T-M1-23～31, T-M1-PRE-01 | 2026-12-30 用户确认；retry-1/2/3 逐轮排除 FDT/Load Error；retry-4（T-M1-30 早期 USB 日志内核 `66af6f55…`）ABL 接受后仍无新内核日志/复位回持久旧 iOS（`fa54f2a`）；失败早于 `bsd_init` 早期钩子；待 T-M1-31 splash 屏显阶段指示后重试 |
+| T-M1-16 | M1 RAM 启动冒烟与 Gate 证据（无 SSH） | doing | T-M1-04, T-M1-09～14, T-M1-23～31, T-M1-PRE-01 | 2026-12-30 用户确认；retry-1~4 逐轮排除 FDT/Load Error/早期 USB 日志（`fa54f2a`）；T-M1-31 已验收（`387d45c`/`891436f`，splash 阶段色标 + bringup 阶段色），设备已切回 fastboot，现派发 retry-5 单次 RAM 冒烟（观察屏幕色标/日志，不写闪存） |
 | T-M1-27 | 引导链 XNU 镜像布局修复（Mach-O 段加载/flatten + boot_args/ADT 可映射重排） | done | T-M1-16 阻塞取证（`3484110`） | Mach-O 段 flatten（BSS/入口/哈希/manifest 校验）+ boot_args/ADT 可映射重排 + host tests/mutation + 真实 kernel artifact 构建/映射验证（已验收 `50d3c17`） |
 | T-M1-28 | ABL boot handoff 兼容修复（appended FDT 单变量 + 证据化镜像布局） | done | T-M1-16 retry-1（`51b5fed`） | stock 只读解析确认 appended FDT；device target 显式 `--fdt` + gzip 后追加/校验/manifest；真实 kernel 重建镜像 5,517,312 B sha256 `68b34ab6…`，仅 kernel_size/id 变化；host tests/mutation 通过（已验收 `c5f0efb`）；ABL 真机接受度待 T-M1-16 |
 | T-M1-29 | RAPHAEL-specific FDT 生成/叠加与镜像构建（FDT 兼容性单变量） | done | T-M1-16 retry-2（`8b35d33`）, T-M1-28（`c5f0efb`） | stock base + dtbo #15 overlay 生成 RAPHAEL FDT（717,892 B sha256 `12e9f21d…`，board-id 0x28/msm-id 0x153/2042 节点等）并纳入 device manifest/校验；镜像 5,738,496 B sha256 `5d35857e…`，双构建一致（已验收 `b77ecb5`）；retry-3 证明 ABL 接受并离开 fastboot |
 | T-M1-30 | Post-handoff 早期可观测性：root mount 前 USB 内核日志通道/阶段诊断 | done | T-M1-16 retry-3（`6c81236`）、T-M1-24/26/27/29 | XNU 补丁 core/0004 改为 `bsd_init` root mount 前（`net_init_run` 后）启动 USB/log sink；ring 保留/bringup 日志早期 flush、失败不阻止 root mount；host/mutation 测试 + kernel CI 成功（已验收 `167ed8a`/`189bf07`，CI run `52752763643`）；retry-4 实测无新内核日志，失败早于该钩子 |
-| T-M1-31 | 引导链/XNU 早期阶段指示：ABL splash framebuffer 进度条（屏显）+ bringup 早期阶段色标 | doing | T-M1-16 retry-4（`fa54f2a`）、T-M1-27/30 | 从 pinned DTS 取证 splash framebuffer 物理地址/尺寸/像素格式并登记 board/pins；boot chain 在入口/校验/准备/跳转前写屏幕色标，XNU bringup 在 boot_args/clock/platform/cpu 等阶段更新色标（不依赖显示驱动/无新 boot-arg）；host tests/mutation + kernel CI；不接触设备 |
+| T-M1-31 | 引导链/XNU 早期阶段指示：ABL splash framebuffer 进度条（屏显）+ bringup 早期阶段色标 | done | T-M1-16 retry-4（`fa54f2a`）、T-M1-27/30 | `drivers/common/early-stage` + `boot/device`/bringup 阶段色标（white/yellow/cyan/green/blue/magenta/orange/purple/teal/red失败条带）；board/pins 来源化 splash fb `0x9c000000`/`0x2400000`/RGBA8888/4320 stride；host tests/mutation + kernel CI 成功（已验收 `387d45c`/`891436f`，CI run `52764614183`） |
 | T-M1-17 | 引导链主机端到端集成与 stage0 payload 生成 | done | T-M1-05, T-M1-06, T-M1-08, T-M1-09 | `stage0` payload 生成器 + stage0→menu→darwin→XNU 入口 mock 端到端 host 测试（已验收 `2e4f63f`） |
 | T-M1-18 | DarwinLoader → XNU `boot_args` 映射与入口 ABI 适配 | done | T-M1-08, T-M1-17 | 按 pinned XNU 源码定义映射 handoff/config/ADT → Apple `boot_args` 与 arm64 入口寄存器约定 + host tests（已验收 `925070e`） |
 | T-M1-19 | 真机 boot/ABL 布局只读取证（boot v2/加载地址/AVB） | done | T-M1-04, T-M1-PRE-01 | 只读采集 fastboot getvar 与本地 boot 备份解析；board.toml 记录来源化 boot v2/AVB 事实；证据归档（已验收 `9f0d2d7`） |
@@ -311,7 +311,7 @@
 - [x] `platform`/`cpu`/`storage`/`usb` 最小模块通过主机测试与 kernel CI 编译/链接（T-M1-10～14，验收 commit `32d5319`/`57317fe`/`61e2f94`/`eef349a`/`a01be3f`）
 - 延期至 M2（2026-12-28 用户决策，非 M1 Gate）：最小 recovery 诊断载荷 init/网络/SSH（`T-M1-15`）；M1 保留 USB ECM + 内核日志 UDP 5140（T-M1-14）
 - [x] 真机胶水任务线完成：`T-M1-23` 已验收（`dae4ac0`，引导镜像/ABL 入口）；`T-M1-24` 已验收（`f68e6b5`，kernel CI run `52438770108`）；`T-M1-25` 已验收（`e6273b4`，kernel CI run `52456949721`，UFS/HFS+ 只读挂载胶水）；`T-M1-26` 已验收（`cb8d22f`，kernel CI run `52469188788`，USB/ECM/UDP 5140 日志胶水）
-- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16 retry-4 在 T-M1-30 早期 USB 日志内核下仍无新日志、post-handoff 复位；失败早于 `bsd_init` 钩子；待 T-M1-31 splash 屏显阶段色标定位）
+- [ ] 真机 RAM 启动（`fastboot boot`，不写闪存）：自研引导链进入 XNU、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic（T-M1-16 retry-4 无新日志、复位早于 `bsd_init`；T-M1-31 splash 屏显阶段色标已验收，设备回 fastboot，现 retry-5 单次验证）
 
 ---
 
@@ -574,7 +574,7 @@
 
 ### T-M1-16 — M1 RAM 启动冒烟与 Gate 证据
 
-- **状态**：blocked（2026-12-30 用户确认；retry-1/2/3 逐轮修复布局/flatten、appended FDT、RAPHAEL FDT；retry-4 使用 T-M1-30 早期 USB 日志内核（kernel CI run `52752763643`，`kernel.macho` sha256 `66af6f55…`）单次 `fastboot boot`：`Sending/Booting OKAY`（0.294s）、ABL 接受并离开 fastboot，但 t≈6.58s USB 断开后无新内核 USB `0525:a4a1`、无任何新内核 UDP 5140 日志（`stage: bsd_init pre-root-mount`/`bringup:`/`usb:`/panic 均 0），t≈17.52s 重新枚举持久旧 iOS `1209:0001`；单变量对比 retry-3 仅新 kernel/联动哈希变化；未写闪存/持久 boot 未变/设备当前运行持久旧 iOS；证据 `../调试记录/2026-12-30-m1-ram-smoke/retry-4/`、提交 `fa54f2a`；失败发生在 `bsd_init` 早期 USB 启动/枚举之前（或更早引导链/入口/`arm_init`/`PE_init_iokit`），T-M1-30 未定位复位点；待 `T-M1-31` splash framebuffer 屏显阶段色标（boot chain + XNU bringup）后单次重试；SSH 延后至 M2）
+- **状态**：doing（2026-12-30 用户确认；retry-1~4 排除布局/flatten/FDT/Load Error/早期 USB 日志，retry-4 仍无新日志；`T-M1-31` 已验收 `387d45c`/`891436f`（kernel CI run `52764614183`，`kernel.macho` sha256 `e51ed746…`，13 模块/7 patches），增加 splash framebuffer 阶段色标：boot chain 入口白→header 黄→payload 青→stage1 绿；XNU bringup boot_args 蓝→clock 洋红→platform 橙→cpu 紫→ready 青绿；失败红条带；设备已由执行侧从旧 iOS 切回 fastboot，现派发 retry-5 单次 RAM-only `fastboot boot`（观察屏幕色标/日志，不写闪存）；SSH 延后至 M2）
 - **依赖**：T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01（SSH/T-M1-15 已移出 M1 Gate）
 - **目标**：在真机上用 `fastboot boot` 临时启动完成 M1 Gate 验证并归档证据：自研引导链进入 XNU 内核日志、USB 日志/UDP 5140、8 核、RTC/时间、UFS+HFS+ 只读根卷、recovery/回退镜像可启动、无 panic；SSH 验证移至 M2。
 - **范围**：
@@ -822,7 +822,7 @@
 
 ### T-M1-31 — 引导链/XNU 早期阶段指示：ABL splash framebuffer 进度条（屏显）+ bringup 早期阶段色标
 
-- **状态**：doing（2026-12-30 主控派发；来源：T-M1-16 retry-4 `fa54f2a` / `../调试记录/2026-12-30-m1-ram-smoke/retry-4/`）
+- **状态**：done（验收 commit `387d45c` + 回填 `891436f`；`./tools/check` 736 项全绿、`./tools/build drivers` 13 模块 24/24、`tools/xnu-tree verify` 7 patches tree `9ffd8148…`；kernel CI run `52764614183` 成功，`kernel.macho` 14,006,496 B sha256 `e51ed746…`、manifest validate OK、13 模块 marker 全命中、7 patches `2bf2c38b…`；splash fb 来源 pinned raphael-dts `cont_splash_region` 0x9c000000/0x02400000、面板 1080x2340、RGBA8888/32bpp/line 4320；阶段色表见 `drivers/common/early-stage/include/raphael_early_stage.h`；覆盖盲区：`start.s`/`arm_init` 在 bringup hook 前失败保持绿色、`bsd_init` 后失败停 teal 由 T-M1-30 日志补充；真机屏显观察待 T-M1-16 retry-5）
 - **依赖**：T-M1-16 retry-4, T-M1-27（布局/flatten）, T-M1-30（早期 USB 日志已证明 retry-4 失败早于 bsd_init）
 - **目标**：在 root mount/早期 USB 日志之前增加**屏幕阶段指示**，把 retry-5 单次启动的失败阶段定位到 boot chain 入口/校验/阶段准备/XNU 入口/`arm_init` bringup 具体步骤；不需显示驱动/不新增 boot-arg/诊断开关；不接触设备。
 - **范围**：
@@ -834,14 +834,14 @@
 - **非目标**：不实现完整 DSI/MDP/显示驱动/Metal/UI；不接触设备/不 `fastboot boot`/不写闪存（真机观察归 T-M1-16 retry-5）；不改 root mount/UFS/USB 已验收行为；不新增未登记 boot-arg/诊断开关/无来源数字；不弱化检查。
 - **验收**：
   - `./tools/check` 全绿；boot 全部测试通过（含 splash writer/stage 映射/mutation）；`./tools/build drivers` 与 kernel CI 成功/manifest OK（如改 XNU/bringup）；`tools/xnu-tree verify` 通过（如涉及补丁）；源码/证据清楚说明 framebuffer 事实来源、阶段色表、覆盖范围与未测项；无私有内容入库。
-- **证据**：验收后由主控回填 commit、CI run、kernel/补丁/树哈希、测试输出、阶段色表与证据路径。
+- **证据**：commit `387d45c`（回填 `891436f`）；`./tools/check` 736 项全绿；`./tools/build drivers` 13 模块 24/24（新增 `common/early-stage:early_stage_host`）；`./boot/device/run_tests.sh` PASS；`tools/xnu-tree verify` 7 patches tree `9ffd8148915a826b352238644ff4afd5b1c48235`；kernel CI run `52764614183` 成功（`kernel.macho` 14,006,496 B sha256 `e51ed7468ea06ae2a9debec266fbdd234d5aab09e9d1eddb8ab02291b276838f`、`kernel-manifest.json` 16,855 B sha256 `de774fd9…` validate OK、13 模块 marker 全命中含 `common/early-stage`、7 patches `2bf2c38b…`）；host CI run `52764614042`/`52767403740` 成功；新增 `drivers/common/early-stage`（`raphael_early_stage_{write,fail,color}`、framebuffer bounds/stride/RGBA8888 writer、阶段色表单一来源、失败红条带）、`board.toml` 来源化 splash fb 字段、`boot/device` 阶段回调、`bringup` 在 boot_args/clock/platform/cpu/ready/失败阶段上色、`tests/test_early_stage.py` 12 项（13 源码 mutation/6 C writer mutation/9 board 负例）、扩展 bringup/device C tests、`pins/{linux-reference,xnu}.toml` 更新；证据 `调试记录/2026-12-30-tm1-31-stage-display/`；未测/遗留：未接触设备/未 boot；ABL fastboot boot 后显示管线持续扫描该 fb 仅有旧工作区历史线索（证据等级 C），待 retry-5 确认；若屏显不可见下一单变量为整段 reserved region 填充或核查 ABL scanout 地址/格式；覆盖盲区：`start.s`/`arm_init` 在 bringup hook 前失败保持绿色（BOOT_STAGE1_READY）、`bsd_init` 后失败停 teal（XNU_READY）由 T-M1-30 日志补充；未改 root mount/UFS/USB 行为/无新 boot-arg。
 
 ---
 
 ### T-M1-待决/风险登记
 
 - **设备基线已补**：`T-M1-PRE-01` 已验收（commit `bf254e9`，设备 USB CDC-ECM/fastboot 只读采集，未写闪存）；`T-M1-16` 仍需在设备可用且获得用户明确确认后执行 `fastboot boot` RAM 验证；2026-12-30 已在用户确认下完成主机侧镜像构建/校验，首轮因 T-M1-27 两项布局阻塞未 boot，T-M1-27 验收后 retry-1 一次 boot 返回 OKAY 但 ABL 未完成镜像交接（UDP 0 包/USB 未枚举，仍 fastboot；未写闪存），待 T-M1-28 修复后再单次重试。
-- **T-M1-16 阻塞（2026-12-30）**：T-M1-27 `50d3c17` 修复布局/flatten；retry-1 无 FDT→OKAY 无交接；retry-2 base FDT→Load Error；retry-3 RAPHAEL FDT（`b77ecb5`/`6c81236`）ABL 接受并离开 fastboot，但 post-handoff 复位回持久旧 iOS 无新日志；T-M1-30 `167ed8a`/`189bf07` 将 USB/log sink 提前到 `bsd_init` root mount 前；retry-4（`fa54f2a`）仍无任何新内核 USB/UDP 日志，复位早于 `bsd_init` 早期钩子；正在 `T-M1-31` 通过 ABL splash framebuffer 屏显色标覆盖 boot chain 与 XNU bringup 阶段以定位；若屏显也不可用，再按证据拆分更早阶段诊断/下一变量（如 `ramdisk_addr=0x800000`/合法 ramdisk、装载基址/入口状态核查等）；host USB ECM 临时 NM profile 可绑定 UDP 5140（已规避无 sudo/CAP_NET_ADMIN）。
+- **T-M1-16 阻塞/进展（2026-12-30）**：T-M1-27 `50d3c17` 修复布局/flatten；retry-1 无 FDT→OKAY 无交接；retry-2 base FDT→Load Error；retry-3 RAPHAEL FDT（`b77ecb5`/`6c81236`）ABL 接受并离开 fastboot，但 post-handoff 复位回持久旧 iOS 无新日志；T-M1-30 `167ed8a`/`189bf07` 将 USB/log sink 提前到 `bsd_init` root mount 前；retry-4（`fa54f2a`）仍无任何新内核 USB/UDP 日志，复位早于 `bsd_init` 早期钩子；T-M1-31 `387d45c`/`891436f` 已加 splash framebuffer 屏显阶段色标（boot chain + bringup），设备已切回 fastboot，现 retry-5 用新 kernel + 色标定位；若屏显不可见/仍失败，下一变量候选：整段 reserved region 填充、`ramdisk_addr=0x800000`/合法 ramdisk、装载基址/入口状态核查、更早阶段诊断等；host USB ECM 临时 NM profile 可绑定 UDP 5140（已规避无 sudo/CAP_NET_ADMIN）。
 - **SSH/recovery 载荷（已决定延后）**：用户 2026-12-28 决定把 SSH/recovery 用户态载荷（原 `T-M1-15`）延后至 M2；`docs/ARCHITECTURE.md` M1/M2 里程碑与 M1 Gate 已同步（M1 不含 SSH）。M2 已拆分为 `T-M2-01`（ABI/payload 契约与 ADR）→ `T-M2-02`（原 T-M1-15 最小诊断载荷实现），见第 6 节。
 - **T-M1-16 前置胶水缺口**：`T-M1-16` 置 `blocked`；2026-12-30 用户在设备上线后确认派发，执行会完成主机侧镜像构建/校验但按停止条件未执行真机 boot，源码级确认两项必现阻塞：`boot_args`/ADT 落在 XNU bootstrap 映射之前 + `kernel.macho` 未按 Mach-O 段加载/flatten；修复任务 `T-M1-27`，验收后重新进入 `T-M1-16` RAM 冒烟。另：早期 root-mount 前日志出口与 host USB ECM 网络配置（无 sudo/CAP_NET_ADMIN）需在重试前确认。
 - **真机胶水任务线与进度（2026-12-29）**：`T-M1-19` 已完成（`9f0d2d7`，实机 stock 为 boot header v0/无 AVB footer/独立 vbmeta hash descriptor、boot 分区 `0x8000000` 非 A/B）；`T-M1-20` 已验收（`ebe83c4`，`boot/pack` v0/v2 + board `[boot]`）；`T-M1-21` 已验收（`c5c06b4`，受控 RAM-only `ram-boot`，mock 测试，未执行真机）；`T-M1-22` 已验收（`57cfdae`，host 合成后端串接 platform/clock/CPU/UFS/USB 初始化序列）；主控已拆分真机胶水线：`T-M1-23` 已验收（`dae4ac0`，真机引导镜像布局与 ABL→引导链入口集成）→ `T-M1-24` 已验收（`f68e6b5`，kernel CI run `52438770108` 成功；仓库 2026-12-29 改公开后标准 runner 免费，历史 billing 阻塞解除）→ `T-M1-25` 已验收（`e6273b4`，kernel CI run `52456949721` 成功，UFS/HFS+ 只读挂载胶水）→ `T-M1-26` 已验收（`cb8d22f`，kernel CI run `52469188788` 成功，USB DWC3/CDC-ECM + UDP 5140 日志胶水）；四张真机胶水任务已全部验收；`T-M1-16` 2026-12-30 因 T-M1-27 阻塞未执行真机 boot；`T-M1-17`/`T-M1-18` 已验收（`2e4f63f`/`925070e`）。
