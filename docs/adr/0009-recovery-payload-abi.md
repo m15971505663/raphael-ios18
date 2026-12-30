@@ -213,7 +213,7 @@ SSH 构建链约定，输出确定性载荷包与 manifest，且不依赖真机�
   `kernel/subsystems/usb/manifest.toml:19-25`；
   `kernel/subsystems/storage/manifest.toml:19-23`；
   `kernel/patches/xnu-11215.81.4/core/0003-bind-read-only-ufs-root-to-hfs-mount.patch`、
-  `0004-start-usb-glue-after-root-mount.patch`；
+  `0004-start-usb-glue-before-root-mount.patch`（T-M1-30 由 after-root-mount 更新）；
   `pins/tooling.toml:10-22`（ldid）、`pins/tooling.toml:24-40`（dropbear）；
   `pins/xnu.toml:54-66`（runner）。
 - Dropbear 2024.86（`pins/tooling.toml [dropbear]`，tag `DROPBEAR_2024.86`

@@ -11,6 +11,7 @@ host_tests = [
   "drivers/soc/sm8150/usb/tests/test_usb_glue.c",
   "drivers/soc/sm8150/usb/tests/test_usb_ifnet.c",
   "drivers/soc/sm8150/usb/tests/test_usb_ifnet_xnu.c",
+  "drivers/soc/sm8150/usb/tests/test_usb_xnu_glue.c",
   "tests/test_usb_driver.py",
   "tests/test_usb_glue.py",
   "tests/test_usb_ifnet.py",
@@ -18,8 +19,9 @@ host_tests = [
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-16: run RAM-boot smoke to collect on-device USB enumeration/UDP 5140 evidence and verify PHY rails/GDSC/clock/runtime ADT MAC property injection; T-M2-16: verify ue0 ifnet IPv4/DHCP/SSH path on device"
+next_action = "T-M1-16 retry-4: RAM-boot smoke with T-M1-30 pre-root-mount USB log channel to collect on-device USB enumeration/UDP 5140 evidence and early bringup/stage logs; verify PHY rails/GDSC/clock/runtime ADT MAC property injection; T-M2-16: verify ue0 ifnet IPv4/DHCP/SSH path on device"
 limits = [
+  "T-M1-30 moved the single bsd_init hook after net_init_run() and before inittodr()/root mount so queued bringup log records and pre-root-mount/root-mounted stage markers flush over UDP 5140 once ECM altsetting 1 is active; no on-device early-log evidence yet (T-M1-16 retry-4), and arm_init/PE_init_iokit failures before bsd_init still have no USB/log transport",
   "Runtime local/peer MACs are injected from ADT /chosen properties generated from the gitignored private lock (boot/adt --usb-mac-from-lock); no MAC is stored in the repository. device.lock.toml currently lacks usb_peer_mac: T-M1-16 must add it or configure the host interface MAC",
   "HS PHY regulator rails (vdda-pll/vdda33/vdda18) have no board mapping; phy_power stays an optional injected hook pending T-M1-16 evidence",
   "DWC3 GIC SPI 133 is recorded; XNU uses a polled event-buffer kernel thread (1 ms pinned run/stop poll interval) because the Apple interrupt-controller path is not adapted for SM8150",

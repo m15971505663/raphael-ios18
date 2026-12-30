@@ -20,6 +20,11 @@
  *     NSEC_PER_MSEC (1000000): osfmk/kern/sched_prim.h:765-769,778-782,
  *     osfmk/kern/sched_prim.c:1345-1390, osfmk/kern/kern_types.h:179,
  *     osfmk/mach/clock_types.h:87.
+ * Availability before root mount (T-M1-30): IOLibInit() runs in InitIOKit()
+ * from PE_init_iokit() before bsd_init() (iokit/Kernel/IOStartIOKit.cpp:143;
+ * iokit/Kernel/IOLib.cpp:180-221), and bsd_bufferinit() already starts a
+ * kernel thread (bsd/vfs/vfs_bio.c:4623-4629); ml_io_map/delay/SecureDT are
+ * available since arm_init() (T-M1-24).
  *
  * This file is compiled in macOS kernel CI (-mkernel arm64e); host tests
  * compile it freestanding and statically check the bindings. The runtime MAC
@@ -304,4 +309,12 @@ int raphael_kernel_usb_start(void)
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "usb: pump thread started");
     return RAPHAEL_USB_XNU_OK;
+}
+
+void raphael_kernel_usb_stage(const char *stage)
+{
+    if (stage == NULL) {
+        return;
+    }
+    (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO, stage);
 }

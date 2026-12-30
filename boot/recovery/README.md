@@ -147,7 +147,7 @@ ABL → boot/device (Android boot v0; gzip arm64 Image 内嵌链 + stage0 payloa
 - `kernel/patches/xnu-11215.81.4/core/0003-bind-read-only-ufs-root-to-hfs-mount.patch`
   与 `kernel/subsystems/storage/manifest.toml:19-23`：只读 HFS+ 根、无写
   callback；
-- `kernel/patches/xnu-11215.81.4/core/0004-start-usb-glue-after-root-mount.patch`
+- `kernel/patches/xnu-11215.81.4/core/0004-start-usb-glue-before-root-mount.patch`
   与 `drivers/soc/sm8150/usb/src/sm8150_usb_xnu_glue.c:258-297`：根挂载后
   启动 USB ECM 线程；
 - pinned XNU `d4514f0bc1d3f944c22d92e68b646ac3fb40d452`：
@@ -475,7 +475,7 @@ ABL → boot/device (Android boot v0; gzip arm64 Image 内嵌链 + stage0 payloa
   - `kernel/subsystems/usb/manifest.toml:19-25`；
   - `kernel/subsystems/storage/manifest.toml:19-23`；
   - `kernel/patches/xnu-11215.81.4/core/0003-bind-read-only-ufs-root-to-hfs-mount.patch`、
-    `0004-start-usb-glue-after-root-mount.patch`；
+    `0004-start-usb-glue-before-root-mount.patch`；
   - `pins/tooling.toml [ldid]`（第 10-22 行）与 `[dropbear]`（第 24-40 行）；
   - `pins/xnu.toml [xnu]`/`[runner]`（第 12-21、54-66 行）；
   - `tools/device` 配置约定与 `docs/HOST-SETUP.md` 第 6 节。

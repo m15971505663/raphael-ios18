@@ -72,6 +72,13 @@
         "tests/test_usb_ifnet.c",
         "src/sm8150_usb_ifnet.c"
       ]
+    },
+    {
+      "name": "sm8150_usb_xnu_glue_host",
+      "sources": [
+        "tests/test_usb_xnu_glue.c",
+        "src/sm8150_usb_xnu_glue.c"
+      ]
     }
   ]
 }

@@ -107,10 +107,19 @@ bsdinit_task_source = "bsd/kern/bsd_init.c:1074-1100"
 init_program_source = "bsd/kern/kern_exec.c:7170-7177,7210-7266"
 
 [usb]
-# T-M1-26 XNU-side USB glue anchors verified against [xnu].commit
+# T-M1-26/T-M1-30 XNU-side USB glue anchors verified against [xnu].commit
 # (d4514f0bc1d3f944c22d92e68b646ac3fb40d452); line numbers refer to that commit.
-bsd_init_hook_source = "bsd/kern/bsd_init.c:1049-1070"
+# T-M1-30 moves the single hook after net_init_run() and before root mount
+# (raphael_kernel_mount_root()/vfs_mountroot()); earliest safe point requires
+# PE_init_iokit()/IOLibInit()/scheduler + the BSD network stack.
+bsd_init_hook_source = "bsd/kern/bsd_init.c:873-878,880-913"
 bsd_init_extern_source = "bsd/kern/bsd_init.c:391"
+early_log_safety_source = "osfmk/kern/startup.c:623-643,691-717,806-824; bsd/kern/bsd_init.c:688-699,714-715,751-780,802-803,829-833,873-878; bsd/vfs/vfs_bio.c:4623-4629"
+early_log_iokit_source = "iokit/Kernel/IOStartIOKit.cpp:131-160; iokit/Kernel/IOLib.cpp:180-221,254-268,850-901"
+early_log_io_map_source = "osfmk/arm/io_map.c:101-131"
+early_log_device_tree_source = "osfmk/arm/arm_init.c:382; pexpert/arm/pe_init.c:251-380,408-444"
+early_log_ifnet_source = "bsd/kern/bsd_init.c:714-715,751-780,802-803,829-833,873-878"
+early_log_stage_anchor_source = "bsd/kern/bsd_init.c:873-878,911-913"
 io_map_source = "osfmk/arm64/machine_routines.c:1788-1794"
 io_map_prototype_source = "osfmk/arm/machine_routines.h:597-606"
 delay_source = "osfmk/kern/clock.c:1632-1636"

@@ -310,7 +310,7 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
                 "core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch",
                 "core/0002-add-built-in-apple-oss-hfs-filesystem.patch",
                 "core/0003-bind-read-only-ufs-root-to-hfs-mount.patch",
-                "core/0004-start-usb-glue-after-root-mount.patch",
+                "core/0004-start-usb-glue-before-root-mount.patch",
                 "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
                 "core/0006-expose-boot-metadata-from-chosen-for-health-marker.patch",
             ],

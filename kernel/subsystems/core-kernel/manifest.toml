@@ -22,11 +22,11 @@ boot_args = [
   { name = "raphael_recovery", kind = "debug-only", default = "1", owner = "core-kernel", description = "Recovery diagnostic profile marker read from sysctl kern.bootargs; referenced only by the recovery profile", source = "docs/adr/0009-recovery-payload-abi.md#3; boot/recovery/README.md#3.2; boot/common/include/raphael_recovery_payload.h" },
 ]
 evidence = []
-next_action = "T-M2-14/T-M2-16: consume kern.raphael_boot_version/kern.raphael_kernel_sha256 in the earlyfix health marker and verify /sbin/launchd userland startup on device (T-M2-16); collect on-device XNU boot evidence in T-M1-16"
+next_action = "T-M1-16 retry-4: collect on-device XNU boot evidence with T-M1-30 pre-root-mount USB/kernel-log channel (bringup records + pre-root-mount/root-mounted stage markers); T-M2-14/T-M2-16: consume kern.raphael_boot_version/kern.raphael_kernel_sha256 in the earlyfix health marker and verify /sbin/launchd userland startup on device"
 limits = [
   "Minimal XNU arm64 startup patch only: DarwinLoader boot_args DRAM fallback and one external bring-up hook in arm_init(); no full Apple platform/ADT adaptation",
   "Boot_args consumer is the external raphael_bringup module (arm64 boot_args ABI mirror locked against T-M1-18); no on-device boot evidence yet (T-M1-16)",
-  "Kernel log ring is transport-agnostic and has no bound sink until T-M1-26 USB CDC-ECM/UDP 5140 glue",
+  "Kernel log ring is transport-agnostic; T-M1-30 binds its USB CDC-ECM/UDP 5140 sink in bsd_init after net_init_run() before root mount, so arm_init records stay queued until ECM altsetting 1 is active and earlier arm_init/PE_init_iokit failures still have no log transport",
   "macOS CI uses RELEASE config; DEVELOPMENT toolchain path not yet resolved",
   "T-M1-24 kernel CI run 52436418166/52436587600 could not start (GitHub Actions account billing/spending limit annotation, 2026-12-29); local arm64e -mkernel compilation of all new objects passed, kernel link/kernel-manifest.json evidence is pending a successful CI rerun",
   "T-M2-14 boot metadata is read from boot/integrate.py-injected /chosen properties by the minimal core/0006 sysctl patch; rootfs RW mount/firstboot/earlyfix chain is host-tested only and /sbin/launchd execution, AMFI/entitlements and health-marker runtime behavior remain on-device T-M2-16 evidence",

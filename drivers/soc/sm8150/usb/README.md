@@ -1,4 +1,4 @@
-# SM8150/raphael USB DWC3 device + CDC-ECM + UDP 5140 log glue + ue0 ifnet bridge (T-M1-14 / T-M1-26 / T-M2-17)
+# SM8150/raphael USB DWC3 device + CDC-ECM + UDP 5140 log glue + ue0 ifnet bridge (T-M1-14 / T-M1-26 / T-M2-17 / T-M1-30)
 
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
 
@@ -54,20 +54,42 @@ glue for the M1 diagnostic channel:
   5140 frame over ECM bulk IN, and pumps events + flush on demand. A sink
   busy result keeps the record queued (no loss, no retry loop inside the
   sink).
-- **XNU glue** (`src/sm8150_usb_xnu_glue.c`, T-M1-26): implements
-  `raphael_kernel_usb_start()` called from the exported XNU patch
-  `kernel/patches/xnu-11215.81.4/core/0004-start-usb-glue-after-root-mount.patch`
-  at the end of `bsd_init()`: reads runtime MACs from ADT `/chosen`
-  properties (`raphael-usb-mac` / `raphael-usb-peer-mac`, generated outside
-  the repository from the gitignored device lock, never printed), maps
-  windows with `ml_io_map`, allocates DMA with `IOMallocContiguous`, binds
+- **XNU glue** (`src/sm8150_usb_xnu_glue.c`, T-M1-26/T-M1-30): implements
+  `raphael_kernel_usb_start()` and `raphael_kernel_usb_stage()` called from
+  the exported XNU patch
+  `kernel/patches/xnu-11215.81.4/core/0004-start-usb-glue-before-root-mount.patch`
+  in `bsd_init()` after `net_init_run()` and before `inittodr()`/root mount
+  (`raphael_kernel_mount_root()` in the HFS+ build, `vfs_mountroot()` in the
+  generic path): reads runtime MACs from ADT `/chosen` properties
+  (`raphael-usb-mac` / `raphael-usb-peer-mac`, generated outside the
+  repository from the gitignored device lock, never printed), maps windows
+  with `ml_io_map`, allocates DMA with `IOMallocContiguous`, binds
   `flush_dcache64`, `delay` and `IOFreeContiguous`, and spawns the event-pump
   kernel thread via `IOCreateThread` sleeping with
   `assert_wait_timeout`/`thread_block` at the pinned 1 ms DWC3 run/stop poll
   interval. T-M2-17 starts the `ue0` ifnet bridge after the glue start
   succeeds (failure cleans both up and returns a nonzero status without
   panic), polls its bounded TX queue in the same kernel thread, and stops the
-  bridge before the glue on thread-creation failure.
+  bridge before the glue on thread-creation failure. Successive successful
+  calls are idempotent; the patch reports a nonzero start error with `printf`
+  and never prevents root mount. `raphael_kernel_usb_stage()` appends the
+  `stage: bsd_init pre-root-mount` and `stage: root mounted` markers to the
+  existing `common/kernel-log` ring (no new boot-arg/switch); queued
+  `raphael_kernel_bringup` records are preserved (no ring reset) and flushed
+  by the pump thread once ECM data altsetting 1 is active.
+  Earliest-safe-point evidence (T-M1-30, pinned XNU): `PE_init_iokit()` /
+  `InitIOKit()` / `IOLibInit()` run before `bsd_init()`
+  (`osfmk/kern/startup.c:691-717,806-824`; `iokit/Kernel/IOStartIOKit.cpp:143`;
+  `iokit/Kernel/IOLib.cpp:180-221,254-268,850-901`), and `bsd_bufferinit()`
+  already starts a kernel thread (`bsd/vfs/vfs_bio.c:4623-4629`), so
+  `IOCreateThread`/`IOMallocContiguous`/DMA are available at `bsd_init`
+  entry; `ml_io_map`/`delay`/`SecureDT` are available since `arm_init`
+  (`osfmk/arm/io_map.c:101-131`; `osfmk/arm/arm_init.c:382`;
+  `pexpert/arm/pe_init.c:251-380,408-444`). Because the single glue entry
+  also registers `ue0`, the hook sits after `mbinit`/`dlil_init`/
+  `socketinit`/`domaininit`/`bsd_autoconf`/`ether_family_init`/`net_init_run`
+  (`bsd/kern/bsd_init.c:688-699,714-715,751-780,802-803,829-833,873-878`) and
+  before `inittodr()`/root mount (`bsd/kern/bsd_init.c:880-913`).
 - **`ue0` BSD ifnet portable core** (`include/sm8150_usb_ifnet.h`,
   `src/sm8150_usb_ifnet.c`, T-M2-17): implements ADR-0009's `ue0` Ethernet
   bridge policy without XNU dependencies: runtime MAC validation (non-zero
@@ -113,7 +135,7 @@ glue for the M1 diagnostic channel:
   `bsd/net/if_fake.c:3406-3417,3557-3667,3701-3708,3863-3891` (legacy ifnet
   reference shape), `bsd/sys/kpi_mbuf.h:397,638,783,832,858,1013,1070,1088`
   and `bsd/net/if_stf.c:807-827` (RX mbuf construction). The existing
-  `bsd_init()` hook patch `core/0004-start-usb-glue-after-root-mount.patch`
+  `bsd_init()` hook patch `core/0004-start-usb-glue-before-root-mount.patch`
   remains the single tree-internal change (no new patch added).
 
 ## Hardware sources
@@ -173,12 +195,21 @@ All board facts are mirrored in `boards/raphael/board.toml` `[usb]`,
   appends datagram payload bytes verbatim. IPv4/UDP headers/checksums follow
   RFC 791/RFC 768; max log payload = 1500 - 20 - 8 = 1472 bytes.
 - **XNU glue anchors** — `pins/xnu.toml [usb]`:
-  `bsd/kern/bsd_init.c:1049-1070`, `osfmk/arm64/machine_routines.c:1788-1794`,
+  `bsd/kern/bsd_init.c:873-878,880-913` (T-M1-30 early-log hook after
+  `net_init_run` before `inittodr`/root mount),
+  `osfmk/kern/startup.c:623-643,691-717,806-824`,
+  `iokit/Kernel/IOStartIOKit.cpp:131-160`,
+  `iokit/Kernel/IOLib.cpp:180-221,254-268,850-901`,
+  `bsd/vfs/vfs_bio.c:4623-4629`, `bsd/kern/bsd_init.c:688-699,714-715,
+  751-780,802-803,829-833,873-878`,
+  `osfmk/arm/io_map.c:101-131`, `osfmk/arm/arm_init.c:382`,
+  `pexpert/arm/pe_init.c:251-380,408-444`,
+  `osfmk/arm64/machine_routines.c:1788-1794`,
   `osfmk/kern/clock.c:1632-1636`, `iokit/IOKit/IOLib.h:243-260`,
-  `iokit/Kernel/IOLib.cpp:850-905`, `osfmk/arm/caches_internal.h:43`,
+  `osfmk/arm/caches_internal.h:43`,
   `osfmk/arm64/caches_asm.s:440-447`, `pexpert/pexpert/device_tree.h:126-130,
   234,303-304`, `osfmk/arm/arm_init.c:545-549`,
-  `iokit/Kernel/IOLib.cpp:254-268`, `osfmk/kern/sched_prim.h:765-766,778-782`.
+  `osfmk/kern/sched_prim.h:765-766,778-782`.
 
 ## Runtime MAC injection
 
@@ -246,10 +277,15 @@ All board facts are mirrored in `boards/raphael/board.toml` `[usb]`,
 - `tests/test_usb.c` (`sm8150_usb_host`), `tests/test_usb_phy.c`
   (`sm8150_usb_phy_host`), `tests/test_usb_xfer.c`
   (`sm8150_usb_xfer_host`), `tests/test_usb_glue.c`
-  (`sm8150_usb_glue_host`, including log-sink/ifnet TX coexistence),
-  `tests/test_usb_ifnet.c` (`sm8150_usb_ifnet_host`) — host tests with
-  synthetic MMIO/DMA/events/ifnet backends; `tests/test_usb_ifnet_xnu.c` is
-  compiled by `tests/test_usb_ifnet.py` against synthetic XNU KPI headers.
+  (`sm8150_usb_glue_host`, including log-sink/ifnet TX coexistence and
+  pre-populated bringup ring flushing), `tests/test_usb_ifnet.c`
+  (`sm8150_usb_ifnet_host`), `tests/test_usb_xnu_glue.c`
+  (`sm8150_usb_xnu_glue_host`, T-M1-30: synthetic XNU/glue/ifnet mocks with
+  the real kernel-log ring for MAC failure, glue/ifnet/thread failure
+  cleanup, idempotent start, pump wait/poll order, stage markers and
+  callback bindings) — host tests with synthetic backends;
+  `tests/test_usb_ifnet_xnu.c` is compiled by `tests/test_usb_ifnet.py`
+  against synthetic XNU KPI headers.
 - `tests/test_usb_driver.py`, `tests/test_usb_glue.py`,
   `tests/test_usb_ifnet.py` — board/header/pin sync, validator negatives,
   module/manifest/patch wiring, runtime MAC injection tests, XNU glue mock

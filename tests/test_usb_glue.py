@@ -50,7 +50,7 @@ PINS_LINUX = ROOT / "pins" / "linux-reference.toml"
 PINS_XNU = ROOT / "pins" / "xnu.toml"
 PATCH_DIR = ROOT / "kernel" / "patches" / "xnu-11215.81.4"
 SERIES = PATCH_DIR / "series"
-USB_PATCH = PATCH_DIR / "core" / "0004-start-usb-glue-after-root-mount.patch"
+USB_PATCH = PATCH_DIR / "core" / "0004-start-usb-glue-before-root-mount.patch"
 ADT_CLI = ROOT / "boot" / "adt" / "adt.py"
 
 LOADER = importlib.machinery.SourceFileLoader(
@@ -69,6 +69,172 @@ MACRO_RE = re.compile(
 MAC_LIKE_RE = re.compile(
     r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])"
 )
+
+EARLY_LOG_CALL = "int raphael_usb_err = raphael_kernel_usb_start();"
+
+
+def _patch_body(text: str) -> str:
+    index = text.find("diff --git ")
+    return "" if index < 0 else text[index:]
+
+
+def _patch_hunks(text: str) -> list[list[str]]:
+    body = _patch_body(text)
+    hunks: list[list[str]] = []
+    current: list[str] | None = None
+    for line in body.splitlines():
+        if line.startswith("@@"):
+            current = []
+            hunks.append(current)
+        elif current is None:
+            continue
+        elif line.startswith(("diff --git ", "index ", "--- ", "+++ ")):
+            current = None
+        else:
+            current.append(line)
+    return [hunk for hunk in hunks if hunk]
+
+
+def _hunk_content(line: str) -> str:
+    if line.startswith(("+", "-", " ")):
+        return line[1:]
+    return line
+
+
+def _first_index(lines: list[str], predicate) -> int:
+    for index, line in enumerate(lines):
+        if predicate(line):
+            return index
+    return -1
+
+
+def validate_early_log_patch(text: str) -> list[str]:
+    """Validate the T-M1-30 early USB/kernel-log patch ordering and failure path.
+
+    Returns a list of defects; every mutation test calls this on a corrupted
+    patch and must get a non-empty result.
+    """
+    errors: list[str] = []
+    body = _patch_body(text)
+    if not body:
+        return ["missing diff body"]
+    changed = re.findall(r"^diff --git a/(\S+) b/(\S+)$", body, re.M)
+    if changed != [("bsd/kern/bsd_init.c", "bsd/kern/bsd_init.c")]:
+        errors.append(f"unexpected changed files: {changed}")
+    if "mountroot_post_hook" in body:
+        errors.append("USB glue must not be started via mountroot_post_hook")
+    for forbidden in ("PE_parse_boot_argn", "boot-arg", "bootarg"):
+        if forbidden.lower() in body.lower():
+            errors.append(f"new boot-arg/switch token present: {forbidden}")
+
+    hunks = _patch_hunks(text)
+    added = [line[1:] for hunk in hunks for line in hunk if line.startswith("+")]
+    if sum(
+        1 for line in added if line.strip() == "extern int raphael_kernel_usb_start(void);"
+    ) != 1:
+        errors.append("expected exactly one raphael_kernel_usb_start extern")
+    if sum(
+        1
+        for line in added
+        if line.strip() == "extern void raphael_kernel_usb_stage(const char *stage);"
+    ) != 1:
+        errors.append("expected exactly one raphael_kernel_usb_stage extern")
+    call_uses = [
+        line for line in added if line.strip() == EARLY_LOG_CALL
+    ]
+    if len(call_uses) != 1:
+        errors.append(f"expected exactly one early USB start call, got {len(call_uses)}")
+    if any(
+        "raphael_kernel_usb_start(" in line
+        and "extern " not in line
+        and "bsd_init_kprintf(" not in line
+        and line.strip() != EARLY_LOG_CALL
+        for line in added
+    ):
+        errors.append("unexpected extra raphael_kernel_usb_start use")
+
+    call_hunks = [
+        index
+        for index, hunk in enumerate(hunks)
+        if any(
+            line.startswith("+") and line[1:].strip() == EARLY_LOG_CALL
+            for line in hunk
+        )
+    ]
+    root_hunks = [
+        index
+        for index, hunk in enumerate(hunks)
+        if any(
+            line.startswith("+")
+            and 'raphael_kernel_usb_stage("stage: root mounted");' in line
+            for line in hunk
+        )
+    ]
+    if len(call_hunks) != 1:
+        errors.append("call hunk missing or duplicated")
+    if len(root_hunks) != 1:
+        errors.append("root-mounted stage marker hunk missing or duplicated")
+    if len(call_hunks) == 1:
+        hunk_index = call_hunks[0]
+        hunk = hunks[hunk_index]
+        contents = [_hunk_content(line) for line in hunk]
+        idx_net = _first_index(contents, lambda line: line.strip() == "net_init_run();")
+        idx_call = _first_index(
+            contents, lambda line: line.strip() == EARLY_LOG_CALL
+        )
+        idx_stage = _first_index(
+            contents,
+            lambda line: line.strip()
+            == 'raphael_kernel_usb_stage("stage: bsd_init pre-root-mount");',
+        )
+        idx_todr = _first_index(contents, lambda line: line.strip() == "inittodr(0);")
+        if not (
+            idx_net >= 0
+            and idx_call > idx_net
+            and idx_stage > idx_call
+            and idx_todr > idx_stage
+        ):
+            errors.append(
+                "early USB start/stage must be after net_init_run and before inittodr"
+            )
+        if not any(line.strip() == "#endif /* NETWORKING */" for line in contents):
+            errors.append("missing NETWORKING initialization context anchor")
+        hunk_added = [line[1:] for line in hunk if line.startswith("+")]
+        normalized = re.sub(
+            r"\s+", " ", " ".join(line.strip() for line in hunk_added)
+        )
+        expected_error = (
+            "if (raphael_usb_err != 0) { "
+            'printf("raphael: USB glue start failed (%d)\\n", raphael_usb_err); }'
+        )
+        if expected_error not in normalized:
+            errors.append(
+                "start failure must be reported explicitly without stopping boot"
+            )
+        for forbidden in ("panic", "return", "goto", "PE_parse_boot_argn"):
+            if re.search(rf"\b{forbidden}\b", normalized):
+                errors.append(f"failure path must not contain {forbidden}")
+        if len(root_hunks) == 1 and hunk_index >= root_hunks[0]:
+            errors.append("root-mounted stage marker must follow the start hunk")
+    if len(root_hunks) == 1:
+        root_hunk = hunks[root_hunks[0]]
+        contents = [_hunk_content(line) for line in root_hunk]
+        idx_secure = _first_index(
+            contents, lambda line: line.strip() == "IOSecureBSDRoot(rootdevice);"
+        )
+        idx_stage = _first_index(
+            contents,
+            lambda line: line.strip()
+            == 'raphael_kernel_usb_stage("stage: root mounted");',
+        )
+        idx_flag = _first_index(
+            contents,
+            lambda line: line.strip()
+            == "mountlist.tqh_first->mnt_flag |= MNT_ROOTFS;",
+        )
+        if not (idx_secure >= 0 and idx_stage > idx_secure and idx_flag > idx_stage):
+            errors.append("root-mounted stage marker must sit between mount and MNT_ROOTFS")
+    return errors
 
 
 def _compiler() -> str | None:
@@ -337,7 +503,17 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
                 "sm8150_usb_xfer_host",
                 "sm8150_usb_glue_host",
                 "sm8150_usb_ifnet_host",
+                "sm8150_usb_xnu_glue_host",
             },
+        )
+        xnu_target = next(
+            entry
+            for entry in module["tests"]
+            if entry["name"] == "sm8150_usb_xnu_glue_host"
+        )
+        self.assertEqual(
+            xnu_target["sources"],
+            ["tests/test_usb_xnu_glue.c", "src/sm8150_usb_xnu_glue.c"],
         )
         manifest = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(manifest["status"], "porting")
@@ -347,6 +523,7 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
             "drivers/soc/sm8150/usb/tests/test_usb_phy.c",
             "drivers/soc/sm8150/usb/tests/test_usb_xfer.c",
             "drivers/soc/sm8150/usb/tests/test_usb_glue.c",
+            "drivers/soc/sm8150/usb/tests/test_usb_xnu_glue.c",
             "tests/test_usb_driver.py",
             "tests/test_usb_glue.py",
         ):
@@ -364,7 +541,13 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
             if line.strip() and not line.lstrip().startswith("#")
         ]
         self.assertIn(
+            "core/0004-start-usb-glue-before-root-mount.patch", series
+        )
+        self.assertNotIn(
             "core/0004-start-usb-glue-after-root-mount.patch", series
+        )
+        self.assertFalse(
+            (PATCH_DIR / "core" / "0004-start-usb-glue-after-root-mount.patch").exists()
         )
         self.assertIn(
             "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
@@ -381,17 +564,42 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
         for marker in (
             "bsd/kern/bsd_init.c",
             "raphael_kernel_usb_start",
+            "raphael_kernel_usb_stage",
             "calling raphael_kernel_usb_start",
             "raphael: USB glue start failed",
-            "mountroot_post_hook",
+            "stage: bsd_init pre-root-mount",
+            "stage: root mounted",
         ):
             self.assertIn(marker, patch_text)
+        self.assertNotIn("mountroot_post_hook", patch_text)
+        self.assertEqual(validate_early_log_patch(patch_text), [])
         self.assertNotIn("stage-", patch_text.lower())
 
         pins = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))
         usb_pin = pins["usb"]
         self.assertEqual(
-            usb_pin["bsd_init_hook_source"], "bsd/kern/bsd_init.c:1049-1070"
+            usb_pin["bsd_init_hook_source"], "bsd/kern/bsd_init.c:873-878,880-913"
+        )
+        self.assertIn(
+            "osfmk/kern/startup.c:623-643,691-717,806-824",
+            usb_pin["early_log_safety_source"],
+        )
+        self.assertIn(
+            "iokit/Kernel/IOStartIOKit.cpp:131-160",
+            usb_pin["early_log_iokit_source"],
+        )
+        self.assertIn("osfmk/arm/io_map.c:101-131", usb_pin["early_log_io_map_source"])
+        self.assertIn(
+            "pexpert/arm/pe_init.c:251-380,408-444",
+            usb_pin["early_log_device_tree_source"],
+        )
+        self.assertIn(
+            "bsd/kern/bsd_init.c:714-715,751-780,802-803,829-833,873-878",
+            usb_pin["early_log_ifnet_source"],
+        )
+        self.assertIn(
+            "bsd/kern/bsd_init.c:873-878,911-913",
+            usb_pin["early_log_stage_anchor_source"],
         )
         self.assertIn("osfmk/arm64/machine_routines.c:1788-1794", usb_pin["io_map_source"])
         self.assertIn("osfmk/kern/clock.c:1632-1636", usb_pin["delay_source"])
@@ -419,6 +627,7 @@ class UsbGlueBoardSyncTest(unittest.TestCase):
             "RAPHAEL_USB_XNU_PEER_MAC_PROPERTY",
             "xnu_read_mac_property",
             "raphael_kernel_usb_start",
+            "raphael_kernel_usb_stage",
             "sm8150_usb_glue_start",
             "sm8150_usb_glue_poll",
             "raphael_kernel_usb_ifnet_start",
@@ -720,6 +929,16 @@ class UsbGlueHostMutationTest(unittest.TestCase):
                     "-o",
                     str(output),
                 ]
+            elif target == "xnu":
+                cmd = base + [
+                    f"-I{CLOCK_DIR / 'include'}",
+                    f"-I{LOG_DIR / 'include'}",
+                    str(module / "tests" / "test_usb_xnu_glue.c"),
+                    str(module / "src" / "sm8150_usb_xnu_glue.c"),
+                    str(LOG_DIR / "src" / "raphael_kernel_log.c"),
+                    "-o",
+                    str(output),
+                ]
             elif target == "xfer":
                 cmd = base + [
                     f"-I{CLOCK_DIR / 'include'}",
@@ -787,6 +1006,7 @@ class UsbGlueHostMutationTest(unittest.TestCase):
         self._assert_baseline("xfer")
         self._assert_baseline("glue")
         self._assert_baseline("ifnet")
+        self._assert_baseline("xnu")
 
     def test_phy_mutations_fail(self) -> None:
         self._assert_mutation_fails(
@@ -910,6 +1130,170 @@ class UsbGlueHostMutationTest(unittest.TestCase):
             "    raphael_kernel_log_set_sink(NULL);",
             "    (void)0;",
             "stop no longer clears the kernel-log sink",
+        )
+        self._assert_mutation_fails(
+            "glue",
+            "src/sm8150_usb_glue.c",
+            "    if (sm8150_usb_xfer_ecm_ready(&glue_state.xfer)) {\n"
+            "        log_status = raphael_kernel_log_flush();",
+            "    if (0) {\n"
+            "        log_status = raphael_kernel_log_flush();",
+            "poll no longer flushes the queued kernel-log ring",
+        )
+        self._assert_mutation_fails(
+            "glue",
+            "src/sm8150_usb_glue.c",
+            "    raphael_kernel_log_set_sink(&sink);",
+            "    (void)sink;",
+            "glue start no longer binds the kernel-log sink",
+        )
+
+    def test_xnu_glue_mutations_fail(self) -> None:
+        self._assert_mutation_fails(
+            "xnu",
+            "src/sm8150_usb_xnu_glue.c",
+            "    if (xnu_usb_started != 0u) {\n"
+            "        return RAPHAEL_USB_XNU_OK;\n"
+            "    }",
+            "    if (0) {\n"
+            "        return RAPHAEL_USB_XNU_OK;\n"
+            "    }",
+            "repeated raphael_kernel_usb_start is no longer idempotent",
+        )
+        self._assert_mutation_fails(
+            "xnu",
+            "src/sm8150_usb_xnu_glue.c",
+            "    if (raphael_kernel_usb_ifnet_start(local_mac) !=\n"
+            "        RAPHAEL_USB_IFNET_XNU_OK) {\n"
+            "        raphael_kernel_usb_ifnet_stop();\n"
+            "        sm8150_usb_glue_stop();\n"
+            "        return RAPHAEL_USB_XNU_ERR_IFNET;\n"
+            "    }",
+            "    if (raphael_kernel_usb_ifnet_start(local_mac) !=\n"
+            "        RAPHAEL_USB_IFNET_XNU_OK) {\n"
+            "        return RAPHAEL_USB_XNU_ERR_IFNET;\n"
+            "    }",
+            "ifnet start failure no longer cleans up ifnet/glue",
+        )
+        self._assert_mutation_fails(
+            "xnu",
+            "src/sm8150_usb_xnu_glue.c",
+            "    (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO, stage);",
+            "    (void)stage;",
+            "stage marker no longer reaches the kernel-log ring",
+        )
+        self._assert_mutation_fails(
+            "xnu",
+            "src/sm8150_usb_xnu_glue.c",
+            "    (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,\n"
+            "                                  \"usb: pump thread started\");",
+            "    (void)0;",
+            "early start no longer queues the pump-thread milestone",
+        )
+        self._assert_mutation_fails(
+            "xnu",
+            "src/sm8150_usb_xnu_glue.c",
+            "        (void)sm8150_usb_glue_poll();\n"
+            "        raphael_kernel_usb_ifnet_poll();",
+            "        raphael_kernel_usb_ifnet_poll();\n"
+            "        (void)sm8150_usb_glue_poll();",
+            "pump thread polls ifnet before glue/log flush",
+        )
+        self._assert_mutation_fails(
+            "xnu",
+            "src/sm8150_usb_xnu_glue.c",
+            "                                  XNU_USB_WAIT_MS, XNU_USB_NSEC_PER_MSEC);",
+            "                                  XNU_USB_WAIT_MS, 1u);",
+            "pump thread wait timeout loses millisecond scale",
+        )
+
+
+class EarlyLogPatchMutationTest(unittest.TestCase):
+    def _mutate_patch(self, old: str, new: str, defect: str) -> None:
+        text = USB_PATCH.read_text(encoding="utf-8")
+        self.assertIn(old, text, msg=f"patch mutation anchor missing: {defect}")
+        self.assertEqual(text.count(old), 1, msg=f"anchor not unique: {defect}")
+        mutated = text.replace(old, new, 1)
+        defects = validate_early_log_patch(mutated)
+        self.assertNotEqual(
+            defects, [], msg=f"early-log validator must fail when {defect}"
+        )
+
+    def test_actual_patch_passes_validator(self) -> None:
+        text = USB_PATCH.read_text(encoding="utf-8")
+        self.assertEqual(validate_early_log_patch(text), [])
+
+    def test_failure_check_removed(self) -> None:
+        self._mutate_patch(
+            "+\t\tif (raphael_usb_err != 0) {\n"
+            "+\t\t\tprintf(\"raphael: USB glue start failed (%d)\\n\",\n"
+            "+\t\t\t    raphael_usb_err);\n"
+            "+\t\t}",
+            "+\t\tif (0) {\n"
+            "+\t\t\tprintf(\"raphael: USB glue start failed (%d)\\n\",\n"
+            "+\t\t\t    raphael_usb_err);\n"
+            "+\t\t}",
+            "USB start failure is silently accepted",
+        )
+
+    def test_failure_turns_into_panic(self) -> None:
+        self._mutate_patch(
+            "+\t\tif (raphael_usb_err != 0) {\n"
+            "+\t\t\tprintf(\"raphael: USB glue start failed (%d)\\n\",\n"
+            "+\t\t\t    raphael_usb_err);\n"
+            "+\t\t}",
+            "+\t\tif (raphael_usb_err != 0) {\n"
+            "+\t\t\tpanic(\"raphael usb %d\", raphael_usb_err);\n"
+            "+\t\t}",
+            "USB failure panics instead of continuing root mount",
+        )
+
+    def test_duplicate_call_added(self) -> None:
+        self._mutate_patch(
+            "+\traphael_kernel_usb_stage(\"stage: bsd_init pre-root-mount\");",
+            "+\traphael_kernel_usb_stage(\"stage: bsd_init pre-root-mount\");\n"
+            "+\t(void)raphael_kernel_usb_start();",
+            "a duplicate early USB start call is added",
+        )
+
+    def test_call_moved_after_root_mount(self) -> None:
+        text = USB_PATCH.read_text(encoding="utf-8")
+        body = text[text.index("diff --git "):]
+        first_hunk = body.index("@@ -890,6 +893,26 @@")
+        second_hunk = body.index("@@ -948,6 +971,8 @@")
+        mutated_body = (
+            body[:first_hunk]
+            + body[second_hunk:]
+            + body[first_hunk:second_hunk].replace(
+                "@@ -890,6 +893,26 @@", "@@ -948,6 +971,26 @@"
+            )
+        )
+        mutated = text[: text.index("diff --git ")] + mutated_body
+        defects = validate_early_log_patch(mutated)
+        self.assertNotEqual(
+            defects, [], msg="call after root mount must fail ordering validation"
+        )
+
+    def test_new_boot_arg_switch_rejected(self) -> None:
+        self._mutate_patch(
+            "+\traphael_kernel_usb_stage(\"stage: bsd_init pre-root-mount\");",
+            "+\t(void)PE_parse_boot_argn(\"raphael_early_usb\", NULL, 0);\n"
+            "+\traphael_kernel_usb_stage(\"stage: bsd_init pre-root-mount\");",
+            "an unregistered diagnostic boot-arg is added",
+        )
+
+    def test_missing_net_init_anchor_rejected(self) -> None:
+        self._mutate_patch(
+            " \tnet_init_run();\n",
+            " \t/* net_init_run removed */\n",
+            "call no longer anchored after net_init_run",
+        )
+
+    def test_root_mounted_stage_missing_rejected(self) -> None:
+        self._mutate_patch(
+            "+\traphael_kernel_usb_stage(\"stage: root mounted\");\n",
+            "+\t/* root stage marker removed */\n",
+            "root mounted stage marker is missing",
         )
 
 

@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Tue, 29 Dec 2026 14:51:54 +0800
+Subject: [PATCH] core: start USB glue before root mount
+
+T-M1-30 minimal XNU hook against pinned xnu-11215.81.4 (commit
+d4514f0bc1d3f944c22d92e68b646ac3fb40d452): start the external USB
+DWC3/HS PHY/CDC-ECM + kernel-log UDP 5140 glue (raphael_kernel_usb_start)
+before the root mount instead of after it, so queued raphael_kernel_bringup
+records and stage markers can be carried over USB while the root is mounted.
+
+Earliest safe point evidence (pinned XNU):
+- PE_init_iokit()/InitIOKit()->IOLibInit() run before bsd_init()
+  (osfmk/kern/startup.c:707-709,806-824; iokit/Kernel/IOStartIOKit.cpp:143;
+  iokit/Kernel/IOLib.cpp:180-221,254-268,850-901), so IOCreateThread,
+  IOMallocContiguous and kernel threads (already used by bsd_bufferinit,
+  bsd/vfs/vfs_bio.c:4623-4629) are available from bsd_init entry.
+- ml_io_map() is usable after arm_vm_init (osfmk/arm/io_map.c:101-131;
+  T-M1-24) and SecureDTLookupEntry/GetProperty have been available since
+  PE_init_platform (pexpert/arm/pe_init.c:251-380).
+- The single glue entry also registers ue0 via ifnet KPI, which requires
+  mbinit/dlil_init/socket/domaininit/bsd_autoconf/ether_family_init/
+  net_init_run (bsd/kern/bsd_init.c:688-699,714-715,751-780,802-803,
+  829-833,873-878). The hook is therefore placed after net_init_run and
+  before inittodr()/raphael_kernel_mount_root()/vfs_mountroot().
+- raphael_kernel_usb_stage() records "stage: bsd_init pre-root-mount" and
+  "stage: root mounted" through the existing raphael kernel-log ring.
+  A nonzero start result is printed and never prevents root mount; no new
+  boot-arg or diagnostic switch is added.
+
+Sources: pinned XNU commit above; T-M1-16 retry-3 post-handoff reset
+evidence. Verified by tools/xnu-tree verify, host tests/mutations and
+macOS kernel CI.
+
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index b65a3d6cb9be5e8f11e2243f64645c77d5b53b17..9aa5f9b07ce247407ac77f89c0dfe6ee708a8e58 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -389,6 +389,9 @@ struct rlimit vm_initial_limit_core = { .rlim_cur = DFLCSIZ, .rlim_max = MAXCSIZ
+ extern struct os_refgrp rlimit_refgrp;
+ 
+ extern int      (*mountroot)(void);
++/* raphael-ios18 external USB DWC3/CDC-ECM + kernel log UDP 5140 glue. */
++extern int raphael_kernel_usb_start(void);
++extern void raphael_kernel_usb_stage(const char *stage);
+ 
+ #if RAPHAEL_HFS
+ extern int raphael_hfs_register(void);
+@@ -890,6 +893,26 @@ bsd_init(void)
+ 	net_init_run();
+ #endif /* NETWORKING */
+ 
++	/*
++	 * raphael-ios18: start the external USB DWC3/HS PHY/CDC-ECM and
++	 * kernel-log UDP 5140 glue before the root mount. IOKit/threads/DMA
++	 * (PE_init_iokit runs before bsd_init) and the BSD network stack
++	 * (mbinit/dlil_init/socketinit/bsd_autoconf/ether_family_init/
++	 * net_init_run above) are initialized; bring-up records stay queued
++	 * in the raphael kernel-log ring and the pump thread flushes them once
++	 * ECM data altsetting 1 is active. A failure is reported explicitly
++	 * and never prevents the root mount.
++	 */
++	bsd_init_kprintf("calling raphael_kernel_usb_start\n");
++	{
++		int raphael_usb_err = raphael_kernel_usb_start();
++		if (raphael_usb_err != 0) {
++			printf("raphael: USB glue start failed (%d)\n",
++			    raphael_usb_err);
++		}
++	}
++	raphael_kernel_usb_stage("stage: bsd_init pre-root-mount");
++
+ 	bsd_init_kprintf("calling inittodr\n");
+ 	inittodr(0);
+ 
+@@ -948,6 +971,8 @@ bsd_init(void)
+ 	IOSecureBSDRoot(rootdevice);
+ #endif
+ 
++	raphael_kernel_usb_stage("stage: root mounted");
++
+ 	mountlist.tqh_first->mnt_flag |= MNT_ROOTFS;
+ 
+ 	bsd_init_kprintf("calling VFS_ROOT\n");

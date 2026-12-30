@@ -93,7 +93,7 @@ REQUIRED_REPO_PATHS = (
     "kernel/subsystems/usb/manifest.toml",
     "kernel/subsystems/storage/manifest.toml",
     "kernel/patches/xnu-11215.81.4/core/0003-bind-read-only-ufs-root-to-hfs-mount.patch",
-    "kernel/patches/xnu-11215.81.4/core/0004-start-usb-glue-after-root-mount.patch",
+    "kernel/patches/xnu-11215.81.4/core/0004-start-usb-glue-before-root-mount.patch",
     "drivers/soc/sm8150/usb/include/sm8150_usb_glue.h",
     "drivers/soc/sm8150/usb/include/sm8150_usb_xfer.h",
     "drivers/soc/sm8150/usb/src/sm8150_usb_xnu_glue.c",
