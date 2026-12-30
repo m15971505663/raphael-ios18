@@ -357,6 +357,17 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
             "drivers/video/fbdev/msm/mdss_mdp_splash_logo.c",
         ):
             self.assertIn(rel, paths)
+        # T-M1-32 XNU arm_init entry marker requires the splash framebuffer
+        # to lie inside the start.s TTBR0 V=P bootstrap window
+        # [physBase, physBase+xnu_mem_size) used by the real device layout.
+        board = tomllib.loads(BOARD.read_text(encoding="utf-8"))
+        dram_base = int(board["boot"]["dram_base"], 16)
+        xnu_size = int(board["memory"]["xnu_owned_size"], 16)
+        fb_base = int(board["display"]["early_fb_base"], 16)
+        fb_frame = board["display"]["early_fb_stride"] * board["display"]["early_fb_height"]
+        self.assertGreaterEqual(fb_base, dram_base)
+        self.assertLessEqual(fb_base + fb_frame, dram_base + xnu_size)
+        self.assertLess(0x80080000, fb_base)
         xnu = tomllib.loads(PINS_XNU.read_text(encoding="utf-8"))["bringup"]
         self.assertIn("osfmk/arm/io_map.c:88-135", xnu["stage_display_io_map_source"])
         self.assertIn("osfmk/arm64/machine_routines.c:1788-1794",

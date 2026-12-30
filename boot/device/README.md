@@ -506,12 +506,16 @@ vmaddr and top below image end), strict Mach-O fixture flattening (VM-offset
 relocation, BSS zero-fill, `__CTF` non-mapping, LC_UNIXTHREAD/LC_MAIN entry
 and malformed input matrix), XNU `start.s` mapping formula assertions and
 pinned source citations, deterministic linked chain builds with AArch64
-ELF/no undefined symbols/symbol offsets, C host stage1 planner pass/failure
-matrix, source mutations (runtime-base mismatch accepted, bad handoff version
-accepted, failed prepare still jumps, kernel entry outside kernel accepted,
-`kernel_text_vmaddr` relation removed, handoff overlap accepted, state-size
-guard removed, storage pointer offset ignored, ADT below kernel_end accepted,
-RESERVED region check removed), device-target synthetic fixture end-to-end
+ELF/no undefined symbols/symbol offsets, T-M1-32 exception vector symbol/
+2 KiB alignment/16-slot branch group decode and entry VBAR_EL1+conditional
+VBAR_EL2 machine-code order, C host stage1 planner pass/failure matrix,
+failure-step reporting API/old wrapper semantics, source mutations
+(runtime-base mismatch accepted, bad handoff version accepted, failed prepare
+still jumps, failure step always VALIDATE/wrong step/dropped, kernel entry
+outside kernel accepted, `kernel_text_vmaddr` relation removed, handoff
+overlap accepted, state-size guard removed, storage pointer offset ignored,
+ADT below kernel_end accepted, RESERVED region check removed), device-target
+synthetic fixture end-to-end
 double-build determinism, appended FDT unit/sequence validation (bad magic,
 truncated/trailing/duplicate/out-of-bounds blocks/tokens, gzip stream boundary
 not swallowing FDT), manifest/image/payload/region/flattened-kernel/xnu/FDT
