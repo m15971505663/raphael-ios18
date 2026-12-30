@@ -88,6 +88,9 @@ target_arch = "arm64"
 # (d4514f0bc1d3f944c22d92e68b646ac3fb40d452); line numbers refer to that commit.
 entry_register = "x0"
 entry_source = "osfmk/arm64/start.s:229-232,460-472,481-486,795-797"
+# T-M1-27 bootstrap KVA mapping / pre-arm_vm_init dereference anchors.
+bootstrap_mapping_source = "osfmk/arm64/start.s:560-583,585-619,795-797"
+bootstrap_dereference_source = "osfmk/arm/arm_init.c:375,389,580; pexpert/arm/pe_init.c:419-424,438-444"
 layout_source = "pexpert/pexpert/arm64/boot.h:25,31-38,46,52-55,57-71"
 field_offsets_source = "osfmk/arm64/genassym.c:349-353"
 entry_impl_source = "osfmk/arm/arm_init.c:353-357,368-369,382; osfmk/conf/files.arm64:51,63; pexpert/conf/files.arm64:1,5"

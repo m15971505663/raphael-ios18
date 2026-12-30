@@ -1,32 +1,50 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Real-device boot image layout and container format helpers (T-M1-23).
+"""Real-device boot image layout and container format helpers (T-M1-23/T-M1-27).
 
 This module is shared by boot/device/build.py, boot/integrate.py and the
 host tests.  It keeps the Python mirror of raphael_device_image_header_t
-(written to the image at offset 0x40 after the 64-byte arm64 Image header),
-the deterministic gzip codec and the page-aligned real-device layout planner
+(version 2, 136 bytes, written at offset 0x40 after the 64-byte arm64 Image
+header), the deterministic gzip codec, the strict Mach-O flatten wrapper
+(boot/device/macho.py) and the page-aligned real-device layout planner
 consistent with boards/raphael/board.toml and the shared C ABI.
+
+Layout order (T-M1-27): linked chain -> stage0 payload -> flattened XNU
+kernel -> ADT -> post-kernel stage1/boot_args handoff storage.  ADT and
+boot_args physical addresses are >= kernel_end and <= topOfKernelData so they
+lie inside the XNU arm64 bootstrap KVA mapping (osfmk/arm64/start.s:560-619,
+795-797) and the [end_kern, topOfKernelData) boot-data window
+(osfmk/arm64/arm_vm_init.c:1599).
 
 Numbers used here come from boards/raphael/board.toml (validated by
 tools/check) or are structural ABI constants (arm64 Image header size,
-device header size/offset, page alignment for UEFI memory-map descriptors).
+device header size/offset, XNU 4 KiB page alignment from
+osfmk/mach/arm/vm_param.h:60, post-kernel handoff region reservation).
 Unconfirmed runtime addresses (image load base, XNU virtBase/topOfKernelData,
 XNU entry offset) are explicit planner arguments, never defaults.
 """
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import struct
+import sys
 import zlib
 from dataclasses import dataclass
+from pathlib import Path
 
 DEVICE_HEADER_MAGIC = 0x56454452  # "RDEV" little-endian
-DEVICE_HEADER_VERSION = 1
-DEVICE_HEADER_SIZE = 96
+DEVICE_HEADER_VERSION = 2
+DEVICE_HEADER_SIZE = 136
 DEVICE_HEADER_OFFSET = 64
 ARM64_HEADER_SIZE = 64
 ARM64_IMAGE_MAGIC = 0x644D5241
 ARM64_NOP = 0xD503201F
+# Must stay in sync with RAPHAEL_DEVICE_HANDOFF_REGION_SIZE in
+# boot/device/include/raphael_device_image.h: post-kernel page-aligned
+# storage for raphael_device_stage1_state_t (xnu_prepared/boot_args at
+# offset 0).  Two 4 KiB pages hold the 6544-byte state with page alignment.
+DEVICE_HANDOFF_REGION_SIZE = 8192
 
 # Must stay in sync with boot/common/include/raphael_boot_contract.h.
 MEMORY_USABLE = 0
@@ -36,14 +54,39 @@ MEMORY_KERNEL = 3
 MEMORY_ADT = 4
 MAX_MEMORY_REGIONS = 32
 
-HEADER_FORMAT = "<IHH" + "Q" * 11
+HEADER_FORMAT = "<IHH" + "Q" * 16
 assert struct.calcsize(HEADER_FORMAT) == DEVICE_HEADER_SIZE
 ARM64_HEADER_FORMAT = "<IIQQQQQQII"
 assert struct.calcsize(ARM64_HEADER_FORMAT) == ARM64_HEADER_SIZE
 
 
+def _load_macho_module():
+    path = Path(__file__).resolve().parent / "macho.py"
+    if not path.is_file():
+        raise RuntimeError(f"missing device Mach-O helper: {path}")
+    loader = importlib.machinery.SourceFileLoader("raphael_device_macho", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise RuntimeError(f"cannot load device Mach-O helper: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+MACHO = _load_macho_module()
+
+
 class DeviceLayoutError(ValueError):
     """Raised when device boot layout input/format is invalid."""
+
+
+def parse_kernel_image(data: bytes | bytearray | memoryview):
+    """Parse and flatten a kernel Mach-O (T-M1-27)."""
+    try:
+        return MACHO.parse_kernel_image(data)
+    except MACHO.MachOError as exc:
+        raise DeviceLayoutError(f"kernel Mach-O: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -66,6 +109,11 @@ class DeviceHeader:
     xnu_mem_size_actual: int
     xnu_top_of_kernel_data: int
     xnu_boot_flags: int
+    kernel_base: int
+    kernel_region_size: int
+    kernel_text_vmaddr: int
+    xnu_handoff_offset: int
+    xnu_handoff_size: int
 
     def to_bytes(self) -> bytes:
         return struct.pack(
@@ -84,6 +132,11 @@ class DeviceHeader:
             self.xnu_mem_size_actual,
             self.xnu_top_of_kernel_data,
             self.xnu_boot_flags,
+            self.kernel_base,
+            self.kernel_region_size,
+            self.kernel_text_vmaddr,
+            self.xnu_handoff_offset,
+            self.xnu_handoff_size,
         )
 
 
@@ -141,16 +194,30 @@ class LayoutPlan:
     stage1_entry: int
     payload_offset: int
     payload_size: int
-    adt_base: int
-    adt_offset: int
-    adt_size: int
-    adt_region_size: int
     kernel_base: int
     kernel_offset: int
     kernel_size: int
     kernel_region_size: int
     kernel_entry: int
     kernel_entry_offset: int
+    kernel_text_vmaddr: int
+    adt_base: int
+    adt_offset: int
+    adt_size: int
+    adt_region_size: int
+    handoff_offset: int
+    handoff_base: int
+    handoff_size: int
+    handoff_end: int
+    boot_args_phys: int
+    boot_args_kva: int
+    device_tree_phys: int
+    device_tree_kva: int
+    bootstrap_kva_start: int
+    bootstrap_phys_start: int
+    bootstrap_phys_end: int
+    end_kern_phys: int
+    end_kern_kva: int
     xnu_virt_base: int
     xnu_phys_base: int
     xnu_mem_size: int
@@ -356,6 +423,11 @@ def pack_device_header(header: DeviceHeader) -> bytes:
         ("xnu_mem_size_actual", header.xnu_mem_size_actual),
         ("xnu_top_of_kernel_data", header.xnu_top_of_kernel_data),
         ("xnu_boot_flags", header.xnu_boot_flags),
+        ("kernel_base", header.kernel_base),
+        ("kernel_region_size", header.kernel_region_size),
+        ("kernel_text_vmaddr", header.kernel_text_vmaddr),
+        ("xnu_handoff_offset", header.xnu_handoff_offset),
+        ("xnu_handoff_size", header.xnu_handoff_size),
     ):
         require_int(value, label)
     return header.to_bytes()
@@ -382,6 +454,11 @@ def parse_device_header(data: bytes | bytearray | memoryview) -> DeviceHeader:
         xnu_mem_size_actual,
         xnu_top_of_kernel_data,
         xnu_boot_flags,
+        kernel_base,
+        kernel_region_size,
+        kernel_text_vmaddr,
+        xnu_handoff_offset,
+        xnu_handoff_size,
     ) = struct.unpack_from(HEADER_FORMAT, raw, 0)
     if magic != DEVICE_HEADER_MAGIC:
         raise DeviceLayoutError(
@@ -408,6 +485,11 @@ def parse_device_header(data: bytes | bytearray | memoryview) -> DeviceHeader:
         xnu_mem_size_actual=xnu_mem_size_actual,
         xnu_top_of_kernel_data=xnu_top_of_kernel_data,
         xnu_boot_flags=xnu_boot_flags,
+        kernel_base=kernel_base,
+        kernel_region_size=kernel_region_size,
+        kernel_text_vmaddr=kernel_text_vmaddr,
+        xnu_handoff_offset=xnu_handoff_offset,
+        xnu_handoff_size=xnu_handoff_size,
     )
 
 
@@ -471,6 +553,12 @@ def check_regions(regions: list[Region] | tuple[Region, ...], page_size: int) ->
         previous_end = base + size
 
 
+def _add_u64(a: int, b: int, label: str) -> int:
+    if a > 0xFFFFFFFFFFFFFFFF - b:
+        raise DeviceLayoutError(f"{label} overflows 64 bits")
+    return a + b
+
+
 def plan_layout(
     facts: BoardBootFacts,
     *,
@@ -479,6 +567,8 @@ def plan_layout(
     payload_size: int,
     adt_size: int,
     kernel_size: int,
+    kernel_text_vmaddr: int,
+    handoff_size: int,
     image_base: int,
     entry_offset: int,
     stage1_offset: int,
@@ -489,7 +579,14 @@ def plan_layout(
     xnu_boot_flags: int,
     xnu_entry_offset: int,
 ) -> LayoutPlan:
-    """Plan the deterministic page-aligned device image layout."""
+    """Plan the deterministic page-aligned device image layout.
+
+    Layout order (T-M1-27): linked chain -> stage0 payload -> flattened XNU
+    kernel -> ADT -> post-kernel stage1/boot_args storage.  ADT and boot_args
+    physical addresses are >= kernel_end so they fall inside the XNU arm64
+    bootstrap KVA mapping (start.s:560-619) and the
+    [end_kern, topOfKernelData) boot-data window (arm_vm_init.c:1599).
+    """
     if not isinstance(facts, BoardBootFacts):
         raise DeviceLayoutError("facts must be BoardBootFacts")
     page = facts.page_size
@@ -499,6 +596,10 @@ def plan_layout(
     payload_size = require_int(payload_size, "payload_size", minimum=1)
     adt_size = require_int(adt_size, "adt_size", minimum=1)
     kernel_size = require_int(kernel_size, "kernel_size", minimum=1)
+    kernel_text_vmaddr = require_int(
+        kernel_text_vmaddr, "kernel_text_vmaddr", minimum=1
+    )
+    handoff_size = require_int(handoff_size, "handoff_size", minimum=1)
     entry_offset = require_int(entry_offset, "entry_offset")
     stage1_offset = require_int(stage1_offset, "stage1_offset")
     xnu_virt_base = require_int(xnu_virt_base, "xnu_virt_base", minimum=1)
@@ -545,24 +646,51 @@ def plan_layout(
         raise DeviceLayoutError("xnu_top_of_kernel_data must be page aligned")
 
     payload_offset = align_up(chain_span_end, page)
-    if payload_offset > 0xFFFFFFFFFFFFFFFF - payload_size:
-        raise DeviceLayoutError("payload_offset + payload_size overflows")
-    adt_offset = align_up(payload_offset + payload_size, page)
-    adt_base = image_base + adt_offset
-    if adt_base > 0xFFFFFFFFFFFFFFFF:
-        raise DeviceLayoutError("adt_base overflows 64 bits")
-    adt_region_size = align_up(adt_size, page)
-    kernel_base = adt_base + adt_region_size
-    if kernel_base > 0xFFFFFFFFFFFFFFFF:
-        raise DeviceLayoutError("kernel_base overflows 64 bits")
+    payload_end = _add_u64(payload_offset, payload_size, "payload end")
+    kernel_offset = align_up(payload_end, page)
+    kernel_base = _add_u64(image_base, kernel_offset, "kernel_base")
     kernel_region_size = align_up(kernel_size, page)
-    kernel_end = kernel_base + kernel_region_size
-    if kernel_end > 0xFFFFFFFFFFFFFFFF:
-        raise DeviceLayoutError("kernel region overflows 64 bits")
-    image_size = kernel_end - image_base
-    if image_base + image_size > phys_end:
+    kernel_end = _add_u64(kernel_base, kernel_region_size, "kernel region end")
+    kernel_region_offset_end = kernel_offset + kernel_region_size
+    adt_offset = align_up(kernel_region_offset_end, page)
+    adt_base = _add_u64(image_base, adt_offset, "adt_base")
+    adt_region_size = align_up(adt_size, page)
+    adt_region_end_offset = _add_u64(
+        adt_offset, adt_region_size, "ADT region offset end"
+    )
+    handoff_offset = align_up(adt_region_end_offset, page)
+    handoff_base = _add_u64(image_base, handoff_offset, "handoff_base")
+    handoff_region_size = align_up(handoff_size, page)
+    handoff_end = _add_u64(handoff_base, handoff_region_size, "handoff region end")
+    image_size = _add_u64(handoff_offset, handoff_region_size, "image_size")
+    image_end = _add_u64(image_base, image_size, "image end")
+    if image_end > phys_end:
         raise DeviceLayoutError("device image does not fit inside the XNU physical window")
-    if xnu_top_of_kernel_data < kernel_end:
+    if xnu_top_of_kernel_data < image_end:
+        raise DeviceLayoutError(
+            "xnu_top_of_kernel_data must be >= the end of the device image "
+            "(including ADT and boot_args storage)"
+        )
+
+    # XNU start.s:560-583 computes x18 = kernel header PA - physBase and
+    # adjusts virtBase/physBase to the kernel header; x22 must therefore equal
+    # the linked __TEXT vmaddr of the flattened kernel.
+    if kernel_base < phys_base:
+        raise DeviceLayoutError("kernel_base is below xnu_phys_base")
+    kernel_phys_delta = kernel_base - phys_base
+    if kernel_phys_delta >= xnu_mem_size:
+        raise DeviceLayoutError("kernel_base lies outside the XNU memory window")
+    boot_text_kva = _add_u64(
+        xnu_virt_base, kernel_phys_delta, "virt_base + kernel header delta"
+    )
+    if boot_text_kva != kernel_text_vmaddr:
+        raise DeviceLayoutError(
+            "xnu_virt_base + (kernel_base - phys_base) must equal the kernel "
+            "__TEXT vmaddr (start.s:560-583 bootstrap KVA base)"
+        )
+    if kernel_end > phys_end:
+        raise DeviceLayoutError("kernel region exceeds the XNU physical window")
+    if kernel_end > xnu_top_of_kernel_data:
         raise DeviceLayoutError(
             "xnu_top_of_kernel_data must be >= the end of the kernel region"
         )
@@ -570,23 +698,65 @@ def plan_layout(
         raise DeviceLayoutError("xnu_entry_offset lies outside the kernel slice")
     if xnu_entry_offset & 3:
         raise DeviceLayoutError("xnu_entry_offset must be 4-byte aligned")
-    kernel_entry = kernel_base + xnu_entry_offset
-    if kernel_entry < kernel_base or kernel_entry >= kernel_end:
+    kernel_entry = _add_u64(kernel_base, xnu_entry_offset, "kernel_entry")
+    if kernel_entry >= kernel_end:
         raise DeviceLayoutError("kernel_entry outside the kernel region")
     if kernel_entry >= xnu_top_of_kernel_data:
         raise DeviceLayoutError("kernel_entry must be below top_of_kernel_data")
-    stage1_entry = image_base + stage1_offset
+
+    if adt_base < kernel_end:
+        raise DeviceLayoutError("ADT must follow the flattened kernel region")
+    adt_end = _add_u64(adt_base, adt_size, "ADT end")
+    adt_region_end = _add_u64(adt_base, adt_region_size, "ADT region end")
+    if adt_end > xnu_top_of_kernel_data or adt_end > phys_end:
+        raise DeviceLayoutError(
+            "ADT end must fit inside [kernel_end, top_of_kernel_data]"
+        )
+    if handoff_base < adt_region_end:
+        raise DeviceLayoutError("handoff storage must follow the ADT region")
+    if handoff_end > xnu_top_of_kernel_data or handoff_end > phys_end:
+        raise DeviceLayoutError(
+            "boot_args handoff storage must fit below xnu_top_of_kernel_data"
+        )
+    if handoff_end > image_end:
+        raise DeviceLayoutError("handoff storage exceeds the device image")
+
+    device_tree_kva = _add_u64(
+        xnu_virt_base, adt_base - phys_base, "deviceTreeP KVA"
+    )
+    boot_args_kva = _add_u64(
+        xnu_virt_base, handoff_base - phys_base, "boot_args KVA"
+    )
+    end_kern_kva = _add_u64(
+        kernel_text_vmaddr, kernel_region_size, "end_kern KVA"
+    )
+    mapped_kva_end = xnu_virt_base + xnu_mem_size
+    if device_tree_kva < boot_text_kva or boot_args_kva < boot_text_kva:
+        raise DeviceLayoutError(
+            "deviceTreeP/boot_args KVA must be within the XNU bootstrap mapping"
+        )
+    if device_tree_kva < end_kern_kva or boot_args_kva < end_kern_kva:
+        raise DeviceLayoutError(
+            "deviceTreeP/boot_args KVA must be >= end_kern KVA"
+        )
+    if boot_args_kva + handoff_region_size > mapped_kva_end:
+        raise DeviceLayoutError("boot_args KVA exceeds the XNU memory window")
+
+    stage1_entry = _add_u64(image_base, stage1_offset, "stage1 entry")
     if stage1_entry & 3:
         raise DeviceLayoutError("stage1 entry must be 4-byte aligned")
 
     regions: list[Region] = []
     if image_base > phys_base:
         regions.append(Region(phys_base, image_base - phys_base, MEMORY_USABLE))
-    regions.append(Region(image_base, adt_base - image_base, MEMORY_BOOTLOADER))
-    regions.append(Region(adt_base, kernel_base - adt_base, MEMORY_ADT))
-    regions.append(Region(kernel_base, kernel_end - kernel_base, MEMORY_KERNEL))
-    if phys_end > kernel_end:
-        regions.append(Region(kernel_end, phys_end - kernel_end, MEMORY_USABLE))
+    regions.append(Region(image_base, kernel_base - image_base, MEMORY_BOOTLOADER))
+    regions.append(Region(kernel_base, kernel_region_size, MEMORY_KERNEL))
+    regions.append(Region(adt_base, adt_region_size, MEMORY_ADT))
+    regions.append(Region(handoff_base, handoff_region_size, MEMORY_RESERVED))
+    if phys_end > handoff_end:
+        regions.append(
+            Region(handoff_end, phys_end - handoff_end, MEMORY_USABLE)
+        )
     check_regions(regions, page)
 
     return LayoutPlan(
@@ -601,16 +771,30 @@ def plan_layout(
         stage1_entry=stage1_entry,
         payload_offset=payload_offset,
         payload_size=payload_size,
-        adt_base=adt_base,
-        adt_offset=adt_offset,
-        adt_size=adt_size,
-        adt_region_size=adt_region_size,
         kernel_base=kernel_base,
-        kernel_offset=kernel_base - image_base,
+        kernel_offset=kernel_offset,
         kernel_size=kernel_size,
         kernel_region_size=kernel_region_size,
         kernel_entry=kernel_entry,
         kernel_entry_offset=xnu_entry_offset,
+        kernel_text_vmaddr=kernel_text_vmaddr,
+        adt_base=adt_base,
+        adt_offset=adt_offset,
+        adt_size=adt_size,
+        adt_region_size=adt_region_size,
+        handoff_offset=handoff_offset,
+        handoff_base=handoff_base,
+        handoff_size=handoff_region_size,
+        handoff_end=handoff_end,
+        boot_args_phys=handoff_base,
+        boot_args_kva=boot_args_kva,
+        device_tree_phys=adt_base,
+        device_tree_kva=device_tree_kva,
+        bootstrap_kva_start=boot_text_kva,
+        bootstrap_phys_start=kernel_base,
+        bootstrap_phys_end=phys_end,
+        end_kern_phys=kernel_end,
+        end_kern_kva=end_kern_kva,
         xnu_virt_base=xnu_virt_base,
         xnu_phys_base=phys_base,
         xnu_mem_size=xnu_mem_size,

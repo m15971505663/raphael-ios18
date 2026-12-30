@@ -817,12 +817,40 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="device target boot-chain metadata (default: artifacts/boot-device/raphael_device_chain.json)",
     )
-    boot.add_argument("--image-base", type=lambda s: int(s, 0), default=None)
-    boot.add_argument("--xnu-virt-base", type=lambda s: int(s, 0), default=None)
     boot.add_argument(
-        "--xnu-top-of-kernel-data", type=lambda s: int(s, 0), default=None
+        "--image-base",
+        type=lambda s: int(s, 0),
+        default=None,
+        help="device target explicit arm64 Image load base",
     )
-    boot.add_argument("--xnu-entry-offset", type=lambda s: int(s, 0), default=None)
+    boot.add_argument(
+        "--xnu-virt-base",
+        type=lambda s: int(s, 0),
+        default=None,
+        help=(
+            "device target explicit XNU virtBase; must satisfy "
+            "virtBase + (kernel_base - phys_base) == kernel __TEXT vmaddr"
+        ),
+    )
+    boot.add_argument(
+        "--xnu-top-of-kernel-data",
+        type=lambda s: int(s, 0),
+        default=None,
+        help=(
+            "device target explicit XNU topOfKernelData physical boundary; "
+            "must be >= page-aligned end of the device image (including ADT "
+            "and post-kernel boot_args storage)"
+        ),
+    )
+    boot.add_argument(
+        "--xnu-entry-offset",
+        type=lambda s: int(s, 0),
+        default=None,
+        help=(
+            "device target explicit XNU entry offset; must equal the kernel "
+            "Mach-O entry (LC_UNIXTHREAD pc or LC_MAIN) offset"
+        ),
+    )
     boot.add_argument("--xnu-mem-size", type=lambda s: int(s, 0), default=None)
     boot.add_argument(
         "--xnu-mem-size-actual", type=lambda s: int(s, 0), default=None

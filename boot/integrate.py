@@ -8,12 +8,20 @@ profiles, subsystem manifests, menu policy, module enablement and VERSION) are
 validated, packed into a deterministic boot-chain tar payload and an Android
 boot v2 image through boot/pack, with boot-manifest.json next to the image.
 
-Device target (T-M1-23, ``--target device``): a linked arm64 Image boot-chain
-binary (boot/device/build.py) plus kernel/ADT slices are laid out in the
-sourced physical memory map and packed as an Android boot v0 image (gzip arm64
-Image in the kernel section) with a device boot-manifest.json.  Explicit
+Device target (T-M1-23/T-M1-27, ``--target device``): a linked arm64 Image
+boot-chain binary (boot/device/build.py) plus a strictly parsed and
+VM-offset-flattened XNU kernel Mach-O, ADT and post-kernel stage1/boot_args
+storage are laid out in the sourced physical memory map and packed as an
+Android boot v0 image (gzip arm64 Image in the kernel section) with a device
+boot-manifest.json.  Layout order is chain -> stage0 payload -> flattened
+kernel -> ADT -> boot_args/handoff storage, so boot_args and deviceTreeP lie
+at or after kernel_end inside the XNU arm64 bootstrap KVA mapping
+(osfmk/arm64/start.s:560-619,795-797; arm_vm_init.c:1599).  Explicit
 image-base/XNU window parameters are required until T-M1-16 RAM-boot evidence
-lands.
+lands; --xnu-entry-offset must match the Mach-O entry (LC_UNIXTHREAD pc or
+LC_MAIN), --xnu-virt-base must satisfy virtBase + (kernel_base - phys_base) ==
+__TEXT vmaddr, and --xnu-top-of-kernel-data must cover the whole device
+image end.
 
 It never writes into tracked repository paths and never prints or embeds
 private input contents.
@@ -545,11 +553,209 @@ def _validate_modules_block(manifest: dict, errors: list[str]) -> None:
         errors.append("enabled_modules_sha256 does not match enabled_modules")
 
 
+def _validate_device_kernel_flattened(
+    kernel: object, errors: list[str]
+) -> dict | None:
+    """Validate kernel.flattened metadata and return parsed invariants."""
+    if not isinstance(kernel, dict):
+        errors.append("kernel must be an object")
+        return None
+    flat = kernel.get("flattened")
+    if not isinstance(flat, dict):
+        errors.append("kernel.flattened must be an object")
+        return None
+    if type(flat.get("size")) is not int or flat["size"] <= 0:
+        errors.append("kernel.flattened.size must be a positive integer")
+    if not isinstance(flat.get("sha256"), str) or not SHA256_RE.fullmatch(
+        flat.get("sha256", "")
+    ):
+        errors.append(
+            "kernel.flattened.sha256 must be a 64-char lowercase sha256"
+        )
+    text_vmaddr = _hex_u64(
+        flat.get("text_vmaddr"), "kernel.flattened.text_vmaddr", errors
+    )
+    entry_offset = _hex_u64(
+        flat.get("entry_offset"), "kernel.flattened.entry_offset", errors
+    )
+    entry_va = _hex_u64(
+        flat.get("entry_va"), "kernel.flattened.entry_va", errors
+    )
+    entry_source = flat.get("entry_source")
+    if entry_source not in ("lc_unixthread", "lc_main"):
+        errors.append(
+            "kernel.flattened.entry_source must be lc_unixthread or lc_main"
+        )
+    segments = flat.get("segments")
+    if not isinstance(segments, list) or not segments:
+        errors.append("kernel.flattened.segments must be a non-empty list")
+        return None
+    parsed_segments = []
+    names: set[str] = set()
+    for index, segment in enumerate(segments):
+        where = f"kernel.flattened.segments[{index}]"
+        if not isinstance(segment, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        name = segment.get("name")
+        if not isinstance(name, str) or not name:
+            errors.append(f"{where}.name must be a non-empty string")
+            continue
+        if name in names:
+            errors.append(f"{where}.name duplicates {name!r}")
+        names.add(name)
+        mapped = segment.get("mapped")
+        if not isinstance(mapped, bool):
+            errors.append(f"{where}.mapped must be a boolean")
+            continue
+        vmaddr = _hex_u64(segment.get("vmaddr"), f"{where}.vmaddr", errors)
+        fileoff = _hex_u64(segment.get("fileoff"), f"{where}.fileoff", errors)
+        vmsize = segment.get("vmsize")
+        filesize = segment.get("filesize")
+        initprot = segment.get("initprot")
+        maxprot = segment.get("maxprot")
+        segflags = segment.get("flags")
+        zero_fill = segment.get("zero_fill_size")
+        if type(vmsize) is not int or vmsize < 0:
+            errors.append(f"{where}.vmsize must be a non-negative integer")
+        if type(filesize) is not int or filesize < 0:
+            errors.append(f"{where}.filesize must be a non-negative integer")
+        if type(initprot) is not int or not 0 <= initprot <= 7:
+            errors.append(f"{where}.initprot must be in 0..7")
+        if type(maxprot) is not int or not 0 <= maxprot <= 7:
+            errors.append(f"{where}.maxprot must be in 0..7")
+        if type(segflags) is not int or segflags < 0:
+            errors.append(f"{where}.flags must be a non-negative integer")
+        if type(zero_fill) is not int or zero_fill < 0:
+            errors.append(f"{where}.zero_fill_size must be a non-negative integer")
+        if mapped:
+            vm_offset = _hex_u64(
+                segment.get("vm_offset"), f"{where}.vm_offset", errors
+            )
+            if (
+                type(vmsize) is int
+                and type(filesize) is int
+                and vmsize > 0
+                and filesize <= vmsize
+                and type(zero_fill) is int
+                and zero_fill == vmsize - filesize
+            ):
+                pass
+            else:
+                errors.append(
+                    f"{where} mapped segment requires vmsize>0, "
+                    "filesize<=vmsize and zero_fill_size=vmsize-filesize"
+                )
+            if (
+                type(initprot) is int
+                and type(maxprot) is int
+                and (initprot & ~maxprot) != 0
+            ):
+                errors.append(f"{where}.initprot must be a subset of maxprot")
+            if (
+                vmaddr is not None
+                and vmsize is not None
+                and vmsize >= 0
+                and vmaddr + vmsize > 0xFFFFFFFFFFFFFFFF
+            ):
+                errors.append(f"{where} vm range overflows 64 bits")
+            if (
+                fileoff is not None
+                and filesize is not None
+                and filesize >= 0
+                and fileoff + filesize > 0xFFFFFFFFFFFFFFFF
+            ):
+                errors.append(f"{where} file range overflows 64 bits")
+            if vm_offset is not None and vmaddr is not None and text_vmaddr is not None:
+                if vm_offset != vmaddr - text_vmaddr:
+                    errors.append(
+                        f"{where}.vm_offset must equal vmaddr - text_vmaddr"
+                    )
+            parsed_segments.append(
+                {
+                    "name": name,
+                    "mapped": True,
+                    "vmaddr": vmaddr,
+                    "vm_offset": vm_offset,
+                    "vmsize": vmsize,
+                    "fileoff": fileoff,
+                    "filesize": filesize,
+                    "initprot": initprot,
+                    "zero_fill_size": zero_fill,
+                }
+            )
+        else:
+            if segment.get("vm_offset") is not None:
+                errors.append(f"{where}.vm_offset must be null for unmapped segment")
+            if type(vmsize) is int and vmsize != 0:
+                errors.append(f"{where}.vmsize must be 0 for unmapped segment")
+            if (
+                type(filesize) is int
+                and filesize > 0
+                and name != "__CTF"
+            ):
+                errors.append(
+                    f"{where} zero-vmsize file-only segment is only allowed for __CTF"
+                )
+            if type(zero_fill) is int and zero_fill != 0:
+                errors.append(f"{where}.zero_fill_size must be 0 when unmapped")
+
+    if errors or text_vmaddr is None or entry_offset is None or entry_va is None:
+        return None
+    if entry_va != text_vmaddr + entry_offset:
+        errors.append("kernel.flattened.entry_va must equal text_vmaddr + entry_offset")
+    if entry_offset & 3:
+        errors.append("kernel.flattened.entry_offset must be 4-byte aligned")
+    if not parsed_segments:
+        errors.append("kernel.flattened must contain mapped segments")
+        return None
+    if not any(
+        seg["name"] == "__TEXT" and seg["vm_offset"] == 0
+        for seg in parsed_segments
+    ):
+        errors.append("kernel.flattened must contain __TEXT at vm_offset 0")
+    ordered = sorted(parsed_segments, key=lambda item: item["vm_offset"])
+    previous_end = 0
+    for segment in ordered:
+        if segment["vm_offset"] < previous_end:
+            errors.append("kernel.flattened mapped segments overlap")
+        previous_end = max(previous_end, segment["vm_offset"] + segment["vmsize"])
+    flattened_size = flat.get("size")
+    if type(flattened_size) is int and flattened_size != previous_end:
+        errors.append(
+            "kernel.flattened.size must equal the flattened mapped segment span"
+        )
+    entry_segment = None
+    for segment in ordered:
+        start = segment["vm_offset"]
+        end = start + segment["vmsize"]
+        if start <= entry_offset and entry_offset + 4 <= end:
+            entry_segment = segment
+            break
+    if entry_segment is None:
+        errors.append("kernel.flattened.entry_offset lies outside mapped segments")
+    else:
+        if not (entry_segment["initprot"] & 4):
+            errors.append("kernel.flattened entry segment is not executable")
+        if entry_offset + 4 > entry_segment["vm_offset"] + entry_segment["filesize"]:
+            errors.append("kernel.flattened entry lies in zero-fill segment data")
+    return {
+        "size": flat.get("size"),
+        "sha256": flat.get("sha256"),
+        "text_vmaddr": text_vmaddr,
+        "entry_offset": entry_offset,
+        "entry_va": entry_va,
+    }
+
+
 def _validate_device_boot_manifest(
     manifest: dict, image_bytes: bytes | None
 ) -> list[str]:
     errors: list[str] = []
     _validate_params_block(manifest, errors)
+    flattened_info = _validate_device_kernel_flattened(
+        manifest.get("kernel"), errors
+    )
     components = manifest.get("components")
     if not isinstance(components, dict):
         errors.append("components must be an object")
@@ -644,10 +850,19 @@ def _validate_device_boot_manifest(
             payload_size = None
             payload_adt_base = None
             adt_offset = None
+            adt_base = None
             adt_region_size = None
+            adt_region_end = None
             kernel_offset = None
+            kernel_base = None
             kernel_region_size = None
+            kernel_region_end = None
             kernel_size_value = None
+            kernel_entry = None
+            handoff_offset = None
+            handoff_base = None
+            handoff_region_size = None
+            handoff_region_end = None
             page_size = manifest.get("image", {}).get("page_size")
             layout_entry_offset = _hex_u64(
                 layout.get("entry_offset"),
@@ -841,8 +1056,6 @@ def _validate_device_boot_manifest(
                 )
 
             adt_layout = layout.get("adt")
-            adt_base = None
-            adt_region_end = None
             if not isinstance(adt_layout, dict):
                 errors.append("device_image.layout.adt must be an object")
             else:
@@ -906,18 +1119,6 @@ def _validate_device_boot_manifest(
                         errors.append(
                             "device_image.layout.adt.offset must be page aligned"
                         )
-                    if (
-                        payload_offset is not None
-                        and payload_size is not None
-                        and adt_offset is not None
-                        and adt_offset
-                        != DEVICE_LAYOUT.align_up(
-                            payload_offset + payload_size, page_size
-                        )
-                    ):
-                        errors.append(
-                            "device_image.layout.adt.offset must follow page-aligned payload"
-                        )
             if (
                 type(page_size) is int
                 and page_size > 0
@@ -927,9 +1128,6 @@ def _validate_device_boot_manifest(
                 errors.append("device_image.layout.adt.base must be page aligned")
 
             kernel_layout = layout.get("kernel")
-            kernel_base = None
-            kernel_region_end = None
-            kernel_entry = None
             if not isinstance(kernel_layout, dict):
                 errors.append("device_image.layout.kernel must be an object")
             else:
@@ -949,9 +1147,13 @@ def _validate_device_boot_manifest(
                         "device_image.layout.kernel.size must be a positive integer"
                     )
                     kernel_size_value = None
-                elif kernel_size_value != manifest.get("kernel", {}).get("size"):
+                elif (
+                    flattened_info is not None
+                    and kernel_size_value != flattened_info["size"]
+                ):
                     errors.append(
-                        "device_image.layout.kernel.size must equal kernel.size"
+                        "device_image.layout.kernel.size must equal "
+                        "kernel.flattened.size"
                     )
                 if (
                     type(kernel_layout.get("region_size")) is int
@@ -977,9 +1179,48 @@ def _validate_device_boot_manifest(
                     "device_image.layout.kernel.entry_offset",
                     errors,
                 )
-                if kernel_layout.get("sha256") != manifest.get("kernel", {}).get("sha256"):
+                kernel_text_vmaddr = _hex_u64(
+                    kernel_layout.get("text_vmaddr"),
+                    "device_image.layout.kernel.text_vmaddr",
+                    errors,
+                )
+                if (
+                    flattened_info is not None
+                    and kernel_layout.get("sha256") != flattened_info["sha256"]
+                ):
                     errors.append(
-                        "device_image.layout.kernel.sha256 must equal kernel.sha256"
+                        "device_image.layout.kernel.sha256 must equal "
+                        "kernel.flattened.sha256"
+                    )
+                if kernel_layout.get("raw_sha256") != manifest.get("kernel", {}).get(
+                    "sha256"
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.raw_sha256 must equal kernel.sha256"
+                    )
+                if kernel_layout.get("raw_size") != manifest.get("kernel", {}).get(
+                    "size"
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.raw_size must equal kernel.size"
+                    )
+                if (
+                    flattened_info is not None
+                    and kernel_text_vmaddr is not None
+                    and kernel_text_vmaddr != flattened_info["text_vmaddr"]
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.text_vmaddr must equal "
+                        "kernel.flattened.text_vmaddr"
+                    )
+                if (
+                    flattened_info is not None
+                    and entry_offset is not None
+                    and entry_offset != flattened_info["entry_offset"]
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.entry_offset must equal "
+                        "kernel.flattened.entry_offset"
                     )
                 if (
                     kernel_base is not None
@@ -1001,6 +1242,18 @@ def _validate_device_boot_manifest(
                         "device_image.layout.kernel.region_end must equal base + region_size"
                     )
                 if (
+                    type(page_size) is int
+                    and page_size > 0
+                    and kernel_region_size is not None
+                    and kernel_size_value is not None
+                    and kernel_region_size
+                    != DEVICE_LAYOUT.align_up(kernel_size_value, page_size)
+                ):
+                    errors.append(
+                        "device_image.layout.kernel.region_size must equal "
+                        "page-aligned kernel size"
+                    )
+                if (
                     kernel_base is not None
                     and kernel_entry is not None
                     and entry_offset is not None
@@ -1020,7 +1273,7 @@ def _validate_device_boot_manifest(
                     )
                 ):
                     errors.append(
-                        "device_image.layout.kernel.entry must lie inside the kernel slice"
+                        "device_image.layout.kernel.entry must lie inside the flattened kernel"
                     )
                 if kernel_entry is not None and (kernel_entry & 3):
                     errors.append(
@@ -1033,7 +1286,7 @@ def _validate_device_boot_manifest(
                 ):
                     errors.append(
                         "device_image.layout.kernel.entry_offset must lie inside "
-                        "the kernel slice"
+                        "the flattened kernel"
                     )
                 if (
                     type(page_size) is int
@@ -1047,24 +1300,45 @@ def _validate_device_boot_manifest(
                 if (
                     type(page_size) is int
                     and page_size > 0
-                    and adt_offset is not None
-                    and adt_region_size is not None
+                    and payload_offset is not None
+                    and payload_size is not None
                     and kernel_offset is not None
                     and kernel_offset
-                    != DEVICE_LAYOUT.align_up(adt_offset + adt_region_size, page_size)
+                    != DEVICE_LAYOUT.align_up(payload_offset + payload_size, page_size)
                 ):
                     errors.append(
-                        "device_image.layout.kernel.offset must follow page-aligned ADT region"
+                        "device_image.layout.kernel.offset must follow page-aligned payload"
+                    )
+                if (
+                    type(page_size) is int
+                    and page_size > 0
+                    and kernel_offset is not None
+                    and kernel_region_size is not None
+                    and adt_offset is not None
+                    and adt_offset
+                    != DEVICE_LAYOUT.align_up(
+                        kernel_offset + kernel_region_size, page_size
+                    )
+                ):
+                    errors.append(
+                        "device_image.layout.adt.offset must follow page-aligned kernel region"
+                    )
+                if (
+                    adt_base is not None
+                    and kernel_region_end is not None
+                    and adt_base != kernel_region_end
+                ):
+                    errors.append(
+                        "device_image.layout.adt.base must equal kernel region end"
                     )
                 if (
                     kernel_region_size is not None
                     and kernel_offset is not None
-                    and layout_image_size is not None
-                    and layout_image_size != kernel_offset + kernel_region_size
+                    and type(layout_image_size) is int
+                    and kernel_offset + kernel_region_size > layout_image_size
                 ):
                     errors.append(
-                        "device_image.layout.image_size must equal kernel.offset + "
-                        "kernel.region_size"
+                        "device_image.layout.kernel region exceeds image size"
                     )
                 if (
                     kernel_size_value is not None
@@ -1074,6 +1348,108 @@ def _validate_device_boot_manifest(
                     errors.append(
                         "device_image.layout.kernel.size exceeds region_size"
                     )
+
+            handoff_layout = layout.get("handoff")
+            if not isinstance(handoff_layout, dict):
+                errors.append("device_image.layout.handoff must be an object")
+            else:
+                handoff_offset = _hex_u64(
+                    handoff_layout.get("offset"),
+                    "device_image.layout.handoff.offset",
+                    errors,
+                )
+                handoff_base = _hex_u64(
+                    handoff_layout.get("base"),
+                    "device_image.layout.handoff.base",
+                    errors,
+                )
+                if (
+                    type(handoff_layout.get("size")) is int
+                    and handoff_layout["size"] > 0
+                ):
+                    handoff_region_size = handoff_layout["size"]
+                else:
+                    errors.append(
+                        "device_image.layout.handoff.size must be a positive integer"
+                    )
+                handoff_region_end = _hex_u64(
+                    handoff_layout.get("region_end"),
+                    "device_image.layout.handoff.region_end",
+                    errors,
+                )
+                if (
+                    handoff_region_size is not None
+                    and handoff_region_size
+                    < DEVICE_LAYOUT.DEVICE_HANDOFF_REGION_SIZE
+                ):
+                    errors.append(
+                        "device_image.layout.handoff.size must be >= "
+                        "DEVICE_HANDOFF_REGION_SIZE"
+                    )
+                if (
+                    handoff_base is not None
+                    and image_load_base is not None
+                    and handoff_offset is not None
+                    and handoff_base != image_load_base + handoff_offset
+                ):
+                    errors.append(
+                        "device_image.layout.handoff.base must equal "
+                        "image_load_base + offset"
+                    )
+                if (
+                    handoff_base is not None
+                    and handoff_region_size is not None
+                    and handoff_region_end is not None
+                    and handoff_region_end != handoff_base + handoff_region_size
+                ):
+                    errors.append(
+                        "device_image.layout.handoff.region_end must equal base + size"
+                    )
+                if type(page_size) is int and page_size > 0:
+                    if handoff_offset is not None and (
+                        handoff_offset & (page_size - 1)
+                    ) != 0:
+                        errors.append(
+                            "device_image.layout.handoff.offset must be page aligned"
+                        )
+                    if handoff_region_size is not None and (
+                        handoff_region_size & (page_size - 1)
+                    ) != 0:
+                        errors.append(
+                            "device_image.layout.handoff.size must be page aligned"
+                        )
+                    if (
+                        adt_offset is not None
+                        and adt_region_size is not None
+                        and handoff_offset is not None
+                        and handoff_offset
+                        != DEVICE_LAYOUT.align_up(
+                            adt_offset + adt_region_size, page_size
+                        )
+                    ):
+                        errors.append(
+                            "device_image.layout.handoff.offset must follow "
+                            "page-aligned ADT region"
+                        )
+                    if (
+                        handoff_offset is not None
+                        and handoff_region_size is not None
+                        and layout_image_size is not None
+                        and layout_image_size
+                        != handoff_offset + handoff_region_size
+                    ):
+                        errors.append(
+                            "device_image.layout.image_size must equal "
+                            "handoff.offset + handoff.size"
+                        )
+            if (
+                adt_base is not None
+                and handoff_base is not None
+                and handoff_base < adt_base
+            ):
+                errors.append(
+                    "device_image.layout.handoff must follow the ADT region"
+                )
 
             xnu = layout.get("xnu")
             xnu_values: dict[str, int | None] = {}
@@ -1087,16 +1463,32 @@ def _validate_device_boot_manifest(
                     "mem_size_actual",
                     "top_of_kernel_data",
                     "boot_flags",
+                    "kernel_text_vmaddr",
+                    "bootstrap_kva_start",
+                    "bootstrap_phys_start",
+                    "bootstrap_phys_end",
+                    "end_kern_phys",
+                    "end_kern_kva",
+                    "device_tree_phys",
+                    "device_tree_kva",
+                    "boot_args_phys",
+                    "boot_args_kva",
+                    "boot_args_region_end",
                 ):
                     xnu_values[key] = _hex_u64(
                         xnu.get(key), f"device_image.layout.xnu.{key}", errors
                     )
-                if xnu_values["virt_base"] is not None and xnu_values["virt_base"] == 0:
-                    errors.append("device_image.layout.xnu.virt_base must be > 0")
-                if xnu_values["phys_base"] is not None and xnu_values["phys_base"] == 0:
-                    errors.append("device_image.layout.xnu.phys_base must be > 0")
-                if xnu_values["mem_size"] is not None and xnu_values["mem_size"] == 0:
-                    errors.append("device_image.layout.xnu.mem_size must be > 0")
+                if xnu.get("device_tree_length") != manifest.get("adt", {}).get(
+                    "size"
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.device_tree_length must equal adt.size"
+                    )
+                for key in ("virt_base", "phys_base", "mem_size"):
+                    if xnu_values[key] is not None and xnu_values[key] == 0:
+                        errors.append(
+                            f"device_image.layout.xnu.{key} must be > 0"
+                        )
                 if (
                     xnu_values["mem_size_actual"] is not None
                     and xnu_values["mem_size_actual"] != 0
@@ -1173,6 +1565,14 @@ def _validate_device_boot_manifest(
                         "device_image.layout ADT region exceeds xnu.top_of_kernel_data"
                     )
                 if (
+                    handoff_region_end is not None
+                    and xnu_values["top_of_kernel_data"] is not None
+                    and handoff_region_end > xnu_values["top_of_kernel_data"]
+                ):
+                    errors.append(
+                        "device_image.layout handoff region exceeds xnu.top_of_kernel_data"
+                    )
+                if (
                     kernel_entry is not None
                     and xnu_values["top_of_kernel_data"] is not None
                     and kernel_entry >= xnu_values["top_of_kernel_data"]
@@ -1181,14 +1581,145 @@ def _validate_device_boot_manifest(
                         "device_image.layout.xnu.top_of_kernel_data must be above kernel entry"
                     )
                 if (
-                    image_load_base is not None
-                    and payload_adt_base is not None
-                    and adt_base is not None
+                    adt_base is not None
                     and xnu_values["phys_base"] is not None
-                    and xnu_values["top_of_kernel_data"] is not None
                     and adt_base < xnu_values["phys_base"]
                 ):
                     errors.append("device_image.layout.adt.base is below xnu.phys_base")
+                if (
+                    flattened_info is not None
+                    and xnu_values["kernel_text_vmaddr"] is not None
+                    and xnu_values["kernel_text_vmaddr"]
+                    != flattened_info["text_vmaddr"]
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.kernel_text_vmaddr must equal "
+                        "kernel.flattened.text_vmaddr"
+                    )
+                if (
+                    xnu_values["virt_base"] is not None
+                    and xnu_values["phys_base"] is not None
+                    and kernel_base is not None
+                    and xnu_values["kernel_text_vmaddr"] is not None
+                ):
+                    if kernel_base < xnu_values["phys_base"]:
+                        errors.append(
+                            "device_image.layout.kernel.base is below xnu.phys_base"
+                        )
+                    else:
+                        expected_text = xnu_values["virt_base"] + (
+                            kernel_base - xnu_values["phys_base"]
+                        )
+                        if expected_text != xnu_values["kernel_text_vmaddr"]:
+                            errors.append(
+                                "device_image.layout.xnu virtBase + (kernel_base - "
+                                "phys_base) must equal kernel_text_vmaddr "
+                                "(start.s bootstrap KVA base)"
+                            )
+                derived_checks = (
+                    ("bootstrap_kva_start", xnu_values["kernel_text_vmaddr"]),
+                    ("bootstrap_phys_start", kernel_base),
+                    ("bootstrap_phys_end",
+                     (xnu_values["phys_base"] + xnu_values["mem_size"])
+                     if xnu_values["phys_base"] is not None
+                     and xnu_values["mem_size"] is not None
+                     else None),
+                    ("end_kern_phys", kernel_region_end),
+                    ("device_tree_phys", adt_base),
+                    ("boot_args_phys", handoff_base),
+                    ("boot_args_region_end", handoff_region_end),
+                )
+                for derived_key, expected in derived_checks:
+                    derived_value = xnu_values[derived_key]
+                    if (
+                        derived_value is not None
+                        and expected is not None
+                        and derived_value != expected
+                    ):
+                        errors.append(
+                            f"device_image.layout.xnu.{derived_key} does not match "
+                            "the device layout"
+                        )
+                if (
+                    xnu_values["kernel_text_vmaddr"] is not None
+                    and xnu_values["end_kern_kva"] is not None
+                    and kernel_region_size is not None
+                    and xnu_values["end_kern_kva"]
+                    != xnu_values["kernel_text_vmaddr"] + kernel_region_size
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.end_kern_kva must equal "
+                        "kernel_text_vmaddr + kernel region size"
+                    )
+                if (
+                    xnu_values["virt_base"] is not None
+                    and xnu_values["phys_base"] is not None
+                    and adt_base is not None
+                    and xnu_values["device_tree_kva"] is not None
+                    and xnu_values["device_tree_kva"]
+                    != xnu_values["virt_base"] + (adt_base - xnu_values["phys_base"])
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.device_tree_kva must equal "
+                        "virt_base + (adt_base - phys_base)"
+                    )
+                if (
+                    xnu_values["virt_base"] is not None
+                    and xnu_values["phys_base"] is not None
+                    and handoff_base is not None
+                    and xnu_values["boot_args_kva"] is not None
+                    and xnu_values["boot_args_kva"]
+                    != xnu_values["virt_base"]
+                    + (handoff_base - xnu_values["phys_base"])
+                ):
+                    errors.append(
+                        "device_image.layout.xnu.boot_args_kva must equal "
+                        "virt_base + (boot_args_phys - phys_base)"
+                    )
+                if (
+                    kernel_region_end is not None
+                    and adt_base is not None
+                    and adt_base < kernel_region_end
+                ):
+                    errors.append(
+                        "device_image.layout ADT must be placed after kernel_end"
+                    )
+                if (
+                    kernel_region_end is not None
+                    and handoff_base is not None
+                    and handoff_base < kernel_region_end
+                ):
+                    errors.append(
+                        "device_image.layout boot_args storage must be placed "
+                        "after kernel_end"
+                    )
+                if (
+                    xnu_values["device_tree_kva"] is not None
+                    and xnu_values["end_kern_kva"] is not None
+                    and xnu_values["device_tree_kva"] < xnu_values["end_kern_kva"]
+                ):
+                    errors.append(
+                        "device_image.layout deviceTreeP KVA is below end_kern KVA"
+                    )
+                if (
+                    xnu_values["boot_args_kva"] is not None
+                    and xnu_values["end_kern_kva"] is not None
+                    and xnu_values["boot_args_kva"] < xnu_values["end_kern_kva"]
+                ):
+                    errors.append(
+                        "device_image.layout boot_args KVA is below end_kern KVA"
+                    )
+                if (
+                    xnu_values["boot_args_kva"] is not None
+                    and xnu_values["virt_base"] is not None
+                    and xnu_values["mem_size"] is not None
+                    and handoff_region_size is not None
+                    and xnu_values["boot_args_kva"] + handoff_region_size
+                    > xnu_values["virt_base"] + xnu_values["mem_size"]
+                ):
+                    errors.append(
+                        "device_image.layout boot_args KVA exceeds the XNU memory window"
+                    )
 
             memory_map = layout.get("memory_map")
             if not isinstance(memory_map, list) or not memory_map:
@@ -1253,6 +1784,20 @@ def _validate_device_boot_manifest(
                             errors.append(
                                 "device_image.layout.memory_map missing KERNEL region"
                             )
+                    if (
+                        handoff_base is not None
+                        and handoff_region_end is not None
+                        and not any(
+                            kind == 1
+                            and base <= handoff_base
+                            and handoff_region_end <= base + size
+                            for base, size, kind in regions
+                        )
+                    ):
+                        errors.append(
+                            "device_image.layout.memory_map missing RESERVED "
+                            "boot_args handoff region"
+                        )
                     if (
                         image_load_base is not None
                         and stage1_entry is not None
@@ -1323,6 +1868,9 @@ def _validate_device_boot_manifest(
                         adt_region_size,
                         kernel_base,
                         kernel_region_size,
+                        handoff_base,
+                        handoff_region_size,
+                        handoff_region_end,
                         xnu_values["phys_base"],
                         xnu_values["mem_size"],
                     )
@@ -1338,6 +1886,8 @@ def _validate_device_boot_manifest(
                         assert adt_region_size is not None
                         assert kernel_base is not None
                         assert kernel_region_size is not None
+                        assert handoff_region_size is not None
+                        assert handoff_region_end is not None
                         assert image_base is not None
                         assert layout_image_size is not None
                         if image_base > phys_base:
@@ -1345,19 +1895,22 @@ def _validate_device_boot_manifest(
                                 (phys_base, image_base - phys_base, 0)
                             )
                         expected_regions.append(
-                            (image_base, adt_base - image_base, 2)
-                        )
-                        expected_regions.append(
-                            (adt_base, kernel_base - adt_base, 4)
+                            (image_base, kernel_base - image_base, 2)
                         )
                         expected_regions.append(
                             (kernel_base, kernel_region_size, 3)
                         )
-                        if phys_end > kernel_base + kernel_region_size:
+                        expected_regions.append(
+                            (adt_base, adt_region_size, 4)
+                        )
+                        expected_regions.append(
+                            (handoff_base, handoff_region_size, 1)
+                        )
+                        if phys_end > handoff_region_end:
                             expected_regions.append(
                                 (
-                                    kernel_base + kernel_region_size,
-                                    phys_end - (kernel_base + kernel_region_size),
+                                    handoff_region_end,
+                                    phys_end - handoff_region_end,
                                     0,
                                 )
                             )
@@ -1366,10 +1919,10 @@ def _validate_device_boot_manifest(
                                 "device_image.layout.memory_map does not match "
                                 "the deterministic layout regions"
                             )
-                        if image_end != kernel_base + kernel_region_size:
+                        if image_end != handoff_region_end:
                             errors.append(
                                 "device_image.layout image end does not equal "
-                                "kernel region end"
+                                "handoff region end"
                             )
 
     image = manifest.get("image")
@@ -1534,6 +2087,7 @@ def _validate_device_boot_manifest(
     payload = layout["payload"]
     adt_layout = layout["adt"]
     kernel_layout = layout["kernel"]
+    handoff_layout = layout["handoff"]
     xnu_layout = layout["xnu"]
     if header_parsed.image_load_base != lhex(
         "image_load_base", "layout.image_load_base"
@@ -1557,6 +2111,19 @@ def _validate_device_boot_manifest(
     ):
         if f"0x{getattr(header_parsed, field):x}" != xnu_layout.get(key):
             errors.append(f"device header {field} mismatch")
+    if f"0x{header_parsed.kernel_base:x}" != kernel_layout.get("base"):
+        errors.append("device header kernel_base mismatch")
+    if header_parsed.kernel_region_size != kernel_layout.get("region_size"):
+        errors.append("device header kernel_region_size mismatch")
+    if (
+        f"0x{header_parsed.kernel_text_vmaddr:x}"
+        != kernel_layout.get("text_vmaddr")
+    ):
+        errors.append("device header kernel_text_vmaddr mismatch")
+    if f"0x{header_parsed.xnu_handoff_offset:x}" != handoff_layout.get("offset"):
+        errors.append("device header xnu_handoff_offset mismatch")
+    if header_parsed.xnu_handoff_size != handoff_layout.get("size"):
+        errors.append("device header xnu_handoff_size mismatch")
     try:
         payload_offset = int(payload["offset"], 16)
         payload_size = payload["size"]
@@ -1599,17 +2166,26 @@ def _validate_device_boot_manifest(
 
     # Verify embedded ADT/kernel slices and reconstruct original chain hash.
     try:
-        image_base = int(layout["image_load_base"], 16)
-        adt_base = int(adt_layout["base"], 16)
+        adt_offset_value = int(adt_layout["offset"], 16)
         adt_size = adt_layout["size"]
-        adt_slice = flat[adt_base - image_base: adt_base - image_base + adt_size]
+        adt_slice = flat[adt_offset_value:adt_offset_value + adt_size]
         if len(adt_slice) != adt_size or _sha256(adt_slice) != manifest.get("adt", {}).get("sha256"):
             errors.append("embedded ADT slice/hash mismatch")
-        kernel_base = int(kernel_layout["base"], 16)
-        kernel_size = kernel_layout["size"]
-        kernel_slice = flat[kernel_base - image_base: kernel_base - image_base + kernel_size]
-        if len(kernel_slice) != kernel_size or _sha256(kernel_slice) != manifest.get("kernel", {}).get("sha256"):
-            errors.append("embedded kernel slice/hash mismatch")
+        kernel_offset_value = int(kernel_layout["offset"], 16)
+        kernel_flat_size = int(
+            manifest.get("kernel", {}).get("flattened", {}).get("size", -1)
+        )
+        kernel_flat_sha = manifest.get("kernel", {}).get("flattened", {}).get("sha256")
+        kernel_slice = flat[
+            kernel_offset_value:kernel_offset_value + kernel_flat_size
+        ]
+        if (
+            kernel_flat_size <= 0
+            or len(kernel_slice) != kernel_flat_size
+            or _sha256(kernel_slice) != kernel_flat_sha
+            or _sha256(kernel_slice) != kernel_layout.get("sha256")
+        ):
+            errors.append("embedded flattened kernel slice/hash mismatch")
     except (KeyError, TypeError, ValueError, IndexError):
         errors.append("device layout slice bounds are invalid")
 
@@ -1963,6 +2539,16 @@ def _build_device_boot(
     _, adt_bytes = _read_input(root, adt, "adt")
     _, chain_bytes = _read_input(root, boot_chain, "boot_chain")
     meta = _read_json_input(root, boot_chain_meta, "boot_chain_meta")
+    try:
+        kernel_image = DEVICE_LAYOUT.parse_kernel_image(kernel_bytes)
+    except DEVICE_LAYOUT.DeviceLayoutError as exc:
+        raise BootBuildError(f"kernel Mach-O invalid: {exc}") from exc
+    if kernel_image.entry_offset != xnu_entry_offset_int:
+        raise BootBuildError(
+            "--xnu-entry-offset does not match kernel Mach-O entry offset "
+            f"0x{kernel_image.entry_offset:x}"
+        )
+    kernel_flat = kernel_image.flattened
     _validate_adt_input(adt_bytes, board)
     adt_bytes = inject_boot_metadata(adt_bytes, version, _sha256(kernel_bytes))
     bootargs, menu_header, darwin_header = _resolve_profile_config(root, profile)
@@ -2093,7 +2679,9 @@ def _build_device_boot(
                 chain_span_end=span_end_offset,
                 payload_size=payload_guess,
                 adt_size=len(adt_bytes),
-                kernel_size=len(kernel_bytes),
+                kernel_size=len(kernel_flat),
+                kernel_text_vmaddr=kernel_image.text_vmaddr,
+                handoff_size=DEVICE_LAYOUT.DEVICE_HANDOFF_REGION_SIZE,
                 image_base=image_base_int,
                 entry_offset=entry_offset,
                 stage1_offset=stage1_offset,
@@ -2153,16 +2741,17 @@ def _build_device_boot(
 
     if (
         len(chain_bytes) > plan.payload_offset
-        or plan.payload_offset + len(payload_bytes) > plan.adt_offset
+        or plan.payload_offset + len(payload_bytes) > plan.kernel_offset
+        or len(kernel_flat) > plan.kernel_region_size
         or len(adt_bytes) > plan.adt_region_size
-        or len(kernel_bytes) > plan.kernel_region_size
+        or plan.handoff_offset + plan.handoff_size > plan.image_size
     ):
         raise BootBuildError("device flat image slices overlap")
     flat = bytearray(plan.image_size)
     flat[0:len(chain_bytes)] = chain_bytes
     flat[plan.payload_offset:plan.payload_offset + len(payload_bytes)] = payload_bytes
+    flat[plan.kernel_offset:plan.kernel_offset + len(kernel_flat)] = kernel_flat
     flat[plan.adt_offset:plan.adt_offset + len(adt_bytes)] = adt_bytes
-    flat[plan.kernel_offset:plan.kernel_offset + len(kernel_bytes)] = kernel_bytes
     try:
         flat[0:DEVICE_LAYOUT.ARM64_HEADER_SIZE] = DEVICE_LAYOUT.build_arm64_header(
             entry_offset=plan.entry_offset,
@@ -2182,6 +2771,11 @@ def _build_device_boot(
             xnu_mem_size_actual=plan.xnu_mem_size_actual,
             xnu_top_of_kernel_data=plan.xnu_top_of_kernel_data,
             xnu_boot_flags=plan.xnu_boot_flags,
+            kernel_base=plan.kernel_base,
+            kernel_region_size=plan.kernel_region_size,
+            kernel_text_vmaddr=plan.kernel_text_vmaddr,
+            xnu_handoff_offset=plan.handoff_offset,
+            xnu_handoff_size=plan.handoff_size,
         )
         flat[
             DEVICE_LAYOUT.DEVICE_HEADER_OFFSET:
@@ -2240,6 +2834,19 @@ def _build_device_boot(
             "adt_base": hex(plan.adt_base),
             "adt_size": len(adt_bytes),
         },
+        "kernel": {
+            "base": hex(plan.kernel_base),
+            "offset": hex(plan.kernel_offset),
+            "size": len(kernel_flat),
+            "region_size": plan.kernel_region_size,
+            "region_end": hex(plan.kernel_base + plan.kernel_region_size),
+            "entry": hex(plan.kernel_entry),
+            "entry_offset": hex(kernel_image.entry_offset),
+            "text_vmaddr": hex(kernel_image.text_vmaddr),
+            "raw_size": len(kernel_bytes),
+            "raw_sha256": _sha256(kernel_bytes),
+            "sha256": _sha256(kernel_flat),
+        },
         "adt": {
             "base": hex(plan.adt_base),
             "offset": hex(plan.adt_offset),
@@ -2248,15 +2855,11 @@ def _build_device_boot(
             "region_end": hex(plan.adt_base + plan.adt_region_size),
             "sha256": _sha256(adt_bytes),
         },
-        "kernel": {
-            "base": hex(plan.kernel_base),
-            "offset": hex(plan.kernel_offset),
-            "size": len(kernel_bytes),
-            "region_size": plan.kernel_region_size,
-            "region_end": hex(plan.kernel_base + plan.kernel_region_size),
-            "entry": hex(plan.kernel_entry),
-            "entry_offset": hex(plan.kernel_entry_offset),
-            "sha256": _sha256(kernel_bytes),
+        "handoff": {
+            "offset": hex(plan.handoff_offset),
+            "base": hex(plan.handoff_base),
+            "size": plan.handoff_size,
+            "region_end": hex(plan.handoff_end),
         },
         "xnu": {
             "virt_base": hex(plan.xnu_virt_base),
@@ -2265,6 +2868,18 @@ def _build_device_boot(
             "mem_size_actual": hex(plan.xnu_mem_size_actual),
             "top_of_kernel_data": hex(plan.xnu_top_of_kernel_data),
             "boot_flags": hex(plan.xnu_boot_flags),
+            "kernel_text_vmaddr": hex(plan.kernel_text_vmaddr),
+            "bootstrap_kva_start": hex(plan.bootstrap_kva_start),
+            "bootstrap_phys_start": hex(plan.bootstrap_phys_start),
+            "bootstrap_phys_end": hex(plan.bootstrap_phys_end),
+            "end_kern_phys": hex(plan.end_kern_phys),
+            "end_kern_kva": hex(plan.end_kern_kva),
+            "device_tree_phys": hex(plan.device_tree_phys),
+            "device_tree_kva": hex(plan.device_tree_kva),
+            "device_tree_length": len(adt_bytes),
+            "boot_args_phys": hex(plan.boot_args_phys),
+            "boot_args_kva": hex(plan.boot_args_kva),
+            "boot_args_region_end": hex(plan.handoff_end),
         },
         "memory_map": [
             {"base": hex(region.base), "size": hex(region.size), "kind": region.kind}
@@ -2281,7 +2896,21 @@ def _build_device_boot(
             "path": "boards/raphael/board.toml",
             "sha256": board.sha256,
         },
-        "kernel": {"size": len(kernel_bytes), "sha256": _sha256(kernel_bytes)},
+        "kernel": {
+            "size": len(kernel_bytes),
+            "sha256": _sha256(kernel_bytes),
+            "flattened": {
+                "size": len(kernel_flat),
+                "sha256": _sha256(kernel_flat),
+                "entry_offset": hex(kernel_image.entry_offset),
+                "entry_va": hex(kernel_image.entry_va),
+                "text_vmaddr": hex(kernel_image.text_vmaddr),
+                "entry_source": kernel_image.entry_source,
+                "segments": [
+                    segment.to_manifest() for segment in kernel_image.segments
+                ],
+            },
+        },
         "adt": {
             "size": len(adt_bytes),
             "sha256": _sha256(adt_bytes),
@@ -2654,12 +3283,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--darwin", default=None)
     parser.add_argument("--boot-chain", default=None)
     parser.add_argument("--boot-chain-meta", default=None)
-    parser.add_argument("--image-base", type=lambda s: int(s, 0), default=None)
-    parser.add_argument("--xnu-virt-base", type=lambda s: int(s, 0), default=None)
     parser.add_argument(
-        "--xnu-top-of-kernel-data", type=lambda s: int(s, 0), default=None
+        "--image-base",
+        type=lambda s: int(s, 0),
+        default=None,
+        help="device target explicit arm64 Image load base",
     )
-    parser.add_argument("--xnu-entry-offset", type=lambda s: int(s, 0), default=None)
+    parser.add_argument(
+        "--xnu-virt-base",
+        type=lambda s: int(s, 0),
+        default=None,
+        help=(
+            "device target explicit XNU virtBase; must satisfy "
+            "virtBase + (kernel_base - phys_base) == kernel __TEXT vmaddr"
+        ),
+    )
+    parser.add_argument(
+        "--xnu-top-of-kernel-data",
+        type=lambda s: int(s, 0),
+        default=None,
+        help=(
+            "device target explicit XNU topOfKernelData physical boundary; "
+            "must be >= page-aligned end of the device image (including ADT "
+            "and post-kernel boot_args storage)"
+        ),
+    )
+    parser.add_argument(
+        "--xnu-entry-offset",
+        type=lambda s: int(s, 0),
+        default=None,
+        help=(
+            "device target explicit XNU entry offset; must equal the kernel "
+            "Mach-O entry (LC_UNIXTHREAD pc or LC_MAIN) offset"
+        ),
+    )
     parser.add_argument("--xnu-mem-size", type=lambda s: int(s, 0), default=None)
     parser.add_argument(
         "--xnu-mem-size-actual", type=lambda s: int(s, 0), default=None

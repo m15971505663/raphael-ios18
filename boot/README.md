@@ -89,10 +89,12 @@ T-M1-16). Neither runs on device.
   repository profile/subsystem/module truth and never writes into tracked
   repository paths.
 - `boot/device/` owns the real-device linked boot-chain executable, device
-  image layout/ABI, arm64 Image/device header/gzip codecs and stage1 planner
-  (`boot/device/README.md`); it embeds stage0 payload/ADT/kernel slices and
-  jumps to XNU `x0 = boot_args` through `boot/darwin` only after full
-  validation.
+  image layout/ABI, arm64 Image/device header/gzip codecs, strict kernel
+  Mach-O parser/VM-offset flattener (`macho.py`, T-M1-27) and stage1 planner
+  (`boot/device/README.md`); it embeds the stage0 payload, flattened XNU
+  kernel, ADT and post-kernel `boot_args` storage, validates the XNU
+  bootstrap KVA mapping invariants and jumps to XNU `x0 = boot_args` through
+  `boot/darwin` only after full validation.
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into
@@ -321,19 +323,22 @@ real-device Android boot v0 image with a gzip-compressed arm64 Linux `Image`
 in the kernel section (text_offset `0x80000`, flags `0xa`, magic `ARMd`,
 matching the stock boot/recovery arm64 headers recorded in
 `evidence:2026-12-29-tm1-23-boot-layout` and the pinned arm64 boot protocol
-`Documentation/arch/arm64/booting.rst:75-86,135-140,160-176`). The flat image
-embeds the linked `boot/device` chain, generated stage0 payload, ADT slice and
-XNU kernel slice at page-aligned offsets, plus a 96-byte
-`raphael_device_image_header_t` at offset `0x40`. `boot/integrate.py`/
+`Documentation/arch/arm64/booting.rst:75-86,135-140,160-176`). `T-M1-27`
+changes the flat image to embed the linked `boot/device` chain, generated
+stage0 payload, strictly parsed VM-offset-flattened XNU kernel, ADT slice and
+post-kernel stage1/boot_args storage at page-aligned offsets, plus a 136-byte
+version-2 `raphael_device_image_header_t` at offset `0x40`. `boot/integrate.py`/
 `tools/build boot --target device` requires explicit `--image-base`,
 `--xnu-virt-base`, `--xnu-top-of-kernel-data` and `--xnu-entry-offset`
-(validated against `boards/raphael/board.toml [boot]/[memory]` and the linked
-chain metadata; no invented defaults) and writes `boot-<device>-<profile>-
+(validated against `boards/raphael/board.toml [boot]/[memory]`, linked chain
+metadata and the Mach-O `__TEXT` vmaddr/entry/`start.s` bootstrap KVA
+relation; no invented defaults) and writes `boot-<device>-<profile>-
 device-<version>.img` + `boot-manifest.json` with `target: "device"` and full
-layout/payload/ADT/kernel/memory-map cross-checks. The entry contract
-(arm64 Image header `code0` branch, `x0 = ABL FDT` ignored, DAIF masked, MMU
-off, non-secure EL2/EL1) and runtime flow are documented in
-`boot/device/README.md`.
+layout/payload/ADT/flattened-kernel/handoff/XNU-mapping/memory-map
+cross-checks (raw kernel artifact hash preserved separately from flattened
+hash). The entry contract (arm64 Image header `code0` branch, `x0 = ABL FDT`
+ignored, DAIF masked, MMU off, non-secure EL2/EL1) and runtime flow are
+documented in `boot/device/README.md`.
 
 ```sh
 ./boot/device/run_tests.sh
@@ -355,7 +360,40 @@ device chain reuses `raphael_stage0_arch_jump` without the stage0 payload
 entry wrapper (`boot/stage0/build.sh` and `./boot/stage0/run_tests.sh` remain
 green and byte-deterministic). Host-only tests (`tests/test_boot_device.py`)
 cover layout/header/codec units, deterministic linked chain builds with no
-undefined symbols, C stage1 planner host tests and four source mutations,
+undefined symbols, C stage1 planner host tests and source mutations,
 device-target synthetic fixture end-to-end double builds, manifest tampering
 and non-canonical gzip rejection; real ABL load base/entry state and AVB
 behavior remain T-M1-16 device-evidence items (no fastboot/flash executed).
+
+## Boot-layout fix: Mach-O flatten and post-kernel boot_args/ADT (T-M1-27)
+
+T-M1-16 source-level blockers (`调试记录/2026-12-30-m1-ram-smoke`)
+are addressed in `boot/device/` and `boot/integrate.py`:
+
+- `boot/device/macho.py` strictly parses the kernel Mach-O 64-bit LE
+  AArch64 `LC_SEGMENT_64` layout and `LC_UNIXTHREAD`/`LC_MAIN` entry, rejects
+  malformed/overlapping/out-of-bounds/unsupported inputs, and deterministically
+  flattens mapped segments to VM offsets with BSS/gap zero-fill (`__DATA`
+  zero-fill and `__BOOTDATA`/`__LINKINFO`/`__LINKEDIT` fileoff deltas are
+  relocated; file-only `vmsize=0` `__CTF` is validated but not mapped). Raw
+  `kernel.macho` bytes are never copied into the kernel slice; the manifest
+  records both raw artifact and flattened hashes.
+- Flat image order is now chain -> stage0 payload -> flattened kernel -> ADT
+  -> post-kernel stage1/boot_args storage (`DEVICE_HANDOFF_REGION_SIZE =
+  8192`, `raphael_device_stage1_state_t` reordered so `boot_args` is at offset
+  0 of that storage). `device_stage1_storage` no longer lives in `.bss`
+  before the kernel; `raphael_device_handoff_storage` resolves
+  `image_load_base + xnu_handoff_offset`, and `device_plan.c` enforces the
+  XNU `start.s:560-619,795-797` relation (`xnu_virt_base + (kernel_base -
+  phys_base) == __TEXT vmaddr`), ADT >= `kernel_end`, handoff >= `kernel_end`,
+  handoff/ADT <= `top_of_kernel_data`, and KERNEL/ADT/RESERVED memory-map
+  coverage.
+- Device header is version 2 / 136 B with `kernel_base/kernel_region_size/
+  kernel_text_vmaddr/xnu_handoff_offset/xnu_handoff_size`;
+  `boot-manifest.json` adds `kernel.flattened.{size,sha256,entry_offset,
+  entry_va,text_vmaddr,entry_source,segments}`, `layout.kernel` raw/flattened
+  hashes and text vmaddr, `layout.handoff`, and `layout.xnu` derived mapping
+  fields (`bootstrap_kva_start`, `end_kern_phys/kva`, `device_tree_phys/kva/
+  length`, `boot_args_phys/kva/region_end`) all re-validated by
+  `validate_boot_manifest`. Explicit window parameters remain required and
+  are cross-checked against the Mach-O and layout (no invented defaults).

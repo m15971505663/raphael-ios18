@@ -1,13 +1,29 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * Real-device boot image ABI and stage1 runtime contract (T-M1-23).
+ * Real-device boot image ABI and stage1 runtime contract (T-M1-23/T-M1-27).
  *
  * The Android boot v0 kernel section contains a deterministic gzip stream
  * whose payload is an arm64 Linux Image (64-byte header, pinned Linux arm64
  * boot protocol Documentation/arch/arm64/booting.rst:75-86,135-140) followed
- * by the linked boot-chain executable and its embedded stage0 payload, ADT
- * and XNU kernel slices.  The image header (raphael_device_image_header_t)
- * lives at file offset 64 (0x40), immediately after the arm64 Image header.
+ * by the linked boot-chain executable and its embedded stage0 payload,
+ * flattened XNU kernel (T-M1-27), ADT and post-kernel stage1/boot_args
+ * storage.  The image header (raphael_device_image_header_t) lives at file
+ * offset 64 (0x40), immediately after the arm64 Image header.
+ *
+ * XNU arm64 bootstrap mapping (pinned xnu-11215.81.4):
+ *   - start.s:560-583 computes x18 = kernel header PA - physBase and adjusts
+ *     virtBase/physBase so the KVA mapping starts at the kernel Mach-O
+ *     header (virtBase + x18 must equal the kernel __TEXT vmaddr);
+ *   - start.s:585-619 maps physical memory from the kernel header upward;
+ *   - start.s:795-797 converts the boot_args physical address to KVA with
+ *     (pa - physBase + virtBase);
+ *   - arm_init.c:375,389 copies/deferences boot_args and PE_init_platform
+ *     (pe_init.c:419-424,438-444) dereferences deviceTreeP before
+ *     arm_vm_init (arm_init.c:580) maps the full kernel pmap.
+ * Therefore ADT and boot_args/handoff storage must be placed at physical
+ * addresses >= kernel_end (after the flattened kernel) and below
+ * topOfKernelData, with deviceTreeP = virtBase + (adt_base - physBase) and
+ * boot_args physical = virtBase + (boot_args_base - physBase).
  *
  * ABL entry contract (Linux arm64 boot protocol booting.rst:160-176):
  *   - ABL enters through the arm64 Image header at image start (code0
@@ -47,13 +63,19 @@ extern "C" {
 
 /* "RDEV" stored little-endian (bytes 0x52 0x44 0x45 0x56). */
 #define RAPHAEL_DEVICE_IMAGE_MAGIC 0x56454452u
-#define RAPHAEL_DEVICE_IMAGE_VERSION 1u
+#define RAPHAEL_DEVICE_IMAGE_VERSION 2u
 #define RAPHAEL_DEVICE_ARM64_HEADER_SIZE 64u
 #define RAPHAEL_DEVICE_IMAGE_HEADER_OFFSET RAPHAEL_DEVICE_ARM64_HEADER_SIZE
 #define RAPHAEL_DEVICE_ARM64_IMAGE_MAGIC 0x644d5241u /* "ARM\x64" LE */
+/*
+ * Page-aligned post-kernel stage1/boot_args storage reservation (two 4 KiB
+ * pages; holds the 6544-byte stage1 state with boot_args at offset 0).
+ * Python mirror: DEVICE_HANDOFF_REGION_SIZE in boot/device/layout.py.
+ */
+#define RAPHAEL_DEVICE_HANDOFF_REGION_SIZE 8192u
 
 /*
- * Fixed device boot image header (96 bytes, 8-byte aligned).  Offsets and
+ * Fixed device boot image header (136 bytes, 8-byte aligned).  Offsets and
  * sizes are absolute/relative as named; Python mirror: boot/device/layout.py.
  */
 typedef struct raphael_device_image_header {
@@ -71,9 +93,14 @@ typedef struct raphael_device_image_header {
     uint64_t xnu_mem_size_actual;
     uint64_t xnu_top_of_kernel_data;
     uint64_t xnu_boot_flags;
+    uint64_t kernel_base;
+    uint64_t kernel_region_size;
+    uint64_t kernel_text_vmaddr;
+    uint64_t xnu_handoff_offset;
+    uint64_t xnu_handoff_size;
 } raphael_device_image_header_t;
 
-RAPHAEL_BOOT_STATIC_ASSERT(sizeof(raphael_device_image_header_t) == 96u &&
+RAPHAEL_BOOT_STATIC_ASSERT(sizeof(raphael_device_image_header_t) == 136u &&
                                RAPHAEL_BOOT_ALIGNOF(raphael_device_image_header_t) == 8u,
                            "device image header ABI layout changed");
 RAPHAEL_BOOT_STATIC_ASSERT(
@@ -90,29 +117,57 @@ RAPHAEL_BOOT_STATIC_ASSERT(
         offsetof(raphael_device_image_header_t, xnu_mem_size) == 64u &&
         offsetof(raphael_device_image_header_t, xnu_mem_size_actual) == 72u &&
         offsetof(raphael_device_image_header_t, xnu_top_of_kernel_data) == 80u &&
-        offsetof(raphael_device_image_header_t, xnu_boot_flags) == 88u,
+        offsetof(raphael_device_image_header_t, xnu_boot_flags) == 88u &&
+        offsetof(raphael_device_image_header_t, kernel_base) == 96u &&
+        offsetof(raphael_device_image_header_t, kernel_region_size) == 104u &&
+        offsetof(raphael_device_image_header_t, kernel_text_vmaddr) == 112u &&
+        offsetof(raphael_device_image_header_t, xnu_handoff_offset) == 120u &&
+        offsetof(raphael_device_image_header_t, xnu_handoff_size) == 128u,
     "device image header field offsets changed");
 
 /*
  * Stage1 observable state kept live across the XNU jump.  The accepted
  * handoff/request pointers from stage0 stay caller-owned; stage1 copies
- * validated results here only on success.
+ * validated results here only on success.  xnu_prepared is placed first so
+ * raphael_xnu_boot_args_t starts at offset 0 of the post-kernel handoff
+ * storage: the pointer passed to XNU is exactly the storage physical base.
  */
 typedef struct raphael_device_stage1_state {
-    uefi_runtime_t runtime;
-    raphael_boot_menu_selection_t selection;
     raphael_darwin_xnu_prepared_t xnu_prepared;
     char bootargs_buffer[RAPHAEL_XNU_BOOT_LINE_LENGTH];
+    uefi_runtime_t runtime;
+    raphael_boot_menu_selection_t selection;
 } raphael_device_stage1_state_t;
+
+RAPHAEL_BOOT_STATIC_ASSERT(
+    offsetof(raphael_device_stage1_state_t, xnu_prepared) == 0u &&
+        offsetof(raphael_device_stage1_state_t, bootargs_buffer) == 1168u &&
+        sizeof(raphael_device_stage1_state_t) <=
+            RAPHAEL_DEVICE_HANDOFF_REGION_SIZE &&
+        RAPHAEL_BOOT_ALIGNOF(raphael_device_stage1_state_t) == 8u,
+    "stage1 state must fit post-kernel handoff storage with boot_args at offset 0");
 
 /*
  * Validate the device image header fields and that runtime_base (the actual
  * address where the image is executing) equals header->image_load_base.
+ * Enforces the post-kernel layout (kernel/ADT/handoff ordering, boot_args
+ * and deviceTree KVA consistency with XNU start.s bootstrap mapping) so a
+ * raw/old layout cannot reach the XNU jump.
  * On failure returns INVALID_ARGUMENT/INVALID_CONFIG/BAD_ALIGNMENT.
  */
 raphael_boot_result_t
 raphael_device_validate_header(const raphael_device_image_header_t *header,
                                uint64_t runtime_base);
+
+/*
+ * Return the post-kernel stage1/boot_args storage pointer inside the loaded
+ * image (image_load_base + xnu_handoff_offset).  Validates the header layout
+ * fields first; on failure leaves *out_storage untouched.  The pointer is
+ * never dereferenced by host tests.
+ */
+raphael_boot_result_t
+raphael_device_handoff_storage(const raphael_device_image_header_t *header,
+                               raphael_device_stage1_state_t **out_storage);
 
 /*
  * Stage1 preparation: validate the stage0 handoff/request, initialize the

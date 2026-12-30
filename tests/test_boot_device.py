@@ -1,4 +1,5 @@
-"""Host tests for T-M1-23 real-device boot layout and ABL entry integration.
+"""Host tests for T-M1-23/T-M1-27 real-device boot layout, Mach-O flatten
+and ABL entry integration.
 
 These tests catch:
   - board [boot]/[memory] fact parsing/validation defects and arm64 Image
@@ -12,7 +13,12 @@ These tests catch:
     gzip, layout/region/slice tampering, bad boot v0 header fields and
     private/tracked path or failure-path regressions;
   - C stage1 planner defects (header/handoff/menu/darwin failures jumping or
-    mutating caller output) via host tests and source mutations.
+    mutating caller output) via host tests and source mutations;
+  - kernel Mach-O raw-copy regressions (segment VM-offset flatten, BSS
+    zero-fill, LC_UNIXTHREAD/LC_MAIN entry, malformed/overlap/out-of-bounds/
+    unsupported load command rejection) and XNU start.s bootstrap KVA
+    mapping regressions (boot_args/ADT below kernel_end or outside
+    [end_kern, topOfKernelData]).
 """
 from __future__ import annotations
 
@@ -110,6 +116,90 @@ def synthetic_adt(
         [product, chosen],
     )
     return root
+
+
+MACHO_HEADER_SIZE = 32
+MACHO_SEGMENT_CMD_SIZE = 72
+MACHO_SEGMENT_COUNT = 5
+MACHO_ENTRY_CMD_OFFSET = MACHO_HEADER_SIZE + MACHO_SEGMENT_CMD_SIZE * MACHO_SEGMENT_COUNT
+SYNTHETIC_TEXT_VMADDR = 0xFFFFFE0007000000
+
+
+def synthetic_macho(
+    *,
+    text_vmaddr: int = SYNTHETIC_TEXT_VMADDR,
+    entry_source: str = "lc_unixthread",
+    entry_offset: int = 0x3100,
+    data_filesize: int = 0x1000,
+    text_exec_filesize: int = 0x1000,
+) -> bytes:
+    """Build a compact Mach-O 64 LE AArch64 fixture with VM/file deltas.
+
+    Segments (VM order): __TEXT, __DATA (BSS tail), __TEXT_EXEC, __CTF
+    (unmapped file-only), __LINKEDIT.  File offsets are deliberately
+    different from VM offsets so a raw copy cannot satisfy flattened layout.
+    """
+    file_size = 0x7000
+    image = bytearray(file_size)
+    for index in range(file_size):
+        image[index] = (index * 7 + 3) & 0xFF
+    normal_prot = 5 if entry_source == "lc_main" else 1
+    segments = [
+        ("__TEXT", text_vmaddr, 0x1000, 0x0, 0x1000, normal_prot, normal_prot),
+        ("__DATA", text_vmaddr + 0x1000, 0x2000, 0x2000, 0x1000, 3, 3),
+        ("__TEXT_EXEC", text_vmaddr + 0x3000, 0x1000, 0x4000, text_exec_filesize, 5, 5),
+        ("__CTF", text_vmaddr + 0x4000, 0x0, 0x5000, 0x800, 1, 1),
+        ("__LINKEDIT", text_vmaddr + 0x4000, 0x1000, 0x6000, 0x800, 1, 1),
+    ]
+    image[0x2000:0x3000] = bytes((0xA0 + (i & 0x0F)) for i in range(0x1000))
+    image[0x4000:0x5000] = bytes((0x50 + (i & 0x0F)) for i in range(0x1000))
+    image[0x5000:0x5800] = bytes((0xC0 + (i & 0x0F)) for i in range(0x800))
+    image[0x6000:0x6800] = bytes((0x10 + (i & 0x0F)) for i in range(0x800))
+    entry_cmd = bytearray()
+    if entry_source == "lc_unixthread":
+        entry_cmd = bytearray(288)
+        struct.pack_into("<IIII", entry_cmd, 0, 0x5, 288, 6, 68)
+        struct.pack_into("<Q", entry_cmd, 16 + 32 * 8, text_vmaddr + entry_offset)
+    elif entry_source == "lc_main":
+        entry_cmd = bytearray(24)
+        struct.pack_into("<IIQQ", entry_cmd, 0, 0x80000028, 24, entry_offset, 0)
+    else:
+        raise ValueError(entry_source)
+    uuid_cmd = struct.pack("<II16s", 0x1B, 24, bytes(range(16)))
+    commands = bytearray()
+    for name, vmaddr, vmsize, fileoff, filesize, initprot, maxprot in segments:
+        raw_name = name.encode("ascii")
+        raw_name = raw_name + b"\0" * (16 - len(raw_name))
+        commands += struct.pack(
+            "<II16sQQQQIIII",
+            0x19,
+            72,
+            raw_name,
+            vmaddr,
+            vmsize,
+            fileoff,
+            filesize,
+            maxprot,
+            initprot,
+            0,
+            0,
+        )
+    commands += entry_cmd + uuid_cmd
+    struct.pack_into(
+        "<IIIIIIII",
+        image,
+        0,
+        0xFEEDFACF,
+        0x0100000C,
+        0x00000002,
+        2,
+        MACHO_SEGMENT_COUNT + 2,
+        len(commands),
+        0,
+        0,
+    )
+    image[32:32 + len(commands)] = commands
+    return bytes(image)
 
 
 BOARD_TEMPLATE = """schema_version = 1
@@ -271,8 +361,10 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
             payload_size=0x100,
             adt_size=0x1000,
             kernel_size=0x2000,
+            kernel_text_vmaddr=XNU_VIRT_BASE + (0x80085000 - PHYS_BASE),
+            handoff_size=layout.DEVICE_HANDOFF_REGION_SIZE,
             image_base=IMAGE_BASE,
-            entry_offset=0xA0,
+            entry_offset=0xD0,
             stage1_offset=0x200,
             xnu_virt_base=XNU_VIRT_BASE,
             xnu_top_of_kernel_data=XNU_TOP_OF_KERNEL_DATA,
@@ -406,9 +498,15 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
             xnu_mem_size_actual=0,
             xnu_top_of_kernel_data=XNU_TOP_OF_KERNEL_DATA,
             xnu_boot_flags=0,
+            kernel_base=0x80090000,
+            kernel_region_size=0x1000,
+            kernel_text_vmaddr=XNU_VIRT_BASE + 0x90000,
+            xnu_handoff_offset=0x12000,
+            xnu_handoff_size=layout.DEVICE_HANDOFF_REGION_SIZE,
         )
         raw = layout.pack_device_header(device_header)
-        self.assertEqual(len(raw), 96)
+        self.assertEqual(len(raw), layout.DEVICE_HEADER_SIZE)
+        self.assertEqual(len(raw), 136)
         self.assertEqual(struct.unpack_from("<I", raw, 0)[0], layout.DEVICE_HEADER_MAGIC)
         self.assertEqual(layout.parse_device_header(raw), device_header)
         for mutate in ("magic", "version", "size"):
@@ -423,7 +521,7 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
                 with self.assertRaises(layout.DeviceLayoutError):
                     layout.parse_device_header(bytes(bad))
         with self.assertRaises(layout.DeviceLayoutError):
-            layout.parse_device_header(raw[:95])
+            layout.parse_device_header(raw[: layout.DEVICE_HEADER_SIZE - 1])
         with self.assertRaises(layout.DeviceLayoutError):
             layout.pack_device_header(
                 layout.DeviceHeader(
@@ -438,6 +536,11 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
                     xnu_mem_size_actual=0,
                     xnu_top_of_kernel_data=1,
                     xnu_boot_flags=0,
+                    kernel_base=1,
+                    kernel_region_size=1,
+                    kernel_text_vmaddr=1,
+                    xnu_handoff_offset=1,
+                    xnu_handoff_size=1,
                 )
             )
 
@@ -487,30 +590,51 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
         self.assertEqual(plan.image_load_base, IMAGE_BASE)
         self.assertEqual(plan.payload_offset, 0x4000)
         self.assertEqual(plan.payload_offset % 4096, 0)
-        self.assertEqual(plan.adt_offset, layout.align_up(0x4000 + 0x100, 4096))
-        self.assertEqual(plan.adt_base, IMAGE_BASE + plan.adt_offset)
-        self.assertEqual(plan.adt_region_size, 0x1000)
-        self.assertEqual(plan.kernel_base, plan.adt_base + 0x1000)
+        self.assertEqual(plan.kernel_offset, 0x5000)
+        self.assertEqual(plan.kernel_base, 0x80085000)
         self.assertEqual(plan.kernel_region_size, 0x2000)
-        self.assertEqual(plan.image_size, plan.kernel_offset + 0x2000)
         self.assertEqual(plan.kernel_entry, plan.kernel_base + 0x100)
+        self.assertEqual(plan.adt_offset, 0x7000)
+        self.assertEqual(plan.adt_base, 0x80087000)
+        self.assertEqual(plan.adt_base, plan.kernel_base + plan.kernel_region_size)
+        self.assertEqual(plan.adt_region_size, 0x1000)
+        self.assertEqual(plan.handoff_offset, 0x8000)
+        self.assertEqual(plan.handoff_base, 0x80088000)
+        self.assertEqual(plan.handoff_size, 0x2000)
+        self.assertEqual(plan.handoff_end, 0x8008A000)
+        self.assertEqual(plan.image_size, 0xA000)
         self.assertEqual(plan.xnu_phys_base, PHYS_BASE)
         self.assertEqual(plan.stage1_entry, IMAGE_BASE + 0x200)
+        self.assertEqual(plan.bootstrap_kva_start, plan.kernel_text_vmaddr)
+        self.assertEqual(plan.bootstrap_phys_start, plan.kernel_base)
+        self.assertEqual(plan.bootstrap_phys_end, PHYS_BASE + 0x10000000)
+        self.assertEqual(plan.end_kern_phys, plan.kernel_base + 0x2000)
+        self.assertEqual(
+            plan.end_kern_kva, plan.kernel_text_vmaddr + plan.kernel_region_size
+        )
+        self.assertEqual(plan.device_tree_phys, plan.adt_base)
+        self.assertEqual(
+            plan.device_tree_kva, XNU_VIRT_BASE + (plan.adt_base - PHYS_BASE)
+        )
+        self.assertEqual(plan.boot_args_phys, plan.handoff_base)
+        self.assertEqual(
+            plan.boot_args_kva, XNU_VIRT_BASE + (plan.handoff_base - PHYS_BASE)
+        )
+        self.assertGreaterEqual(plan.boot_args_phys, plan.end_kern_phys)
+        self.assertGreaterEqual(plan.device_tree_phys, plan.end_kern_phys)
+        self.assertLessEqual(plan.handoff_end, plan.xnu_top_of_kernel_data)
         self.assertEqual(
             [(r.kind, r.base, r.size) for r in plan.regions],
             [
                 (layout.MEMORY_USABLE, PHYS_BASE, IMAGE_BASE - PHYS_BASE),
-                (
-                    layout.MEMORY_BOOTLOADER,
-                    IMAGE_BASE,
-                    plan.adt_base - IMAGE_BASE,
-                ),
-                (layout.MEMORY_ADT, plan.adt_base, 0x1000),
+                (layout.MEMORY_BOOTLOADER, IMAGE_BASE, 0x5000),
                 (layout.MEMORY_KERNEL, plan.kernel_base, 0x2000),
+                (layout.MEMORY_ADT, plan.adt_base, 0x1000),
+                (layout.MEMORY_RESERVED, plan.handoff_base, 0x2000),
                 (
                     layout.MEMORY_USABLE,
-                    plan.kernel_base + 0x2000,
-                    PHYS_BASE + 0x10000000 - (plan.kernel_base + 0x2000),
+                    plan.handoff_end,
+                    PHYS_BASE + 0x10000000 - plan.handoff_end,
                 ),
             ],
         )
@@ -519,7 +643,7 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
         bad_args = [
             ("chain_size zero", {"chain_size": 0}),
             ("chain_size > span", {"chain_size": 0x4001}),
-            ("entry misaligned", {"entry_offset": 0xA2}),
+            ("entry misaligned", {"entry_offset": 0xD2}),
             ("entry before header", {"entry_offset": 0x40}),
             ("entry outside chain", {"entry_offset": 0x3000}),
             ("stage1 misaligned", {"stage1_offset": 0x202}),
@@ -542,8 +666,8 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
                 {"xnu_top_of_kernel_data": XNU_TOP_OF_KERNEL_DATA + 1},
             ),
             (
-                "top below kernel end",
-                {"xnu_top_of_kernel_data": 0x80087000},
+                "top below image end",
+                {"xnu_top_of_kernel_data": 0x80089000},
             ),
             ("image exceeds phys window", {"xnu_mem_size": 0x10000}),
             ("entry offset outside kernel", {"xnu_entry_offset": 0x2000}),
@@ -553,11 +677,340 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
                 "image base 2m misaligned",
                 {"image_base": 0x80100000},
             ),
+            (
+                "virt base does not map kernel __TEXT",
+                {"xnu_virt_base": 0xFFFFFE0006F47000},
+            ),
+            (
+                "kernel text vmaddr mismatch",
+                {"kernel_text_vmaddr": SYNTHETIC_TEXT_VMADDR},
+            ),
+            ("zero handoff size", {"handoff_size": 0}),
         ]
         for label, overrides in bad_args:
             with self.subTest(label=label):
                 with self.assertRaises(layout.DeviceLayoutError):
                     layout.plan_layout(self.facts, **self._plan_kwargs(**overrides))
+        # The planner has no "ADT before kernel" knob: deterministic order
+        # never puts ADT or boot_args below kernel_end (old T-M1-16 layout).
+        smaller = layout.plan_layout(
+            self.facts, **self._plan_kwargs(kernel_size=0x1000)
+        )
+        self.assertGreaterEqual(
+            smaller.adt_base, smaller.kernel_base + smaller.kernel_region_size
+        )
+        self.assertGreaterEqual(
+            smaller.handoff_base, smaller.adt_base + smaller.adt_region_size
+        )
+
+
+class BootDeviceMachOTest(unittest.TestCase):
+    def test_flatten_relocates_segments_zero_fills_bss_and_skips_ctf(self) -> None:
+        raw = synthetic_macho()
+        image = layout.parse_kernel_image(raw)
+        self.assertEqual(image.text_vmaddr, SYNTHETIC_TEXT_VMADDR)
+        self.assertEqual(image.entry_source, "lc_unixthread")
+        self.assertEqual(image.entry_offset, 0x3100)
+        self.assertEqual(image.entry_va, SYNTHETIC_TEXT_VMADDR + 0x3100)
+        self.assertEqual(image.flattened_size, 0x5000)
+        flat = image.flattened
+        # Raw copy must not satisfy VM-offset placement.
+        self.assertNotEqual(flat, raw[: len(flat)])
+        data_from_file = raw[0x2000:0x3000]
+        self.assertEqual(flat[0x1000:0x2000], data_from_file)
+        self.assertNotEqual(raw[0x1000:0x2000], data_from_file)
+        # BSS tail of __DATA (vmsize 0x2000, filesize 0x1000) is zero-filled.
+        self.assertEqual(flat[0x2000:0x3000], b"\0" * 0x1000)
+        self.assertEqual(flat[0x3000:0x4000], raw[0x4000:0x5000])
+        self.assertEqual(flat[0x4000:0x4800], raw[0x6000:0x6800])
+        self.assertEqual(flat[0x4800:0x5000], b"\0" * 0x800)
+        ctf = [seg for seg in image.segments if seg.name == "__CTF"]
+        self.assertEqual(len(ctf), 1)
+        self.assertFalse(ctf[0].mapped)
+        self.assertIsNone(ctf[0].vm_offset)
+        self.assertEqual(ctf[0].filesize, 0x800)
+        by_name = {seg.name: seg for seg in image.segments}
+        self.assertEqual(by_name["__DATA"].vm_offset, 0x1000)
+        self.assertEqual(by_name["__DATA"].zero_fill_size, 0x1000)
+        self.assertEqual(by_name["__TEXT"].vm_offset, 0)
+
+    def test_lc_main_entry_and_zero_fill_entry_rejection(self) -> None:
+        raw = synthetic_macho(
+            entry_source="lc_main", entry_offset=0x100
+        )
+        image = layout.parse_kernel_image(raw)
+        self.assertEqual(image.entry_source, "lc_main")
+        self.assertEqual(image.entry_offset, 0x100)
+        self.assertEqual(image.entry_va, SYNTHETIC_TEXT_VMADDR + 0x100)
+        bad = synthetic_macho(
+            text_exec_filesize=0x800, entry_offset=0x3900
+        )
+        with self.assertRaises(layout.DeviceLayoutError):
+            layout.parse_kernel_image(bad)
+
+    def test_bad_macho_inputs_are_rejected(self) -> None:
+        raw = synthetic_macho()
+        seg_offsets = [
+            MACHO_HEADER_SIZE + i * MACHO_SEGMENT_CMD_SIZE
+            for i in range(MACHO_SEGMENT_COUNT)
+        ]
+
+        def patched(mutate) -> bytes:
+            data = bytearray(raw)
+            mutate(data)
+            return bytes(data)
+
+        invalid_inputs = {
+            "truncated": b"",
+            "bad magic": patched(lambda d: struct.pack_into("<I", d, 0, 0x12345678)),
+            "bad cputype": patched(lambda d: struct.pack_into("<I", d, 4, 0x01000007)),
+            "bad filetype": patched(lambda d: struct.pack_into("<I", d, 12, 6)),
+            "dylib in cache": patched(
+                lambda d: struct.pack_into("<I", d, 24, 0x80000000)
+            ),
+            "unsupported load command": patched(
+                lambda d: struct.pack_into("<I", d, MACHO_HEADER_SIZE, 0xDEADBEEF)
+            ),
+            "missing __TEXT": patched(
+                lambda d: d.__setitem__(slice(seg_offsets[0] + 8, seg_offsets[0] + 14), b"__TEXZ")
+            ),
+            "duplicate segment": patched(
+                lambda d: d.__setitem__(slice(seg_offsets[1] + 8, seg_offsets[1] + 14), b"__TEXT")
+            ),
+            "overlapping mapped segments": patched(
+                lambda d: struct.pack_into("<Q", d, seg_offsets[1] + 24, SYNTHETIC_TEXT_VMADDR)
+            ),
+            "misaligned vmaddr": patched(
+                lambda d: struct.pack_into(
+                    "<Q", d, seg_offsets[1] + 24, SYNTHETIC_TEXT_VMADDR + 0x1100
+                )
+            ),
+            "segment file range out of bounds": patched(
+                lambda d: struct.pack_into("<Q", d, seg_offsets[1] + 48, 0x100000)
+            ),
+            "vmsize zero non-CTF file metadata": patched(
+                lambda d: d.__setitem__(
+                    slice(seg_offsets[3] + 8, seg_offsets[3] + 14), b"__CTZ\0"
+                )
+            ),
+            "entry outside mapped segment": patched(
+                lambda d: struct.pack_into(
+                    "<Q",
+                    d,
+                    MACHO_ENTRY_CMD_OFFSET + 16 + 32 * 8,
+                    SYNTHETIC_TEXT_VMADDR + 0x6000,
+                )
+            ),
+            "entry in non-executable segment": patched(
+                lambda d: struct.pack_into(
+                    "<Q",
+                    d,
+                    MACHO_ENTRY_CMD_OFFSET + 16 + 32 * 8,
+                    SYNTHETIC_TEXT_VMADDR + 0x1100,
+                )
+            ),
+            "entry misaligned": patched(
+                lambda d: struct.pack_into(
+                    "<Q",
+                    d,
+                    MACHO_ENTRY_CMD_OFFSET + 16 + 32 * 8,
+                    SYNTHETIC_TEXT_VMADDR + 0x3102,
+                )
+            ),
+            "missing entry": patched(
+                lambda d: struct.pack_into("<I", d, MACHO_ENTRY_CMD_OFFSET, 0x29)
+            ),
+            "unsupported unixthread flavor": patched(
+                lambda d: struct.pack_into("<I", d, MACHO_ENTRY_CMD_OFFSET + 8, 1)
+            ),
+            "file ranges overlap": patched(
+                lambda d: struct.pack_into("<Q", d, seg_offsets[4] + 40, 0x5000)
+            ),
+        }
+        for label, data in invalid_inputs.items():
+            with self.subTest(label=label):
+                with self.assertRaises(layout.DeviceLayoutError):
+                    layout.parse_kernel_image(data)
+
+        with self.assertRaises(layout.DeviceLayoutError):
+            layout.parse_kernel_image("not bytes")  # type: ignore[arg-type]
+
+
+class BootDeviceXnuMappingTest(unittest.TestCase):
+    def test_xnu_start_s_mapping_formula_places_boot_args_and_adt(self) -> None:
+        pins = tomllib.loads((ROOT / "pins/xnu.toml").read_text(encoding="utf-8"))
+        boot_args = pins["boot_args"]
+        self.assertIn(
+            "osfmk/arm64/start.s:560-583,585-619,795-797",
+            boot_args["bootstrap_mapping_source"],
+        )
+        self.assertIn(
+            "osfmk/arm/arm_init.c:375,389,580",
+            boot_args["bootstrap_dereference_source"],
+        )
+        self.assertIn(
+            "pexpert/arm/pe_init.c:419-424,438-444",
+            boot_args["bootstrap_dereference_source"],
+        )
+        facts = layout.parse_board_boot_facts(
+            {
+                "boot": {
+                    "page_size": 4096,
+                    "header_version": 0,
+                    "kernel_addr": "0x8000",
+                    "ramdisk_addr": "0x0",
+                    "second_addr": "0x0",
+                    "tags_addr": "0x100",
+                    "dram_base": "0x80000000",
+                    "arm64_text_offset": "0x80000",
+                    "arm64_image_flags": "0xa",
+                    "arm64_image_base_align": "0x200000",
+                },
+                "memory": {"xnu_owned_size": "0x10000000"},
+            }
+        )
+        plan = layout.plan_layout(
+            facts,
+            chain_size=0x3000,
+            chain_span_end=0x4000,
+            payload_size=0x100,
+            adt_size=0x1000,
+            kernel_size=0x2000,
+            kernel_text_vmaddr=XNU_VIRT_BASE + 0x85000,
+            handoff_size=layout.DEVICE_HANDOFF_REGION_SIZE,
+            image_base=IMAGE_BASE,
+            entry_offset=0xD0,
+            stage1_offset=0x200,
+            xnu_virt_base=XNU_VIRT_BASE,
+            xnu_top_of_kernel_data=XNU_TOP_OF_KERNEL_DATA,
+            xnu_mem_size=0x10000000,
+            xnu_mem_size_actual=0,
+            xnu_boot_flags=0,
+            xnu_entry_offset=0x100,
+        )
+        # start.s:560-583: x18 = kernel Mach-O header PA - physBase;
+        # x22 = virtBase + x18 must be the kernel __TEXT vmaddr.
+        x18 = plan.kernel_base - plan.xnu_phys_base
+        self.assertEqual(plan.xnu_virt_base + x18, plan.kernel_text_vmaddr)
+        self.assertEqual(plan.bootstrap_kva_start, plan.kernel_text_vmaddr)
+        # start.s:585-619: bootstrap KVA mapping spans memSize - x18 from
+        # kernel header upward.
+        mapped_phys_end = plan.kernel_base + (plan.xnu_mem_size - x18)
+        self.assertEqual(mapped_phys_end, plan.xnu_phys_base + plan.xnu_mem_size)
+        self.assertGreaterEqual(plan.boot_args_phys, plan.kernel_base)
+        self.assertGreaterEqual(plan.device_tree_phys, plan.kernel_base)
+        self.assertGreaterEqual(plan.boot_args_phys, plan.end_kern_phys)
+        self.assertGreaterEqual(plan.device_tree_phys, plan.end_kern_phys)
+        self.assertLessEqual(plan.handoff_end, plan.xnu_top_of_kernel_data)
+        self.assertLessEqual(plan.xnu_top_of_kernel_data, mapped_phys_end)
+        # start.s:795-797 / darwin_xnu.c: adt/deviceTreeP KVA =
+        # pa - physBase + virtBase and must be >= mapped KVA start.
+        self.assertEqual(
+            plan.device_tree_kva,
+            plan.adt_base - plan.xnu_phys_base + plan.xnu_virt_base,
+        )
+        self.assertEqual(
+            plan.boot_args_kva,
+            plan.handoff_base - plan.xnu_phys_base + plan.xnu_virt_base,
+        )
+        self.assertGreaterEqual(plan.device_tree_kva, plan.bootstrap_kva_start)
+        self.assertGreaterEqual(plan.boot_args_kva, plan.bootstrap_kva_start)
+        # arm_vm_init.c:1599 maps [end_kern, topOfKernelData) as boot data.
+        self.assertGreaterEqual(plan.device_tree_kva, plan.end_kern_kva)
+        self.assertGreaterEqual(plan.boot_args_kva, plan.end_kern_kva)
+        top_kva = plan.xnu_top_of_kernel_data - plan.xnu_phys_base + plan.xnu_virt_base
+        self.assertLessEqual(plan.boot_args_kva + plan.handoff_size, top_kva)
+
+    def test_local_pinned_xnu_source_anchors_if_worktree_present(self) -> None:
+        candidates = sorted(
+            (ROOT / "kernel" / "worktree").glob("*/osfmk/arm64/start.s")
+        )
+        if not candidates:
+            self.skipTest("pinned XNU worktree not present locally")
+        xnu_root = candidates[-1].parents[2]
+        start_s = candidates[-1].read_text(encoding="utf-8")
+        arm_init = (xnu_root / "osfmk" / "arm" / "arm_init.c").read_text(
+            encoding="utf-8"
+        )
+        pe_init = (xnu_root / "pexpert" / "arm" / "pe_init.c").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("sub\t\tx18, x0, x23", start_s)
+        self.assertIn("add\t\tx22, x22, x18", start_s)
+        self.assertIn("add\t\tx23, x23, x18", start_s)
+        self.assertIn("create_bootstrap_mapping x14, x15, x5, x3, x2", start_s)
+        self.assertIn("add\t\tx0, x20, x22", start_s)
+        self.assertIn("sub\t\tx0, x0, x23", start_s)
+        self.assertIn("const_boot_args = *args;", arm_init)
+        self.assertIn("PE_init_platform(FALSE, args);", arm_init)
+        self.assertIn("arm_vm_init(xmaxmem, args);", arm_init)
+        self.assertIn("PE_state.deviceTreeHead = boot_args_ptr->deviceTreeP;", pe_init)
+        self.assertIn("SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);", pe_init)
+
+
+def _device_derived_params(
+    root: Path,
+    chain_meta: Path,
+    kernel_path: Path,
+    adt_path: Path,
+    image_base: int = IMAGE_BASE,
+) -> dict:
+    """Derive explicit device CLI parameters from fixture inputs + layout."""
+    meta = json.loads(chain_meta.read_text(encoding="utf-8"))
+    board_data = tomllib.loads(
+        (root / "boards" / "raphael" / "board.toml").read_text(encoding="utf-8")
+    )
+    facts = layout.parse_board_boot_facts(board_data)
+    kernel_raw = kernel_path.read_bytes()
+    kernel_image = layout.parse_kernel_image(kernel_raw)
+    adt_raw = adt_path.read_bytes()
+    boot_adt = integrate.inject_boot_metadata(
+        adt_raw, "0.1.0", _sha256(kernel_raw)
+    )
+    entry_offset = int(meta["symbols"]["entry_offset"], 16)
+    stage1_offset = int(meta["symbols"]["stage1_offset"], 16)
+    static_file_size = int(meta["symbols"]["static_file_size"])
+    span_end = int(meta["symbols"]["static_span_end_offset"], 16)
+    payload_size = (
+        integrate.STAGE0_PAYLOAD.HEADER_SIZE
+        + integrate.STAGE0_PAYLOAD.REGION_SIZE * 6
+    )
+    payload_offset = layout.align_up(span_end, facts.page_size)
+    kernel_base = (
+        image_base
+        + layout.align_up(payload_offset + payload_size, facts.page_size)
+    )
+    xnu_virt_base = kernel_image.text_vmaddr - (kernel_base - facts.dram_base)
+    kwargs = dict(
+        chain_size=static_file_size,
+        chain_span_end=span_end,
+        payload_size=payload_size,
+        adt_size=len(boot_adt),
+        kernel_size=len(kernel_image.flattened),
+        kernel_text_vmaddr=kernel_image.text_vmaddr,
+        handoff_size=layout.DEVICE_HANDOFF_REGION_SIZE,
+        image_base=image_base,
+        entry_offset=entry_offset,
+        stage1_offset=stage1_offset,
+        xnu_virt_base=xnu_virt_base,
+        xnu_top_of_kernel_data=facts.dram_base + facts.xnu_owned_size,
+        xnu_mem_size=facts.xnu_owned_size,
+        xnu_mem_size_actual=0,
+        xnu_boot_flags=0,
+        xnu_entry_offset=kernel_image.entry_offset,
+    )
+    top = layout.plan_layout(facts, **kwargs).handoff_end
+    kwargs["xnu_top_of_kernel_data"] = top
+    plan = layout.plan_layout(facts, **kwargs)
+    return {
+        "plan": plan,
+        "xnu_virt_base": xnu_virt_base,
+        "xnu_top_of_kernel_data": top,
+        "xnu_entry_offset": kernel_image.entry_offset,
+        "boot_adt_bytes": boot_adt,
+        "kernel_image": kernel_image,
+        "payload_size": payload_size,
+    }
 
 
 class DeviceFixture(unittest.TestCase):
@@ -568,8 +1021,9 @@ class DeviceFixture(unittest.TestCase):
         self.inputs = self.root / "inputs"
         self.inputs.mkdir(parents=True)
         self._write_fixture_config()
-        self.kernel_bytes = b"DEVICE-KERNEL-FIXTURE-" + bytes(range(256)) * 9
-        self.assertGreater(len(self.kernel_bytes), XNU_ENTRY_OFFSET)
+        self.kernel_bytes = synthetic_macho()
+        self.kernel_image = layout.parse_kernel_image(self.kernel_bytes)
+        self.kernel_flat = self.kernel_image.flattened
         self.adt_bytes = synthetic_adt()
         self.boot_adt_bytes = integrate.inject_boot_metadata(
             self.adt_bytes, "0.1.0", _sha256(self.kernel_bytes)
@@ -665,6 +1119,48 @@ class DeviceFixture(unittest.TestCase):
         adt: Path | None = None,
         root: Path | None = None,
     ) -> subprocess.CompletedProcess:
+        actual_root = root if root is not None else self.root
+        actual_kernel = kernel if kernel is not None else self.paths["kernel"]
+        actual_adt = adt if adt is not None else self.paths["adt"]
+        try:
+            derived = _device_derived_params(
+                actual_root, chain_meta, actual_kernel, actual_adt
+            )
+            xnu_virt_base = derived["xnu_virt_base"]
+            xnu_top = derived["xnu_top_of_kernel_data"]
+            xnu_entry_offset = derived["xnu_entry_offset"]
+        except Exception:  # noqa: BLE001 - failure-path CLI tests exercise errors
+            xnu_virt_base = XNU_VIRT_BASE
+            xnu_top = XNU_TOP_OF_KERNEL_DATA
+            xnu_entry_offset = XNU_ENTRY_OFFSET
+            try:
+                kimg = layout.parse_kernel_image(actual_kernel.read_bytes())
+                xnu_entry_offset = kimg.entry_offset
+                meta = json.loads(chain_meta.read_text(encoding="utf-8"))
+                facts = layout.parse_board_boot_facts(
+                    tomllib.loads(
+                        (
+                            actual_root / "boards" / "raphael" / "board.toml"
+                        ).read_text(encoding="utf-8")
+                    )
+                )
+                payload_size = (
+                    integrate.STAGE0_PAYLOAD.HEADER_SIZE
+                    + integrate.STAGE0_PAYLOAD.REGION_SIZE * 6
+                )
+                payload_offset = layout.align_up(
+                    int(meta["symbols"]["static_span_end_offset"], 16),
+                    facts.page_size,
+                )
+                kernel_base = IMAGE_BASE + layout.align_up(
+                    payload_offset + payload_size, facts.page_size
+                )
+                xnu_virt_base = kimg.text_vmaddr - (
+                    kernel_base - facts.dram_base
+                )
+                xnu_top = facts.dram_base + facts.xnu_owned_size
+            except Exception:  # noqa: BLE001
+                pass
         args = [
             sys.executable,
             str(BUILD),
@@ -672,13 +1168,13 @@ class DeviceFixture(unittest.TestCase):
             "--target",
             "device",
             "--root",
-            str(root if root is not None else self.root),
+            str(actual_root),
             "--profile",
             profile,
             "--kernel",
-            str(kernel if kernel is not None else self.paths["kernel"]),
+            str(actual_kernel),
             "--adt",
-            str(adt if adt is not None else self.paths["adt"]),
+            str(actual_adt),
             "--boot-chain",
             str(chain_bin),
             "--boot-chain-meta",
@@ -686,11 +1182,11 @@ class DeviceFixture(unittest.TestCase):
             "--image-base",
             hex(IMAGE_BASE),
             "--xnu-virt-base",
-            hex(XNU_VIRT_BASE),
+            hex(xnu_virt_base),
             "--xnu-top-of-kernel-data",
-            hex(XNU_TOP_OF_KERNEL_DATA),
+            hex(xnu_top),
             "--xnu-entry-offset",
-            hex(XNU_ENTRY_OFFSET),
+            hex(xnu_entry_offset),
             "--output",
             str(output),
         ]
@@ -771,9 +1267,10 @@ class BootDeviceChainBuildTest(DeviceFixture):
         entry_offset = int(meta["symbols"]["entry_offset"], 16)
         stage1_offset = int(meta["symbols"]["stage1_offset"], 16)
         span_end = int(meta["symbols"]["static_span_end_offset"], 16)
+        header_end = layout.DEVICE_HEADER_OFFSET + layout.DEVICE_HEADER_SIZE
         self.assertEqual(meta["symbols"]["static_file_size"], len(chain))
-        self.assertGreaterEqual(entry_offset, 0xA0)
-        self.assertGreaterEqual(stage1_offset, 0xA0)
+        self.assertGreaterEqual(entry_offset, header_end)
+        self.assertGreaterEqual(stage1_offset, header_end)
         self.assertLess(entry_offset, len(chain))
         self.assertLess(stage1_offset, len(chain))
         self.assertGreaterEqual(span_end, len(chain))
@@ -784,7 +1281,9 @@ class BootDeviceChainBuildTest(DeviceFixture):
         self.assertEqual(
             layout.branch_target_offset(arm64.code0), entry_offset
         )
-        self.assertEqual(chain[0x40:0xA0], b"\0" * 96)
+        self.assertEqual(
+            chain[layout.DEVICE_HEADER_OFFSET:header_end], b"\0" * layout.DEVICE_HEADER_SIZE
+        )
 
         elf = (first / "raphael_device_chain.elf").read_bytes()
         is_64, is_le, e_type, e_machine, e_entry = _elf_header(elf)
@@ -800,6 +1299,7 @@ class BootDeviceChainBuildTest(DeviceFixture):
             "raphael_device_stage1_prepare",
             "raphael_device_stage1_enter",
             "raphael_device_validate_header",
+            "raphael_device_handoff_storage",
             "raphael_stage0_arch_jump",
             "raphael_darwin_arch_jump_xnu",
             "raphael_device_image_header_blob",
@@ -907,15 +1407,67 @@ class BootDeviceChainBuildTest(DeviceFixture):
                 "    }\n",
             ),
             (
-                "image past top_of_kernel_data accepted",
-                "    if (header->image_load_base < header->xnu_phys_base ||\n"
-                "        header->image_load_base + header->image_size >\n"
-                "            header->xnu_phys_base + header->xnu_mem_size ||\n"
-                "        header->image_load_base + header->image_size >\n"
-                "            header->xnu_top_of_kernel_data) {\n"
+                "kernel entry outside flattened kernel accepted",
+                "    if (header->kernel_entry == 0u ||\n"
+                "        header->kernel_entry < header->kernel_base ||\n"
+                "        header->kernel_entry >= kernel_end ||\n"
+                "        header->kernel_entry >= header->xnu_top_of_kernel_data) {\n"
                 "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
                 "    }\n",
-                "    if (header->image_load_base < header->xnu_phys_base) {\n"
+                "    if (header->kernel_entry == 0u ||\n"
+                "        header->kernel_entry < header->kernel_base ||\n"
+                "        header->kernel_entry >= header->xnu_top_of_kernel_data) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+            ),
+            (
+                "xnu start.s kernel_text_vmaddr relation checked",
+                "    if (expected_text_vmaddr < header->xnu_virt_base ||\n"
+                "        expected_text_vmaddr != header->kernel_text_vmaddr) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "    if (expected_text_vmaddr < header->xnu_virt_base) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+            ),
+            (
+                "handoff storage must follow kernel_end",
+                "    if (handoff_base < kernel_end ||\n"
+                "        handoff_end > header->xnu_top_of_kernel_data ||\n"
+                "        handoff_end > phys_end) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "    if (handoff_end > header->xnu_top_of_kernel_data ||\n"
+                "        handoff_end > phys_end) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+            ),
+            (
+                "handoff storage minimum state size checked",
+                "    if (header->xnu_handoff_offset == 0u ||\n"
+                "        header->xnu_handoff_size <\n"
+                "            (uint64_t)sizeof(raphael_device_stage1_state_t) ||\n",
+                "    if (header->xnu_handoff_offset == 0u ||\n",
+            ),
+            (
+                "handoff storage pointer uses header offset",
+                "    *out_storage = (raphael_device_stage1_state_t *)(uintptr_t)(\n"
+                "        header->image_load_base + header->xnu_handoff_offset);\n",
+                "    *out_storage = (raphael_device_stage1_state_t *)(uintptr_t)(\n"
+                "        header->image_load_base);\n",
+            ),
+            (
+                "ADT must be at or after kernel_end",
+                "    if (adt_phys < kernel_end || adt_phys < header->xnu_phys_base ||\n",
+                "    if (adt_phys < header->xnu_phys_base ||\n",
+            ),
+            (
+                "RESERVED boot_args memory-map region required",
+                "    if (!found_kernel || !found_adt || !found_handoff) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "    if (!found_kernel || !found_adt) {\n"
+                "        (void)found_handoff;\n"
                 "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
                 "    }\n",
             ),
@@ -985,6 +1537,16 @@ class BootDeviceIntegrateTest(DeviceFixture):
         self.chain_bin = chain_dir / "raphael_device_chain.bin"
         self.chain_meta = chain_dir / "raphael_device_chain.json"
         self.meta = json.loads(self.chain_meta.read_text(encoding="utf-8"))
+        self.derived = _device_derived_params(
+            self.root,
+            self.chain_meta,
+            self.paths["kernel"],
+            self.paths["adt"],
+        )
+        self.plan = self.derived["plan"]
+        self.xnu_virt_base = self.derived["xnu_virt_base"]
+        self.xnu_top_of_kernel_data = self.derived["xnu_top_of_kernel_data"]
+        self.xnu_entry_offset = self.derived["xnu_entry_offset"]
 
     def _build(self, out: Path, **kwargs) -> subprocess.CompletedProcess:
         return self.build_device_image(
@@ -1065,6 +1627,22 @@ class BootDeviceIntegrateTest(DeviceFixture):
         self.assertEqual(
             manifest["kernel"]["sha256"], _sha256(self.kernel_bytes)
         )
+        flattened = manifest["kernel"]["flattened"]
+        self.assertEqual(flattened["size"], len(self.kernel_flat))
+        self.assertEqual(flattened["sha256"], _sha256(self.kernel_flat))
+        self.assertEqual(
+            flattened["entry_offset"], hex(self.kernel_image.entry_offset)
+        )
+        self.assertEqual(flattened["entry_va"], hex(self.kernel_image.entry_va))
+        self.assertEqual(
+            flattened["text_vmaddr"], hex(self.kernel_image.text_vmaddr)
+        )
+        self.assertEqual(flattened["entry_source"], "lc_unixthread")
+        self.assertGreaterEqual(len(flattened["segments"]), 3)
+        self.assertEqual(
+            _sha256(self.kernel_flat), _sha256(self.kernel_image.flattened)
+        )
+        self.assertNotEqual(self.kernel_flat, self.kernel_bytes)
         self.assertEqual(manifest["adt"]["size"], len(self.boot_adt_bytes))
         self.assertEqual(manifest["adt"]["sha256"], _sha256(self.boot_adt_bytes))
         self.assertEqual(
@@ -1107,80 +1685,99 @@ class BootDeviceIntegrateTest(DeviceFixture):
         entry_offset = int(self.meta["symbols"]["entry_offset"], 16)
         stage1_offset = int(self.meta["symbols"]["stage1_offset"], 16)
         stage1_entry = IMAGE_BASE + stage1_offset
-        plan = layout.plan_layout(
-            layout.parse_board_boot_facts(
-                tomllib.loads(
-                    (self.root / "boards/raphael/board.toml").read_text(
-                        encoding="utf-8"
-                    )
-                )
-            ),
-            chain_size=len(self.chain_bin.read_bytes()),
-            chain_span_end=int(
-                self.meta["symbols"]["static_span_end_offset"], 16
-            ),
-            payload_size=manifest["device_image"]["layout"]["payload"]["size"],
-            adt_size=len(self.boot_adt_bytes),
-            kernel_size=len(self.kernel_bytes),
-            image_base=IMAGE_BASE,
-            entry_offset=entry_offset,
-            stage1_offset=stage1_offset,
-            xnu_virt_base=XNU_VIRT_BASE,
-            xnu_top_of_kernel_data=XNU_TOP_OF_KERNEL_DATA,
-            xnu_mem_size=0x10000000,
-            xnu_mem_size_actual=0,
-            xnu_boot_flags=0,
-            xnu_entry_offset=XNU_ENTRY_OFFSET,
-        )
-        self.assertEqual(device_image["layout"]["image_load_base"], hex(IMAGE_BASE))
-        self.assertEqual(device_image["layout"]["image_size"], plan.image_size)
-        self.assertEqual(device_image["layout"]["entry_offset"], hex(entry_offset))
-        self.assertEqual(device_image["layout"]["stage1_offset"], hex(stage1_offset))
-        self.assertEqual(device_image["layout"]["stage1_entry"], hex(stage1_entry))
+        plan = self.plan
+        self.assertEqual(plan.payload_size, manifest["device_image"]["layout"]["payload"]["size"])
+        layout_manifest = device_image["layout"]
+        self.assertEqual(layout_manifest["image_load_base"], hex(IMAGE_BASE))
+        self.assertEqual(layout_manifest["image_size"], plan.image_size)
+        self.assertEqual(layout_manifest["entry_offset"], hex(entry_offset))
+        self.assertEqual(layout_manifest["stage1_offset"], hex(stage1_offset))
+        self.assertEqual(layout_manifest["stage1_entry"], hex(stage1_entry))
         self.assertEqual(
-            device_image["layout"]["payload"]["offset"],
-            hex(plan.payload_offset),
+            layout_manifest["payload"]["offset"], hex(plan.payload_offset)
         )
         self.assertEqual(
-            device_image["layout"]["payload"]["next_entry"],
-            hex(stage1_entry),
+            layout_manifest["payload"]["next_entry"], hex(stage1_entry)
+        )
+        self.assertEqual(layout_manifest["adt"]["base"], hex(plan.adt_base))
+        self.assertEqual(layout_manifest["adt"]["offset"], hex(plan.adt_offset))
+        self.assertEqual(layout_manifest["adt"]["region_size"], plan.adt_region_size)
+        self.assertEqual(
+            layout_manifest["kernel"]["base"], hex(plan.kernel_base)
         )
         self.assertEqual(
-            device_image["layout"]["adt"]["base"], hex(plan.adt_base)
+            layout_manifest["kernel"]["offset"], hex(plan.kernel_offset)
         )
         self.assertEqual(
-            device_image["layout"]["adt"]["offset"], hex(plan.adt_offset)
+            layout_manifest["kernel"]["size"], len(self.kernel_flat)
         )
         self.assertEqual(
-            device_image["layout"]["kernel"]["base"], hex(plan.kernel_base)
+            layout_manifest["kernel"]["region_size"], plan.kernel_region_size
         )
         self.assertEqual(
-            device_image["layout"]["kernel"]["offset"], hex(plan.kernel_offset)
+            layout_manifest["kernel"]["entry"], hex(plan.kernel_entry)
         )
         self.assertEqual(
-            device_image["layout"]["kernel"]["entry"], hex(plan.kernel_entry)
+            layout_manifest["kernel"]["entry_offset"],
+            hex(self.kernel_image.entry_offset),
         )
         self.assertEqual(
-            device_image["layout"]["kernel"]["entry_offset"],
-            hex(XNU_ENTRY_OFFSET),
+            layout_manifest["kernel"]["text_vmaddr"],
+            hex(self.kernel_image.text_vmaddr),
         )
         self.assertEqual(
-            device_image["layout"]["xnu"],
+            layout_manifest["kernel"]["raw_sha256"], _sha256(self.kernel_bytes)
+        )
+        self.assertEqual(
+            layout_manifest["kernel"]["raw_size"], len(self.kernel_bytes)
+        )
+        self.assertEqual(
+            layout_manifest["kernel"]["sha256"], _sha256(self.kernel_flat)
+        )
+        self.assertEqual(
+            layout_manifest["handoff"],
             {
-                "virt_base": hex(XNU_VIRT_BASE),
-                "phys_base": hex(PHYS_BASE),
-                "mem_size": "0x10000000",
-                "mem_size_actual": "0x0",
-                "top_of_kernel_data": hex(XNU_TOP_OF_KERNEL_DATA),
-                "boot_flags": "0x0",
+                "offset": hex(plan.handoff_offset),
+                "base": hex(plan.handoff_base),
+                "size": plan.handoff_size,
+                "region_end": hex(plan.handoff_end),
             },
         )
         self.assertEqual(
-            device_image["layout"]["memory_map"],
+            layout_manifest["xnu"],
+            {
+                "virt_base": hex(self.xnu_virt_base),
+                "phys_base": hex(PHYS_BASE),
+                "mem_size": "0x10000000",
+                "mem_size_actual": "0x0",
+                "top_of_kernel_data": hex(self.xnu_top_of_kernel_data),
+                "boot_flags": "0x0",
+                "kernel_text_vmaddr": hex(self.kernel_image.text_vmaddr),
+                "bootstrap_kva_start": hex(plan.bootstrap_kva_start),
+                "bootstrap_phys_start": hex(plan.bootstrap_phys_start),
+                "bootstrap_phys_end": hex(plan.bootstrap_phys_end),
+                "end_kern_phys": hex(plan.end_kern_phys),
+                "end_kern_kva": hex(plan.end_kern_kva),
+                "device_tree_phys": hex(plan.device_tree_phys),
+                "device_tree_kva": hex(plan.device_tree_kva),
+                "device_tree_length": len(self.boot_adt_bytes),
+                "boot_args_phys": hex(plan.boot_args_phys),
+                "boot_args_kva": hex(plan.boot_args_kva),
+                "boot_args_region_end": hex(plan.handoff_end),
+            },
+        )
+        self.assertEqual(
+            layout_manifest["memory_map"],
             [
                 {"base": hex(r.base), "size": hex(r.size), "kind": r.kind}
                 for r in plan.regions
             ],
+        )
+        self.assertGreaterEqual(plan.adt_base, plan.kernel_base + plan.kernel_region_size)
+        self.assertGreaterEqual(plan.handoff_base, plan.kernel_base + plan.kernel_region_size)
+        self.assertGreaterEqual(
+            int(layout_manifest["xnu"]["boot_args_kva"], 16),
+            int(layout_manifest["xnu"]["bootstrap_kva_start"], 16),
         )
 
         parsed_image = integrate.BOOTIMG.validate_boot_image(
@@ -1224,10 +1821,15 @@ class BootDeviceIntegrateTest(DeviceFixture):
         self.assertEqual(flat_header.image_size, len(flat))
         self.assertEqual(flat_header.payload_offset, plan.payload_offset)
         self.assertEqual(flat_header.kernel_entry, plan.kernel_entry)
-        self.assertEqual(flat_header.xnu_virt_base, XNU_VIRT_BASE)
+        self.assertEqual(flat_header.xnu_virt_base, self.xnu_virt_base)
         self.assertEqual(flat_header.xnu_phys_base, PHYS_BASE)
         self.assertEqual(flat_header.xnu_mem_size, 0x10000000)
-        self.assertEqual(flat_header.xnu_top_of_kernel_data, XNU_TOP_OF_KERNEL_DATA)
+        self.assertEqual(flat_header.xnu_top_of_kernel_data, self.xnu_top_of_kernel_data)
+        self.assertEqual(flat_header.kernel_base, plan.kernel_base)
+        self.assertEqual(flat_header.kernel_region_size, plan.kernel_region_size)
+        self.assertEqual(flat_header.kernel_text_vmaddr, self.kernel_image.text_vmaddr)
+        self.assertEqual(flat_header.xnu_handoff_offset, plan.handoff_offset)
+        self.assertEqual(flat_header.xnu_handoff_size, plan.handoff_size)
         payload_bytes = flat[
             plan.payload_offset:plan.payload_offset + plan.payload_size
         ]
@@ -1255,8 +1857,14 @@ class BootDeviceIntegrateTest(DeviceFixture):
             self.boot_adt_bytes,
         )
         self.assertEqual(
-            flat[plan.kernel_offset:plan.kernel_offset + len(self.kernel_bytes)],
-            self.kernel_bytes,
+            flat[plan.kernel_offset:plan.kernel_offset + len(self.kernel_flat)],
+            self.kernel_flat,
+        )
+        self.assertEqual(
+            flat[
+                plan.handoff_offset:plan.handoff_offset + plan.handoff_size
+            ],
+            b"\0" * plan.handoff_size,
         )
         reconstructed = bytearray(flat[: device_image["layout"]["static_file_size"]])
         struct.pack_into(
@@ -1265,7 +1873,10 @@ class BootDeviceIntegrateTest(DeviceFixture):
             16,
             int(device_image["layout"]["image_size_placeholder"], 16),
         )
-        reconstructed[0x40:0xA0] = b"\0" * 96
+        reconstructed[
+            layout.DEVICE_HEADER_OFFSET:
+            layout.DEVICE_HEADER_OFFSET + layout.DEVICE_HEADER_SIZE
+        ] = b"\0" * layout.DEVICE_HEADER_SIZE
         self.assertEqual(
             _sha256(bytes(reconstructed)),
             manifest["components"]["boot_chain"]["sha256"],
@@ -1565,6 +2176,116 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 ("device_image", "layout", "xnu", "boot_flags"),
                 "0x1",
             ),
+            (
+                "flattened size",
+                ("kernel", "flattened", "size"),
+                manifest["kernel"]["flattened"]["size"] + 1,
+            ),
+            (
+                "flattened sha256",
+                ("kernel", "flattened", "sha256"),
+                "0" * 64,
+            ),
+            (
+                "flattened entry offset",
+                ("kernel", "flattened", "entry_offset"),
+                "0x200",
+            ),
+            (
+                "flattened entry va",
+                ("kernel", "flattened", "entry_va"),
+                "0x0",
+            ),
+            (
+                "flattened entry source",
+                ("kernel", "flattened", "entry_source"),
+                "stub",
+            ),
+            (
+                "flattened text vmaddr",
+                ("kernel", "flattened", "text_vmaddr"),
+                "0x0",
+            ),
+            (
+                "flattened segments empty",
+                ("kernel", "flattened", "segments"),
+                [],
+            ),
+            (
+                "flattened __TEXT mapped flag",
+                ("kernel", "flattened", "segments", 0, "mapped"),
+                False,
+            ),
+            (
+                "layout kernel raw sha",
+                ("device_image", "layout", "kernel", "raw_sha256"),
+                "0" * 64,
+            ),
+            (
+                "layout kernel raw size",
+                ("device_image", "layout", "kernel", "raw_size"),
+                manifest["device_image"]["layout"]["kernel"]["raw_size"] + 1,
+            ),
+            (
+                "layout kernel text vmaddr",
+                ("device_image", "layout", "kernel", "text_vmaddr"),
+                "0x0",
+            ),
+            (
+                "layout handoff offset",
+                ("device_image", "layout", "handoff", "offset"),
+                "0x1000",
+            ),
+            (
+                "layout handoff base",
+                ("device_image", "layout", "handoff", "base"),
+                "0x80080000",
+            ),
+            (
+                "layout handoff size",
+                ("device_image", "layout", "handoff", "size"),
+                manifest["device_image"]["layout"]["handoff"]["size"] + 4096,
+            ),
+            (
+                "layout handoff region end",
+                ("device_image", "layout", "handoff", "region_end"),
+                "0x80080000",
+            ),
+            (
+                "layout xnu kernel text vmaddr",
+                ("device_image", "layout", "xnu", "kernel_text_vmaddr"),
+                "0x0",
+            ),
+            (
+                "layout xnu bootstrap kva start",
+                ("device_image", "layout", "xnu", "bootstrap_kva_start"),
+                "0x0",
+            ),
+            (
+                "layout xnu end kern kva",
+                ("device_image", "layout", "xnu", "end_kern_kva"),
+                "0x0",
+            ),
+            (
+                "layout xnu device tree kva",
+                ("device_image", "layout", "xnu", "device_tree_kva"),
+                "0x0",
+            ),
+            (
+                "layout xnu boot args phys",
+                ("device_image", "layout", "xnu", "boot_args_phys"),
+                "0x80080000",
+            ),
+            (
+                "layout xnu boot args kva",
+                ("device_image", "layout", "xnu", "boot_args_kva"),
+                "0x0",
+            ),
+            (
+                "layout xnu device tree length",
+                ("device_image", "layout", "xnu", "device_tree_length"),
+                manifest["device_image"]["layout"]["xnu"]["device_tree_length"] + 1,
+            ),
         ]
         for label, path, value in mutations:
             with self.subTest(mutation=label):
@@ -1585,6 +2306,8 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 "size", hex(int(regions[0]["size"], 16) + 1)
             )),
             ("missing", lambda regions: regions.pop()),
+            ("missing boot_args reserved", lambda regions: regions.pop(4)),
+            ("reserved kind", lambda regions: regions[4].__setitem__("kind", 0)),
             ("extra", lambda regions: regions.append({"base": "0x1000", "size": "0x1000", "kind": 0})),
         ):
             with self.subTest(mutation=f"memory_map {label}"):
@@ -1749,6 +2472,49 @@ class BootDeviceIntegrateTest(DeviceFixture):
         cp = self._build(out, adt=bad_adt)
         self.assertEqual(cp.returncode, 1)
         self.assertIn("ADT validation failed", cp.stderr)
+        self.assertFalse(out.exists())
+
+        bad_kernel = self.inputs / "bad-kernel.macho"
+        bad_kernel.write_bytes(b"RAW-KERNEL-TEXT-NOT-MACH-O")
+        out = self.root / "artifacts" / "bad-kernel"
+        cp = self._build(out, kernel=bad_kernel)
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("kernel Mach-O invalid", cp.stderr)
+        self.assertFalse(out.exists())
+
+        out = self.root / "artifacts" / "bad-entry-offset"
+        cp = self._build(
+            out, overrides={"--xnu-entry-offset": hex(0x200)}
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn(
+            "--xnu-entry-offset does not match kernel Mach-O entry offset",
+            cp.stderr,
+        )
+        self.assertFalse(out.exists())
+
+        out = self.root / "artifacts" / "bad-virt-base"
+        cp = self._build(
+            out, overrides={"--xnu-virt-base": "0xfffffe0006f47000"}
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("xnu_virt_base + (kernel_base - phys_base)", cp.stderr)
+        self.assertFalse(out.exists())
+
+        out = self.root / "artifacts" / "bad-top"
+        cp = self._build(
+            out,
+            overrides={
+                "--xnu-top-of-kernel-data": hex(
+                    self.plan.kernel_base + self.plan.kernel_region_size
+                )
+            },
+        )
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn(
+            "xnu_top_of_kernel_data must be >= the end of the device image",
+            cp.stderr,
+        )
         self.assertFalse(out.exists())
 
         # Metadata tampering: chain byte, image base, board/config hashes.

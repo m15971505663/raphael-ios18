@@ -27,15 +27,21 @@
 #define TEST_TOP_OF_KERNEL_DATA ((uint64_t)0x80100000u)
 #define TEST_VIRT_BASE ((uint64_t)0xfffffe0007000000u)
 #define TEST_BOOT_FLAGS ((uint64_t)0x3u)
-#define TEST_IMAGE_SIZE ((uint64_t)0x6000u)
+#define TEST_IMAGE_SIZE ((uint64_t)0x7000u)
 #define TEST_PAYLOAD_OFFSET ((uint64_t)0x2000u)
-#define TEST_ADT_BASE ((uint64_t)0x80084000u)
-#define TEST_ADT_SIZE ((uint64_t)0x1000u)
-#define TEST_KERNEL_BASE ((uint64_t)0x80085000u)
+#define TEST_KERNEL_BASE ((uint64_t)0x80083000u)
 #define TEST_KERNEL_REGION_SIZE ((uint64_t)0x1000u)
 #define TEST_KERNEL_ENTRY (TEST_KERNEL_BASE + 0x100u)
+#define TEST_KERNEL_TEXT_VMADDR \
+    (TEST_VIRT_BASE + (TEST_KERNEL_BASE - TEST_PHYS_BASE))
+#define TEST_ADT_BASE ((uint64_t)0x80084000u)
+#define TEST_ADT_SIZE ((uint64_t)0x1000u)
+#define TEST_HANDOFF_OFFSET ((uint64_t)0x5000u)
+#define TEST_HANDOFF_BASE ((uint64_t)0x80085000u)
+#define TEST_HANDOFF_SIZE ((uint64_t)0x2000u)
+#define TEST_HANDOFF_END ((uint64_t)0x80087000u)
 #define TEST_STAGE1_ENTRY (TEST_IMAGE_BASE + 0x80u)
-#define TEST_PAYLOAD_REGIONS 4u
+#define TEST_PAYLOAD_REGIONS 5u
 #define TEST_PAYLOAD_SIZE \
     ((uint32_t)(sizeof(raphael_stage0_payload_header_t) + \
                 TEST_PAYLOAD_REGIONS * sizeof(raphael_boot_memory_region_t)))
@@ -139,6 +145,11 @@ static void make_header(raphael_device_image_header_t *header)
     header->xnu_mem_size_actual = TEST_MEM_SIZE_ACTUAL;
     header->xnu_top_of_kernel_data = TEST_TOP_OF_KERNEL_DATA;
     header->xnu_boot_flags = TEST_BOOT_FLAGS;
+    header->kernel_base = TEST_KERNEL_BASE;
+    header->kernel_region_size = TEST_KERNEL_REGION_SIZE;
+    header->kernel_text_vmaddr = TEST_KERNEL_TEXT_VMADDR;
+    header->xnu_handoff_offset = TEST_HANDOFF_OFFSET;
+    header->xnu_handoff_size = TEST_HANDOFF_SIZE;
 }
 
 static raphael_stage0_payload_header_t *
@@ -183,17 +194,20 @@ static uint32_t build_payload(uint8_t payload[256],
     header->reserved = 0u;
 
     regions[0].base = TEST_IMAGE_BASE;
-    regions[0].size = TEST_ADT_BASE - TEST_IMAGE_BASE;
+    regions[0].size = TEST_KERNEL_BASE - TEST_IMAGE_BASE;
     regions[0].kind = RAPHAEL_BOOT_MEMORY_BOOTLOADER;
-    regions[1].base = TEST_ADT_BASE;
-    regions[1].size = TEST_ADT_SIZE;
-    regions[1].kind = RAPHAEL_BOOT_MEMORY_ADT;
-    regions[2].base = TEST_KERNEL_BASE;
-    regions[2].size = TEST_KERNEL_REGION_SIZE;
-    regions[2].kind = RAPHAEL_BOOT_MEMORY_KERNEL;
-    regions[3].base = 0x80090000u;
-    regions[3].size = 0x1000u;
-    regions[3].kind = RAPHAEL_BOOT_MEMORY_USABLE;
+    regions[1].base = TEST_KERNEL_BASE;
+    regions[1].size = TEST_KERNEL_REGION_SIZE;
+    regions[1].kind = RAPHAEL_BOOT_MEMORY_KERNEL;
+    regions[2].base = TEST_ADT_BASE;
+    regions[2].size = TEST_ADT_SIZE;
+    regions[2].kind = RAPHAEL_BOOT_MEMORY_ADT;
+    regions[3].base = TEST_HANDOFF_BASE;
+    regions[3].size = TEST_HANDOFF_SIZE;
+    regions[3].kind = RAPHAEL_BOOT_MEMORY_RESERVED;
+    regions[4].base = TEST_HANDOFF_END;
+    regions[4].size = 0x1000u;
+    regions[4].kind = RAPHAEL_BOOT_MEMORY_USABLE;
     return TEST_PAYLOAD_SIZE;
 }
 
@@ -266,7 +280,7 @@ static void test_header_validation(void)
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "bad device header magic must be rejected");
     make_header(&header);
-    header.version = 2u;
+    header.version = RAPHAEL_DEVICE_IMAGE_VERSION + 1u;
     check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
               RAPHAEL_BOOT_ERR_BAD_VERSION,
           "bad device header version must return BAD_VERSION");
@@ -370,6 +384,64 @@ static void test_header_validation(void)
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "zero kernel entry must be rejected");
 
+    /* T-M1-27 post-kernel layout / XNU bootstrap mapping invariants. */
+    make_header(&header);
+    header.kernel_base = 0u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "zero kernel base must be rejected");
+    make_header(&header);
+    header.kernel_base = TEST_IMAGE_BASE + TEST_PAYLOAD_OFFSET;
+    header.kernel_text_vmaddr =
+        TEST_VIRT_BASE + (header.kernel_base - TEST_PHYS_BASE);
+    header.kernel_entry = header.kernel_base + 0x100u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "kernel overlapping the payload must be rejected");
+    make_header(&header);
+    header.kernel_entry = TEST_KERNEL_BASE + TEST_KERNEL_REGION_SIZE;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "kernel entry outside the flattened kernel region must be rejected");
+    make_header(&header);
+    header.kernel_text_vmaddr = TEST_VIRT_BASE + 0x123000u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "kernel_text_vmaddr inconsistent with XNU start.s KVA base must be rejected");
+    make_header(&header);
+    header.kernel_base = TEST_PHYS_BASE - 0x1000u;
+    header.kernel_text_vmaddr = TEST_VIRT_BASE;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "kernel base below xnu phys base must be rejected");
+    make_header(&header);
+    header.kernel_region_size = 0x3000u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "kernel region overlapping ADT/handoff must be rejected");
+    make_header(&header);
+    header.xnu_handoff_offset = TEST_HANDOFF_OFFSET + 4u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "misaligned xnu_handoff_offset must be rejected");
+    make_header(&header);
+    header.xnu_handoff_size = 8u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "xnu_handoff_size smaller than stage1 state must be rejected");
+    make_header(&header);
+    header.xnu_handoff_offset = TEST_IMAGE_SIZE - TEST_HANDOFF_SIZE + 8u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "handoff storage extending past image_size must be rejected");
+    make_header(&header);
+    header.xnu_handoff_offset = 0x3000u;
+    header.xnu_handoff_size = TEST_IMAGE_SIZE - 0x3000u;
+    header.image_size = TEST_IMAGE_SIZE;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "handoff storage overlapping the kernel region must be rejected");
+
     make_header(&header);
     header.image_load_base = 0u;
     header.payload_offset = 0x10u;
@@ -391,7 +463,34 @@ static void test_stage1_prepare_success(void)
     raphael_boot_result_t status;
     raphael_boot_profile_t saved_profiles[3];
 
+    raphael_device_stage1_state_t *storage = NULL;
+
     make_header(&header);
+    check(raphael_device_handoff_storage(&header, &storage) ==
+              RAPHAEL_BOOT_OK &&
+              (uint64_t)(uintptr_t)storage == TEST_HANDOFF_BASE,
+          "handoff storage must resolve to image_base + xnu_handoff_offset");
+    check(offsetof(raphael_device_stage1_state_t, xnu_prepared) == 0u &&
+              (uintptr_t)&g_state.xnu_prepared.boot_args ==
+                  (uintptr_t)&g_state,
+          "boot_args must start at offset 0 of post-kernel handoff storage");
+    storage = (raphael_device_stage1_state_t *)(uintptr_t)0x1234u;
+    check(raphael_device_handoff_storage(NULL, &storage) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT &&
+              (uint64_t)(uintptr_t)storage == 0x1234u,
+          "NULL header handoff storage lookup must fail without writing output");
+    check(raphael_device_handoff_storage(&header, NULL) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "NULL handoff storage output must return INVALID_ARGUMENT");
+    {
+        raphael_device_image_header_t bad = header;
+        bad.kernel_text_vmaddr ^= 0x1000u;
+        storage = (raphael_device_stage1_state_t *)(uintptr_t)0x1234u;
+        check(raphael_device_handoff_storage(&bad, &storage) !=
+                  RAPHAEL_BOOT_OK &&
+                  (uint64_t)(uintptr_t)storage == 0x1234u,
+              "invalid layout must fail handoff storage lookup untouched");
+    }
     memcpy(saved_profiles, g_profiles, sizeof g_profiles);
     check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
                        &g_context),
@@ -577,7 +676,7 @@ static void test_stage1_prepare_failures(void)
     raphael_boot_config_t config = make_boot_config();
     raphael_boot_handoff_t bad_handoff;
     raphael_boot_request_t bad_request;
-    raphael_boot_memory_region_t overlap_regions[4];
+    raphael_boot_memory_region_t overlap_regions[5];
 
     make_header(&header);
     check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
@@ -713,6 +812,50 @@ static void test_stage1_prepare_failures(void)
           "misaligned memory-map region must return BAD_ALIGNMENT");
     check(pattern_intact(&g_state, sizeof g_state, 0xA5),
           "memory-map failures must leave out_state untouched");
+
+    /* Layout/mapping cross-check failures (T-M1-27). */
+    memcpy(overlap_regions, payload_regions(g_payload),
+           sizeof overlap_regions);
+    overlap_regions[3].kind = RAPHAEL_BOOT_MEMORY_USABLE;
+    bad_handoff = g_context.handoff;
+    bad_handoff.memory_map.regions = overlap_regions;
+    check(raphael_device_stage1_prepare(&header, &bad_handoff,
+                                        &g_context.request, &menu, &config,
+                                        &g_state) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "memory map without RESERVED boot_args region must be rejected");
+    check(pattern_intact(&g_state, sizeof g_state, 0xA5),
+          "missing RESERVED region must leave out_state untouched");
+    memcpy(overlap_regions, payload_regions(g_payload),
+           sizeof overlap_regions);
+    overlap_regions[1].kind = RAPHAEL_BOOT_MEMORY_RESERVED;
+    bad_handoff = g_context.handoff;
+    bad_handoff.memory_map.regions = overlap_regions;
+    check(raphael_device_stage1_prepare(&header, &bad_handoff,
+                                        &g_context.request, &menu, &config,
+                                        &g_state) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "memory map without KERNEL region must be rejected");
+    check(pattern_intact(&g_state, sizeof g_state, 0xA5),
+          "missing KERNEL region must leave out_state untouched");
+
+    /* ADT below kernel_end must fail even when darwin window checks pass. */
+    memcpy(overlap_regions, payload_regions(g_payload),
+           sizeof overlap_regions);
+    overlap_regions[0].size = 0x2000u;
+    overlap_regions[2].base = 0x80082000u;
+    overlap_regions[2].size = 0x1000u;
+    bad_handoff = g_context.handoff;
+    bad_handoff.memory_map.regions = overlap_regions;
+    bad_handoff.adt.base = (const void *)(uintptr_t)0x80082000u;
+    bad_handoff.adt.size = TEST_ADT_SIZE;
+    check(raphael_device_stage1_prepare(&header, &bad_handoff,
+                                        &g_context.request, &menu, &config,
+                                        &g_state) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "ADT below kernel_end must be rejected by layout mapping checks");
+    check(pattern_intact(&g_state, sizeof g_state, 0xA5),
+          "ADT-below-kernel failure must leave out_state untouched");
 
     /* Menu and DarwinLoader failures propagate with untouched output. */
     {

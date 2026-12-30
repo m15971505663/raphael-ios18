@@ -21,8 +21,6 @@ static const raphael_boot_config_t device_boot_config =
 
 static _Alignas(RAPHAEL_BOOT_HANDOFF_ALIGN)
     raphael_stage0_context_t device_stage0_context;
-static _Alignas(RAPHAEL_BOOT_HANDOFF_ALIGN)
-    raphael_device_stage1_state_t device_stage1_storage;
 static const raphael_device_image_header_t *device_header;
 static int64_t device_stage1_status = RAPHAEL_BOOT_ERR_INVALID_CONFIG;
 
@@ -36,12 +34,17 @@ static int64_t device_stage1_status = RAPHAEL_BOOT_ERR_INVALID_CONFIG;
 void raphael_device_stage1(const raphael_boot_handoff_t *handoff,
                            const raphael_boot_request_t *request)
 {
+    raphael_device_stage1_state_t *storage = NULL;
     raphael_boot_result_t status;
 
+    status = raphael_device_handoff_storage(device_header, &storage);
+    if (status != RAPHAEL_BOOT_OK) {
+        device_stage1_status = (int64_t)status;
+        return;
+    }
     status = raphael_device_stage1_enter(
         device_header, handoff, request, &device_menu_config,
-        &device_boot_config, &device_stage1_storage,
-        raphael_darwin_arch_jump_xnu);
+        &device_boot_config, storage, raphael_darwin_arch_jump_xnu);
     if (status != RAPHAEL_BOOT_OK) {
         device_stage1_status = (int64_t)status;
     }
