@@ -19,6 +19,14 @@ SECTIONS
         *(.text.jump)
         *(.text .text.*)
     }
+    /*
+     * VBAR requires 2 KiB alignment (low 11 bits reserved).  Keep the vector
+     * table/handler in a dedicated output section so its alignment does not
+     * pad the entry point at offset 0xc8.
+     */
+    .vectors : ALIGN(2048) {
+        KEEP(*(.vectors))
+    }
     .rodata : {
         *(.rodata .rodata.*)
     }

@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * Host tests for the shared early stage display (T-M1-31).
+ * Host tests for the shared early stage display (T-M1-31, T-M1-32).
  *
  * Catches: board fact drift/overflow, duplicate or wrong stage colors,
  * unbounded framebuffer writes into guard words, invalid view/stage writes
  * that still touch memory, failure stripe overwriting the last stage color,
- * failure stripe clamping/overflow, and board-window capacity cap bugs.
+ * failure stripe clamping/overflow, wrong/missing stage1 failure-reason
+ * colors or failure band, exception pattern not alternating/overwriting the
+ * frame, XNU entry marker not blue, and board-window capacity cap bugs.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -78,8 +80,8 @@ static void test_stage_colors_and_names(void)
 {
     static const uint32_t expected[RAPHAEL_EARLY_STAGE_COUNT] = {
         0xffffffffu, 0xff00ffffu, 0xffffff00u, 0xff00ff00u,
-        0xffff0000u, 0xffff00ffu, 0xff0080ffu, 0xffff0080u,
-        0xff808000u, 0xff0000ffu,
+        0xff80ff80u, 0xffff0000u, 0xffff00ffu, 0xff0080ffu,
+        0xffff0080u, 0xff808000u, 0xff0000ffu,
     };
     unsigned int i;
     unsigned int j;
@@ -107,6 +109,164 @@ static void test_stage_colors_and_names(void)
     check(strcmp(raphael_early_stage_name(RAPHAEL_EARLY_STAGE_COUNT),
                  "unknown") == 0,
           "out-of-range stage name must be unknown");
+}
+
+static void test_failure_reasons(void)
+{
+    static const uint32_t expected[RAPHAEL_EARLY_FAILURE_COUNT] = {
+        0xff00ff00u, 0xff8060a0u, 0xff008060u,
+        0xff800040u, 0xffffa080u, 0xff80c0ffu,
+    };
+    static const char *const names[RAPHAEL_EARLY_FAILURE_COUNT] = {
+        "stage1-handoff", "stage1-validate", "stage1-runtime",
+        "stage1-menu", "stage1-darwin", "stage1-mapping",
+    };
+    unsigned int i;
+    unsigned int j;
+
+    for (i = 0u; i < (unsigned int)RAPHAEL_EARLY_FAILURE_COUNT; i++) {
+        uint32_t color =
+            raphael_early_failure_color((enum raphael_early_failure_reason)i);
+        const char *name =
+            raphael_early_failure_name((enum raphael_early_failure_reason)i);
+
+        check(color == expected[i],
+              "failure reason color drifted from documented map");
+        check(color != 0u && (color >> 24) == 0xffu,
+              "failure reason color must be opaque RGBA8888");
+        check(color != raphael_early_stage_color(
+                             RAPHAEL_EARLY_STAGE_FAILURE),
+              "failure reason base must differ from the red failure band");
+        check(name != NULL && strcmp(name, names[i]) == 0,
+              "failure reason name drifted");
+        for (j = i + 1u; j < (unsigned int)RAPHAEL_EARLY_FAILURE_COUNT; j++) {
+            check(color != raphael_early_failure_color(
+                                (enum raphael_early_failure_reason)j),
+                  "failure reason colors must be unique");
+        }
+        if (i != (unsigned int)RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF) {
+            for (j = 0u; j < (unsigned int)RAPHAEL_EARLY_STAGE_COUNT; j++) {
+                if (j == (unsigned int)RAPHAEL_EARLY_STAGE_FAILURE) {
+                    continue;
+                }
+                check(color != raphael_early_stage_color(
+                                    (enum raphael_early_stage)j),
+                      "failure reason color must differ from stage colors");
+            }
+        }
+    }
+    check(raphael_early_failure_color(RAPHAEL_EARLY_FAILURE_COUNT) == 0u,
+          "out-of-range failure reason color must return 0");
+    check(strcmp(raphael_early_failure_name(RAPHAEL_EARLY_FAILURE_COUNT),
+                 "unknown") == 0,
+          "out-of-range failure reason name must be unknown");
+}
+
+static void test_failure_reason_and_exception_patterns(void)
+{
+    enum {
+        GUARD = 16u,
+        WIDTH = 4u,
+        HEIGHT = 512u,
+        STRIDE = 16u,
+        FRAME_WORDS = (HEIGHT * STRIDE) / 4u,
+        ROW_WORDS = STRIDE / 4u,
+    };
+    uint32_t buffer[GUARD + FRAME_WORDS + GUARD];
+    struct raphael_early_fb_view view;
+    uint32_t *base = &buffer[GUARD];
+    unsigned int reason;
+    uint32_t row;
+    uint32_t index;
+    uint32_t red = raphael_early_stage_color(RAPHAEL_EARLY_STAGE_FAILURE);
+    uint32_t white = raphael_early_stage_color(RAPHAEL_EARLY_STAGE_BOOT_ENTRY);
+
+    for (index = 0u; index < GUARD + FRAME_WORDS + GUARD; index++) {
+        buffer[index] = 0xdeadbeefu;
+    }
+    check(raphael_early_fb_view_init(&view, base, FRAME_WORDS * 4u,
+                                     WIDTH, HEIGHT, STRIDE, 32u,
+                                     RAPHAEL_EARLY_FB_FORMAT) ==
+              RAPHAEL_EARLY_FB_OK,
+          "failure fixture view must initialize");
+
+    for (reason = 0u; reason < (unsigned int)RAPHAEL_EARLY_FAILURE_COUNT;
+         reason++) {
+        const uint32_t base_color =
+            raphael_early_failure_color(
+                (enum raphael_early_failure_reason)reason);
+        check(raphael_early_stage_fail_reason(
+                  &view, (enum raphael_early_failure_reason)reason) ==
+                  RAPHAEL_EARLY_FB_OK,
+              "valid failure reason draw must succeed");
+        for (row = 0u; row < HEIGHT; row++) {
+            uint32_t expected = row < RAPHAEL_EARLY_FB_FAILURE_BAND_ROWS
+                                    ? red
+                                    : base_color;
+            for (index = 0u; index < ROW_WORDS; index++) {
+                if (base[row * ROW_WORDS + index] != expected) {
+                    check(0, "failure reason must paint base color plus top band");
+                    row = HEIGHT;
+                    break;
+                }
+            }
+        }
+        check(guards_intact(buffer, GUARD, FRAME_WORDS, 0xdeadbeefu),
+              "failure reason draw must not touch guard words");
+    }
+
+    /* Invalid reason must fail and write nothing. */
+    for (index = 0u; index < GUARD + FRAME_WORDS + GUARD; index++) {
+        buffer[index] = 0xa5a5a5a5u;
+    }
+    check(raphael_early_stage_fail_reason(
+              &view, RAPHAEL_EARLY_FAILURE_COUNT) ==
+              RAPHAEL_EARLY_FB_ERR_INVALID_REASON,
+          "out-of-range failure reason must be rejected");
+    check(raphael_early_stage_fail_reason(
+              NULL, RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE) ==
+              RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT,
+          "NULL failure reason view must be rejected");
+    check(all_words_equal(buffer, GUARD + FRAME_WORDS + GUARD, 0xa5a5a5a5u),
+          "invalid failure reason draw must write nothing");
+    for (index = 0u; index < GUARD + FRAME_WORDS + GUARD; index++) {
+        buffer[index] = 0xdeadbeefu;
+    }
+
+    /* Exception pattern alternates red/white bands over the whole frame. */
+    check(raphael_early_stage_exception(&view) == RAPHAEL_EARLY_FB_OK,
+          "exception pattern draw must succeed");
+    for (row = 0u; row < HEIGHT; row++) {
+        uint32_t expected =
+            (((row / RAPHAEL_EARLY_FB_FAILURE_BAND_ROWS) & 1u) == 0u)
+                ? red
+                : white;
+        for (index = 0u; index < ROW_WORDS; index++) {
+            if (base[row * ROW_WORDS + index] != expected) {
+                check(0, "exception pattern must alternate red/white bands");
+                row = HEIGHT;
+                break;
+            }
+        }
+    }
+    check(guards_intact(buffer, GUARD, FRAME_WORDS, 0xdeadbeefu),
+          "exception pattern must not touch guard words");
+    check(raphael_early_stage_exception(NULL) ==
+              RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT,
+          "NULL exception view must be rejected");
+
+    /* XNU arm_init entry marker fills the frame blue (XNU_BOOT_ARGS). */
+    check(raphael_early_stage_write_xnu_entry(&view) == RAPHAEL_EARLY_FB_OK,
+          "XNU entry marker must succeed");
+    check(all_words_equal(base, FRAME_WORDS,
+                          raphael_early_stage_color(
+                              RAPHAEL_EARLY_STAGE_XNU_BOOT_ARGS)),
+          "XNU entry marker must fill the frame with XNU_BOOT_ARGS blue");
+    check(guards_intact(buffer, GUARD, FRAME_WORDS, 0xdeadbeefu),
+          "XNU entry marker must not touch guard words");
+    check(raphael_early_stage_write_xnu_entry(NULL) ==
+              RAPHAEL_EARLY_FB_ERR_INVALID_ARGUMENT,
+          "NULL XNU entry view must be rejected");
 }
 
 static void test_generic_view_and_writes(void)
@@ -350,6 +510,8 @@ int main(void)
 {
     test_board_facts();
     test_stage_colors_and_names();
+    test_failure_reasons();
+    test_failure_reason_and_exception_patterns();
     test_generic_view_and_writes();
     test_board_view_bounds();
     if (failures != 0) {

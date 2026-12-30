@@ -170,11 +170,39 @@ raphael_device_handoff_storage(const raphael_device_image_header_t *header,
                                raphael_device_stage1_state_t **out_storage);
 
 /*
+ * Stage1 preparation sub-steps (T-M1-32).  On failure the planner reports
+ * which step failed through the optional out_failed_step parameter so the
+ * device glue can draw the persistent failure-reason stage color (the normal
+ * stage1-ready green remains until prepare succeeds).
+ */
+enum raphael_device_stage1_step {
+    RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE = 0,
+    RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME = 1,
+    RAPHAEL_DEVICE_STAGE1_STEP_MENU = 2,
+    RAPHAEL_DEVICE_STAGE1_STEP_DARWIN = 3,
+    RAPHAEL_DEVICE_STAGE1_STEP_MAPPING = 4,
+    RAPHAEL_DEVICE_STAGE1_STEP_COUNT = 5
+};
+
+/*
  * Stage1 preparation: validate the stage0 handoff/request, initialize the
  * UEFI runtime memory map from the handoff, run boot/menu selection,
  * validate the memory map/ADT/kernel entry through boot/darwin and fill the
- * XNU arm64 boot_args mapping.  On any failure *out_state is left untouched.
+ * XNU arm64 boot_args mapping.  On any failure *out_state is left untouched
+ * and, when out_failed_step is non-NULL, it receives the failing step; on
+ * success out_failed_step is left untouched.
  */
+raphael_boot_result_t
+raphael_device_stage1_prepare_observed(
+    const raphael_device_image_header_t *header,
+    const raphael_boot_handoff_t *handoff,
+    const raphael_boot_request_t *request,
+    const raphael_boot_menu_config_t *menu_config,
+    const raphael_boot_config_t *boot_config,
+    raphael_device_stage1_state_t *out_state,
+    enum raphael_device_stage1_step *out_failed_step);
+
+/* Wrapper that does not request the failing step (T-M1-23 API, unchanged). */
 raphael_boot_result_t
 raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
                               const raphael_boot_handoff_t *handoff,
@@ -193,7 +221,24 @@ typedef void (*raphael_device_stage1_prepared_fn)(void *ctx);
 /*
  * Prepare and invoke jump(kernel_entry, &boot_args) exactly once on success.
  * On any failure *prepared_storage is untouched, on_prepared is not invoked
- * and jump is not called.
+ * and jump is not called.  observed_steps also returns the failing prepare
+ * step when out_failed_step is non-NULL (untouched on success).
+ */
+raphael_boot_result_t
+raphael_device_stage1_enter_observed_steps(
+    const raphael_device_image_header_t *header,
+    const raphael_boot_handoff_t *handoff,
+    const raphael_boot_request_t *request,
+    const raphael_boot_menu_config_t *menu_config,
+    const raphael_boot_config_t *boot_config,
+    raphael_device_stage1_state_t *prepared_storage,
+    raphael_darwin_xnu_jump_fn jump,
+    raphael_device_stage1_prepared_fn on_prepared, void *on_prepared_ctx,
+    enum raphael_device_stage1_step *out_failed_step);
+
+/*
+ * T-M1-23 observed wrapper without failing-step output; same semantics as
+ * raphael_device_stage1_enter_observed_steps() with out_failed_step=NULL.
  */
 raphael_boot_result_t
 raphael_device_stage1_enter_observed(

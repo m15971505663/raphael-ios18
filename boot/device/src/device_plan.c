@@ -325,13 +325,26 @@ device_validate_mapping(const raphael_device_image_header_t *header,
     return RAPHAEL_BOOT_OK;
 }
 
+static raphael_boot_result_t
+device_stage1_fail(raphael_boot_result_t status,
+                   enum raphael_device_stage1_step step,
+                   enum raphael_device_stage1_step *out_failed_step)
+{
+    if (out_failed_step != NULL) {
+        *out_failed_step = step;
+    }
+    return status;
+}
+
 raphael_boot_result_t
-raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
-                              const raphael_boot_handoff_t *handoff,
-                              const raphael_boot_request_t *request,
-                              const raphael_boot_menu_config_t *menu_config,
-                              const raphael_boot_config_t *boot_config,
-                              raphael_device_stage1_state_t *out_state)
+raphael_device_stage1_prepare_observed(
+    const raphael_device_image_header_t *header,
+    const raphael_boot_handoff_t *handoff,
+    const raphael_boot_request_t *request,
+    const raphael_boot_menu_config_t *menu_config,
+    const raphael_boot_config_t *boot_config,
+    raphael_device_stage1_state_t *out_state,
+    enum raphael_device_stage1_step *out_failed_step)
 {
     raphael_device_stage1_state_t local;
     raphael_boot_result_t status;
@@ -341,18 +354,26 @@ raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
 
     if (out_state == NULL || menu_config == NULL || boot_config == NULL ||
         header == NULL) {
-        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
+        return device_stage1_fail(RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+                                  out_failed_step);
     }
     if ((((uintptr_t)out_state) & DEVICE_ALIGN_MASK) != 0u) {
-        return RAPHAEL_BOOT_ERR_BAD_ALIGNMENT;
+        return device_stage1_fail(RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+                                  out_failed_step);
     }
     status = device_validate_header_fields(header);
     if (status != RAPHAEL_BOOT_OK) {
-        return status;
+        return device_stage1_fail(status,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+                                  out_failed_step);
     }
     status = device_validate_handoff(handoff, request);
     if (status != RAPHAEL_BOOT_OK) {
-        return status;
+        return device_stage1_fail(status,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+                                  out_failed_step);
     }
     device_zero(&local, (uint64_t)sizeof local);
 
@@ -362,12 +383,15 @@ raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
     status = device_map_uefi_status(
         uefi_runtime_init(&local.runtime, &runtime_config));
     if (status != RAPHAEL_BOOT_OK) {
-        return status;
+        return device_stage1_fail(status,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME,
+                                  out_failed_step);
     }
 
     status = boot_menu_select(menu_config, request, &local.selection);
     if (status != RAPHAEL_BOOT_OK) {
-        return status;
+        return device_stage1_fail(status, RAPHAEL_DEVICE_STAGE1_STEP_MENU,
+                                  out_failed_step);
     }
 
     device_zero(&darwin_request, (uint64_t)sizeof darwin_request);
@@ -390,14 +414,69 @@ raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
     status = raphael_darwin_xnu_prepare(&darwin_request, &boot_params,
                                         &local.xnu_prepared);
     if (status != RAPHAEL_BOOT_OK) {
-        return status;
+        return device_stage1_fail(status, RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
+                                  out_failed_step);
     }
     status = device_validate_mapping(header, handoff);
     if (status != RAPHAEL_BOOT_OK) {
-        return status;
+        return device_stage1_fail(status,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_MAPPING,
+                                  out_failed_step);
     }
 
     device_copy(out_state, &local, (uint64_t)sizeof local);
+    return RAPHAEL_BOOT_OK;
+}
+
+raphael_boot_result_t
+raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
+                              const raphael_boot_handoff_t *handoff,
+                              const raphael_boot_request_t *request,
+                              const raphael_boot_menu_config_t *menu_config,
+                              const raphael_boot_config_t *boot_config,
+                              raphael_device_stage1_state_t *out_state)
+{
+    return raphael_device_stage1_prepare_observed(
+        header, handoff, request, menu_config, boot_config, out_state, NULL);
+}
+
+raphael_boot_result_t
+raphael_device_stage1_enter_observed_steps(
+    const raphael_device_image_header_t *header,
+    const raphael_boot_handoff_t *handoff,
+    const raphael_boot_request_t *request,
+    const raphael_boot_menu_config_t *menu_config,
+    const raphael_boot_config_t *boot_config,
+    raphael_device_stage1_state_t *prepared_storage,
+    raphael_darwin_xnu_jump_fn jump,
+    raphael_device_stage1_prepared_fn on_prepared, void *on_prepared_ctx,
+    enum raphael_device_stage1_step *out_failed_step)
+{
+    raphael_device_stage1_state_t local;
+    raphael_boot_result_t status;
+
+    if (prepared_storage == NULL || jump == NULL) {
+        return device_stage1_fail(RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+                                  out_failed_step);
+    }
+    if ((((uintptr_t)prepared_storage) & DEVICE_ALIGN_MASK) != 0u) {
+        return device_stage1_fail(RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+                                  out_failed_step);
+    }
+    status = raphael_device_stage1_prepare_observed(
+        header, handoff, request, menu_config, boot_config, &local,
+        out_failed_step);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+    device_copy(prepared_storage, &local, (uint64_t)sizeof local);
+    if (on_prepared != NULL) {
+        on_prepared(on_prepared_ctx);
+    }
+    jump(prepared_storage->xnu_prepared.kernel_entry,
+         &prepared_storage->xnu_prepared.boot_args);
     return RAPHAEL_BOOT_OK;
 }
 
@@ -412,27 +491,9 @@ raphael_device_stage1_enter_observed(
     raphael_darwin_xnu_jump_fn jump,
     raphael_device_stage1_prepared_fn on_prepared, void *on_prepared_ctx)
 {
-    raphael_device_stage1_state_t local;
-    raphael_boot_result_t status;
-
-    if (prepared_storage == NULL || jump == NULL) {
-        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
-    }
-    if ((((uintptr_t)prepared_storage) & DEVICE_ALIGN_MASK) != 0u) {
-        return RAPHAEL_BOOT_ERR_BAD_ALIGNMENT;
-    }
-    status = raphael_device_stage1_prepare(header, handoff, request,
-                                           menu_config, boot_config, &local);
-    if (status != RAPHAEL_BOOT_OK) {
-        return status;
-    }
-    device_copy(prepared_storage, &local, (uint64_t)sizeof local);
-    if (on_prepared != NULL) {
-        on_prepared(on_prepared_ctx);
-    }
-    jump(prepared_storage->xnu_prepared.kernel_entry,
-         &prepared_storage->xnu_prepared.boot_args);
-    return RAPHAEL_BOOT_OK;
+    return raphael_device_stage1_enter_observed_steps(
+        header, handoff, request, menu_config, boot_config, prepared_storage,
+        jump, on_prepared, on_prepared_ctx, NULL);
 }
 
 raphael_boot_result_t

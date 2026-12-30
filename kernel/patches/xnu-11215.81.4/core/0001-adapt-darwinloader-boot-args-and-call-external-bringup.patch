@@ -3,8 +3,8 @@ From: raphael-ios18 <raphael-ios18@localhost>
 Date: Tue, 29 Dec 2026 10:28:43 +0800
 Subject: [PATCH] core: adapt DarwinLoader boot_args and call external bringup
 
-T-M1-24 minimal XNU arm64 startup adaptation against pinned xnu-11215.81.4
-(commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
+T-M1-24/T-M1-32 minimal XNU arm64 startup adaptation against pinned
+xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
 
 - Consume the DarwinLoader arm64 boot_args passed in x0 (T-M1-18 layout,
   pexpert/pexpert/arm64/boot.h:25-71; osfmk/arm64/start.s:460-472,481-486).
@@ -18,16 +18,26 @@ T-M1-24 minimal XNU arm64 startup adaptation against pinned xnu-11215.81.4
   return panics so bring-up errors are never swallowed; the symbol is
   provided by the raphael external bring-up module linked through the
   existing external-module link hook.
+- T-M1-32 earliest stage marker: call external
+  raphael_early_stage_mark_xnu_entry() at arm_init() entry (after
+  arm_setup_pre_sign(), before PE_init_platform()/arm_vm_init()). At this
+  point start.s has enabled the MMU/caches and the TTBR0 V=P Write-Back
+  bootstrap mapping covers [kernel header, physBase+memSize)
+  (start.s:560-583,585-619,740-749); the sourced splash framebuffer
+  0x9c000000 lies inside it. The external early-stage module writes the
+  XNU_BOOT_ARGS blue stage and cleans the cache lines to PoC; the call is
+  best-effort and never affects startup.
 
-Sources: pinned XNU commit above (osfmk/arm/arm_init.c:545-563,677);
-T-M1-18 boot_args ABI verification. Verified by tools/xnu-tree verify and
-the macOS kernel CI build/link (T-M1-24).
+Sources: pinned XNU commit above (osfmk/arm/arm_init.c:363,545-563,677;
+osfmk/arm64/start.s:560-583,585-619,740-749,795-813);
+proc_reg.h:1614-1621; T-M1-18 boot_args ABI verification. Verified by
+tools/xnu-tree verify and the macOS kernel CI build/link (T-M1-24/T-M1-32).
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index f96a24595c2abd134f7af2526b88808514d61252..88a7765312b6ce18d504ebf1d7510ab87983ba78 100644
+index f96a24595c2abd134f7af2526b88808514d61252..079d436471ce7c45497fa91ab8cc0e056ebbd114 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -203,6 +203,13 @@ extern void configure_timer_apple_regs(void);
+@@ -203,6 +203,20 @@ extern void configure_timer_apple_regs(void);
  extern void configure_late_apple_regs(bool cold_boot);
  #endif /* __arm64__ */
  
@@ -38,10 +48,35 @@ index f96a24595c2abd134f7af2526b88808514d61252..88a7765312b6ce18d504ebf1d7510ab8
 + */
 +extern int raphael_kernel_bringup(boot_args *args);
 +
++/*
++ * raphael-ios18 earliest stage marker (T-M1-32): called at arm_init() entry
++ * after start.s enables the MMU/caches and before arm_vm_init().  Best-effort
++ * framebuffer update; failure never affects kernel startup.
++ */
++extern void raphael_early_stage_mark_xnu_entry(void);
++
  
  /*
   * JOP rebasing
-@@ -552,16 +559,23 @@ arm_init(
+@@ -362,6 +376,17 @@ arm_init(
+ 
+ 	arm_setup_pre_sign();
+ 
++	/*
++	 * raphael-ios18: earliest safe stage marker. start.s has enabled the
++	 * MMU/caches (osfmk/arm64/start.s:585-619,740-749) with the TTBR0 V=P
++	 * identity mapping covering [kernel header, physBase+memSize)
++	 * (start.s:560-583,613-619); the sourced splash framebuffer
++	 * (0x9c000000) lies inside that mapping. Runs before PE_init_platform()
++	 * and arm_vm_init() so the XNU_BOOT_ARGS color proves arm_init entry.
++	 * Best-effort: a framebuffer write failure is ignored.
++	 */
++	raphael_early_stage_mark_xnu_entry();
++
+ 	arm_slide_rebase_and_sign_image();
+ 
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
+@@ -552,16 +577,23 @@ arm_init(
  	}
  
  	if (SecureDTGetProperty(chosen, "dram-base", (void const **)&dram_base, &dt_entry_size) != kSuccess) {
@@ -70,7 +105,7 @@ index f96a24595c2abd134f7af2526b88808514d61252..88a7765312b6ce18d504ebf1d7510ab8
  
  	arm_vm_init(xmaxmem, args);
  
-@@ -674,6 +688,17 @@ arm_init(
+@@ -674,6 +706,17 @@ arm_init(
  	 * against string vulnerabilities
  	 */
  	__stack_chk_guard &= ~(0xFFULL << 8);

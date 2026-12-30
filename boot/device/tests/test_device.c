@@ -973,12 +973,150 @@ static void test_stage1_observed_callback(void)
           "failed observed enter must not callback/jump/mutate storage");
 }
 
+static void test_stage1_failed_step_reporting(void)
+{
+    raphael_device_image_header_t header;
+    raphael_boot_menu_config_t menu = make_menu();
+    raphael_boot_config_t config = make_boot_config();
+    raphael_boot_handoff_t bad_handoff;
+    raphael_boot_memory_region_t regions[5];
+    enum raphael_device_stage1_step failed =
+        (enum raphael_device_stage1_step)99;
+    raphael_boot_result_t status;
+
+    make_header(&header);
+    check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
+                       &g_context),
+          "failed-step fixture must parse");
+    memset(&g_state, 0xA5, sizeof g_state);
+    failed = (enum raphael_device_stage1_step)99;
+    status = raphael_device_stage1_prepare_observed(
+        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &g_state, &failed);
+    check(status == RAPHAEL_BOOT_OK,
+          "observed valid stage1 preparation must succeed");
+    check(failed == (enum raphael_device_stage1_step)99,
+          "successful prepare must leave failed-step output untouched");
+
+    /* Header validation failure -> VALIDATE. */
+    make_header(&header);
+    header.kernel_text_vmaddr ^= 0x1000u;
+    failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+    status = raphael_device_stage1_prepare_observed(
+        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &g_state, &failed);
+    check(status != RAPHAEL_BOOT_OK &&
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+          "header validation failure must report VALIDATE step");
+
+    /* Handoff validation failure -> VALIDATE. */
+    make_header(&header);
+    bad_handoff = g_context.handoff;
+    bad_handoff.version = RAPHAEL_BOOT_CONTRACT_VERSION + 1u;
+    failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+    status = raphael_device_stage1_prepare_observed(
+        &header, &bad_handoff, &g_context.request, &menu, &config,
+        &g_state, &failed);
+    check(status == RAPHAEL_BOOT_ERR_BAD_VERSION &&
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
+          "handoff validation failure must report VALIDATE step");
+
+    /* UEFI runtime memory-map failure -> RUNTIME. */
+    memcpy(regions, payload_regions(g_payload), sizeof regions);
+    regions[1].base = regions[0].base + 0x1000u;
+    bad_handoff = g_context.handoff;
+    bad_handoff.memory_map.regions = regions;
+    failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+    status = raphael_device_stage1_prepare_observed(
+        &header, &bad_handoff, &g_context.request, &menu, &config,
+        &g_state, &failed);
+    check(status == RAPHAEL_BOOT_ERR_OVERLAP &&
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME,
+          "memory-map overlap failure must report RUNTIME step");
+
+    /* Menu selection failure -> MENU. */
+    {
+        raphael_boot_menu_config_t bad_menu = menu;
+        bad_menu.version = 2u;
+        failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+        status = raphael_device_stage1_prepare_observed(
+            &header, &g_context.handoff, &g_context.request, &bad_menu,
+            &config, &g_state, &failed);
+        check(status == RAPHAEL_BOOT_ERR_BAD_VERSION &&
+                  failed == RAPHAEL_DEVICE_STAGE1_STEP_MENU,
+              "menu failure must report MENU step");
+    }
+
+    /* Darwin boot_args prepare failure -> DARWIN. */
+    make_header(&header);
+    header.kernel_entry = TEST_KERNEL_ENTRY + 2u;
+    failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+    status = raphael_device_stage1_prepare_observed(
+        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &g_state, &failed);
+    check(status == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT &&
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
+          "darwin entry failure must report DARWIN step");
+
+    /* Layout/mapping cross-check failure -> MAPPING. */
+    make_header(&header);
+    memcpy(regions, payload_regions(g_payload), sizeof regions);
+    regions[3].kind = RAPHAEL_BOOT_MEMORY_USABLE;
+    bad_handoff = g_context.handoff;
+    bad_handoff.memory_map.regions = regions;
+    failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+    status = raphael_device_stage1_prepare_observed(
+        &header, &bad_handoff, &g_context.request, &menu, &config,
+        &g_state, &failed);
+    check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG &&
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_MAPPING,
+          "missing RESERVED region must report MAPPING step");
+
+    /* Observed-steps enter: failure reports MENU and does not callback/jump. */
+    check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "ghost",
+                       &g_context),
+          "observed-steps ghost payload must parse");
+    memset(&g_prepared, 0xA5, sizeof g_prepared);
+    jump_count = 0;
+    prepared_count = 0;
+    failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+    status = raphael_device_stage1_enter_observed_steps(
+        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &g_prepared, recording_jump, recording_prepared, NULL, &failed);
+    check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE &&
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_MENU,
+          "unknown profile must report MENU step through enter_observed_steps");
+    check(jump_count == 0 && prepared_count == 0 &&
+              pattern_intact(&g_prepared, sizeof g_prepared, 0xA5),
+          "failed observed-steps enter must not callback/jump/mutate storage");
+
+    /* Observed-steps success leaves failed-step sentinel untouched. */
+    check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
+                       &g_context),
+          "observed-steps daily payload must parse");
+    memset(&g_prepared, 0xA5, sizeof g_prepared);
+    jump_count = 0;
+    prepared_count = 0;
+    prepared_before_jump = 0;
+    failed = (enum raphael_device_stage1_step)99;
+    status = raphael_device_stage1_enter_observed_steps(
+        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &g_prepared, recording_jump, recording_prepared, NULL, &failed);
+    check(status == RAPHAEL_BOOT_OK && failed ==
+              (enum raphael_device_stage1_step)99,
+          "successful observed-steps enter must leave failed-step untouched");
+    check(jump_count == 1 && prepared_count == 1 &&
+              prepared_before_jump == 1,
+          "observed-steps success must callback once before jump");
+}
+
 int main(void)
 {
     test_header_validation();
     test_stage1_prepare_success();
     test_stage1_enter_jump_and_failures();
     test_stage1_observed_callback();
+    test_stage1_failed_step_reporting();
     test_stage1_prepare_failures();
     if (failures != 0) {
         fprintf(stderr, "device_host: %d failure(s)\n", failures);

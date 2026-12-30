@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * Device boot-chain entry glue (T-M1-23).
+ * Device boot-chain entry glue (T-M1-23, T-M1-32).
  *
  * Called by arch/aarch64/entry.S after ABL enters the arm64 Image header.
  * Uses the embedded stage0 payload and generated profile truth headers;
@@ -26,10 +26,10 @@ static const raphael_device_image_header_t *device_header;
 static int64_t device_stage1_status = RAPHAEL_BOOT_ERR_INVALID_CONFIG;
 
 /*
- * T-M1-31 early stage indication on the ABL continuous-splash framebuffer
- * (physical base/facts from raphael_early_stage_facts.h, sourced in
- * boards/raphael/board.toml [display].early_fb_*).  The boot chain runs with
- * the MMU off, so the sourced physical base is directly addressable; the
+ * T-M1-31/T-M1-32 early stage indication on the ABL continuous-splash
+ * framebuffer (physical base/facts from raphael_early_stage_facts.h, sourced
+ * in boards/raphael/board.toml [display].early_fb_*).  The boot chain runs
+ * with the MMU off, so the sourced physical base is directly addressable; the
  * writer bounds every write to the active frame and is best-effort (failure
  * to open/write the framebuffer never changes boot validation results).
  */
@@ -59,37 +59,98 @@ static void device_stage_fail(void)
     (void)raphael_early_stage_fail(&view);
 }
 
+static void device_stage_fail_reason(enum raphael_early_failure_reason reason)
+{
+    struct raphael_early_fb_view view;
+
+    if (raphael_early_fb_open_board(
+            &view,
+            (volatile uint32_t *)(uintptr_t)RAPHAEL_EARLY_FB_BASE,
+            (uint64_t)RAPHAEL_EARLY_FB_FRAME_BYTES) != RAPHAEL_EARLY_FB_OK) {
+        return;
+    }
+    (void)raphael_early_stage_fail_reason(&view, reason);
+}
+
+/*
+ * Exception vector handler C body (T-M1-32): called from entry.S after the
+ * synchronous/IRQ/FIQ/SError vector routed through the shared handler.  It
+ * never returns (entry.S halts in a wfe loop afterwards).  Best-effort
+ * painting only; any framebuffer failure still leaves the CPU halted.
+ */
+void raphael_device_exception_report(uint64_t vector)
+{
+    struct raphael_early_fb_view view;
+
+    (void)vector;
+    if (raphael_early_fb_open_board(
+            &view,
+            (volatile uint32_t *)(uintptr_t)RAPHAEL_EARLY_FB_BASE,
+            (uint64_t)RAPHAEL_EARLY_FB_FRAME_BYTES) != RAPHAEL_EARLY_FB_OK) {
+        return;
+    }
+    (void)raphael_early_stage_exception(&view);
+}
+
+static enum raphael_early_failure_reason
+device_stage1_failure_reason(enum raphael_device_stage1_step step)
+{
+    switch (step) {
+    case RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE:
+        return RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE;
+    case RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME:
+        return RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME;
+    case RAPHAEL_DEVICE_STAGE1_STEP_MENU:
+        return RAPHAEL_EARLY_FAILURE_STAGE1_MENU;
+    case RAPHAEL_DEVICE_STAGE1_STEP_DARWIN:
+        return RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN;
+    case RAPHAEL_DEVICE_STAGE1_STEP_MAPPING:
+        return RAPHAEL_EARLY_FAILURE_STAGE1_MAPPING;
+    case RAPHAEL_DEVICE_STAGE1_STEP_COUNT:
+        break;
+    }
+    return RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE;
+}
+
 static void device_stage1_prepared(void *ctx)
 {
     (void)ctx;
-    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);
+    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED);
 }
 
 /*
  * Stage1 entry reached by the stage0 next_entry ABI:
  *   x0 = const raphael_boot_handoff_t *
  *   x1 = const raphael_boot_request_t *
- * On failure returns to raphael_device_main (which returns to the entry
- * halt loop); on success raphael_darwin_arch_jump_xnu never returns.
+ * The green BOOT_STAGE1_READY stage is written immediately on entry so
+ * "reached stage1" is persistent while handoff storage and prepare run; the
+ * light-green BOOT_STAGE1_PREPARED stage replaces it only after prepare
+ * succeeds, immediately before the XNU jump.  On failure the persistent
+ * failure-reason color + top failure band identifies the failing stage1
+ * sub-step.  On failure returns to raphael_device_main (which returns to the
+ * entry halt loop); on success raphael_darwin_arch_jump_xnu never returns.
  */
 void raphael_device_stage1(const raphael_boot_handoff_t *handoff,
                            const raphael_boot_request_t *request)
 {
     raphael_device_stage1_state_t *storage = NULL;
     raphael_boot_result_t status;
+    enum raphael_device_stage1_step failed_step =
+        RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
 
+    device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_READY);
     status = raphael_device_handoff_storage(device_header, &storage);
     if (status != RAPHAEL_BOOT_OK) {
-        device_stage_fail();
+        device_stage_fail_reason(RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF);
         device_stage1_status = (int64_t)status;
         return;
     }
-    status = raphael_device_stage1_enter_observed(
+    status = raphael_device_stage1_enter_observed_steps(
         device_header, handoff, request, &device_menu_config,
         &device_boot_config, storage, raphael_darwin_arch_jump_xnu,
-        device_stage1_prepared, NULL);
+        device_stage1_prepared, NULL, &failed_step);
     if (status != RAPHAEL_BOOT_OK) {
-        device_stage_fail();
+        device_stage_fail_reason(device_stage1_failure_reason(failed_step));
         device_stage1_status = (int64_t)status;
     }
 }

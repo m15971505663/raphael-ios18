@@ -662,6 +662,16 @@ def _all_symbols(nm_tool: str, path: Path) -> dict[str, int]:
     return symbols
 
 
+def _a64_branch_target(word: int, pc: int) -> int | None:
+    """Decode an AArch64 B/BL immediate (word & 0x7c000000 == 0x14000000)."""
+    if (word & 0x7C000000) not in (0x14000000, 0x94000000):
+        return None
+    imm = word & 0x03FFFFFF
+    if imm & 0x02000000:
+        imm -= 0x04000000
+    return pc + (imm << 2)
+
+
 def _undefined_symbols(nm_tool: str, path: Path) -> set[str]:
     cp = subprocess.run(
         [nm_tool, "--undefined-only", str(path)], capture_output=True, text=True
@@ -2233,6 +2243,9 @@ class BootDeviceXnuMappingTest(unittest.TestCase):
         pe_init = (xnu_root / "pexpert" / "arm" / "pe_init.c").read_text(
             encoding="utf-8"
         )
+        proc_reg = (xnu_root / "osfmk" / "arm64" / "proc_reg.h").read_text(
+            encoding="utf-8"
+        )
         self.assertIn("sub\t\tx18, x0, x23", start_s)
         self.assertIn("add\t\tx22, x22, x18", start_s)
         self.assertIn("add\t\tx23, x23, x18", start_s)
@@ -2244,6 +2257,22 @@ class BootDeviceXnuMappingTest(unittest.TestCase):
         self.assertIn("arm_vm_init(xmaxmem, args);", arm_init)
         self.assertIn("PE_state.deviceTreeHead = boot_args_ptr->deviceTreeP;", pe_init)
         self.assertIn("SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);", pe_init)
+        self.assertIn("extern void raphael_early_stage_mark_xnu_entry(void);", arm_init)
+        self.assertLess(
+            arm_init.index("raphael_early_stage_mark_xnu_entry();"),
+            arm_init.index("arm_slide_rebase_and_sign_image();"),
+        )
+        self.assertLess(
+            arm_init.index("arm_slide_rebase_and_sign_image();"),
+            arm_init.index("PE_init_platform(FALSE, args);"),
+        )
+        self.assertLess(
+            arm_init.index("PE_init_platform(FALSE, args);"),
+            arm_init.index("arm_vm_init(xmaxmem, args);"),
+        )
+        self.assertIn("ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITEBACK)", proc_reg)
+        self.assertIn("MSR_SCTLR_EL1_X0", start_s)
+        self.assertIn("MSR_TTBR1_EL1_X0", start_s)
 
 
 def _device_derived_params(
@@ -2611,10 +2640,18 @@ class BootDeviceChainBuildTest(DeviceFixture):
             "raphael_device_main",
             "raphael_device_stage1",
             "raphael_device_stage1_prepare",
+            "raphael_device_stage1_prepare_observed",
             "raphael_device_stage1_enter",
             "raphael_device_stage1_enter_observed",
+            "raphael_device_stage1_enter_observed_steps",
+            "raphael_device_exception_report",
+            "raphael_device_exception_vectors",
             "raphael_early_stage_write",
             "raphael_early_stage_fail",
+            "raphael_early_stage_fail_reason",
+            "raphael_early_stage_exception",
+            "raphael_early_stage_write_xnu_entry",
+            "raphael_early_stage_mark_xnu_entry",
             "raphael_early_stage_color",
             "raphael_device_validate_header",
             "raphael_device_handoff_storage",
@@ -2635,6 +2672,53 @@ class BootDeviceChainBuildTest(DeviceFixture):
         self.assertEqual(
             symbols["__image_span_end"], IMAGE_BASE + span_end
         )
+        # T-M1-32 exception vectors: 2 KiB aligned VBAR target, 16 branches
+        # at 128-byte slots grouped sync/IRQ/FIQ/SError across all 4 groups.
+        vector_addr = symbols["raphael_device_exception_vectors"]
+        self.assertEqual(vector_addr % 2048, 0, msg="VBAR must be 2 KiB aligned")
+        vector_offset = vector_addr - IMAGE_BASE
+        self.assertGreaterEqual(vector_offset, entry_offset)
+        self.assertLessEqual(vector_offset + 2048, len(chain))
+        group_targets: list[list[int]] = [[], [], [], []]
+        for index in range(16):
+            slot_offset = vector_offset + index * 128
+            word = struct.unpack_from("<I", chain, slot_offset)[0]
+            target = _a64_branch_target(word, vector_addr + index * 128)
+            self.assertIsNotNone(
+                target, msg=f"vector slot {index} must be a B instruction"
+            )
+            self.assertGreater(target, vector_addr)
+            self.assertLess(target, IMAGE_BASE + span_end)
+            group_targets[index % 4].append(target)
+        for kind, targets in enumerate(group_targets):
+            self.assertEqual(
+                len(set(targets)), 1,
+                msg=f"sync/irq/fiq/serror group {kind} must share one handler",
+            )
+            self.assertNotEqual(targets[0], vector_addr)
+        self.assertEqual(
+            len({targets[0] for targets in group_targets}), 4,
+            msg="sync/IRQ/FIQ/SError handlers must be distinct",
+        )
+        # Entry installs VBAR_EL1 and conditionally VBAR_EL2 after SPSel/stack
+        # setup and before calling raphael_device_main.
+        entry_words = [
+            struct.unpack_from("<I", chain, entry_offset + 4 * i)[0]
+            for i in range(0x70 // 4)
+        ]
+        expected_order = (
+            0xD5034FDF,  # msr daifset, #0xf
+            0xD50041BF,  # msr spsel, #1
+            0xD5384240,  # mrs x0, CurrentEL
+            0xD518C001,  # msr vbar_el1, x1
+            0xD51CC001,  # msr vbar_el2, x1
+            0xD5033FDF,  # isb
+        )
+        positions = []
+        for word_value in expected_order:
+            self.assertIn(word_value, entry_words)
+            positions.append(entry_words.index(word_value))
+        self.assertEqual(positions, sorted(positions))
         self.assertEqual(
             _undefined_symbols(nm_tool, first / "raphael_device_chain.elf"),
             set(),
@@ -2712,17 +2796,47 @@ class BootDeviceChainBuildTest(DeviceFixture):
             ),
             (
                 "failed stage1 still jumps",
-                "    status = raphael_device_stage1_prepare(header, handoff, request,\n"
-                "                                           menu_config, boot_config, &local);\n"
+                "    status = raphael_device_stage1_prepare_observed(\n"
+                "        header, handoff, request, menu_config, boot_config, &local,\n"
+                "        out_failed_step);\n"
                 "    if (status != RAPHAEL_BOOT_OK) {\n"
                 "        return status;\n"
                 "    }\n",
-                "    status = raphael_device_stage1_prepare(header, handoff, request,\n"
-                "                                           menu_config, boot_config, &local);\n"
+                "    status = raphael_device_stage1_prepare_observed(\n"
+                "        header, handoff, request, menu_config, boot_config, &local,\n"
+                "        out_failed_step);\n"
                 "    if (status != RAPHAEL_BOOT_OK) {\n"
                 "        jump(0u, NULL);\n"
                 "        return status;\n"
                 "    }\n",
+            ),
+            (
+                "failed step always reported as VALIDATE",
+                "    if (out_failed_step != NULL) {\n"
+                "        *out_failed_step = step;\n"
+                "    }\n",
+                "    (void)step;\n"
+                "    if (out_failed_step != NULL) {\n"
+                "        *out_failed_step = RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE;\n"
+                "    }\n",
+            ),
+            (
+                "UEFI runtime failure reported as MENU step",
+                "        return device_stage1_fail(status,\n"
+                "                                  RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME,\n"
+                "                                  out_failed_step);",
+                "        return device_stage1_fail(status,\n"
+                "                                  RAPHAEL_DEVICE_STAGE1_STEP_MENU,\n"
+                "                                  out_failed_step);",
+            ),
+            (
+                "enter_observed_steps drops failure step",
+                "    status = raphael_device_stage1_prepare_observed(\n"
+                "        header, handoff, request, menu_config, boot_config, &local,\n"
+                "        out_failed_step);\n",
+                "    status = raphael_device_stage1_prepare_observed(\n"
+                "        header, handoff, request, menu_config, boot_config, &local,\n"
+                "        NULL);\n",
             ),
             (
                 "kernel entry outside flattened kernel accepted",

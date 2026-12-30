@@ -82,6 +82,42 @@ def _defines(path: Path) -> dict[str, int]:
     }
 
 
+def validate_early_marker_patch(patch: str) -> list[str]:
+    """Check T-M1-32 earliest arm_init marker stays at the intended point."""
+    errors: list[str] = []
+    extern = "extern void raphael_early_stage_mark_xnu_entry(void);"
+    call = "+\traphael_early_stage_mark_xnu_entry();"
+    if extern not in patch:
+        errors.append("missing raphael_early_stage_mark_xnu_entry extern declaration")
+    if call not in patch:
+        errors.append("missing raphael_early_stage_mark_xnu_entry call")
+    if patch.count(call) != 1:
+        errors.append("marker call must be added exactly once")
+    setup = " \tarm_setup_pre_sign();"
+    slide = " \tarm_slide_rebase_and_sign_image();"
+    for token in (setup, slide):
+        if token not in patch:
+            errors.append(f"missing arm_init anchor {token!r}")
+    if not errors:
+        i_setup = patch.index(setup)
+        i_call = patch.index(call)
+        i_slide = patch.index(slide)
+        if not (i_setup < i_call < i_slide):
+            errors.append(
+                "early marker must run after arm_setup_pre_sign() and before "
+                "arm_slide_rebase_and_sign_image()/PE_init_platform()/arm_vm_init()"
+            )
+    added_lines = [
+        line[1:]
+        for line in patch.splitlines()
+        if line.startswith("+") and not line.startswith("+++")
+    ]
+    for forbidden in ("PE_parse_boot_argn", "getenv", "sysctl", "boot-arg"):
+        if any(forbidden in line for line in added_lines):
+            errors.append(f"early marker patch must not add {forbidden}")
+    return errors
+
+
 class BoardPinsAndAbiTest(unittest.TestCase):
     def test_power_spmi_board_facts_and_sources(self) -> None:
         board = tomllib.loads(BOARD.read_text(encoding="utf-8"))
@@ -343,7 +379,9 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
         )
         patch = CORE_PATCH.read_text(encoding="utf-8")
         self.assertIn("Subject: [PATCH] core: adapt DarwinLoader boot_args", patch)
-        self.assertIn("@@ -552,16 +559,23 @@", patch)
+        self.assertEqual(validate_early_marker_patch(patch), [])
+        self.assertIn("extern void raphael_early_stage_mark_xnu_entry(void);", patch)
+        self.assertIn("raphael_early_stage_mark_xnu_entry();", patch)
         self.assertIn("extern int raphael_kernel_bringup(boot_args *args);", patch)
         self.assertIn("gDramBase = (unsigned long)args->physBase;", patch)
         self.assertIn(
@@ -367,8 +405,52 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             "io_map_decl_source",
             "io_map_prototype_source",
             "delay_prototype_source",
+            "early_marker_arm_init_source",
+            "early_marker_bootstrap_source",
+            "early_marker_cache_source",
+            "early_marker_boot_el_source",
         ):
             self.assertIn(key, bringup_pin)
+        # T-M1-32 mutations: dropping/moving the early marker or adding a
+        # diagnostic switch must be caught by the patch validator.
+        mutations = (
+            ("marker call removed",
+             "+\traphael_early_stage_mark_xnu_entry();\n", ""),
+            ("marker call moved after arm_vm_init",
+             " \tarm_setup_pre_sign();\n \n+\t/*\n"
+             "+\t * raphael-ios18: earliest safe stage marker. start.s has enabled the\n"
+             "+\t * MMU/caches (osfmk/arm64/start.s:585-619,740-749) with the TTBR0 V=P\n"
+             "+\t * identity mapping covering [kernel header, physBase+memSize)\n"
+             "+\t * (start.s:560-583,613-619); the sourced splash framebuffer\n"
+             "+\t * (0x9c000000) lies inside that mapping. Runs before PE_init_platform()\n"
+             "+\t * and arm_vm_init() so the XNU_BOOT_ARGS color proves arm_init entry.\n"
+             "+\t * Best-effort: a framebuffer write failure is ignored.\n"
+             "+\t */\n"
+             "+\traphael_early_stage_mark_xnu_entry();\n"
+             "+\n"
+             " \tarm_slide_rebase_and_sign_image();",
+             " \tarm_setup_pre_sign();\n \n"
+             " \tarm_slide_rebase_and_sign_image();"),
+        )
+        for label, old, new in mutations:
+            with self.subTest(label=label):
+                self.assertIn(old, patch, msg=label)
+                mutated = patch.replace(old, new, 1)
+                if label == "marker call moved after arm_vm_init":
+                    anchor = " \tarm_vm_init(xmaxmem, args);\n"
+                    self.assertIn(anchor, mutated)
+                    mutated = mutated.replace(
+                        anchor,
+                        anchor + "+\traphael_early_stage_mark_xnu_entry();\n",
+                        1,
+                    )
+                self.assertNotEqual(validate_early_marker_patch(mutated), [], msg=label)
+        mutated = patch.replace(
+            "extern void raphael_early_stage_mark_xnu_entry(void);",
+            "extern void raphael_early_stage_mark_xnu_entry(void);\n+\tint x = PE_parse_boot_argn(\"x\", 0, 0);",
+            1,
+        )
+        self.assertNotEqual(validate_early_marker_patch(mutated), [])
 
     def test_xnu_glue_wiring_and_freestanding_compile(self) -> None:
         glue = XNU_GLUE.read_text(encoding="utf-8")

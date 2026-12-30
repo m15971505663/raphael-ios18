@@ -94,11 +94,17 @@ T-M1-16). Neither runs on device.
   (`boot/device/README.md`); it embeds the stage0 payload, flattened XNU
   kernel, ADT and post-kernel `boot_args` storage, validates the XNU
   bootstrap KVA mapping invariants and jumps to XNU `x0 = boot_args` through
-  `boot/darwin` only after full validation. T-M1-31 adds the early stage
-  color updates on the sourced ABL continuous-splash framebuffer
-  (`BOOT_ENTRY`/`BOOT_HEADER_OK`/`BOOT_PAYLOAD_OK`/`BOOT_STAGE1_READY`,
-  failure stripe; shared writer in `drivers/common/early-stage`, facts in
-  `boards/raphael/board.toml [display].early_fb_*`, no new boot-arg).
+  `boot/darwin` only after full validation. T-M1-31/T-M1-32 add the early
+  stage updates on the sourced ABL continuous-splash framebuffer
+  (`BOOT_ENTRY`/`BOOT_HEADER_OK`/`BOOT_PAYLOAD_OK`/`BOOT_STAGE1_READY` at
+  stage1 entry/`BOOT_STAGE1_PREPARED` before XNU jump), persistent
+  failure-reason colors for stage1 sub-steps, a 2 KiB-aligned EL1 exception
+  vector table (with conditional EL2 VBAR) that paints a persistent
+  full-frame exception pattern and halts in `wfe`, shared writer in
+  `drivers/common/early-stage`, facts in `boards/raphael/board.toml
+  [display].early_fb_*`, no new boot-arg. The same shared module provides the
+  earliest XNU `arm_init` entry marker (`XNU_BOOT_ARGS` blue via the start.s
+  TTBR0 V=P Write-Back mapping + cache clean; core/0001 patch).
 - `boards/profiles/*.toml` is profile truth; `boot/menu/config.py` generates
   the menu C initializer from those profiles plus `boot/menu/menu.toml`
   (selection policy only). Board hardware constants are never copied into
@@ -111,7 +117,9 @@ payloads/configs; there is no silent fallback to another profile/image and no
 timing/retry heuristic in the boot contracts. One-shot requests are consumed
 for a single boot attempt and are never persisted. stage0 leaves caller
 storage untouched on failure and never invokes the next-stage jump; the asm
-entry halts in a `wfe` loop instead.
+entry halts in a `wfe` loop instead. T-M1-32 exception vectors route
+sync/IRQ/FIQ/SError to a minimal handler that draws the persistent exception
+pattern and loops in `wfe` (normal success path unchanged).
 
 ## Host tests (T-M1-05)
 

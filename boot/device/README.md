@@ -97,18 +97,32 @@ code, private Apple/kernel inputs or device flash operations are used.
   lookup, stage0 payload preparation and stage0 jump to
   `raphael_device_stage1`; stage1 obtains the post-kernel storage pointer via
   `raphael_device_handoff_storage` (no `.bss` `device_stage1_storage`).
+  T-M1-32 writes persistent `BOOT_STAGE1_READY` green at stage1 entry,
+  `BOOT_STAGE1_PREPARED` light green only in the prepared callback, persistent
+  failure-reason colors on handoff/prepare failures and the exception pattern
+  from `raphael_device_exception_report()`.
 - `src/device_plan.c`: pure freestanding stage1 planner
   (`raphael_device_validate_header`, `raphael_device_handoff_storage`,
   `raphael_device_stage1_prepare/enter`): validates header/handoff/request,
   hands the stage0 memory map to `uefi_runtime_init`, runs `boot_menu_select`,
   maps window/ADT/kernel entry through `raphael_darwin_xnu_prepare`, checks
   the post-kernel layout/mapping/memory-map invariants and jumps to XNU with
-  `x0 = boot_args` only on success.
-- `arch/aarch64/{entry.S,header.S,linker.ld}`: ABL entry (masks DAIF, sets
-  static stack, clears `.bss` from `__bss_start..__bss_end`, computes runtime
-  image base PC-relatively), zero header slot `.device_header` (136 B) at
-  image offset `0x40`, and linker script (`__image_load_base` supplied by
-  build.py, 32 KiB structural stack, `__image_span_end` reserves
+  `x0 = boot_args` only on success. T-M1-32 adds
+  `raphael_device_stage1_prepare_observed()` /
+  `raphael_device_stage1_enter_observed_steps()` which report the failing
+  stage1 step (`VALIDATE`/`RUNTIME`/`MENU`/`DARWIN`/`MAPPING`) through an
+  optional out pointer (old entry points remain wrappers with unchanged
+  behavior).
+- `arch/aarch64/{entry.S,header.S,linker.ld}`: ABL entry (masks DAIF,
+  selects SP_ELx, sets static stack, clears `.bss` from
+  `__bss_start..__bss_end`, installs the 2 KiB-aligned exception vector table
+  in `VBAR_EL1` and—conditionally on `CurrentEL == EL2`—`VBAR_EL2` via
+  `MSR_VBAR`/`ISB`, computes runtime image base PC-relatively), minimal
+  exception handler (all 16 vector slots -> sync/IRQ/FIQ/SError C report +
+  persistent `wfe` halt on the static stack top), zero header slot
+  `.device_header` (136 B) at image offset `0x40`, and linker script
+  (`__image_load_base` supplied by build.py, separate 2 KiB-aligned `.vectors`
+  output section, 32 KiB structural stack, `__image_span_end` reserves
   `.bss`/stack in the image span).
 - `tests/test_device.c` + `run_tests.sh`: standalone C11 host tests and
   mutation-checked entry (`device_host: all checks passed`).
@@ -258,9 +272,10 @@ unverified.
 ## Runtime flow
 
 ```text
-ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked)
+ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked, non-secure EL2 or EL1)
   └─▶ raphael_device_entry (entry.S)
-        - mask DAIF, static stack, clear .bss
+        - mask DAIF, select SP_ELx, static stack, clear .bss
+        - T-M1-32: install exception vectors (VBAR_EL1; VBAR_EL2 too at EL2)
         - runtime_base = PC-relative __image_start
         └─▶ raphael_device_main(dtb_phys, runtime_base)
               - T-M1-31: draw BOOT_ENTRY color on sourced splash fb
@@ -287,15 +302,25 @@ ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked)
                           - layout/memory-map mapping cross-check
                             (ADT/boot_args >= kernel_end, KERNEL/ADT/RESERVED
                              regions cover them)
-                          - BOOT_STAGE1_READY color (observed callback)
+                          - BOOT_STAGE1_READY green written immediately at
+                            stage1 entry (persistent through handoff storage
+                            and prepare)
+                          - prepare failures report the failing step via
+                            raphael_device_stage1_prepare_observed() and draw
+                            reason base color + red failure band
+                          - BOOT_STAGE1_PREPARED light green in the prepared
+                            callback, immediately before the XNU jump
                           - raphael_darwin_arch_jump_xnu (x0 = boot_args)
                                 └─▶ XNU kernel_entry
 ```
 
 Any failure returns an explicit `raphael_boot_result_t`, leaves output storage
-untouched and never jumps, and draws the failure stripe over the last stage
-color; the assembly entry halts in `wfe`. No timing, retry or diagnostic
-boot-arg paths exist. The minimal UEFI runtime backend
+untouched and never jumps; normal validation failures draw the red failure
+stripe over the last stage color, stage1 failures draw a distinct
+failure-reason base color + stripe, and exceptions draw the alternating
+red/white exception pattern before halting forever in `wfe`; the assembly
+entry also halts in `wfe` if `raphael_device_main` returns. No timing, retry
+or diagnostic boot-arg paths exist. The minimal UEFI runtime backend
 required for this chain is only the memory-map handoff
 (`uefi_runtime_init`); no block/FAT/display/key/timer hardware backend is
 needed because menu/DarwinLoader configuration is generated at build time and
@@ -331,20 +356,59 @@ Stage map (single source `drivers/common/early-stage/include/raphael_early_stage
 | `raphael_device_main` entered (entry.S already set stack/cleared bss) | `BOOT_ENTRY` white `0xffffffff` |
 | `raphael_device_validate_header` passed | `BOOT_HEADER_OK` yellow `0xff00ffff` |
 | `raphael_stage0_prepare` passed and `next_entry` matched | `BOOT_PAYLOAD_OK` cyan `0xffffff00` |
-| stage1 prepare passed, immediately before XNU jump (`raphael_device_stage1_enter_observed` callback) | `BOOT_STAGE1_READY` green `0xff00ff00` |
+| `raphael_device_stage1` entered (T-M1-32; persistent through handoff/prepare; storage failure = green + red band) | `BOOT_STAGE1_READY` green `0xff00ff00` |
+| stage1 prepare passed, immediately before XNU jump (`device_stage1_prepared` callback, T-M1-32) | `BOOT_STAGE1_PREPARED` light green `0xff80ff80` |
 
-Any boot-chain validation failure calls `raphael_device_stage_fail()`, which
-draws a red failure stripe over the first 128 rows of the active frame while
-preserving the last successful stage color in the rest of the screen (so the
-last reached stage remains visible). A successful next stage write fills the
-whole frame and clears the stripe. The writer runs with the MMU off, so it
-uses the sourced physical base directly; no cache-maintenance instruction is
-issued (Device-memory ordering; XNU side uses `ml_io_map` `VM_WIMG_IO`).
-Observation: after `fastboot boot`, a solid screen color or color + red top
-stripe identifies the last completed checkpoint. Seeing no color means either
-ABL did not hand off to `raphael_device_entry` or the continuous-splash
-display pipeline is not scanning out this region (still pending T-M1-16
-retry-5 device confirmation; historical workspace evidence only a clue).
+Any boot-chain validation failure in `raphael_device_main` calls
+`raphael_device_stage_fail()`, which draws a red failure stripe over the first
+128 rows of the active frame while preserving the last successful stage color
+in the rest of the screen. Stage1 failures draw a persistent failure-reason
+base color + the same red band (`RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF`
+green/`VALIDATE` mauve `0xff8060a0`/`RUNTIME` olive `0xff008060`/`MENU` indigo
+`0xff800040`/`DARWIN` periwinkle `0xffffa080`/`MAPPING` peach `0xff80c0ff`;
+see `drivers/common/early-stage/README.md`). A successful next stage write
+fills the whole frame and clears the stripe. The writer runs with the MMU
+off, so it uses the sourced physical base directly; no cache-maintenance
+instruction is issued on this path (Device-memory ordering; XNU side uses
+`ml_io_map` `VM_WIMG_IO`).
+
+## Exception vectors and persistent exception pattern (T-M1-32)
+
+- After the static stack and `.bss` are initialized (and before any C call),
+  `entry.S` reads `CurrentEL` and installs `raphael_device_exception_vectors`
+  in `VBAR_EL1`; when `CurrentEL == EL2` it also installs the same table in
+  `VBAR_EL2` (the pinned arm64 boot protocol permits non-secure EL2 or EL1:
+  `Documentation/arch/arm64/booting.rst:169-172`, and XNU `start.s` only
+  configures EL1 exceptions/MMU). `boot/device` does not change the incoming
+  exception level.
+- The table has 16 128-byte slots (current EL SP0/SPx, lower EL AArch64/32;
+  sync/IRQ/FIQ/SError) all routed to the minimal handler. The handler masks
+  DAIF, selects SP_ELx, resets SP to the already-initialized static stack top
+  `__device_stack_top` (never relies on the interrupted/ABL stack), calls
+  `raphael_device_exception_report()` and halts forever in a `wfe` loop. The
+  C report paints the full-frame alternating red/white exception pattern
+  (`raphael_early_stage_exception()`), distinct from the normal red top
+  failure band, and never returns to the faulting path.
+- Coverage/limits: exceptions after vector installation during boot-chain C
+  code/stage1/jump are caught (at EL1 via our table; at EL2 XNU `start.s`
+  does not overwrite `VBAR_EL2`, so an EL2 fault during XNU start is also
+  caught and shown as the exception pattern). Before vector installation only
+  the tiny entry prologue (DAIF masked, stack/BSS setup) relies on ABL's
+  vector. Once XNU `start.s` runs at EL1 it overwrites `VBAR_EL1` with its
+  own `LowExceptionVectorBase` spin loop; a fault there leaves the last boot
+  chain color on screen until watchdog. No new boot-arg/switch exists.
+
+Observation: after `fastboot boot`, a solid screen color, a color + red top
+stripe, a failure-reason color + red top stripe, or the full-frame red/white
+exception pattern identifies the last completed checkpoint/failure class.
+Seeing the light-green `BOOT_STAGE1_PREPARED` (or blue `XNU_BOOT_ARGS` from
+the `arm_init` marker) is expected to persist longer than the 5 fps
+observation window; a high-frame-rate capture (retry-6) should sample
+cyan → green → light green → blue/exception pattern. Seeing no color means
+either ABL did not hand off to `raphael_device_entry` or the
+continuous-splash display pipeline is not scanning out this region (T-M1-16
+retry-5b confirmed white→cyan visibility, so the pipeline works at least
+through `BOOT_PAYLOAD_OK`).
 
 ## Build and integration
 

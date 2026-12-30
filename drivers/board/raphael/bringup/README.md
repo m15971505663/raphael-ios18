@@ -38,6 +38,14 @@
   any bring-up failure draws a red failure stripe over the last successful
   stage color. No new boot-arg/switch; the map window is best-effort and adds
   one `map_mmio` call when the framebuffer mapping succeeds/fails.
+- T-M1-32 earliest marker: the `core/0001` patch calls the external
+  `raphael_early_stage_mark_xnu_entry()` (implemented in
+  `drivers/common/early-stage`, not in this module) at `arm_init()` entry,
+  before `PE_init_platform()`/`arm_vm_init()` and long before this bring-up
+  hook, so `XNU_BOOT_ARGS` blue can appear twice (earliest arm_init marker
+  via the start.s V=P Write-Back mapping + cache clean, then this hook's
+  `ml_io_map` `VM_WIMG_IO` write); the duplicate blue is intentional and
+  idempotent. The bring-up API/behavior/order/log messages remain unchanged.
 - `src/raphael_xnu_glue.c` provides the symbol `raphael_kernel_bringup`
   called by the exported XNU patch
   `kernel/patches/xnu-11215.81.4/core/0001-adapt-darwinloader-boot-args-and-call-external-bringup.patch`

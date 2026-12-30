@@ -293,6 +293,8 @@ def build_chain(
         required = (
             "raphael_device_entry",
             "raphael_device_stage1",
+            "raphael_device_exception_vectors",
+            "raphael_device_exception_report",
             "raphael_device_image_header_blob",
             "__image_span_end",
         )

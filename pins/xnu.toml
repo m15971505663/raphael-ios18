@@ -151,6 +151,16 @@ boot_args_abi_source = "pexpert/pexpert/arm64/boot.h:25-71"
 io_map_decl_source = "osfmk/arm/io_map.c:88-135"
 io_map_prototype_source = "osfmk/arm/machine_routines.h:597-606"
 delay_prototype_source = "osfmk/kern/clock.h:337"
+# T-M1-32 earliest XNU arm_init entry marker anchors (same pinned commit):
+# arm_init entry (before PE_init_platform/arm_vm_init), start.s MMU-on and
+# TTBR0 V=P bootstrap mapping covering [kernel header, physBase+memSize),
+# and the Write-Back cacheable block attribute requiring the marker's PoC
+# cache clean. booting.rst allows non-secure EL2 or EL1; boot/device installs
+# VBAR_EL1 and conditional VBAR_EL2, while XNU start.s configures EL1 only.
+early_marker_arm_init_source = "osfmk/arm/arm_init.c:353-365,382,566"
+early_marker_bootstrap_source = "osfmk/arm64/start.s:560-583,585-619,740-749,795-813"
+early_marker_cache_source = "osfmk/arm64/proc_reg.h:667-671,1614-1621"
+early_marker_boot_el_source = "Documentation/arch/arm64/booting.rst:75-86,135-140,160-176"
 # T-M1-31 stage display mapping anchors (same pinned commit): the bring-up hook
 # runs after arm_vm_init()/kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF)
 # while startup_phase < STARTUP_SUB_KMEM, so ml_io_map -> io_map early path
