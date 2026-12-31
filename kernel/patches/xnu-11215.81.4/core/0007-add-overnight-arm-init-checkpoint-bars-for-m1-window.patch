@@ -3,21 +3,22 @@ From: overnight <overnight@local>
 Date: Fri, 1 Jan 2027 01:32:16 +0800
 Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 
-Iteration 2 (dual-band) pure instrumentation. Band 0 (y=250..800): bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init (ml_io_map); bar6 after kprintf initialized; bar7 before raphael_kernel_bringup. Band 1 (y=850..1400): PE_init_platform(FALSE) subbars via raphael_arm_init_subbar: 0 entry, 1 after PE_state/video init, 2 after SecureDTInit, 3 after pe_identify_machine, 4 before pe_init_debug, 5 after pe_init_debug. Never clears screen; low VA + dc civac before arm_vm_init, ml_io_map after.
+Iteration 3 (three-band) pure instrumentation. Band 0 (y=250..800): bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init (ml_io_map); bar6 after kprintf initialized; bar7 before raphael_kernel_bringup. Band 1 (y=850..1400): PE_init_platform(FALSE) subbars via raphael_arm_init_subbar: 0 entry, 1 after PE_state/video init, 2 after SecureDTInit, 3 after pe_identify_machine, 4 before pe_init_debug, 5 after pe_init_debug. Band 2 (y=1450..2000): pe_identify_machine() subbars via raphael_arm_identify_bar: 0 entry, 1 after pe_arm_get_soc_base_phys, 2 after defaults before /cpus lookup, 3 after SecureDTLookupEntry(/cpus), 4 after SecureDTInitEntryIterator, 5 inside loop after running-cpu state check, 6 end of first cpu body, 7 after loop (before num/den). Never clears screen; low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337affe0fce8d8 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e5205035458ff7d413 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -217,6 +217,60 @@ extern int raphael_kernel_bringup(boot_args *args);
+@@ -217,6 +217,69 @@ extern int raphael_kernel_bringup(boot_args *args);
   */
  extern void raphael_early_stage_mark_xnu_entry(void);
  
 +/*
-+ * raphael-ios18 overnight checkpoint bars (iteration 2, dual-band): paint
++ * raphael-ios18 overnight checkpoint bars (iteration 3, three bands): paint
 + * white vertical bands per checkpoint without clearing the screen. Band 0
 + * (y=250..800) marks arm_init checkpoints 0..7; band 1 (y=850..1400) marks
-+ * PE_init_platform(FALSE) sub-checkpoints 0..5. Low identity VA before
++ * PE_init_platform(FALSE) sub-checkpoints 0..5; band 2 (y=1450..2000) marks
++ * pe_identify_machine() sub-checkpoints 0..7. Low identity VA before
 + * arm_vm_init; ml_io_map (non-cached) after it.
 + */
 +extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -29,8 +30,12 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
 +	if (idx < 0 || idx > 7) return;
 +	if (band == 0) {
 +		ystart = 250u; yend = 800u;
-+	} else {
++	} else if (band == 1) {
 +		ystart = 850u; yend = 1400u;
++	} else if (band == 2) {
++		ystart = 1450u; yend = 2000u;
++	} else {
++		return;
 +	}
 +	if (use_io_map) {
 +		vm_offset_t va = ml_io_map(0x9c000000u, 0x9a4000u);
@@ -64,13 +69,17 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
 +{
 +	raphael_arm_init_bar_impl(1, idx, 0);
 +}
++void raphael_arm_identify_bar(int idx)
++{
++	raphael_arm_init_bar_impl(2, idx, 0);
++}
 +#define raphael_arm_init_bar_low(idx) raphael_arm_init_bar_impl(0, (idx), 0)
 +#define raphael_arm_init_bar_io(idx) raphael_arm_init_bar_impl(0, (idx), 1)
 +
  
  /*
   * JOP rebasing
-@@ -386,8 +440,10 @@ arm_init(
+@@ -386,8 +449,10 @@ arm_init(
  	 * Best-effort: a framebuffer write failure is ignored.
  	 */
  	raphael_early_stage_mark_xnu_entry();
@@ -81,7 +90,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
  
  	/* If kernel integrity is supported, use a constant copy of the boot args. */
  	const_boot_args = *args;
-@@ -398,6 +454,7 @@ arm_init(
+@@ -398,6 +463,7 @@ arm_init(
  #endif /* APPLEVIRTUALPLATFORM */
  
  	cpu_data_init(&BootCpuData);
@@ -89,7 +98,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
  #if defined(HAS_APPLE_PAC)
  	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
  	BootCpuData.rop_key = ml_default_rop_pid();
-@@ -405,6 +462,7 @@ arm_init(
+@@ -405,6 +471,7 @@ arm_init(
  #endif /* defined(HAS_APPLE_PAC) */
  
  	PE_init_platform(FALSE, args); /* Get platform expert set up */
@@ -97,7 +106,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
  
  #if __arm64__
  	configure_timer_apple_regs();
-@@ -595,7 +653,9 @@ arm_init(
+@@ -595,7 +662,9 @@ arm_init(
  	}
  
  
@@ -107,7 +116,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
  
  	if (debug_boot_arg) {
  		patch_low_glo();
-@@ -611,6 +671,7 @@ arm_init(
+@@ -611,6 +680,7 @@ arm_init(
  	const unsigned int serial_exists = serial_init();
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
  	kprintf("kprintf initialized\n");
@@ -115,7 +124,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
-@@ -712,6 +773,7 @@ arm_init(
+@@ -712,6 +782,7 @@ arm_init(
  	 * timebase and console setup are available and before kernel_bootstrap().
  	 * A failure is fatal and never silently ignored.
  	 */
@@ -123,6 +132,67 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337aff
  	int bringup_status = raphael_kernel_bringup(args);
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
+diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine.c
+index 937ce42df60f44eccb8885281d8e8ee621b2910f..5f43ce8d5c376717248c85b668ffec29174b715e 100644
+--- a/pexpert/arm/pe_identify_machine.c
++++ b/pexpert/arm/pe_identify_machine.c
+@@ -15,6 +15,7 @@
+ 
+ /* Local declarations */
+ void pe_identify_machine(boot_args * bootArgs);
++extern void raphael_arm_identify_bar(int idx);
+ 
+ /* External declarations */
+ extern void clean_mmu_dcache(void);
+@@ -39,10 +40,14 @@ pe_identify_machine(boot_args * bootArgs)
+ 	void const     *value;
+ 	unsigned int    size;
+ 	int             err;
++	vm_offset_t     soc_base;
+ 
+ 	(void)bootArgs;
+ 
+-	if (pe_arm_get_soc_base_phys() == 0) {
++	raphael_arm_identify_bar(0);
++	soc_base = pe_arm_get_soc_base_phys();
++	raphael_arm_identify_bar(1);
++	if (soc_base == 0) {
+ 		return;
+ 	}
+ 
+@@ -53,11 +58,14 @@ pe_identify_machine(boot_args * bootArgs)
+ 	gPEClockFrequencyInfo.timebase_frequency_hz = 24000000;
+ 	gPEClockFrequencyInfo.bus_clock_rate_hz = 100000000;
+ 	gPEClockFrequencyInfo.cpu_clock_rate_hz = 400000000;
++	raphael_arm_identify_bar(2);
+ 
+ 	err = SecureDTLookupEntry(NULL, "/cpus", &cpus);
++	raphael_arm_identify_bar(3);
+ 	assert(err == kSuccess);
+ 
+ 	err = SecureDTInitEntryIterator(cpus, &iter);
++	raphael_arm_identify_bar(4);
+ 	assert(err == kSuccess);
+ 
+ 	while (kSuccess == SecureDTIterateEntries(&iter, &cpu)) {
+@@ -65,6 +73,7 @@ pe_identify_machine(boot_args * bootArgs)
+ 		    (strncmp((char const *)value, "running", size) != 0)) {
+ 			continue;
+ 		}
++		raphael_arm_identify_bar(5);
+ 
+ 		/* Find the time base frequency first. */
+ 		if (SecureDTGetProperty(cpu, "timebase-frequency", &value, &size) == kSuccess) {
+@@ -144,7 +153,9 @@ pe_identify_machine(boot_args * bootArgs)
+ 		} else {
+ 			gPEClockFrequencyInfo.cpu_clock_rate_hz = 0xFFFFFFFF;
+ 		}
++		raphael_arm_identify_bar(6);
+ 	}
++	raphael_arm_identify_bar(7);
+ 
+ 	/* Set the num / den pairs form the hz values. */
+ 	gPEClockFrequencyInfo.bus_clock_rate_num = gPEClockFrequencyInfo.bus_clock_rate_hz;
 diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
 index 6a3fce5aa2c496481915ec2511379b0d6935a413..6168d857f5131e96f3c4e00f9a17e5dd578ddf8a 100644
 --- a/pexpert/arm/pe_init.c
