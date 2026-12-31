@@ -58,7 +58,6 @@
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
-| T-M3-PRE-05 | B1 选择性引入 ArmSmmu4K 纯 C 4K 页表核心（MIT，进 gpu-core 且保持 debug-only） | doing | [卡片](tasks/M3/T-M3-PRE-05.md) | T-M3-PRE-03 |
 
 ---
 
@@ -72,7 +71,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：74）
+## 4. 已验收任务汇总（done：75）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -149,4 +148,5 @@
 | T-M3-PRE-01 | GPU（TurnipMetal / Adreno 640）主机侧架构与调度核心预研 | [卡片](tasks/M3/T-M3-PRE-01.md) |
 | T-M3-PRE-02 | iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证 | [卡片](tasks/M3/T-M3-PRE-02.md) |
 | T-M3-PRE-03 | B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块 | [卡片](tasks/M3/T-M3-PRE-03.md) |
+| T-M3-PRE-05 | B1 选择性引入 ArmSmmu4K 纯 C 4K 页表核心（MIT，进 gpu-core 且保持 debug-only） | [卡片](tasks/M3/T-M3-PRE-05.md) |
 | T-M3-PRE-06 | iOS 18.7.8 驱动/编译插件 C ABI 头与 Metal .bundle 确定性打包契约（主机侧） | [卡片](tasks/M3/T-M3-PRE-06.md) |
