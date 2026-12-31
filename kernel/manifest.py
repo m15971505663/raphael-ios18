@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Build and validate kernel CI manifest JSON produced by .github/workflows/kernel.yml.
 
-The manifest is generic over the modules enabled in boards/raphael/modules.toml:
-each enabled module.json supplies sources and link_check metadata.
+The manifest is generic over the modules enabled for one boot profile (default
+debug) in boards/raphael/modules.toml: each enabled module.json supplies sources
+and link_check metadata.
 """
 from __future__ import annotations
 
@@ -227,7 +228,9 @@ def _validate_modules_structure(data: dict, errors: list[str]) -> None:
                 errors.append(f"{where}.link_check.marker_found must be true")
 
 
-def _validate_against_root(data: dict, root: Path, errors: list[str]) -> None:
+def _validate_against_root(
+    data: dict, root: Path, errors: list[str], profile: str = "debug"
+) -> None:
     if MODULE_CONTRACT is None:
         errors.append("missing kernel/module_contract.py")
         return
@@ -270,7 +273,7 @@ def _validate_against_root(data: dict, root: Path, errors: list[str]) -> None:
                 errors.append("patch_series.patch_tree_sha256 does not match repository patches")
 
     try:
-        expected = MODULE_CONTRACT.enabled_module_specs(root)
+        expected = MODULE_CONTRACT.enabled_module_specs(root, profile=profile)
     except Exception as exc:  # noqa: BLE001
         errors.append(f"root: {exc}")
         return
@@ -331,7 +334,9 @@ def _validate_against_root(data: dict, root: Path, errors: list[str]) -> None:
                 errors.append(f"{where}.sources[{file_rel}]: sha256 does not match source")
 
 
-def validate_manifest(data: object, root: Path | None = None) -> list[str]:
+def validate_manifest(
+    data: object, root: Path | None = None, profile: str = "debug"
+) -> list[str]:
     """Return validation errors for a kernel CI manifest object."""
     errors: list[str] = []
     if not isinstance(data, dict):
@@ -392,7 +397,7 @@ def validate_manifest(data: object, root: Path | None = None) -> list[str]:
                 errors.append(f"tests.{key} must be true")
 
     if root is not None:
-        _validate_against_root(data, Path(root), errors)
+        _validate_against_root(data, Path(root), errors, profile=profile)
     return errors
 
 
@@ -407,6 +412,7 @@ def build_manifest(
     git_commit: str,
     build_info: dict,
     output: Path | None = None,
+    profile: str = "debug",
 ) -> dict:
     """Collect built module objects and kernel into a validated manifest."""
     if MODULE_CONTRACT is None:
@@ -430,7 +436,10 @@ def build_manifest(
         raise ManifestError(
             "module validation failed:\n" + "\n".join(f"  {e}" for e in contract_errors)
         )
-    modules = MODULE_CONTRACT.enabled_module_specs(root)
+    try:
+        modules = MODULE_CONTRACT.enabled_module_specs(root, profile=profile)
+    except MODULE_CONTRACT.ModuleContractError as exc:
+        raise ManifestError(str(exc)) from exc
 
     kernel_file = _resolve(root, kernel_path).resolve()
     if not kernel_file.is_file():
@@ -517,7 +526,7 @@ def build_manifest(
             "modules_linked": True,
         },
     }
-    errors = validate_manifest(manifest, root=root)
+    errors = validate_manifest(manifest, root=root, profile=profile)
     if errors:
         raise ManifestError("generated manifest failed validation:\n" + "\n".join(f"  {e}" for e in errors))
     if output is not None:
@@ -529,12 +538,14 @@ def build_manifest(
     return manifest
 
 
-def load_and_validate(path: Path, root: Path | None = None) -> list[str]:
+def load_and_validate(
+    path: Path, root: Path | None = None, profile: str = "debug"
+) -> list[str]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001
         return [f"invalid JSON {path}: {exc}"]
-    return validate_manifest(data, root=root)
+    return validate_manifest(data, root=root, profile=profile)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -545,9 +556,21 @@ def main(argv: list[str] | None = None) -> int:
     val = sub.add_parser("validate", help="validate a kernel-manifest.json file")
     val.add_argument("manifest", type=Path)
     val.add_argument("--root", default=str(default_root))
+    val.add_argument(
+        "--profile",
+        choices=("daily", "debug", "recovery"),
+        default="debug",
+        help="boot profile module list to validate against (default: debug)",
+    )
 
     build = sub.add_parser("build", help="generate kernel-manifest.json from built objects")
     build.add_argument("--root", default=str(default_root))
+    build.add_argument(
+        "--profile",
+        choices=("daily", "debug", "recovery"),
+        default="debug",
+        help="boot profile module list to record (default: debug)",
+    )
     build.add_argument("--kernel", type=Path, required=True)
     build.add_argument("--objects-dir", type=Path, required=True)
     build.add_argument("--output", type=Path, required=True)
@@ -557,7 +580,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "validate":
-        errors = load_and_validate(args.manifest, root=Path(args.root))
+        errors = load_and_validate(
+            args.manifest, root=Path(args.root), profile=args.profile
+        )
         if errors:
             for err in errors:
                 print(f"FAIL: {err}", file=sys.stderr)
@@ -575,6 +600,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.git_commit,
                 build_info,
                 output=args.output,
+                profile=args.profile,
             )
         except ManifestError as exc:
             print(f"kernel-manifest: FAIL: {exc}", file=sys.stderr)
