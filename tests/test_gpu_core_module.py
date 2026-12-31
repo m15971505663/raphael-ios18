@@ -209,7 +209,7 @@ class GpuCoreModuleTest(unittest.TestCase):
         self.assertEqual(data["name"], "sm8150_gpu_core")
         self.assertEqual(data["subsystem"], "gpu")
         self.assertEqual(data["depends"], [])
-        self.assertEqual(data["sources"], ["src/sm8150_gpu_core.c"])
+        self.assertEqual(data["sources"], ["src/sm8150_gpu_core.c", "src/arm_smmu4k/ArmSmmu4KPaged.c"])
         self.assertEqual(
             data["exports"],
             ["include/sm8150_gpu_abi.h", "include/sm8150_gpu_core.h"],
