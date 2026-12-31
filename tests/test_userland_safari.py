@@ -548,7 +548,7 @@ class SafariHostTest(unittest.TestCase):
             "entitlements",
         ):
             self.assertIn(marker, safari_readme)
-        status = (ROOT / "docs/STATUS.md").read_text(encoding="utf-8")
+        status = (ROOT / "docs/archive/status-2026-12.md").read_text(encoding="utf-8")
         self.assertIn("T-M2-12", status)
         subsystems = (ROOT / "docs/SUBSYSTEMS.md").read_text(encoding="utf-8")
         self.assertIn("T-M2-12", subsystems)

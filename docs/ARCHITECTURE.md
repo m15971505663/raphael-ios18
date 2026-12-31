@@ -146,8 +146,7 @@ raphael-ios18/
 │   ├── board.toml                   # 硬件事实中心：ADT 标识/内存/分区/面板/触控/PMIC/USB/WiFi/BT/音频/相机/按键/传感器/时钟
 │   ├── raphael.dts / *.dtsi         # 板级参考设备树摘录（注明来源 commit）
 │   ├── modules.toml                 # 启用的驱动模块/子系统集合（默认 profile）
-│   ├── status-profile.json5         # 对外状态矩阵（README 配对后生成/校验）
-│   └── hardware-notes.md            # 硬件事实与证据索引（可选）
+│   └── hardware-notes.md            # 硬件事实与证据索引（可选；未采用 status-profile.json5）
 ├── boards/profiles/
 │   ├── daily.toml                   # 日常启动参数（最小已验收集合）
 │   ├── debug.toml                   # 诊断（仅 RAM）
@@ -167,11 +166,10 @@ raphael-ios18/
 │   ├── menu/                        # 自研启动菜单与配置（选择器 + 配置生成 + tests）
 │   ├── darwin/                      # 自研 DarwinLoader/DarwinBoot（内存表/参数/ADT 交接）
 │   ├── adt/                         # board.toml + Apple 模板 → ADT 生成器 + tests
-│   ├── pack/                        # Android boot v2 打包器（内核/ADT/bootargs/FAT payload）+ tests
+│   ├── pack/                        # Android boot v0/v2 打包器（raphael 设备实测 v0）+ tests
 │   ├── recovery/                    # recovery 诊断载荷契约（ADR-0009；实现归 image/recovery/）
 │   └── README.md
 ├── kernel/
-│   ├── lock.toml                    # 复用 pins/xnu.toml 或唯一化到此
 │   ├── setup/                       # 第三方/生成型准备 hook（libpthread、bearssl、hfs 等）
 │   ├── config/                      # XNU 配置片段（arch/soc/board/profile）
 │   ├── patches/xnu-11215.81.4/
@@ -215,10 +213,11 @@ raphael-ios18/
 │   ├── device                       # 设备状态/preflight/RAM启动/冒烟/日志/截图/overlay/flash/reboot
 │   ├── evidence                     # 证据归档与 status 汇总
 │   ├── fetch-inputs                 # 按 pins/lock 下载并校验输入
-│   └── release                      # 发布包/manifest/回退索引
+│   ├── tasks                        # 任务卡校验、列表与 TASKS.md 索引生成
+│   └── release                      # release manifest 校验（validate-manifest）与 plan；assembly 未实现
 ├── tests/                           # 跨模块架构/工具/集成主机测试
-├── docs/                            # ARCHITECTURE / SUBSYSTEMS / STATUS / adr/
-├── status/                          # 由 tools/evidence 生成的当前状态/证据索引
+├── docs/                            # ARCHITECTURE、一屏 STATUS、SUBSYSTEMS 状态块、生成的 TASKS 索引、adr/、tasks/、subsystems/、archive/
+├── status/                          # 由 tools/evidence 在本地生成的状态/证据索引（默认不入库）
 ├── artifacts/                       # gitignore：kernel/drivers/boot/rootfs/runtime/release
 └── .github/workflows/
     ├── host.yml                     # Linux：check + host tests + runtime build + manifest
@@ -226,6 +225,8 @@ raphael-ios18/
     ├── rootfs.yml                   # Ubuntu：IPSW→rootfs 镜像构建（私有输入）
     └── release.yml                  # 汇总资产 → boot/runtime/release + manifest/SHA256SUMS
 ```
+
+目录约定补充：XNU 等上游 pin 统一放在 `pins/xnu.toml`（**未采用 `kernel/lock.toml`**；`boards/raphael/status-profile.json5` 亦未采用）。文档职责分工：`docs/tasks/<Area>/<ID>.md` 是任务卡唯一来源，`docs/TASKS.md` 是由 `tools/tasks generate` 生成的索引；`docs/subsystems/<name>.md` 存放子系统详细说明，`docs/SUBSYSTEMS.md` 只保留子系统状态生成块与索引；`docs/STATUS.md` 保持一屏当前状态，历史状态原样归档于 `docs/archive/`；`status/` 由 `tools/evidence` 在本地生成（默认不入库）。
 
 ### 3.4 单一事实来源与锁定
 
@@ -265,7 +266,7 @@ raphael-ios18/
 - **`boot/menu/`**：自研启动菜单与配置（profile/默认启动项/回退入口）；配置由 `boards/profiles/` 与 `boot/menu/menu.toml` 经 host 工具生成、不复制板级常量；保留为独立模块与 host tests，**不在 M1 设备直通关键路径**（设备镜像按构建 profile 固定请求，无 menu/default/fallback）。跨阶段 ABI/交接契约在 `boot/common/include/`。
 - **`boot/darwin/`**：自研 DarwinLoader/DarwinBoot（启动参数注入、内存信息交接、Apple 设备树/ADT 传递、启动健康/回退标记的可选实现）；可参考公开规范与 `onepluspad` 接口设计，导入任何第三方代码按来源规则记录 `Origin`。
 - **`boot/adt/`**：`board.toml` + Apple D22AP 模板（用户自备，不入库）→ ADT 二进制；主机测试（字段/哈希/结构校验）；禁止随意用未验证 ADT 覆盖基线。
-- **`boot/pack/`**：Android boot v2 镜像打包器（复现 `boot` 分区格式与 ABL/AVB 尾部约束；内核、ADT、bootargs、FAT payload）；主机测试覆盖头/对齐/大小/哈希。
+- **`boot/pack/`**：Android boot v0/v2 镜像打包器（raphael 设备实测 header v0；支持 v0/v2 头/对齐/地址/校验公式，CLI 自动识别并消费 `board [boot]` 事实）；主机测试覆盖 v0/v2 头/对齐/大小/哈希。
 - **Profile 与 bootargs**：`boards/profiles/*.toml` 定义基础参数；每个 boot-arg 在子系统 manifest 登记 `name/kind/default/owner/description/source`；`kind = daily | debug-only | diagnostic-temp`；`daily` 发布前与上一版 diff 审查。
 
 ### 4.3 构建与产物 manifest
@@ -434,7 +435,8 @@ raphael-ios18/
 
 - `tools/build preflight`：检查宿主工具/空间/网络/输入，一次性列出所有问题并退出，不做半成品构建。
 - `tools/build kernel`：Linux 本地做语法/单文件检查，完整编译在 macOS runner；可复用 CI artifact。
-- `tools/build boot` / `drivers` / `rootfs` / `runtime` / `release`：分步执行，打印 `==>` 进度；按输入内容哈希缓存与复用；产物输出到 `--output`/`artifacts/`（源码树外）。
+- `tools/build boot` / `drivers` / `rootfs` / `runtime`：分步执行，打印 `==>` 进度；按输入内容哈希缓存与复用；产物输出到 `--output`/`artifacts/`（源码树外）。`tools/build release` 当前只支持 `--dry-run`（调用 `tools/release plan` 做发布输入计划/缺口检查）与 `--validate-manifest`；**release 组装（assembly）尚未实现**。
+- `tools/release` 当前实现：`plan --profile <p>`（校验现有 kernel/runtime/boot/rootfs manifest 并报告缺失，不写发布产物）与 `validate-manifest <path>`（严格 release manifest schema 校验）。
 - `tools/build --from-source`：全源码；`--prebuilt`：仅用于本地快速迭代（使用 release 的预构建包，带 hash 校验）；发布必须 from-source 或记录所用 artifact 链。
 
 ### 7.2 CI workflows
@@ -447,6 +449,7 @@ raphael-ios18/
 
 ### 7.3 发布与回退
 
+- **当前实现边界**：`tools/release` 当前仅实现 `plan` / `validate-manifest`（release assembly 尚未实现，`tools/build release` 对应 `--dry-run` / `--validate-manifest`）；以下发布目录与产物清单为目标契约，不代表现状已能一键组装 release。
 - **版本**：`VERSION`（如 `0.1.0`）；发布目录 `artifacts/releases/<version>/`：
   `manifest.json`、`SHA256SUMS`、`boot-<profile>.img`、`rootfs-<ver>.img`（本地私有）、`runtime-<ver>.tar`、`rollback.json`、`NOTES.md`。
 - **manifest 字段**：项目版本/commit、profile、kernel run + sha256、xnu pin、patch 树哈希、驱动模块清单哈希、board config 哈希、ADT sha、boot sha、rootfs sha、runtime manifest sha、bootargs、启用模块、firmware lock 哈希、测试结果（L0–L5）、已知限制。
@@ -500,7 +503,7 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 ### 8.4 证据与状态
 
 - 本机证据目录 `调试记录/<YYYY-MM-DD>-<topic>/`：`README.md/结论.md`（假设、单一变量、预注册判决、结论、遗留、回退 sha）、`commands.txt`（脱敏）、`camera/*.jpg`、`screenshots/*.png`、`logs/*.log`、`evidence.json`（机器可读摘要）。
-- `status/` 由 `tools/evidence` 从 evidence 与 manifest 汇总，生成 `docs/SUBSYSTEMS.md`/当前状态；文档不手工堆长日志。
+- `status/` 由 `tools/evidence` 从 evidence 与 manifest 在本地汇总生成（默认不入库）；`docs/SUBSYSTEMS.md` 的 `GENERATED:SUBSYSTEMS` 标记块由 `tools/evidence`（合并 T-FW-04 后的 `--write-subsystems-md`）生成，各子系统长文详情在 `docs/subsystems/<name>.md`；`docs/STATUS.md` 只保留一屏当前状态，历史原文归档在 `docs/archive/`；任务索引 `docs/TASKS.md` 由 `tools/tasks generate` 从 `docs/tasks/` 生成。文档不手工堆长日志。
 - **单变量协议**：改动前写清假设、单一变量、预期判决、回退镜像、停止条件；一轮只变一个因素；结论以日志/寄存器/截图/摄像头互证为准；失败先分类再下一步。
 
 ---
@@ -519,7 +522,7 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 
 ## 10. 开发阶段与里程碑
 
-> 重开发从零开始；每阶段有明确退出条件，未过 Gate 不进入下一阶段。硬件事实在对应阶段重新取证并写入 `board.toml`/证据。
+> 重开发从零开始；每阶段有明确退出条件，**未通过某里程碑 Gate 不得宣称该 Gate 通过，也不得把依赖未验证硬件能力的产物作为已验收 daily 发布**。主机侧纯逻辑、工具链与独立模块可在独立 worktree 任务中提前并行开发，但合入共享内核镜像默认路径须遵守当前已验证基线约束（模块级 profile 隔离在后续内核模块契约任务中完成）。硬件事实在对应阶段重新取证并写入 `board.toml`/证据。
 
 | 阶段 | 目标 | 主要交付 | 退出条件（Gate） |
 | --- | --- | --- | --- |
@@ -562,29 +565,28 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 
 ## 12. 架构决策记录（ADR）
 
-| 编号 | 决策 | 理由 |
-| --- | --- | --- |
-| ADR-001 | 旧仓代码/补丁/脚本/产物全部废弃，新仓从零开发；旧仓文档仅作待复核线索 | 用户决定重开发，避免历史债务延续 |
-| ADR-002 | 内核树内补丁最小化；驱动以外部模块 + `module.json` + 主机测试组织并链接进内核 | 降低补丁数量/耦合，便于独立测试与演进 |
-| ADR-003 | 纯协议/策略逻辑独立 `drivers/protocol/` 并主机测试；胶水薄 | 秒级反馈，降低改内核风险 |
-| ADR-004 | XNU 维护用 `xnu-tree` Git 提交式导出系列，废弃行号补丁与 stage 脚本 | 可审查、可复现、失败即停 |
-| ADR-005 | `boards/raphael/board.toml` 作为硬件事实中心，关键数字必须有来源 | 单一事实来源，防止魔法数字 |
-| ADR-006 | Rootfs 底包不可变；全部改动经 `runtime/overlay.toml` 事务化安装/校验/回滚 | 可复现、可回滚、避免手工漂移与 HFS+ 签名缓存 |
-| ADR-007 | Profile 控制启动参数，daily 禁止诊断/临时开关 | 减少状态爆炸与遗留开关 |
-| ADR-008 | RAM 优先、显式确认、发布 manifest + 主机回退索引 + rootfs 健康标记 + 覆盖层备份 | 保持设备始终可启动可回退 |
-| ADR-009 | 不引入 SM8750/4K 页/Gunyah/完整安装器体系；只借鉴工程方法与接口设计 | 控制复杂度，适配 raphael 现实 |
-| ADR-010 | 所有可执行/固件/用户态组件可溯源或从源码构建；Apple/私有数据不出本机 | 安全边界与可维护性 |
-| ADR-011 | 不做默认地域 IP 屏蔽（geoblock 不进入新内核默认路径） | 境内日用优先，避免历史包袱 |
-| ADR-012 | **引导链全部自研重写**（stage0/UEFI/菜单/DarwinLoader/DarwinBoot/ADT/pack），不复用上游 Aloha/UniXNU/DarwinBoot 代码 | 用户决定（2026-12-28）；详见 `docs/adr/0003-boot-chain-self-developed.md` |
-| ADR-013 | **GPU 用户态采用自研 TurnipMetal 式架构**（内核驱动 + driver/backend/compiler 分层，共享 GPU ABI） | 用户决定（2026-12-28）；详见 `docs/adr/0004-gpu-turnipmetal-style.md` |
-| ADR-014 | **Wi-Fi 后端采用 mainline mac80211/cfg80211 + wpa_supplicant**，经受控 LinuxKPI/兼容层运行；wifi-core/Apple80211 桥保持稳定边界 | 用户决定（2026-12-28）；详见 `docs/adr/0005-wifi-mac80211-wpa-supplicant.md` |
-| ADR-015 | Rootfs 构建在一次性 Linux VM/容器完成，不依赖宿主 sudo/loop | 参考项目方法与本机验证；详见 `docs/adr/0006-rootfs-vm-container-build.md` |
-| ADR-016 | 许可证 BSD-2-Clause-Patent；第三方代码按 Origin/许可/来源 pin 规则导入，预编译必须可溯源 | 合规与供应链；详见 `docs/adr/0007-license-and-provenance.md` |
-| ADR-017 | `main` + 特性分支、小步直接提交、提交前 `tools/check`；`host.yml` + `macos-15-intel` 验证 | 轻量工作流；详见 `docs/adr/0008-branch-and-ci.md` |
-| ADR-018 | 私有输入放 gitignored `inputs/`，由 `tools/inputs` 按本机 lock 校验；Apple/固件/密钥/设备标识不入库 | 安全边界；详见 `docs/adr/0008-branch-and-ci.md` |
-| ADR-019 | Recovery 诊断载荷采用 XNU/Darwin 用户态 arm64 Mach-O + 确定性 USTAR/manifest 契约（`boot/recovery/`、`pins/tooling.toml [dropbear]`）；拒绝独立 Linux initramfs/内核内 SSH；工具链/ifnet/overlay 阻塞显式登记 | M2 诊断链路与主线一致；详见 `docs/adr/0009-recovery-payload-abi.md` |
+编号与 `docs/adr/` 文件一一对应（统一使用四位编号 `ADR-0001`～`ADR-0009`；废止旧表把 `ADR-012`～`ADR-019` 映射到 `0003`～`0009` 文件的错误写法）：
 
-> ADR 详细文档位于 `docs/adr/0001-…` 至 `0009-…`（文件名与上表对应）。
+| 编号 | 决策 | 理由 / 详细文档 |
+| --- | --- | --- |
+| ADR-0001 | **旧仓全部废弃，新仓从零重开发**：旧仓代码/补丁/脚本/rootfs 覆盖/镜像产物不作为输入，旧文档仅作待复核线索 | 避免历史债务延续；详见 [`adr/0001-clean-room.md`](adr/0001-clean-room.md) |
+| ADR-0002 | **最小 XNU 树内补丁 + 外部驱动模块 + 可移植协议层**：XNU 改动经 `tools/xnu-tree` Git 提交导出补丁；驱动以 `module.json` 组织并配主机测试；纯协议/策略逻辑放 `drivers/protocol/` 薄胶水调用 | 降低补丁耦合、秒级主机反馈；详见 [`adr/0002-driver-module-model.md`](adr/0002-driver-module-model.md) |
+| ADR-0003 | **引导链全部自研重写**：自研 stage0/UEFI/menu/DarwinLoader/DarwinBoot/ADT/pack，不复用上游 Aloha/UniXNU/DarwinBoot 代码；当前 M1 设备路径为 `boot/device → boot/darwin` 固定 profile 直通链 | 用户决定（2026-12-28）；详见 [`adr/0003-boot-chain-self-developed.md`](adr/0003-boot-chain-self-developed.md) |
+| ADR-0004 | **GPU 用户态采用自研 TurnipMetal 式架构**：内核驱动 + driver/backend/compiler 分层，共享 GPU ABI，优先从源码构建 | 用户决定（2026-12-28）；详见 [`adr/0004-gpu-turnipmetal-style.md`](adr/0004-gpu-turnipmetal-style.md) |
+| ADR-0005 | **Wi-Fi 后端采用 mainline mac80211/cfg80211 + wpa_supplicant**：经受控 LinuxKPI/兼容层运行，wifi-core/Apple80211 桥保持稳定边界 | 用户决定（2026-12-28）；详见 [`adr/0005-wifi-mac80211-wpa-supplicant.md`](adr/0005-wifi-mac80211-wpa-supplicant.md) |
+| ADR-0006 | **Rootfs 构建在一次性 Linux VM/容器中完成**：不依赖宿主 sudo/loop；底包不可变，系统改动经 `runtime/overlay.toml` 声明与事务化安装/校验/回滚 | 参考项目方法与本机 Docker/KVM 验证；详见 [`adr/0006-rootfs-vm-container-build.md`](adr/0006-rootfs-vm-container-build.md) |
+| ADR-0007 | **许可证与来源规则**：项目许可 BSD-2-Clause-Patent；第三方导入保留 Origin/许可/commit；预编译必须可溯源；私有输入与 Apple/固件/设备标识不入库；不做默认地域 IP 屏蔽（geoblock 不进新内核默认路径） | 合规、供应链与隐私边界；详见 [`adr/0007-license-and-provenance.md`](adr/0007-license-and-provenance.md) |
+| ADR-0008 | **分支策略、CI 与私有输入**：`main` + 短生命周期特性分支（主机任务可独立 worktree 并行），提交前 `./tools/check`；`host.yml`（Ubuntu）+ macOS runner 验证；私有输入放 gitignored `inputs/` 由 `tools/inputs` 校验 | 轻量工作流与密钥/设备信息隔离；详见 [`adr/0008-branch-and-ci.md`](adr/0008-branch-and-ci.md) |
+| ADR-0009 | **Recovery 诊断载荷 ABI 与构建链**：采用 XNU/Darwin 用户态 arm64 Mach-O + 确定性 USTAR/manifest 契约（契约文档 `boot/recovery/README.md` 位于 `boot/recovery/`，契约头 `raphael_recovery_payload.h`，构建实现位于 `image/recovery/`，Dropbear pin 在 `pins/tooling.toml`）；拒绝独立 Linux initramfs/内核内 SSH | M2 诊断链路与主线一致；详见 [`adr/0009-recovery-payload-abi.md`](adr/0009-recovery-payload-abi.md) |
+
+> ADR 详细文档位于 `docs/adr/0001-…` 至 `0009-…`（文件名与上表一一对应）。
+
+**工程原则索引（非独立 ADR 文件，不与 `docs/adr/` 编号混用）**：以下原则已在第 2 节与各 ADR 中覆盖，不再占用 ADR 编号：
+
+- `boards/raphael/board.toml` 是硬件事实唯一来源，关键数字必须有来源（§2.4、§3.4、§4.1）。
+- Profile 控制启动参数，`daily` 禁止诊断/临时开关（§0 原则 5、§4.2）；一条路径、无多余开关（§2.3）。
+- RAM 优先、持久写入显式确认、发布 manifest + 回退索引 + rootfs 健康标记 + 覆盖层备份（§0 原则 6、§6、§7.3、§8）。
+- 所有可执行/固件/用户态组件可溯源或从源码构建（§9.3、ADR-0007）；不引入 SM8750/4K 页/Gunyah/完整安装器体系（§1.3）。
 
 ---
 
@@ -780,8 +782,9 @@ group = ["wifi", "bt", "private_nv"]
 
 ## 附录 B：文档与状态维护
 
-- `docs/ARCHITECTURE.md`（本文件）：总体架构与原则。
-- `docs/SUBSYSTEMS.md`：由子系统 manifest + evidence 生成的子系统状态/证据表（建议 `tools/evidence` 生成）。
-- `docs/STATUS.md`：当前里程碑、已验证/限制、最近证据。
-- `docs/adr/`：本文件 ADR 的逐条详细版本（可选）。
+- `AGENTS.md` + `docs/tasks/<Area>/<ID>.md`：最小上下文开工入口；任务卡是任务范围、依赖、验收与状态的唯一来源。
+- `docs/TASKS.md`：由 `tools/tasks generate` 根据任务卡生成的紧凑索引（工作流、活动任务、里程碑/Gate 链接、done 汇总），禁止手工编辑。
+- `docs/SUBSYSTEMS.md`：仅保留由 manifest/`tools/evidence` 维护的子系统状态生成块与子系统详情链接；长文详情在 `docs/subsystems/<name>.md`，跨模块原说明归档在 `docs/subsystems/history-notes.md`。
+- `docs/STATUS.md`：一屏当前阶段、用户待操作阻塞、验证基线与待取证指引；历史完整状态原样归档在 `docs/archive/status-2026-12.md`。
+- `docs/adr/`：§12 中 ADR-0001～ADR-0009 对应的正式决策文档（编号与文件名严格一致）。
 - 本机大文件：`调试记录/`（证据）、`刷机/`（镜像/发布产物）、`备份/`（关键分区/原厂包），均由根工作区 AGENTS 红线保护。

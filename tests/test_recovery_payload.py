@@ -566,7 +566,7 @@ class RecoveryStaticContractTest(unittest.TestCase):
             self.assertNotIn("UniXNU-raphael-" + "iOS18-K20Pro", text)
             self.assertNotIn("UniXNU-raphael-" + "next", text)
         self.assertIn("origin =", (ROOT / "image/recovery/patches/ORIGIN.toml").read_text(encoding="utf-8"))
-        docs = (ROOT / "docs/STATUS.md").read_text(encoding="utf-8")
+        docs = (ROOT / "docs/archive/status-2026-12.md").read_text(encoding="utf-8")
         for token in ("T-M2-02", "raphael_recovery", "image/recovery",
                       "boot/recovery/README.md"):
             self.assertIn(token, docs)

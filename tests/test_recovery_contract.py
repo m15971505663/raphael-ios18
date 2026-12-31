@@ -538,7 +538,7 @@ class RecoveryContractValidationTest(unittest.TestCase):
             self.assertNotIn(PRIVATE_KEY_MARKER, src.read_text(encoding="utf-8"))
 
     def test_docs_status_and_architecture_updated(self) -> None:
-        status = (ROOT / STATUS).read_text(encoding="utf-8")
+        status = (ROOT / "docs/archive/status-2026-12.md").read_text(encoding="utf-8")
         for token in (
             "T-M2-01",
             "0009-recovery-payload-abi",

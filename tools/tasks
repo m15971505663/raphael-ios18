@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Validate task cards, generate docs/TASKS.md and list tasks (T-FW-05).
+
+Commands:
+  tools/tasks generate [--root DIR] [--print]
+  tools/tasks validate [--root DIR] [--check-board]
+  tools/tasks list [--root DIR] [--active] [--json]
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+
+def _load_board_lib():
+    lib_path = Path(__file__).resolve().parent / "lib" / "tasks_board.py"
+    loader = importlib.machinery.SourceFileLoader("raphael_tasks_board_lib", str(lib_path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise RuntimeError(f"cannot load {lib_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+tb = _load_board_lib()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_gen = sub.add_parser("generate", help="render docs/TASKS.md from task cards")
+    p_gen.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    p_gen.add_argument("--print", action="store_true", help="print to stdout instead of writing")
+
+    p_val = sub.add_parser("validate", help="validate cards and optionally board sync")
+    p_val.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    p_val.add_argument("--check-board", action="store_true")
+
+    p_list = sub.add_parser("list", help="list tasks")
+    p_list.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    p_list.add_argument("--active", action="store_true")
+    p_list.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+
+    cards, errors = tb.validate_root(root, check_board=args.check_board if args.command == "validate" else False)
+    if errors:
+        for err in errors:
+            print(f"tasks: ERROR: {err}", file=sys.stderr)
+        return 1
+
+    if args.command == "generate":
+        rendered = tb.render_board(cards)
+        if args.print:
+            sys.stdout.write(rendered)
+        else:
+            tb.atomic_write_text(root / tb.BOARD_REL, rendered)
+            print(f"tasks: generated {tb.BOARD_REL.as_posix()} ({len(cards)} cards)")
+        return 0
+
+    if args.command == "validate":
+        print(f"tasks: OK ({len(cards)} cards" + (", board in sync)" if args.check_board else ")"))
+        return 0
+
+    known_ids = {c.id for c in cards}
+    selected = [c for c in tb.sort_cards(cards) if not args.active or c.status in tb.ACTIVE_STATUSES]
+    if args.json:
+        print(json.dumps([c.to_dict(known_ids) for c in selected], ensure_ascii=False, indent=2))
+    else:
+        for c in selected:
+            deps = ", ".join(c.deps_for(known_ids)) or "—"
+            print(f"{c.id}\t{c.status}\t{c.area}\t{c.title}\t{deps}")
+        print(f"total: {len(selected)} task(s)", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
