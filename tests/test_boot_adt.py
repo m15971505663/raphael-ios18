@@ -160,6 +160,52 @@ class AdtFormatTest(unittest.TestCase):
         self.assertIn("missing 'name'", str(ctx.exception))
 
 
+def synthetic_cpu_template() -> bytes:
+    """Synthetic two-CPU template with the D22AP placeholder zero timebase."""
+    def cpu_node(index: int) -> bytes:
+        return _node(
+            [
+                ("name", _s(f"cpu{index}"), 0),
+                ("device_type", _s("cpu"), 0),
+                ("state", _s("running" if index == 0 else "waiting"), 0),
+                ("cluster-type", b"E\0", 0),
+                ("reg", struct.pack("<I", index), 0),
+                ("cpu-id", struct.pack("<I", index), 0),
+                ("cluster-core-id", struct.pack("<I", index), 0),
+                ("l2-cache-id", struct.pack("<I", index), 0),
+                ("AAPL,phandle", struct.pack("<I", 0x20 + index), 0),
+                ("timebase-frequency", struct.pack("<Q", 0), 0),
+                ("clock-frequency", struct.pack("<Q", 0), 0),
+                ("function-enable_core", struct.pack("<I", 0), 0),
+            ],
+            [],
+        )
+    cpus = _node(
+        [
+            ("name", _s("cpus"), 0),
+            ("#address-cells", struct.pack("<I", 1), 0),
+            ("#size-cells", struct.pack("<I", 0), 0),
+            ("AAPL,phandle", struct.pack("<I", 0x10), 0),
+        ],
+        [cpu_node(0), cpu_node(1)],
+    )
+    root = adtlib.parse_adt(synthetic_template())
+    root.children.append(adtlib.parse_adt(cpus))
+    return adtlib.serialize_adt(root)
+
+
+def cpu_board_data() -> dict:
+    return {
+        "core_count": 8,
+        "timebase_frequency_hz": 19200000,
+        "cpu0_max_frequency_hz": 1785600000,
+        "core": [
+            {"index": index, "mpidr": f"0x{index * 0x100:x}"}
+            for index in range(8)
+        ],
+    }
+
+
 class AdtGenerateTest(unittest.TestCase):
     def test_generate_applies_identity_and_preserves_other_properties(self) -> None:
         template = synthetic_template()
@@ -217,6 +263,80 @@ class AdtGenerateTest(unittest.TestCase):
         with self.assertRaises(adtlib.AdtError) as ctx:
             adtlib.generate_adt(root, board_data())
         self.assertIn("missing required child node 'product'", str(ctx.exception))
+
+    def test_generate_applies_cpu_timebase_and_extends_to_core_count(self) -> None:
+        template = synthetic_cpu_template()
+        board = board_data()
+        board["cpu"] = cpu_board_data()
+        out, manifest = adtlib.generate_adt(adtlib.parse_adt(template), board)
+        image = adtlib.parse_adt(out)
+        cpus = image.child("cpus")
+        self.assertIsNotNone(cpus)
+        assert cpus is not None
+        self.assertEqual(len(cpus.children), 8)
+        self.assertEqual(
+            [c.name for c in cpus.children],
+            [f"cpu{i}" for i in range(8)],
+        )
+        running = []
+        phandles = []
+        for index, node in enumerate(cpus.children):
+            tb = node.require("timebase-frequency", f"/cpus/cpu{index}")
+            self.assertEqual(int.from_bytes(tb.value, "little"), 19200000)
+            reg = node.require("reg", f"/cpus/cpu{index}")
+            self.assertEqual(int.from_bytes(reg.value, "little"), index * 0x100)
+            self.assertEqual(node.require("state", f"/cpus/cpu{index}").value,
+                             b"running\0" if index == 0 else b"waiting\0")
+            if node.require("state", f"/cpus/cpu{index}").value == b"running\0":
+                running.append(node.name)
+            ph = node.require("AAPL,phandle", f"/cpus/cpu{index}")
+            phandles.append(int.from_bytes(ph.value, "little"))
+            # New nodes must not copy Apple-only callback/MMIO properties.
+            if index >= 2:
+                self.assertIsNone(node.get("function-enable_core"))
+                self.assertIsNone(node.get("cpu-impl-reg"))
+        self.assertEqual(running, ["cpu0"])
+        self.assertEqual(len(set(phandles)), 8)
+        clock = cpus.children[0].require("clock-frequency", "/cpus/cpu0")
+        self.assertEqual(int.from_bytes(clock.value, "little"), 1785600000)
+        self.assertEqual(manifest["cpu_facts"]["added_cpu_nodes"], ["cpu2", "cpu3", "cpu4", "cpu5", "cpu6", "cpu7"])
+        validated = adtlib.validate_adt(out, board)
+        self.assertTrue(validated["cpu_facts_valid"])
+        out2, _ = adtlib.generate_adt(adtlib.parse_adt(template), board)
+        self.assertEqual(out, out2)
+
+    def test_generate_cpu_template_requires_cpu_board_facts(self) -> None:
+        template = synthetic_cpu_template()
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.generate_adt(adtlib.parse_adt(template), board_data())
+        self.assertIn("missing [cpu] facts", str(ctx.exception))
+
+    def test_validate_rejects_zero_or_wrong_cpu_timebase(self) -> None:
+        template = synthetic_cpu_template()
+        board = board_data()
+        board["cpu"] = cpu_board_data()
+        # The raw two-CPU template is rejected before generation.
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.validate_adt(template, board)
+        self.assertIn("CPU nodes, expected 8", str(ctx.exception))
+        out, _ = adtlib.generate_adt(adtlib.parse_adt(template), board)
+        root = adtlib.parse_adt(out)
+        cpu0 = root.child("cpus").child("cpu0")
+        cpu0.require("timebase-frequency", "/cpus/cpu0").value = struct.pack("<Q", 0)
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.validate_adt(adtlib.serialize_adt(root), board)
+        self.assertIn("timebase-frequency", str(ctx.exception))
+        root = adtlib.parse_adt(out)
+        cpu1 = root.child("cpus").child("cpu1")
+        cpu1.require("timebase-frequency", "/cpus/cpu1").value = struct.pack("<Q", 24000000)
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.validate_adt(adtlib.serialize_adt(root), board)
+        self.assertIn("timebase-frequency", str(ctx.exception))
+        root = adtlib.parse_adt(out)
+        root.child("cpus").child("cpu1").require("reg", "/cpus/cpu1").value = struct.pack("<I", 0x999)
+        with self.assertRaises(adtlib.AdtError) as ctx:
+            adtlib.validate_adt(adtlib.serialize_adt(root), board)
+        self.assertIn("/reg", str(ctx.exception))
 
         root = adtlib.parse_adt(template)
         root.properties = [p for p in root.properties if p.key != "model"]

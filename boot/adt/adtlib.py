@@ -13,6 +13,7 @@ gitignored private inputs.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import struct
@@ -296,6 +297,200 @@ def _set_or_add_prop(node: Node, key: str, value: bytes) -> bool:
     return True
 
 
+def _set_int_preserving_width(node: Node, path: str, key: str, value: int) -> bool:
+    """Set an integer property, preserving the template's 4/8-byte width."""
+    prop = node.get(key)
+    if prop is None:
+        return _set_or_add_prop(node, key, struct.pack("<Q", value))
+    if len(prop.value) == 8:
+        encoded = struct.pack("<Q", value)
+    elif len(prop.value) == 4:
+        if value > 0xFFFFFFFF:
+            raise AdtError(f"{path}/{key}: value {value} does not fit 32 bits")
+        encoded = struct.pack("<I", value)
+    else:
+        raise AdtError(f"{path}/{key}: unsupported integer property width {len(prop.value)}")
+    if prop.value == encoded:
+        return False
+    prop.value = encoded
+    return True
+
+
+def _cpu_facts_from_board(board_data: dict) -> tuple[int, int, int, list[int]]:
+    cpu = board_data.get("cpu")
+    if not isinstance(cpu, dict):
+        raise AdtError("template has /cpus but board.toml is missing [cpu] facts")
+    core_count = cpu.get("core_count")
+    timebase = cpu.get("timebase_frequency_hz")
+    cpu0_max = cpu.get("cpu0_max_frequency_hz")
+    if type(core_count) is not int or core_count <= 0 or core_count > 256:
+        raise AdtError("[cpu].core_count must be a positive integer <= 256")
+    if type(timebase) is not int or timebase <= 0 or timebase > 0xFFFFFFFF:
+        raise AdtError("[cpu].timebase_frequency_hz must be a positive 32-bit integer")
+    if type(cpu0_max) is not int or cpu0_max <= 0 or cpu0_max > 0xFFFFFFFF:
+        raise AdtError("[cpu].cpu0_max_frequency_hz must be a positive 32-bit integer")
+    cores = cpu.get("core")
+    if not isinstance(cores, list) or len(cores) != core_count:
+        raise AdtError("[cpu].core must list exactly core_count entries")
+    mpidrs: list[int] = []
+    for index, core in enumerate(cores):
+        if not isinstance(core, dict) or core.get("index") != index:
+            raise AdtError(f"[cpu].core[{index}].index mismatch")
+        raw = core.get("mpidr")
+        if not isinstance(raw, str) or not raw.lower().startswith("0x"):
+            raise AdtError(f"[cpu].core[{index}].mpidr must be a 0x-prefixed hex string")
+        try:
+            mpidr = int(raw, 16)
+        except ValueError as exc:
+            raise AdtError(f"[cpu].core[{index}].mpidr is not hex") from exc
+        if mpidr < 0 or mpidr > 0xFFFFFFFF:
+            raise AdtError(f"[cpu].core[{index}].mpidr out of range")
+        mpidrs.append(mpidr)
+    if len(set(mpidrs)) != len(mpidrs):
+        raise AdtError("[cpu].core mpidr values must be unique")
+    return core_count, timebase, cpu0_max, mpidrs
+
+
+def _max_phandle(node: Node) -> int:
+    best = 0
+    prop = node.get("AAPL,phandle")
+    if prop is not None and len(prop.value) == 4:
+        best = struct.unpack("<I", prop.value)[0]
+    for child in node.children:
+        best = max(best, _max_phandle(child))
+    return best
+
+
+def _apply_cpu_facts(root: Node, board_data: dict) -> dict[str, object] | None:
+    """Patch RAPHAEL CPU topology/timebase facts into an existing /cpus node.
+
+    The D22AP template is a six-core iPhone X device tree with placeholder
+    CPU frequencies (all zero).  XNU pe_identify_machine reads cpu0's
+    timebase-frequency/clock-frequency from /cpus and rtclock_early_init
+    panics on a zero timebase; XNU ml_parse_cpu_topology reads reg (MPIDR),
+    state and cluster-type.  For a template without /cpus (synthetic M0
+    fixtures) this is a no-op.  With /cpus present, board.toml [cpu] facts
+    are authoritative: all CPU nodes get the sourced timebase, reg is set
+    to the board MPIDR, and missing nodes up to core_count are cloned from
+    the last template CPU node with fresh phandles.
+    """
+    cpus = root.child("cpus")
+    if cpus is None:
+        return None
+    core_count, timebase, cpu0_max, mpidrs = _cpu_facts_from_board(board_data)
+    existing = list(cpus.children)
+    if not existing:
+        raise AdtError("/cpus has no CPU nodes")
+    for index, node in enumerate(existing):
+        if node.name != f"cpu{index}":
+            raise AdtError(f"/cpus child {index} is {node.name!r}, expected cpu{index}")
+    if len(existing) > core_count:
+        raise AdtError(
+            f"/cpus has {len(existing)} CPU nodes, board core_count is {core_count}"
+        )
+    added: list[str] = []
+    if len(existing) < core_count:
+        template = existing[-1]
+        template_cluster = template.get("cluster-type")
+        if template_cluster is None or template_cluster.value not in (b"E\0", b"P\0"):
+            raise AdtError(f"/cpus/{template.name} cluster-type must be E or P")
+        template_char = template_cluster.value[:1]
+        first_same_cluster = min(
+            index
+            for index, node in enumerate(existing)
+            if node.get("cluster-type") is not None
+            and node.get("cluster-type").value[:1] == template_char
+        )
+        next_phandle = _max_phandle(root) + 1
+        drop_prefixes = ("function-",)
+        drop_keys = {
+            "cpu-impl-reg",
+            "coresight-reg",
+            "acc-impl-reg",
+            "cpm-impl-reg",
+            "reg-private",
+            "interrupts",
+            "interrupt-parent",
+        }
+        for index in range(len(existing), core_count):
+            clone = copy.deepcopy(template)
+            clone.properties = [
+                prop
+                for prop in clone.properties
+                if prop.key not in drop_keys
+                and not any(prop.key.startswith(prefix) for prefix in drop_prefixes)
+            ]
+            if next_phandle > 0xFFFFFFFF:
+                raise AdtError("AAPL,phandle overflow while adding CPU nodes")
+            _set_or_add_prop(clone, "name", _string_value(f"cpu{index}"))
+            _set_or_add_prop(clone, "state", _string_value("waiting"))
+            _set_or_add_prop(clone, "cpu-id", struct.pack("<I", index))
+            _set_or_add_prop(clone, "cluster-core-id", struct.pack("<I", index - first_same_cluster))
+            _set_or_add_prop(clone, "l2-cache-id", struct.pack("<I", index - first_same_cluster + 1))
+            _set_or_add_prop(clone, "AAPL,phandle", struct.pack("<I", next_phandle))
+            next_phandle += 1
+            cpus.children.append(clone)
+            added.append(f"cpu{index}")
+    updated: list[str] = []
+    for index, node in enumerate(cpus.children):
+        path = f"/cpus/{node.name}"
+        if _set_int_preserving_width(node, path, "timebase-frequency", timebase):
+            updated.append(f"{path}/timebase-frequency")
+        if _set_int_preserving_width(node, path, "reg", mpidrs[index]):
+            updated.append(f"{path}/reg")
+        if _set_or_add_prop(node, "cpu-id", struct.pack("<I", index)):
+            updated.append(f"{path}/cpu-id")
+        if _set_or_add_prop(node, "state", _string_value("running" if index == 0 else "waiting")):
+            updated.append(f"{path}/state")
+        if _set_int_preserving_width(node, path, "die-cluster-id", 0):
+            updated.append(f"{path}/die-cluster-id")
+        if index == 0 and _set_int_preserving_width(node, path, "clock-frequency", cpu0_max):
+            updated.append(f"{path}/clock-frequency")
+    return {
+        "core_count": core_count,
+        "timebase_frequency_hz": timebase,
+        "cpu0_max_frequency_hz": cpu0_max,
+        "running_cpu": "cpu0",
+        "added_cpu_nodes": added,
+        "updated_properties": updated,
+    }
+
+
+def _validate_cpu_facts(root: Node, board_data: dict) -> None:
+    cpus = root.child("cpus")
+    if cpus is None:
+        return
+    core_count, timebase, _cpu0_max, mpidrs = _cpu_facts_from_board(board_data)
+    if len(cpus.children) != core_count:
+        raise AdtError(
+            f"/cpus has {len(cpus.children)} CPU nodes, expected {core_count}"
+        )
+    running = 0
+    for index, node in enumerate(cpus.children):
+        path = f"/cpus/{node.name}"
+        if node.name != f"cpu{index}":
+            raise AdtError(f"{path}: unexpected CPU node name at index {index}")
+        timebase_prop = node.require("timebase-frequency", path)
+        if len(timebase_prop.value) not in (4, 8):
+            raise AdtError(f"{path}/timebase-frequency: unsupported width")
+        actual = int.from_bytes(timebase_prop.value, "little")
+        if actual != timebase:
+            raise AdtError(
+                f"{path}/timebase-frequency: {actual} != board timebase {timebase}"
+            )
+        reg_prop = node.require("reg", path)
+        if len(reg_prop.value) not in (4, 8):
+            raise AdtError(f"{path}/reg: unsupported width")
+        reg = int.from_bytes(reg_prop.value, "little")
+        if reg != mpidrs[index]:
+            raise AdtError(f"{path}/reg: {reg:#x} != board mpidr {mpidrs[index]:#x}")
+        state = node.require("state", path).value
+        if state == b"running\0":
+            running += 1
+    if running != 1:
+        raise AdtError(f"/cpus: expected exactly one running CPU, found {running}")
+
+
 def set_chosen_properties(data: bytes, properties: dict[str, str]) -> bytes:
     """Deterministically set NUL-terminated string properties under /chosen.
 
@@ -441,6 +636,12 @@ def generate_adt(
         chosen, "raphael-usb-peer-mac", usb_peer_mac
     ):
         updated.append("/chosen/raphael-usb-peer-mac")
+    cpu_facts = _apply_cpu_facts(root, board_data)
+    if cpu_facts is not None:
+        updated.append("/cpus/*/timebase-frequency")
+        updated.append("/cpus/*/reg")
+        updated.append("/cpus/*/state")
+        updated.extend(f"/cpus/{name}" for name in cpu_facts["added_cpu_nodes"])
 
     output = serialize_adt(root)
     # Self-check serialized bytes parse back identically.
@@ -458,6 +659,8 @@ def generate_adt(
         "usb_mac_injected": usb_mac is not None,
         "usb_peer_mac_injected": usb_peer_mac is not None,
     }
+    if cpu_facts is not None:
+        manifest["cpu_facts"] = cpu_facts
     return output, manifest
 
 
@@ -502,7 +705,10 @@ def validate_adt(data: bytes, board_data: dict | None = None) -> dict[str, objec
         str(identity["crypto_hash_method"])
     ):
         raise AdtError("/chosen/crypto-hash-method: value mismatch with board.toml")
+    _validate_cpu_facts(root, board_data)
     result["identity_matches_board"] = True
+    if root.child("cpus") is not None:
+        result["cpu_facts_valid"] = True
     return result
 
 

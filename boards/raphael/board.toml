@@ -1241,6 +1241,11 @@ rates = [{ freq_hz = 19200000, src_cfg = 0, pre_div = 1 }, { freq_hz = 20000000,
 # mainline sm8150.dtsi and qcom-cpufreq-hw.c; actual device LUT voltages/boost
 # rows and the GPLL0 alternate clock rate are runtime-read/pending evidence
 # (not hardcoded here).
+# T-M1-16 ADT timebase: the D22AP template CPU nodes carry placeholder
+# timebase-frequency=0, which makes XNU rtclock_early_init panic before
+# bring-up. The mainline SM8150 timer@17c20000 memory-mapped arch timer frame
+# declares clock-frequency = <19200000> (the same system counter as CNTFRQ_EL0).
+# cpu0_max_frequency_hz is the highest CPU0 OPP in cpu0_opp_table.
 core_count = 8
 cluster_count = 1
 freq_domain_count = 3
@@ -1248,6 +1253,8 @@ compatible = "qcom,kryo485"
 enable_method = "psci"
 psci_compatible = "arm,psci-1.0"
 psci_method = "smc"
+timebase_frequency_hz = 19200000
+cpu0_max_frequency_hz = 1785600000
 
 [cpu.sources]
 core_count = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:47-246"
@@ -1257,6 +1264,8 @@ compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:51-54"
 enable_method = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:56"
 psci_compatible = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:627-629"
 psci_method = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:627-629"
+timebase_frequency_hz = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4385-4391"
+cpu0_max_frequency_hz = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:408-409"
 
 [[cpu.core]]
 index = 0

@@ -108,7 +108,13 @@ CPU_STRING_FIELDS = (
     "psci_compatible",
     "psci_method",
 )
-CPU_SCALAR_INT_FIELDS = ("core_count", "cluster_count", "freq_domain_count")
+CPU_SCALAR_INT_FIELDS = (
+    "core_count",
+    "cluster_count",
+    "freq_domain_count",
+    "timebase_frequency_hz",
+    "cpu0_max_frequency_hz",
+)
 CPU_SCALAR_FIELDS = CPU_STRING_FIELDS + CPU_SCALAR_INT_FIELDS
 CPU_PSCI_METHODS = ("smc", "hvc")
 CPU_DVFS_STRING_FIELDS = ("hw_compatible", "driver_compatible")

@@ -168,6 +168,10 @@ class CpuBoardAndHeaderSyncTest(unittest.TestCase):
         self.assertEqual(self.cpu["enable_method"], "psci")
         self.assertEqual(self.cpu["psci_compatible"], "arm,psci-1.0")
         self.assertEqual(self.cpu["psci_method"], "smc")
+        # T-M1-16: sourced ADT timer/CPU clock facts (mainline sm8150.dtsi
+        # timer@17c20000 clock-frequency and cpu0_opp_table max OPP).
+        self.assertEqual(self.cpu["timebase_frequency_hz"], 19200000)
+        self.assertEqual(self.cpu["cpu0_max_frequency_hz"], 1785600000)
         cores = self.cpu["core"]
         self.assertEqual(
             [
@@ -203,6 +207,8 @@ class CpuBoardAndHeaderSyncTest(unittest.TestCase):
             "enable_method",
             "psci_compatible",
             "psci_method",
+            "timebase_frequency_hz",
+            "cpu0_max_frequency_hz",
         ):
             self.assertIn(key, sources, msg=f"missing source for [cpu].{key}")
         for core in self.cpu["core"]:

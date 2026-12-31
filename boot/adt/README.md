@@ -17,6 +17,17 @@ Minimal Apple Device Tree (ADT) generator/validator for M0 (`T-M0-10`).
 
 Applied identity fields: root `model`, `target-type`, `target-sub-type`,
 `compatible`; `/product/product-name`; `/chosen/crypto-hash-method`.
+
+CPU facts (T-M1-16): when the template has a `/cpus` node, `generate` also
+applies `[cpu]` facts from `board.toml`: every CPU node gets the sourced
+`timebase-frequency` (`timebase_frequency_hz`) and `reg` MPIDR (from
+`[[cpu.core]]`), CPU nodes are extended to `core_count` by cloning the last
+template CPU node with fresh `AAPL,phandle` values, `cpu0` carries the sourced
+`clock-frequency` (`cpu0_max_frequency_hz`) and only `cpu0` is `state=running`.
+The D22AP template's zero CPU timebase would otherwise panic XNU
+`rtclock_early_init()` before bring-up. `validate` rejects a `/cpus` tree with
+zero/wrong timebase, wrong MPIDR or the wrong running CPU. Synthetic templates
+without `/cpus` are unchanged.
 `adtlib.set_chosen_properties(data, properties)` is a deterministic helper
 used by `boot/integrate.py` (T-M2-14) to stamp additional NUL-terminated
 string properties under `/chosen` (`raphael-boot-version`,
