@@ -77,12 +77,12 @@
 
 ## 验收与 L3 CI（合并硬门槛）
 
-- [ ] `git diff --name-only main...HEAD` 严格落在上述白名单内（含对 `tests/test_gpu_core_module.py` 仅 `sources` 一行期望更新）；`src/sm8150_gpu_core.c`、原头文件、`test_gpu_core.c`、`modules.toml`、`test_module_contract.py`、`test_kernel_manifest.py`、`tests/test_tasks_board.py`、任务卡与 `TASKS.md` 零改动；`git status --porcelain` 干净。
-- [ ] vendored 文件与上游 pin 原文件 `sha256` 逐字节一致（报告中列出 3 个（或最小闭包内全部）文件的 sha256 供主控核对），`ORIGIN.toml` 与 `ARM_SMMU4K_LICENSE.txt` 完整准确。
-- [ ] `python3 tests/test_gpu_smmu4k_import.py`（或 `python3 -m unittest -v tests.test_gpu_smmu4k_import`）全绿，含 `nm -u` 为 0 证明、哈希一致性负例与 ≥5 个源码 mutation 全部被命名断言击杀（报告列出每个 mutation 的编译 rc 与失败 check）；原 `tests/test_gpu_core_module.py` 与 `./tools/build drivers` 全绿（14 模块 25/25 测试）。
-- [ ] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过（分支内未改卡状态，应与看板一致）；`python3 tools/evidence --check` 通过。
-- [ ] **L3 macOS CI 绿**：按下方 push 授权推 `feat/T-M3-PRE-05` 后，`kernel.yml` 在该分支 head sha 上 `completed/success`（含 `soc/sm8150/gpu-core` 链接进 XNU 与 `manifest.py validate --profile debug` 通过、`daily` 非链接检查通过且 `daily` 对象模块数仍为 13），`host.yml` 在同一 head sha 上 `completed/success`。`userland.yml` 若触发也记录结论。
-- [ ] 证据归档工作区 `调试记录/<YYYY-MM-DD>-b1-smmu4k-paged-import/`（今天日期 `2026-12-31`：`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/`、`evidence.json`——若写 `date` 用 `"2026-12-31"`、`topic` 用 `"b1-smmu4k-paged-import"`，并通过主仓 `tools/evidence --check --evidence-dir` 验证且无新增 warning）。
+- [x] `git diff --name-only main...HEAD` 严格落在上述白名单内（含对 `tests/test_gpu_core_module.py` 仅 `sources` 一行期望更新）；`src/sm8150_gpu_core.c`、原头文件、`test_gpu_core.c`、`modules.toml`、`test_module_contract.py`、`test_kernel_manifest.py`、`tests/test_tasks_board.py`、任务卡与 `TASKS.md` 零改动；`git status --porcelain` 干净。
+- [x] vendored 文件与上游 pin 原文件 `sha256` 逐字节一致（报告中列出 3 个（或最小闭包内全部）文件的 sha256 供主控核对），`ORIGIN.toml` 与 `ARM_SMMU4K_LICENSE.txt` 完整准确。
+- [x] `python3 tests/test_gpu_smmu4k_import.py`（或 `python3 -m unittest -v tests.test_gpu_smmu4k_import`）全绿，含 `nm -u` 为 0 证明、哈希一致性负例与 ≥5 个源码 mutation 全部被命名断言击杀（报告列出每个 mutation 的编译 rc 与失败 check）；原 `tests/test_gpu_core_module.py` 与 `./tools/build drivers` 全绿（14 模块 25/25 测试）。
+- [x] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过（分支内未改卡状态，应与看板一致）；`python3 tools/evidence --check` 通过。
+- [x] **L3 macOS CI 绿**：按下方 push 授权推 `feat/T-M3-PRE-05` 后，`kernel.yml` 在该分支 head sha 上 `completed/success`（含 `soc/sm8150/gpu-core` 链接进 XNU 与 `manifest.py validate --profile debug` 通过、`daily` 非链接检查通过且 `daily` 对象模块数仍为 13），`host.yml` 在同一 head sha 上 `completed/success`。`userland.yml` 若触发也记录结论。
+- [x] 证据归档工作区 `调试记录/<YYYY-MM-DD>-b1-smmu4k-paged-import/`（今天日期 `2026-12-31`：`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/`、`evidence.json`——若写 `date` 用 `"2026-12-31"`、`topic` 用 `"b1-smmu4k-paged-import"`，并通过主仓 `tools/evidence --check --evidence-dir` 验证且无新增 warning）。
 
 ## push 授权与 CI 等待纪律（主控给定）
 
