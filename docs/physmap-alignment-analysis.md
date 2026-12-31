@@ -366,7 +366,7 @@ retry-10 记录及工作区 `调试记录/2026-12-31-m1-direct-chain/evidence.js
 | `real_phys_size` | `0xbe000000`（`board.toml [memory].xnu_owned_size`，暂定） |
 | `K0` | `0x1004000` (16 MiB + 16 KiB = 16,793,600 B) |
 | `T1 = top - gPhysBase` | `0x1d5c000` |
-| `G = T1 - K0` | `0xD5800` = 13,991,936 B = 13.34375 MiB = 854 页 |
+| `G = T1 - K0` | `0xD58000` = 13,991,936 B = 13.34375 MiB = 854 页 |
 | `r = R mod P` | `0`（`R` 页对齐） |
 | `l1 = ((R+S)>>36)+1` | `1`（`(0xbe000000+0x40000000)>>36 = 0`，`+1`） |
 | `pb0` | `0xfffffdf000000000` |
