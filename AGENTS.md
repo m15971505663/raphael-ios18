@@ -7,13 +7,17 @@ Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150，Adreno 640�
 
 ---
 
-## 1. 开工必读
+## 1. 开工必读（最小上下文原则）
 
-1. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：**权威架构方案**（分层、目录、驱动模型、runtime、构建/发布、里程碑）。
-2. [`docs/STATUS.md`](docs/STATUS.md)：当前阶段与待办。
-3. [`docs/SUBSYSTEMS.md`](docs/SUBSYSTEMS.md)：子系统状态与证据索引。
-4. [`docs/TASKS.md`](docs/TASKS.md)：任务看板与 M0 任务卡（执行会话按任务 ID 读取）。
-5. `boards/raphael/board.toml`、`boards/profiles/*.toml`、`kernel/subsystems/*/manifest.toml`、`runtime/overlay.toml`：实际配置真相。
+1. **所有会话必读**：本文件 `AGENTS.md`（约 17 KB）；按需加载 skill `raphael-ios18-dev`。
+2. **执行会话加读**：**仅自己的那张任务卡文件**（`docs/tasks/<Area>/<ID>.md`，由主控派发给定路径）以及该任务卡内指定的源码、`module.json`、`manifest.toml`、README。
+3. **按需选读（不再强制通读）**：
+   - [`docs/STATUS.md`](docs/STATUS.md)：已精简为一屏的当前阻塞、验证基线与待取证指引；
+   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：**权威架构方案**，只读与任务相关的章节（§3 目录/分层、§5 驱动模型、§6 runtime、§10 里程碑/Gate、§12 ADR）；
+   - [`docs/SUBSYSTEMS.md`](docs/SUBSYSTEMS.md) 的状态生成块与 `docs/subsystems/<name>.md` 中本任务对应子系统的详情（跨模块历史记录见 `docs/subsystems/history-notes.md`）；
+   - `boards/raphael/board.toml` 相关小节、`boards/profiles/*.toml`、对应 `kernel/subsystems/<name>/manifest.toml`、`runtime/overlay.toml` 相关条目：实际配置真相（按需读对应部分，不必全文通读）；
+   - 相关 `docs/adr/` 条目与 `pins/*.toml` 相关小节。
+4. **任务看板与历史归档**：[`docs/TASKS.md`](docs/TASKS.md) 是由 `tools/tasks generate` 生成的紧凑索引，执行会话不需要通读全文；历史完整状态记录归档在 `docs/archive/status-2026-12.md`，仅在追溯历史决策时按需查阅。
 
 参考项目（只读参考，不在其中随意改动）：
 
@@ -33,20 +37,20 @@ Redmi K20 Pro / K20 Pro 尊享版 / Mi 9T Pro（`raphael`，SM8150，Adreno 640�
 boards/raphael/board.toml        硬件事实唯一来源（ADT/内存/分区/面板/触控/PMIC/USB/WiFi/BT/音频/相机/按键/传感器）
 boards/profiles/                 daily / debug / recovery 启动参数
 pins/                            XNU、自研引导链参考规范/测试基线、Linux 参考、工具链、Wi-Fi/GPU 参考来源、Apple 输入声明等 commit/hash 锁定
-boot/                            adt 生成 / darwin 集成 / uefi 集成 / pack（Android boot v2）
+boot/                            adt 生成 / darwin 集成 / uefi 集成 / pack（Android boot v0/v2，raphael 实测 v0）
 kernel/                          xnu-tree 补丁系列（少量通用适配 + 外部模块链接 hook）与 subsystems manifest
 drivers/                         common / soc/sm8150 / board/raphael / protocol（可移植逻辑）
 userland/                        iOS 用户态组件（HAL、插件、工具）
 runtime/                         overlay.toml + 声明式 rootfs 覆盖（build/install/verify/rollback）
 image/                           IPSW → rootfs 基础镜像 / 首次启动
-tools/                           build / xnu-tree / check / device / evidence / release
+tools/                           build / xnu-tree / check / tasks / device / evidence / release
 tests/                           主机测试
-docs/、status/                   文档与生成状态
+docs/、status/                   docs/ 文档与任务卡（TASKS.md 为 tools/tasks 生成索引，任务卡在 docs/tasks/，子系统详情在 docs/subsystems/，历史状态归档在 docs/archive/）；status/ 由 tools/evidence 本地生成（默认不入库）
 ```
 
-当前仓库处于 **M0 工程底座**阶段（全新空骨架，无历史代码）。所有新代码一律按 `docs/ARCHITECTURE.md` 的目标结构落位。
+当前仓库 **M0 已验收关闭**，处于 **M1 引导/内核地基真机打通与 M2 主机模块集成推进阶段**（M1 与 M2 Gate 均未通过；详见一屏 `docs/STATUS.md`）。所有新代码一律按 `docs/ARCHITECTURE.md` 的目标结构落位。
 
-**分支策略**：`main` + 短生命周期特性分支；小步直接提交 `main` 或经 worktree 特性分支由主控合并（合入 `main` 前 `./tools/check` 必须通过）；不设长期 `dev` 分支。多会话并行开发使用独立 git worktree（默认位于仓库外 `../worktrees/<name>`，经 `tools/worktree add/check/remove` 管理，禁止强删脏 worktree 或未合并分支）：每个执行会话只做一个任务、只改本任务声明的文件与任务卡，**不直接改 `docs/TASKS.md` 状态/`docs/STATUS.md`/`docs/SUBSYSTEMS.md`**（由主控维护）；真机操作经 `tools/device` 全局文件锁（`/tmp/raphael-device.lock`）严格串行；`main` 合并与验收只由主控执行。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
+**分支策略**：`main` + 短生命周期特性分支；小步直接提交 `main` 或经 worktree 特性分支由主控合并（合入 `main` 前 `./tools/check` 必须通过）；不设长期 `dev` 分支。多会话并行开发使用独立 git worktree（默认位于仓库外 `../worktrees/<name>`，经 `tools/worktree add/check/remove` 管理，禁止强删脏 worktree 或未合并分支）：每个执行会话只做一个任务、只改本任务声明的文件与范围，**不直接改生成的 `docs/TASKS.md`、他人任务卡、`docs/STATUS.md` 或 `docs/SUBSYSTEMS.md`**；`docs/tasks/<Area>/<ID>.md` 是任务状态唯一来源，合并 `main` 后由主控更新源任务卡状态并运行 `python3 tools/tasks generate` 重新生成看板，以及由主控运行 `tools/evidence --write-subsystems-md`（合并 T-FW-04 提供该开关后）刷新子系统状态块，主控同步维护 `docs/STATUS.md`；真机操作经 `tools/device` 全局文件锁（`/tmp/raphael-device.lock`）严格串行；`main` 合并与验收只由主控执行。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
 
 ---
 
@@ -58,6 +62,7 @@ docs/、status/                   文档与生成状态
 ./tools/inputs         # 校验 gitignored 的私有输入与本机 lock 文件
 ./tools/preflight      # 主机工具链/QEMU/KVM/Docker/磁盘检查
 ./tools/worktree add|check|list|remove   # worktree 创建/私有输入只读共享/安全移除
+python3 tools/tasks validate --check-board   # 校验任务卡依赖/状态与 TASKS.md 同步（生成：python3 tools/tasks generate）
 
 # 目标统一入口（待实现，落地后使用）：
 tools/xnu-tree sync|verify|export <dir>
@@ -118,9 +123,11 @@ tools/device state|preflight|ram-boot|smoke|logs|ssh|shot|overlay|flash-boot|reb
 - 提交说明：`area: summary`（≤80 字符），正文写动机、参考/来源、验证命令与结果、未测项。
 - 高风险改动前运行/记录基线；新测试必须在旧代码或合理错误上失败。
 
-### 验证分层（未过前层不进下一层）
+### 验证分层（低层未过不得宣称高层通过；主机任务可并行预研）
 
 L0 `tools/check` 校验 → L1 主机测试 → L2 `xnu-tree verify` → L3 内核/驱动编译链接（macOS CI）→ L4 boot/runtime/rootfs 构建与哈希 → L5 RAM 启动冒烟 + 证据 → L6 持久刷入/覆盖层安装 + 复核/回退。
+
+顺序与 Gate 口径：低层验证未通过时不得宣称对应高层验证或里程碑 Gate 通过；**L5 真机 RAM 冒烟未通过不得宣称 Gate 通过**；**L6 持久写入前必须取得用户显式确认并具备回退镜像/备份（未确认不得写闪存）**。主机侧纯逻辑、工具链与独立模块可在独立 worktree 任务中提前并行开发/预研，但合入共享内核镜像默认路径须遵守当前已验证基线约束（模块级 profile 隔离见后续内核模块契约任务），与 `docs/ARCHITECTURE.md` 第 10 节一致。
 
 ### 设备规则
 
@@ -148,11 +155,9 @@ L0 `tools/check` 校验 → L1 主机测试 → L2 `xnu-tree verify` → L3 内�
 
 ## 9. 当前重点与去向
 
-- 当前阶段：**M0 工程底座**（见 `docs/ARCHITECTURE.md` 第 10 节；任务拆分与派发以 [`docs/TASKS.md`](docs/TASKS.md) 为准）。优先顺序：
-  1. 文档口径同步/`VERSION`、`pins/*.toml` 源锁定、`boards/raphael/board.toml` 最小 schema 与来源；
-  2. `tools/xnu-tree`、`tools/fetch-inputs`、`tools/build` preflight + runtime 骨架；
-  3. macOS CI 编出 vanilla XNU + 最小外部模块链接验证；
-  4. `boot/adt`、`boot/pack` 最小生成/打包与测试；
-  5. 进入 M1 引导/内核地基（CPU/PSCI、platform、UFS、USB 日志/SSH、ADT、boot v2）。
+- 当前阶段：**M0 已验收；M1 Gate 未通过（`T-M1-16` 待 retry-10，需用户先将手机从玫瑰 halt 恢复进 fastboot）；M2 主机侧任务完成但 M2 Gate 未通过**（详见一屏 [`docs/STATUS.md`](docs/STATUS.md)、生成索引 [`docs/TASKS.md`](docs/TASKS.md) 与 `docs/tasks/<Area>/` 下源任务卡）。当前优先顺序：
+  1. `T-M1-16` retry-10 单次 RAM-only 验证（先经 L5 打通 XNU `arm_init` 蓝标、bring-up、8 核/RTC/UFS+只读 HFS+/USB UDP 5140 观测，按 `docs/PRE-MORTEM.md` 闭合高优先早期阻塞）；
+  2. 未通过 Gate 前，主机侧纯逻辑/工具链/独立模块任务可在独立 worktree 并行推进，但不把未验证硬件能力混入 `daily` 默认发布路径；
+  3. M1 Gate 通过且用户确认后推进 `T-M2-16` 与后续 L5/L6 验收。
 - 未明确的硬件事实先查：`../onepluspad-2pro-macos`/`../UniXNU-sheng` 的工程写法；`../hackios-raphael`、`../ios-raphael` 的 raphael 硬件细节；`boards/raphael/board.toml` 与 `docs/ARCHITECTURE.md` 的引用规则。
-- 每轮结束更新 `docs/STATUS.md`/`docs/SUBSYSTEMS.md`（或其生成源）与 `调试记录/` 证据；不要只留在会话记忆里。
+- 状态维护分工：执行会话把进展、证据路径与未测项写入返回报告和任务卡允许的证据段及 `调试记录/<YYYY-MM-DD>-<topic>/`（不要只留在会话记忆里）；任务卡状态由主控更新 `docs/tasks/` 后运行 `tools/tasks generate` 生成 `docs/TASKS.md`，`docs/SUBSYSTEMS.md` 标记块由 `tools/evidence` 维护，`docs/STATUS.md` 保持一屏由主控更新。
