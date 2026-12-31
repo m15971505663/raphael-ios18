@@ -523,6 +523,8 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         self.assertIn("config/MASTER.arm64.raphael", xnu["baremetal_machine_config_source"])
         self.assertIn("RAPHAEL.h", xnu["baremetal_machine_config_source"])
         self.assertIn("generic_arm64_support.c", xnu["baremetal_support_source"])
+        self.assertIn("osfmk/arm/pmap/pmap.c", xnu["baremetal_support_source"])
+        self.assertIn("osfmk/arm/pmap/pmap_data.h", xnu["baremetal_support_source"])
         self.assertIn("patches/README.md:68-72", xnu["early_entry_kdk_source"])
         self.assertIn("start.o", xnu["early_entry_kdk_source"])
         self.assertIn("RAPHAEL not matched", xnu["early_entry_kdk_source"])
@@ -1221,6 +1223,8 @@ EXPECTED_CORE0001_FILES = [
     ("libkern/libkern/Block_private.h", "libkern/libkern/Block_private.h"),
     ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
     ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
+    ("osfmk/arm/pmap/pmap.c", "osfmk/arm/pmap/pmap.c"),
+    ("osfmk/arm/pmap/pmap_data.h", "osfmk/arm/pmap/pmap_data.h"),
     ("osfmk/arm64/generic_arm64_support.c", "osfmk/arm64/generic_arm64_support.c"),
     ("osfmk/arm64/ppl/sart.h", "osfmk/arm64/ppl/sart.h"),
     ("osfmk/arm64/ppl/uat.h", "osfmk/arm64/ppl/uat.h"),
@@ -1565,6 +1569,41 @@ def validate_xnu_entry_patch(patch: str) -> list[str]:
         errors.append("missing pexpert/pexpert/arm64/apple_arm64_cpu.h diff in core/0001")
     elif "+#include <pexpert/arm64/apple_arm64_regs.h>\n" not in cpu:
         errors.append("apple_arm64_cpu.h must include apple_arm64_regs.h for MPIDR_CORETYPE macros")
+    pmap = _patch_section(patch, "osfmk/arm/pmap/pmap.c")
+    if pmap is None:
+        errors.append("missing osfmk/arm/pmap/pmap.c diff in core/0001")
+    else:
+        added = _added_text(pmap)
+        if not re.search(
+            r"^\s*static\s+void\s+pmap_phys_write_disable\s*\(\s*vm_address_t\s+va\s*\)\s*;\s*$",
+            added,
+            re.M,
+        ):
+            errors.append("pmap.c must forward-declare pmap_phys_write_disable before its use")
+        if not re.search(
+            r"^#if\s+PMAP_CS_PPL_MONITOR\s*\|\|\s*PMAP_CS_INCLUDE_CODE_SIGNING\s*$",
+            added,
+            re.M,
+        ):
+            errors.append(
+                "pmap.c must gate PPL code-signing lockdown helpers on "
+                "PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING"
+            )
+        if not re.search(
+            r"^#endif\s+/\*\s*PMAP_CS_PPL_MONITOR\s*\|\|\s*PMAP_CS_INCLUDE_CODE_SIGNING\s*\*/\s*$",
+            added,
+            re.M,
+        ):
+            errors.append("pmap.c missing closing PPL code-signing lockdown helper guard")
+    pmap_data = _patch_section(patch, "osfmk/arm/pmap/pmap_data.h")
+    if pmap_data is None:
+        errors.append("missing osfmk/arm/pmap/pmap_data.h diff in core/0001")
+    else:
+        added = _added_text(pmap_data)
+        if not re.search(r"^\s*static\s+inline\s+void\s*\*\s*$", added, re.M) or "ptep_get_iommu(const pt_entry_t *ptep)" not in added:
+            errors.append("pmap_data.h must define ptep_get_iommu(const pt_entry_t *)")
+        if "& ~PVH_FLAG_IOMMU" not in added:
+            errors.append("pmap_data.h ptep_get_iommu must strip PVH_FLAG_IOMMU")
 
     # Compile-gap support files.
     gen = _patch_section(patch, "osfmk/arm64/generic_arm64_support.c")
@@ -1704,8 +1743,10 @@ class XnuEntryMarkerTest(unittest.TestCase):
         gen_sec = _patch_section(patch, "osfmk/arm64/generic_arm64_support.c")
         block_sec = _patch_section(patch, "libkern/libkern/Block_private.h")
         cpu_sec = _patch_section(patch, "pexpert/pexpert/arm64/apple_arm64_cpu.h")
+        pmap_sec = _patch_section(patch, "osfmk/arm/pmap/pmap.c")
+        pmap_data_sec = _patch_section(patch, "osfmk/arm/pmap/pmap_data.h")
         assert config_sec and rheader_sec and start_sec and files_sec and makeinc_sec and gen_sec
-        assert block_sec and cpu_sec
+        assert block_sec and cpu_sec and pmap_sec and pmap_data_sec
         mutations = (
             ("missing MASTER.arm64.raphael", config_sec, ""),
             (
@@ -1852,6 +1893,36 @@ class XnuEntryMarkerTest(unittest.TestCase):
                 "apple_arm64_cpu.h drops apple_arm64_regs.h include",
                 "+#include <pexpert/arm64/apple_arm64_regs.h>\n",
                 "",
+            ),
+            (
+                "pmap.c drops pmap_phys_write_disable forward declaration",
+                "+static void pmap_phys_write_disable(vm_address_t va);\n",
+                "",
+            ),
+            (
+                "pmap.c drops PPL code-signing lockdown helper guard",
+                "+#if PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING\n",
+                "",
+            ),
+            (
+                "pmap.c disables PPL code-signing lockdown helper guard",
+                "+#if PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING\n",
+                "+#if 0\n",
+            ),
+            (
+                "pmap.c drops PPL code-signing lockdown helper guard endif",
+                "+#endif /* PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING */\n",
+                "",
+            ),
+            (
+                "pmap_data.h drops ptep_get_iommu helper",
+                "+ptep_get_iommu(const pt_entry_t *ptep)\n",
+                "",
+            ),
+            (
+                "pmap_data.h ptep_get_iommu drops PVH_FLAG_IOMMU mask",
+                "+\treturn (void *)((vm_offset_t)ptep & ~PVH_FLAG_IOMMU);\n",
+                "+\treturn (void *)ptep;\n",
             ),
             (
                 "wrong marker color immediate",

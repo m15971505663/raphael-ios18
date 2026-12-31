@@ -404,6 +404,8 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 ("libkern/libkern/Block_private.h", "libkern/libkern/Block_private.h"),
                 ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
                 ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
+                ("osfmk/arm/pmap/pmap.c", "osfmk/arm/pmap/pmap.c"),
+                ("osfmk/arm/pmap/pmap_data.h", "osfmk/arm/pmap/pmap_data.h"),
                 ("osfmk/arm64/generic_arm64_support.c", "osfmk/arm64/generic_arm64_support.c"),
                 ("osfmk/arm64/ppl/sart.h", "osfmk/arm64/ppl/sart.h"),
                 ("osfmk/arm64/ppl/uat.h", "osfmk/arm64/ppl/uat.h"),
@@ -433,6 +435,9 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             "Block_private.h",
             "__has_feature(ptrauth_calls) && __has_feature(ptrauth_signed_block_descriptors)",
             "apple_arm64_regs.h",
+            "pmap_phys_write_disable",
+            "ptep_get_iommu",
+            "PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING",
         ):
             self.assertIn(marker, patch_body)
         for forbidden in ("stage-", "fuzz", "--3way"):

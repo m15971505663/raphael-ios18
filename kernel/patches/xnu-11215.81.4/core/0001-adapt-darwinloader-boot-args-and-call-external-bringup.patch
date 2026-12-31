@@ -34,8 +34,11 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
     accesses; PARAVIRT_BASE remains empty).
   * pexpert/pexpert/arm64/RAPHAEL.h + board_config.h + Makefile provide the
     minimal non-Apple definitions (NO_MONITOR/NO_ECORE/PAN/generic timer,
-    MAX_L2_CLINE=6, MAX_CPUS=8, MAX_CPU_CLUSTERS=2, CORE_NCTRS=2) and do not
-    define VMAPPLE/APPLEVIRTUALPLATFORM/CPU_HAS_APPLE_PAC/
+    __ARM_16K_PG__ with __ARM64_PMAP_SUBPAGE_L1__ undefined so T1SZ_BOOT=17
+    matches ARM_LARGE_MEMORY/41-bit kernel pointers and kalloc's
+    T1SZ_BOOT+1+41<=64 static_assert, MAX_L2_CLINE=6, MAX_CPUS=8,
+    MAX_CPU_CLUSTERS=2, CORE_NCTRS=2) and do not define
+    VMAPPLE/APPLEVIRTUALPLATFORM/CPU_HAS_APPLE_PAC/
     HAS_PARAVIRTUALIZED_PAC/APPLE_ARM64_ARCH_FAMILY.
   * makedefs/MakeInc.def registers RAPHAEL with
     -DARM64_BOARD_CONFIG_RAPHAEL -mcpu=cortex-a76 -D__ARM_ARCH_8_2__=1
@@ -55,7 +58,13 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
     bootstrap no-ops for RAPHAEL (extern KDK declarations for other configs),
     empty APPLY_TUNABLES for open-source start.s, and
     generic_arm64_support.c (optional nos_arm_asm) providing the no-op
-    ml_enable_monitor() and CleanPoC_DcacheRegion_Force_nopreempt_nohid().
+    ml_enable_monitor() and CleanPoC_DcacheRegion_Force_nopreempt_nohid();
+    osfmk/arm/pmap/pmap.c forward-declares pmap_phys_write_disable() before
+    its use and compiles the PPL code-signing lockdown helpers only when
+    PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING (their only callers;
+    RAPHAEL is non-PPL, so missing KDK PPL range helpers are not referenced);
+    osfmk/arm/pmap/pmap_data.h adds the ptep_get_iommu() diagnostic helper
+    used by pmap.c's IOMMU panic path.
   * put the T-M1-34 XNU_START_ENTRY rose marker back at the earliest safe
     point of the open-source osfmk/arm64/start.s (_start, before branching to
     start_first_cpu): BGRX8888 #ff0080 (0xffff0080) fill of physical splash
@@ -65,7 +74,8 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
 
 Sources: pinned XNU commit above (osfmk/arm/arm_init.c:363,545-563,677;
 osfmk/arm64/start.s:229-232,460-478,481-486,533-542,560-625,643-755,795-813;
-osfmk/arm64/arm_vm_init.c:2182; osfmk/arm/pmap/pmap.c:87-88,2323,2329,11018;
+osfmk/arm64/arm_vm_init.c:2182; osfmk/arm/pmap/pmap.c:87-88,871,2323,2329,11018,12183-12208;
+osfmk/arm/pmap/pmap_data.h:477-497; osfmk/arm64/arm_init.c:443-458;
 osfmk/arm64/caches_asm.s:318-350; osfmk/conf/files.arm64:36-39,51,57-70;
 makedefs/MakeInc.def:29-32,71-80,723-730; proc_reg.h:137-225,609,638,644,
 667-671,1148,1155,1614-1621; pexpert/pexpert/arm64/apple_arm64_common.h:32-38;
@@ -348,6 +358,66 @@ index f96a24595c2abd134f7af2526b88808514d61252..079d436471ce7c45497fa91ab8cc0e05
  	machine_startup(args);
  }
  
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+index e1edbf4dfdcc86ef0856e4ef3cd583da866caa7e..f90d904e408de5d165b9c9a592d22ebc66347e25 100644
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -871,6 +871,7 @@ static boolean_t arm_clear_fast_fault(
+ 
+ static void pmap_trim_self(pmap_t pmap);
+ static void pmap_trim_subord(pmap_t subord);
++static void pmap_phys_write_disable(vm_address_t va);
+ 
+ 
+ /*
+@@ -12182,6 +12183,8 @@ pmap_unpin_kernel_pages(vm_offset_t kva __unused, size_t nbytes __unused)
+ #endif /* !XNU_MONITOR */
+ 
+ 
++#if PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING
++
+ MARK_AS_PMAP_TEXT static inline void
+ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ {
+@@ -12202,6 +12205,8 @@ pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ #endif
+ }
+ 
++#endif /* PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING */
++
+ /**
+  * Perform basic validation checks on the destination only and
+  * corresponding offset/sizes prior to writing to a read only allocation.
+diff --git a/osfmk/arm/pmap/pmap_data.h b/osfmk/arm/pmap/pmap_data.h
+index 70bbf283322e54f5f7228e807a70e295bceb37cf..c6338fc1cca0fb2b49678d966dd6127858145a55 100644
+--- a/osfmk/arm/pmap/pmap_data.h
++++ b/osfmk/arm/pmap/pmap_data.h
+@@ -477,6 +477,25 @@ pvh_ptep_is_iommu(const pt_entry_t *ptep)
+ #endif /* PVH_FLAG_IOMMU */
+ }
+ 
++/**
++ * Given a PTE pointer retrieved from the pv_head_table for an IOMMU mapping,
++ * return the IOMMU descriptor or table pointer with the PVH flag stripped.
++ *
++ * @param ptep A PTE pointer obtained from the pv_head_table.
++ *
++ * @return The IOMMU pointer for diagnostics.
++ */
++static inline void *
++ptep_get_iommu(const pt_entry_t *ptep)
++{
++#ifdef PVH_FLAG_IOMMU
++	return (void *)((vm_offset_t)ptep & ~PVH_FLAG_IOMMU);
++#else /* PVH_FLAG_IOMMU */
++	#pragma unused(ptep)
++	return NULL;
++#endif /* PVH_FLAG_IOMMU */
++}
++
+ /**
+  * Sometimes the PTE pointers retrieved from the pv_head_table (from an entry of
+  * type PVH_TYPE_PTEP or PVH_TYPE_PVEP) contain flags themselves. This function
 diff --git a/osfmk/arm64/generic_arm64_support.c b/osfmk/arm64/generic_arm64_support.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..6a175958060d22d22d65df4f54bdf5b11a99004c
