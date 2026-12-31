@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: overnight <overnight@local>
+Date: Fri, 1 Jan 2027 01:32:16 +0800
+Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
+
+
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5d2191767f5bc32e84e9d96bbb8d180a1f36c81e 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -217,6 +217,49 @@ extern int raphael_kernel_bringup(boot_args *args);
+  */
+ extern void raphael_early_stage_mark_xnu_entry(void);
+ 
++/*
++ * raphael-ios18 overnight checkpoint bars (iteration 1): paint one white
++ * vertical band per arm_init checkpoint. Never clears the screen. Low
++ * identity VA before arm_vm_init; ml_io_map (non-cached) after it.
++ */
++extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++
++static void __attribute__((unused)) raphael_arm_init_bar_impl(int idx, int use_io_map)
++{
++	volatile uint32_t *base;
++	uint32_t x, y, x0;
++	if (idx < 0 || idx > 7) return;
++	if (use_io_map) {
++		vm_offset_t va = ml_io_map(0x9c000000u, 0x9a4000u);
++		if (va == 0) return;
++		base = (volatile uint32_t *)va;
++	} else {
++		base = (volatile uint32_t *)(uintptr_t)0x9c000000u;
++	}
++	x0 = (uint32_t)idx * 135u;
++	for (y = 300; y < 900; y++) {
++		volatile uint32_t *row = base + y * 1080u;
++		for (x = x0; x < x0 + 110u; x++) {
++			row[x] = 0xffffffffu;
++		}
++		if (!use_io_map) {
++#if defined(__aarch64__)
++			uint64_t ctr, line_bytes, start, end, addr;
++			__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
++			line_bytes = 4ull << ((ctr >> 16) & 0xfull);
++			start = (uint64_t)(uintptr_t)(row + x0);
++			end = (uint64_t)(uintptr_t)(row + x0 + 110u);
++			for (addr = start & ~(line_bytes - 1ull); addr < end; addr += line_bytes) {
++				__asm__ volatile("dc civac, %0" :: "r"(addr) : "memory");
++			}
++#endif
++		}
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++#define raphael_arm_init_bar_low(idx) raphael_arm_init_bar_impl((idx), 0)
++#define raphael_arm_init_bar_io(idx) raphael_arm_init_bar_impl((idx), 1)
++
+ 
+ /*
+  * JOP rebasing
+@@ -386,6 +429,7 @@ arm_init(
+ 	 * Best-effort: a framebuffer write failure is ignored.
+ 	 */
+ 	raphael_early_stage_mark_xnu_entry();
++	raphael_arm_init_bar_low(0);
+ 
+ 	arm_slide_rebase_and_sign_image();
+ 
+@@ -405,6 +449,7 @@ arm_init(
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++	raphael_arm_init_bar_low(1);
+ 
+ #if __arm64__
+ 	configure_timer_apple_regs();
+@@ -595,7 +640,9 @@ arm_init(
+ 	}
+ 
+ 
++	raphael_arm_init_bar_low(2);
+ 	arm_vm_init(xmaxmem, args);
++	raphael_arm_init_bar_io(3);
+ 
+ 	if (debug_boot_arg) {
+ 		patch_low_glo();
+@@ -611,6 +658,7 @@ arm_init(
+ 	const unsigned int serial_exists = serial_init();
+ 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+ 	kprintf("kprintf initialized\n");
++	raphael_arm_init_bar_io(4);
+ 
+ 	serialmode = 0;
+ 	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
+@@ -661,6 +709,7 @@ arm_init(
+ #endif
+ #endif
+ 
++	raphael_arm_init_bar_io(5);
+ 	cpu_machine_idle_init(TRUE);
+ 
+ 	PE_init_platform(TRUE, &BootCpuData);
+@@ -679,6 +728,7 @@ arm_init(
+ 
+ #endif
+ 
++	raphael_arm_init_bar_io(6);
+ 	cpu_timebase_init(TRUE);
+ 
+ #if KPERF
+@@ -712,6 +762,7 @@ arm_init(
+ 	 * timebase and console setup are available and before kernel_bootstrap().
+ 	 * A failure is fatal and never silently ignored.
+ 	 */
++	raphael_arm_init_bar_io(7);
+ 	int bringup_status = raphael_kernel_bringup(args);
+ 	if (bringup_status != 0) {
+ 		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);

@@ -313,6 +313,7 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
                 "core/0004-start-usb-glue-before-root-mount.patch",
                 "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
                 "core/0006-expose-boot-metadata-from-chosen-for-health-marker.patch",
+                "core/0007-add-overnight-arm-init-checkpoint-bars-for-m1-window.patch",
             ],
         )
         hfs_patch = PATCH_DIR / "core/0002-add-built-in-apple-oss-hfs-filesystem.patch"
