@@ -1,7 +1,9 @@
 # T-M3-PRE-01 — GPU（TurnipMetal / Adreno 640）主机侧架构与调度核心预研
 
-- **状态**：todo
+- **状态**：done
 - **依赖**：无（纯主机侧预研，可在独立 worktree 与 M1/M2 任务并行，不要求 M1 Gate 先通过；后续真机 RAM 集成另行立卡并依赖 T-M1-16）
+- **证据**：实现提交 `e962428` + 主控验收补强提交 `5b280a3`，经主控 `--no-ff` 合并入 `main`（merge commit `7ed40e3f72f9794b8e78bb477bc86e2981366040`）；报告 `docs/gpu-pre-research.md`、模型 `tests/gpu_pre/`、测试 `tests/test_gpu_pre_research.py` 已入库；127 项 C++ 检查与 6 个注册源码 mutation（另 4 个未注册抽查 mutation 亦被击杀、clang++ ASan/UBSan 通过）全过；证据归档工作区 `调试记录/2026-12-31-gpu-pre-research/`（含 `结论.md`、`evidence.json`、`logs/acceptance_review.log`）。
+- **未测/遗留**：纯主机预研，未接触真机/未写闪存，不代表 M3 或任何硬件 Gate 通过；iOS 18.7.8 结论为静态符号/字符串/plist 证据（未做反汇编签名证明或运行时加载验证），上游 HEAD `13d1782` 等差异未复核；ADR-0004 / `pins/gpu-userland.toml` 路线选择（A/B1/B2，需用户决策）、GPU `manifest`/`module.json` 与 `ci_modules` profile 隔离、M3 正式拆卡均待后续立项。主控验收时曾发现原 `e962428` 两项 mutation 漏检（队列前驱 `reached` 门禁、队列 `served_seq` 轮转被 `arrival` 掩盖），已在 `5b280a3` 补齐并复测击杀。
 - **目标**：在不接触真机、不改 `daily` 默认路径、不引入预编译二进制的前提下，把 GPU 用户态/内核的 TurnipMetal 式路线核实为可复核的研究结论与可执行的主机契约模型，为后续正式 M3 任务提供三项输入：
   1. 明确的 ADR-0004 / `pins/gpu-userland.toml` 修订建议（自研借架构 vs 引入上游代码、Mesa/LLVM 基线与补丁范围、许可/来源清单），供用户/主控决策；
   2. 明确 Adreno 640（a6xx）无默认抢占条件下 TurnipMetal `kernel/` 核心的取舍清单（保留哪些可移植模块、单环 + job 边界优先级裁剪改哪些文件/测试、哪些硬件事实仍须真机复核）；
@@ -68,8 +70,8 @@
 
 ## 验收
 
-- [ ] 范围外门禁零改动：`git diff --name-only`（相对执行基线）只含 `docs/gpu-pre-research.md`、`tests/gpu_pre/`、`tests/test_gpu_pre_research.py`，外加本任务卡自身的 `- **状态**` 行（如需改状态）；其余受保护文件（`modules.toml`、`kernel/subsystems/`、`SUBSYSTEMS.md`、`STATUS.md`、`ARCHITECTURE.md`、`pins/`、`docs/adr/`、`userland/build_framework.py`、`drivers/`）零改动。
-- [ ] `tests/test_gpu_pre_research.py` 单独运行通过，模型测试覆盖上面列出的全部契约点，且至少 3 类源码 mutation 均能使测试二进制失败（报告中记录每个 mutation 的具体改动与失败断言/退出码）。
-- [ ] `docs/gpu-pre-research.md` 内容完整且逐项给出来源（commit/文件/行号或命令证据），包含许可矩阵、ADR-0004/`pins/gpu-userland.toml` 修订提案文本、内核核心取舍清单、用户态 `.bundle`/a6xx 包与 SPI 差距清单、后续 M3 拆卡建议，以及本地 iOS 18.7.8 Metal 静态预检的实测结论或带完整失败原因脱敏命令的 open items。
-- [ ] 新增文件先 `git add` 后，`./tools/check` 全绿；`python3 tools/evidence --check` 通过；`python3 tools/tasks validate`（主控合并后再加 `--check-board`）通过；`./tools/build drivers` 结果与基线一致（未新增模块）。
-- [ ] 证据归档到工作区 `调试记录/<YYYY-MM-DD>-gpu-pre-research/`（`README.md`/`结论.md`、脱敏 `commands.txt`、主机测试与 mutation 日志、IPSW 只读检查日志与脱敏 sha 清单；无私有 Apple/固件二进制与序列号入库）。卡片 `done` 由主控在验收合并后改状态并补 commit 证据、运行 `tools/tasks generate`。
+- [x] 范围外门禁零改动：`git diff --name-only`（相对执行基线）只含 `docs/gpu-pre-research.md`、`tests/gpu_pre/`、`tests/test_gpu_pre_research.py`，外加本任务卡自身的 `- **状态**` 行（如需改状态）；其余受保护文件（`modules.toml`、`kernel/subsystems/`、`SUBSYSTEMS.md`、`STATUS.md`、`ARCHITECTURE.md`、`pins/`、`docs/adr/`、`userland/build_framework.py`、`drivers/`）零改动。
+- [x] `tests/test_gpu_pre_research.py` 单独运行通过，模型测试覆盖上面列出的全部契约点，且至少 3 类源码 mutation 均能使测试二进制失败（报告中记录每个 mutation 的具体改动与失败断言/退出码）。
+- [x] `docs/gpu-pre-research.md` 内容完整且逐项给出来源（commit/文件/行号或命令证据），包含许可矩阵、ADR-0004/`pins/gpu-userland.toml` 修订提案文本、内核核心取舍清单、用户态 `.bundle`/a6xx 包与 SPI 差距清单、后续 M3 拆卡建议，以及本地 iOS 18.7.8 Metal 静态预检的实测结论或带完整失败原因脱敏命令的 open items。
+- [x] 新增文件先 `git add` 后，`./tools/check` 全绿；`python3 tools/evidence --check` 通过；`python3 tools/tasks validate`（主控合并后再加 `--check-board`）通过；`./tools/build drivers` 结果与基线一致（未新增模块）。
+- [x] 证据归档到工作区 `调试记录/<YYYY-MM-DD>-gpu-pre-research/`（`README.md`/`结论.md`、脱敏 `commands.txt`、主机测试与 mutation 日志、IPSW 只读检查日志与脱敏 sha 清单；无私有 Apple/固件二进制与序列号入库）。卡片 `done` 由主控在验收合并后改状态并补 commit 证据、运行 `tools/tasks generate`。
