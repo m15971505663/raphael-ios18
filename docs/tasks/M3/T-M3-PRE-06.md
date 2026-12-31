@@ -1,7 +1,9 @@
 # T-M3-PRE-06 — iOS 18.7.8 驱动/编译插件 C ABI 头与 Metal .bundle 确定性打包契约（主机侧）
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（前置输入已在 `main`：`T-M3-PRE-02` 验收产物 `docs/gpu-metal-ios18-spi-forensics.md` 与 `tests/gpu_ios18_spi_contract.json` 已提供经主控原始镜像复核的 `confirmed-static` 契约与 `open-item` 清单；本卡纯主机源码与打包契约，不接触真机、不安装 rootfs）
+- **证据**：提交 `473bad81c8068aa5c810e081f5c9c7322ad2968b` 经主控 `--no-ff` 合并入 `main`；恰好新增 4 个白名单文件（`userland/gpu/include/mtl_plugin_contract.h`、`userland/gpu/pack_bundle.py`、`userland/gpu/README.md`、`tests/test_userland_gpu_bundle.py`），既有文件零修改。主控代码审查确认：C 头仅含 `<stddef.h>/<stdint.h>`、路径前缀/后缀/`..` 检查无越界读、4 个已证 typedef 精确（`ReleaseReply` 1 参、`BuildRequestWithSerializedBitcode` 13 参无 `x8` sret）、`BuildRequest`/`WithOptions` 仅符号名宏、`targetData` 未定义结构体；`pack_bundle.py` 用 staging 临时目录原子替换、外部 manifest 校验 size/sha256 且拒绝 `Info.plist` 含 IOKit 属性键。主控在 worktree 与合并后 `main` 重跑 27 个单测（C 正向 `_Generic`/类型断言编译通过、3 个 C 负例编译均拒绝、17 个打包/plist/manifest 负例全部非零退出）与 `./tools/check` 全绿（合并后 887 tests across 69 modules），`tools/tasks validate --check-board` 与 `tools/evidence --check` 通过。证据归档 `调试记录/2026-12-31-b1-gpu-plugin-bundle-contract/`。
+- **未测/遗留**：未编译/签名 iOS Mach-O 二进制、未用 `ldid` 签名、未安装进 `runtime/overlay.toml`、未真机验证加载与 AMFI/entitlements；`targetData` 布局、`BuildRequest`/`WithOptions` 精确类型、`BuildRequestWithSerializedBitcode` 运行时语义、`serviceFlags`/`chipID` 常量与真机 `IOAcceleratorES` 属性均保留 open-item（后续真机最小探针解锁，需 M1/M2 通道与授权）。
 - **目标**：把 `T-M3-PRE-02` 已证实的 iOS 18.7.8 Metal 驱动加载与编译插件 ABI 边界固化为 B1 自研用户态栈可直接 `#include` 的**薄 C 契约头**和**确定性 `.bundle` 组装/校验工具**，让后续 macOS/iOS CI 驱动与编译插件任务从同一份事实来源构建，而不是各自抄 macOS/Metal 4 头或写错属性来源。
 - **一句话边界**：只做 C 头契约 + Python 标准库打包/校验脚本与主机测试；**不编译 iOS Mach-O 二进制、不签名、不安装进 overlay/rootfs、不进 `daily`**，未证实的 ABI 结构不编造成 C struct。
 
@@ -61,10 +63,10 @@
 
 ## 验收
 
-- [ ] `git diff --name-only main...HEAD` **恰好只有 4 个新文件**（`A` 状态，零 `M`）：`userland/gpu/README.md`、`userland/gpu/include/mtl_plugin_contract.h`、`userland/gpu/pack_bundle.py`、`tests/test_userland_gpu_bundle.py`；`git status --porcelain` 干净。
-- [ ] `python3 -m unittest -v tests.test_userland_gpu_bundle` 全过（正向 C 编译与 `_Generic`/类型兼容断言通过、3 类负例 C 编译均非零拒绝、双构建确定性一致、≥8 个打包/manifest/plist 负例全部按预期非零拒绝）。
-- [ ] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过（未改卡状态，75→79 卡看板在基线已同步）；`python3 tools/evidence --check` 通过。
-- [ ] 证据归档工作区 `调试记录/2026-12-31-b1-gpu-plugin-bundle-contract/`（`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/` 保存 unittest 与 C 编译/负例测试输出；若写 `evidence.json`，`date`=`"2026-12-31"`、`topic`=`"b1-gpu-plugin-bundle-contract"`，并用主仓 `tools/evidence --check --evidence-dir /home/zengfan/文档/默认项目/k20pro/调试记录` 验证 OK 且无新增 warning——该绝对路径只在 shell 用，不进 git 文件）。
+- [x] `git diff --name-only main...HEAD` **恰好只有 4 个新文件**（`A` 状态，零 `M`）：`userland/gpu/README.md`、`userland/gpu/include/mtl_plugin_contract.h`、`userland/gpu/pack_bundle.py`、`tests/test_userland_gpu_bundle.py`；`git status --porcelain` 干净。
+- [x] `python3 -m unittest -v tests.test_userland_gpu_bundle` 全过（正向 C 编译与 `_Generic`/类型兼容断言通过、3 类负例 C 编译均非零拒绝、双构建确定性一致、≥8 个打包/manifest/plist 负例全部按预期非零拒绝）。
+- [x] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过（未改卡状态，75→79 卡看板在基线已同步）；`python3 tools/evidence --check` 通过。
+- [x] 证据归档工作区 `调试记录/2026-12-31-b1-gpu-plugin-bundle-contract/`（`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/` 保存 unittest 与 C 编译/负例测试输出；若写 `evidence.json`，`date`=`"2026-12-31"`、`topic`=`"b1-gpu-plugin-bundle-contract"`，并用主仓 `tools/evidence --check --evidence-dir /home/zengfan/文档/默认项目/k20pro/调试记录` 验证 OK 且无新增 warning——该绝对路径只在 shell 用，不进 git 文件）。
 
 ## 工作目录与报告纪律
 

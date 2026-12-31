@@ -1,7 +1,9 @@
 # T-FW-07 — tools/fetch-inputs 支持 [turnipmetal] pin 归档拉取与哈希/大小校验
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（`pins/gpu-userland.toml [turnipmetal]` 已由主控在 `6caf9f0` 落盘并通过 `test_pins.py` 强校验）
+- **证据**：提交 `7b88633863c5420a1e2ab47b34b153aa28edaae0` 经主控 `--no-ff` 合并入 `main`；改动严格 3 个白名单文件（`tools/fetch-inputs` 复用 `_add_archive_item`、`pins/gpu-userland.toml` 仅 `fetch_note` 一行且不含 `inputs/`、`tests/test_fetch_inputs.py` 纯新增 275 行 0 删除行）。源码确认 `_verify_item`/`_fetch_archive` 先比 size 再比 sha256 后 `os.replace`；`worktree check` 与 `tools/inputs`（65 entries）确认共享私有输入未受影响。主控额外用真实 3.59 MB 已核 sha256 的 TurnipMetal 归档起本地 HTTP server，走工具 `collect_items` + `_fetch_archive`/`_verify_item` 单 item 隔离缓存实测：拉取后 `OK`、篡改 1 字节检出 `MISMATCH`、重拉修复回 `OK`（未访问外网、未碰共享缓存）。合并后干净 `main` 上 `./tools/check` 887 tests across 69 modules 全绿，`test_fetch_inputs` 18 tests、`test_pins` 15 tests 通过，`tools/tasks validate --check-board` 与 `tools/evidence --check` 通过。证据归档 `调试记录/2026-12-31-fetch-inputs-turnipmetal/`。
+- **未测/遗留**：CLI 全量 `--fetch` 会遍历全部 pins（含 XNU/LLVM 等 git 大仓），本卡测试与主控实测均按单归档/本地夹具验证，未做全量 pins 外网拉取；缓存文件名由 `archive_url` 哈希/文件名派生（`releases/<commit>.tar.gz`），vendor 任务消费后仍须自行记录 `Origin`/`ORIGIN.toml`（pin `fetch_note` 已写明）。
 - **目标**：让仓内统一私有输入获取工具 `tools/fetch-inputs` 支持 `pins/gpu-userland.toml` 新增的 `[turnipmetal]` 归档 pin（复用现有 `_add_archive_item` 归档获取/缓存/校验管线，不另写平行下载器），使其按 `archive_url` 下载并强制核对 `archive_sha256` 与 `archive_size` 后进入 gitignored 私有缓存；同时更新 pin 中的 `fetch_note` 文本说明并用本地 HTTP 夹具测试覆盖成功与失败路径。
 - **一句话边界**：纯 Python 工具与本地 mock 测试；测试与验收不访问外网，不修改任何驱动/内核/manifest/任务卡。
 
@@ -45,11 +47,11 @@
 
 ## 验收
 
-- [ ] `git diff --name-only main...HEAD` 严格只有 3 个文件：`tools/fetch-inputs`、`pins/gpu-userland.toml`（diff 仅 `fetch_note` 一行）、`tests/test_fetch_inputs.py`；`git status --porcelain` 干净。
-- [ ] `python3 tests/test_fetch_inputs.py`（或 `python3 -m unittest -v tests.test_fetch_inputs`）全过，原有测试数不减少、新增 turnipmetal 成功/缺缓存不联网/坏 sha/截断下载恢复/（支持时）坏 size 用例全过；`python3 -m unittest -v tests.test_pins` 全过。
-- [ ] 额外本地实测（真实 pin、不污染 gitignored 真实缓存——用 `tools/fetch-inputs --help` 查看是否有 `--cache`/`--root` 参数把缓存指向 `tempfile` 临时目录，避免改动工作区私有输入状态）：用真实 `pins/gpu-userland.toml` 跑 `tools/fetch-inputs --check`（若私有输入未填充则如实记录 MISSING 退出码而非谎报 OK）并在临时缓存目录跑一次 `--fetch` 验证真实归档拉取后 sha256 匹配（如果工具没有临时 cache 参数或有联网限制，用本地 HTTP 代理/测试模式验证后如实记录；**严禁**因拉取修改 gitignored 本机私有 lock 文件）。
-- [ ] `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过；`python3 tools/evidence --check` 通过。
-- [ ] 证据归档工作区 `调试记录/2026-12-31-fetch-inputs-turnipmetal/`（`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/`；若写 `evidence.json`：`date`=`"2026-12-31"`、`topic`=`"fetch-inputs-turnipmetal"`，用主仓 `tools/evidence --check --evidence-dir` 验证 OK 且无新增 warning）。
+- [x] `git diff --name-only main...HEAD` 严格只有 3 个文件：`tools/fetch-inputs`、`pins/gpu-userland.toml`（diff 仅 `fetch_note` 一行）、`tests/test_fetch_inputs.py`；`git status --porcelain` 干净。
+- [x] `python3 tests/test_fetch_inputs.py`（或 `python3 -m unittest -v tests.test_fetch_inputs`）全过，原有测试数不减少、新增 turnipmetal 成功/缺缓存不联网/坏 sha/截断下载恢复/（支持时）坏 size 用例全过；`python3 -m unittest -v tests.test_pins` 全过。
+- [x] 额外本地实测（真实 pin、不污染 gitignored 真实缓存——用 `tools/fetch-inputs --help` 查看是否有 `--cache`/`--root` 参数把缓存指向 `tempfile` 临时目录，避免改动工作区私有输入状态）：用真实 `pins/gpu-userland.toml` 跑 `tools/fetch-inputs --check`（若私有输入未填充则如实记录 MISSING 退出码而非谎报 OK）并在临时缓存目录跑一次 `--fetch` 验证真实归档拉取后 sha256 匹配（如果工具没有临时 cache 参数或有联网限制，用本地 HTTP 代理/测试模式验证后如实记录；**严禁**因拉取修改 gitignored 本机私有 lock 文件）。
+- [x] `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过；`python3 tools/evidence --check` 通过。
+- [x] 证据归档工作区 `调试记录/2026-12-31-fetch-inputs-turnipmetal/`（`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/`；若写 `evidence.json`：`date`=`"2026-12-31"`、`topic`=`"fetch-inputs-turnipmetal"`，用主仓 `tools/evidence --check --evidence-dir` 验证 OK 且无新增 warning）。
 
 ## 工作目录与报告纪律
 
