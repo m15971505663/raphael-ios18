@@ -7,6 +7,8 @@ content, config syntax) and then the host unit tests.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import contextvars
 import importlib.machinery
 import importlib.util
 import json
@@ -34,6 +36,7 @@ def _load_local_module(name: str, rel: str):
 
 MODULE_CONTRACT = _load_local_module("raphael_module_contract_check", "kernel/module_contract.py")
 RUNTIME_BUILD = _load_local_module("raphael_runtime_build_check", "runtime/build.py")
+TEST_RUNNER = _load_local_module("raphael_test_runner_check", "tools/lib/test_runner.py")
 
 REQUIRED_FILES = (
     "AGENTS.md",
@@ -1089,6 +1092,40 @@ def _walk_strings(value: object, path: str = "") -> list[tuple[str, str]]:
     return items
 
 
+_PINS_LOAD_FAILED = object()
+_SOURCE_PIN_CACHE_VAR: contextvars.ContextVar[dict[str, object] | None] = (
+    contextvars.ContextVar("raphael_source_pin_cache", default=None)
+)
+
+
+@contextlib.contextmanager
+def _source_pin_cache_scope():
+    """Memoize pins TOML parses for the duration of one board validation.
+
+    Each validate_board_data() call gets a fresh dict, so pin edits between
+    calls (or inside separate test fixtures) can never read stale data.
+    """
+    token = _SOURCE_PIN_CACHE_VAR.set({})
+    try:
+        yield
+    finally:
+        _SOURCE_PIN_CACHE_VAR.reset(token)
+
+
+def _read_source_pins(pins_path: Path) -> object:
+    cache = _SOURCE_PIN_CACHE_VAR.get()
+    key = str(pins_path)
+    if cache is not None and key in cache:
+        return cache[key]
+    try:
+        pins: object = tomllib.loads(pins_path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - missing/invalid pins cannot back the source
+        pins = _PINS_LOAD_FAILED
+    if cache is not None:
+        cache[key] = pins
+    return pins
+
+
 def check_board_source_ref(root: Path, ref: object, where: str) -> list[str]:
     """Validate a board.toml source reference and its pin linkage."""
     if not _is_nonempty_str(ref):
@@ -1102,9 +1139,8 @@ def check_board_source_ref(root: Path, ref: object, where: str) -> list[str]:
         if end < start:
             return [f"{where}: invalid Linux line range: {ref!r}"]
         pins_path = root / "pins" / "linux-reference.toml"
-        try:
-            pins = tomllib.loads(pins_path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - missing/invalid pins cannot back the source
+        pins = _read_source_pins(pins_path)
+        if pins is _PINS_LOAD_FAILED:
             return [f"{where}: cannot verify Linux source pin {pin}: missing or invalid pins/linux-reference.toml"]
         table = pins.get(pin)
         paths = table.get("paths") if isinstance(table, dict) else None
@@ -1115,9 +1151,8 @@ def check_board_source_ref(root: Path, ref: object, where: str) -> list[str]:
     if match:
         key = match.group(1)
         pins_path = root / "pins" / "boot.toml"
-        try:
-            pins = tomllib.loads(pins_path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - missing/invalid pins cannot back the source
+        pins = _read_source_pins(pins_path)
+        if pins is _PINS_LOAD_FAILED:
             return [f"{where}: cannot verify Apple source key {key}: missing or invalid pins/boot.toml"]
         apple = pins.get("apple")
         if not isinstance(apple, dict) or not isinstance(apple.get(key), dict):
@@ -1325,6 +1360,11 @@ def _validate_power_charger_fg(power: dict, errors: list[str]) -> None:
 
 def validate_board_data(data: dict, root: Path) -> list[str]:
     """Validate the core board.toml schema (T-M0-03 scope)."""
+    with _source_pin_cache_scope():
+        return _validate_board_data_impl(data, root)
+
+
+def _validate_board_data_impl(data: dict, root: Path) -> list[str]:
     rel = BOARD_REL
     errors: list[str] = []
 
@@ -3324,6 +3364,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     parser.add_argument("--no-tests", action="store_true", help="skip host unit tests")
+    parser.add_argument(
+        "--jobs",
+        "-j",
+        type=int,
+        default=None,
+        help="parallel test module workers (default: min(8, cpu_count); or RAPHAEL_CHECK_JOBS)",
+    )
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
 
@@ -3335,12 +3382,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if not args.no_tests:
-        cp = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"],
-            cwd=root,
-        )
-        if cp.returncode != 0:
-            return cp.returncode
+        if TEST_RUNNER is None:
+            print(
+                "FAIL: missing required module tools/lib/test_runner.py",
+                file=sys.stderr,
+            )
+            return 2
+        rc = TEST_RUNNER.run_parallel_tests(root, jobs=args.jobs)
+        if rc != 0:
+            return rc
 
     print("check: OK")
     return 0

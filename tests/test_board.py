@@ -760,6 +760,30 @@ class BoardSchemaTest(unittest.TestCase):
             errors = check.validate_board(root)
             self.assertTrue(any("invalid TOML boards/raphael/board.toml" in e for e in errors))
 
+    def test_source_pin_cache_memoizes_only_within_scope_and_never_leaks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins = root / "pins" / "linux-reference.toml"
+            pins.parent.mkdir(parents=True)
+            pins.write_text('[mainline]\npaths = ["a.dtsi"]\n', encoding="utf-8")
+            ref = "linux:mainline:a.dtsi:1"
+
+            # Outside a scope, edits are seen immediately (no global lru_cache).
+            self.assertEqual(check.check_board_source_ref(root, ref, "w"), [])
+            pins.write_text('[mainline]\npaths = ["b.dtsi"]\n', encoding="utf-8")
+            self.assertTrue(check.check_board_source_ref(root, ref, "w"))
+
+            pins.write_text('[mainline]\npaths = ["a.dtsi"]\n', encoding="utf-8")
+            with check._source_pin_cache_scope():
+                self.assertEqual(check.check_board_source_ref(root, ref, "w"), [])
+                pins.write_text('[mainline]\npaths = ["b.dtsi"]\n', encoding="utf-8")
+                # Inside one validation pass, the pin table is loaded once.
+                self.assertEqual(check.check_board_source_ref(root, ref, "w"), [])
+
+            # A subsequent validation pass must read fresh pins, not scope 1 data.
+            with check._source_pin_cache_scope():
+                self.assertTrue(check.check_board_source_ref(root, ref, "w"))
+
 
 if __name__ == "__main__":
     unittest.main()
