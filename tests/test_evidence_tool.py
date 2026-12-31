@@ -4,11 +4,15 @@ These tests catch:
   - non-deterministic status matrix output or wall-clock/private fields leaking
     into status/ JSON/markdown;
   - raw evidence notes/logs/camera contents being copied or printed;
-  - accepting missing evidence.json / bad JSON / non-object / mismatched
-    date/topic / invalid status types without an error or partial output;
+  - accepting malformed evidence.json fields / bad JSON / non-object without an
+    error or partial output (date/topic naming drift and absent evidence.json in
+    legacy dirs are warnings/skips under the new contract);
   - skipping release manifest validation or accepting malformed manifests;
-  - docs/SUBSYSTEMS.md drift (wrong status or missing subsystem row) not being
-    detected, including a source mutation proving the check is load-bearing.
+  - docs/SUBSYSTEMS.md drift (wrong status or missing subsystem row, or tampered
+    generated marker block) not being detected, including a source mutation
+    proving the check is load-bearing;
+  - --check or --render-subsystems-md writing files, or --write-subsystems-md
+    altering text outside the marker block on failure or success.
 """
 from __future__ import annotations
 
@@ -34,6 +38,16 @@ COMMIT = "c" * 40
 
 def _load_release_module():
     loader = importlib.machinery.SourceFileLoader("raphael_test_release_mod", str(RELEASE))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _load_evidence_module():
+    loader = importlib.machinery.SourceFileLoader("raphael_test_evidence_mod", str(EVIDENCE))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     assert spec is not None
     module = importlib.util.module_from_spec(spec)
@@ -254,11 +268,14 @@ class EvidenceToolTest(unittest.TestCase):
         self.assertIn("invalid JSON in 2026-12-27-bad/evidence.json", joined)
         self.assertIn("2026-12-26-list/evidence.json: root must be a JSON object", joined)
         self.assertIn("2026-12-25-fields/evidence.json: invalid task field", joined)
-        self.assertIn("date field does not match directory name", joined)
-        self.assertIn("topic field does not match directory name", joined)
+        # New contract (T-FW-04): date/topic naming mismatches are warnings, and
+        # directories without evidence.json are skipped unless --require-all-dirs
+        # is passed; neither is an error. Format/type violations below stay errors.
+        self.assertNotIn("date field", joined)
+        self.assertNotIn("topic field", joined)
+        self.assertNotIn("2026-12-23-missing: missing evidence.json", joined)
         self.assertIn("invalid verdict field", joined)
         self.assertIn("device_writes must be boolean", joined)
-        self.assertIn("2026-12-23-missing: missing evidence.json", joined)
         self.assertFalse(out.exists())
         # No raw malformed content / canary printed in errors.
         self.assertNotIn("CANARY", cp.stdout + cp.stderr)
@@ -472,6 +489,377 @@ class EvidenceToolTest(unittest.TestCase):
             0,
             msg="mutating the status mismatch guard must make the drift test accept",
         )
+
+    def _marked_doc_text(self, inner: str) -> str:
+        mod = _load_evidence_module()
+        return (
+            "# Header before markers\n\nProse `alpha` | done | must stay.\n\n"
+            + mod.SUBSYSTEMS_BEGIN
+            + "\n"
+            + inner
+            + "\n"
+            + mod.SUBSYSTEMS_END
+            + "\n\n## Footer\n\nKeep this paragraph byte-for-byte.\n"
+        )
+
+    def _tree_snapshot(self, base: Path) -> dict[str, bytes | None]:
+        snapshot: dict[str, bytes | None] = {}
+        for path in sorted(base.rglob("*")):
+            rel = path.relative_to(base).as_posix()
+            snapshot[rel] = path.read_bytes() if path.is_file() else None
+        return snapshot
+
+    def test_missing_evidence_json_skipped_by_default_and_strict_flag(self) -> None:
+        (self.evidence_dir / "2026-12-23-missing").mkdir()
+        (self.evidence_dir / "2026-12-24-legacy").mkdir()
+        mod = _load_evidence_module()
+
+        items, errors = mod.scan_evidence_dir(self.evidence_dir)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(items), 2)
+        items, errors, skipped, warnings = mod.scan_evidence_dir_detail(self.evidence_dir)
+        self.assertEqual(errors, [])
+        self.assertEqual(warnings, [])
+        self.assertEqual(
+            skipped, ["2026-12-23-missing", "2026-12-24-legacy"]
+        )
+        self.assertEqual(len(items), 2)
+
+        _items, strict_errors, strict_skipped, _w = mod.scan_evidence_dir_detail(
+            self.evidence_dir, strict_all_dirs=True
+        )
+        self.assertEqual(strict_skipped, [])
+        self.assertIn("2026-12-23-missing: missing evidence.json", "\n".join(strict_errors))
+        self.assertIn("2026-12-24-legacy: missing evidence.json", "\n".join(strict_errors))
+
+        base_args = [
+            "--root",
+            str(self.root),
+            "--evidence-dir",
+            str(self.evidence_dir),
+            "--check",
+            "--json",
+        ]
+        default_check = self._run(base_args)
+        self.assertEqual(default_check.returncode, 0, msg=default_check.stderr)
+        payload = json.loads(default_check.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["skipped"], 2)
+        self.assertEqual(
+            payload["skipped_dirs"], ["2026-12-23-missing", "2026-12-24-legacy"]
+        )
+        self.assertFalse((self.root / "status").exists())
+
+        strict_check = self._run([*base_args, "--require-all-dirs"])
+        self.assertEqual(strict_check.returncode, 1)
+        strict_payload = json.loads(strict_check.stdout)
+        self.assertFalse(strict_payload["ok"])
+        self.assertIn("missing evidence.json", "\n".join(strict_payload["errors"]))
+
+        # --require-all-dirs also works in --out aggregation mode.
+        out = Path(self.tmp.name) / "strict-out"
+        out_cp = self._run(
+            [
+                "--root",
+                str(self.root),
+                "--evidence-dir",
+                str(self.evidence_dir),
+                "--out",
+                str(out),
+                "--require-all-dirs",
+                "--json",
+            ]
+        )
+        self.assertEqual(out_cp.returncode, 1)
+        self.assertFalse(out.exists())
+
+    def test_success_result_and_date_topic_drift_warn_and_bad_formats_error(self) -> None:
+        self._add_evidence(
+            "2026-12-30-tm1-34-xnu-start-markers",
+            {
+                "result": "success",
+                "date": "2026-12-31",
+                "topic": "baremetal-xnu-config",
+            },
+        )
+        self._add_evidence(
+            "2026-12-29-only-host",
+            {"local_checks": {"tools_check": {"ok": True}}},
+        )
+        base_args = [
+            "--root",
+            str(self.root),
+            "--evidence-dir",
+            str(self.evidence_dir),
+        ]
+        out = Path(self.tmp.name) / "warn-out"
+        cp = self._run([*base_args, "--out", str(out), "--json"])
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        doc = json.loads((out / "evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(doc["warnings"]), 2)
+        joined_warnings = "\n".join(doc["warnings"])
+        self.assertIn("date field 2026-12-31 differs from directory name", joined_warnings)
+        self.assertIn(
+            "topic field baremetal-xnu-config differs from directory name", joined_warnings
+        )
+        by_dir = {e["dir"]: e["status"] for e in doc["evidence"]}
+        self.assertEqual(by_dir["2026-12-30-tm1-34-xnu-start-markers"], "pass")
+        self.assertEqual(by_dir["2026-12-29-only-host"], "host-pass")
+
+        check_cp = self._run([*base_args, "--check", "--json"])
+        self.assertEqual(check_cp.returncode, 0, msg=check_cp.stderr)
+        check_doc = json.loads(check_cp.stdout)
+        self.assertTrue(check_doc["ok"])
+        self.assertEqual(check_doc["warning_count"], 2)
+        self.assertEqual(len(check_doc["warnings"]), 2)
+
+        # Format and enum validation must still reject malformed values.
+        self._add_evidence("2026-12-24-bad-date", {"date": "not-a-date"})
+        self._add_evidence("2026-12-24-bad-topic", {"topic": "Bad Topic!"})
+        self._add_evidence("2026-12-24-bad-verdict", {"verdict": "bogus"})
+        bad_check = self._run([*base_args, "--check", "--json"])
+        self.assertEqual(bad_check.returncode, 1)
+        bad_payload = json.loads(bad_check.stdout)
+        self.assertFalse(bad_payload["ok"])
+        errors_joined = "\n".join(bad_payload["errors"])
+        self.assertIn("invalid date field", errors_joined)
+        self.assertIn("invalid topic field", errors_joined)
+        self.assertIn("invalid verdict field", errors_joined)
+
+    def test_derive_status_separates_host_pass_and_explicit_results(self) -> None:
+        mod = _load_evidence_module()
+        self.assertEqual(
+            mod._derive_status({"local_checks": {"tools_check": {"ok": True}}}),
+            "host-pass",
+        )
+        self.assertEqual(
+            mod._derive_status(
+                {"local_checks": {"tools_check": {"ok": True}}, "verdict": "pass"}
+            ),
+            "pass",
+        )
+        self.assertEqual(
+            mod._derive_status(
+                {"local_checks": {"tools_check": {"ok": True}}, "result": "success"}
+            ),
+            "pass",
+        )
+        self.assertEqual(mod._derive_status({"result": "success"}), "pass")
+        self.assertEqual(mod._derive_status({"verdict": "blocked"}), "blocked")
+        self.assertEqual(mod._derive_status({}), "unknown")
+
+    def test_evidence_security_guards_preserved_in_check_mode(self) -> None:
+        (self.evidence_dir / "2026-12-20-symlink").mkdir()
+        target = self.evidence_dir / "real.json"
+        target.write_text("{}", encoding="utf-8")
+        (self.evidence_dir / "2026-12-20-symlink/evidence.json").symlink_to(target)
+        self._add_evidence("2026-12-20-oversize", " " * (1024 * 1024 + 1))
+        self._add_evidence("2026-12-20-nan", '{"verdict": NaN}')
+        self._add_evidence("2026-12-20-badbool", {"host_only": "false"})
+        self._add_evidence("2026-12-20-badresult", {"result": "maybe"})
+        cp = self._run(
+            [
+                "--root",
+                str(self.root),
+                "--evidence-dir",
+                str(self.evidence_dir),
+                "--check",
+                "--json",
+            ]
+        )
+        self.assertEqual(cp.returncode, 1)
+        errors_joined = "\n".join(json.loads(cp.stdout)["errors"])
+        self.assertIn("symlink is not allowed", errors_joined)
+        self.assertIn("exceeds 1048576 bytes", errors_joined)
+        self.assertIn("invalid JSON constant", errors_joined)
+        self.assertIn("host_only must be boolean", errors_joined)
+        self.assertIn("invalid result field", errors_joined)
+
+    def test_render_subsystems_md_deterministic_and_writes_nothing(self) -> None:
+        mod = _load_evidence_module()
+        bare_root = Path(self.tmp.name) / "bare-repo"
+        shutil.copytree(self.root / "kernel", bare_root / "kernel")
+        parent_before = sorted(p.name for p in Path(self.tmp.name).iterdir())
+        tree_before = self._tree_snapshot(bare_root)
+        out_path = Path(self.tmp.name) / "must-not-be-created"
+        args = [
+            "--root",
+            str(bare_root),
+            "--render-subsystems-md",
+            "--out",
+            str(out_path),
+        ]
+        cp1 = self._run(args)
+        cp2 = self._run(args)
+        self.assertEqual(cp1.returncode, 0, msg=cp1.stderr)
+        self.assertEqual(cp2.returncode, 0, msg=cp2.stderr)
+        self.assertEqual(cp1.stdout, cp2.stdout)
+        text = cp1.stdout
+        self.assertTrue(text.startswith(mod.SUBSYSTEMS_BEGIN + "\n"))
+        self.assertTrue(text.endswith(mod.SUBSYSTEMS_END + "\n"))
+        self.assertEqual(text.count(mod.SUBSYSTEMS_BEGIN), 1)
+        self.assertEqual(text.count(mod.SUBSYSTEMS_END), 1)
+        self.assertIn("## Subsystems", text)
+        self.assertIn("| `alpha` | porting |", text)
+        self.assertIn("| `beta` | todo |", text)
+        self.assertNotIn("## Evidence", text)
+        self.assertNotIn("## Releases", text)
+        self.assertFalse(out_path.exists())
+        self.assertEqual(self._tree_snapshot(bare_root), tree_before)
+        self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()), parent_before)
+
+        # Broken manifests must not emit a partial block on stdout.
+        (bare_root / "kernel/subsystems/beta/manifest.toml").write_text(
+            'name = "beta"\nstatus = "bogus"\n', encoding="utf-8"
+        )
+        broken = self._run(["--root", str(bare_root), "--render-subsystems-md"])
+        self.assertNotEqual(broken.returncode, 0)
+        self.assertEqual(broken.stdout, "")
+
+    def test_write_subsystems_md_atomic_and_preserves_surrounding_text(self) -> None:
+        mod = _load_evidence_module()
+        docs = self.root / "docs/SUBSYSTEMS.md"
+        original = self._marked_doc_text("stale placeholder\n| `alpha` | done | stale |")
+        docs.write_text(original, encoding="utf-8")
+        render = self._run(["--root", str(self.root), "--render-subsystems-md"])
+        self.assertEqual(render.returncode, 0, msg=render.stderr)
+        out_dir = Path(self.tmp.name) / "unused-out"
+
+        cp = self._run(
+            ["--root", str(self.root), "--write-subsystems-md", "--out", str(out_dir)]
+        )
+        self.assertEqual(cp.returncode, 0, msg=cp.stderr)
+        written = docs.read_bytes()
+        expected_block = render.stdout.encode("utf-8")
+        expected_text = (
+            original[: original.index(mod.SUBSYSTEMS_BEGIN)].encode("utf-8")
+            + expected_block
+            + original[original.index(mod.SUBSYSTEMS_END + "\n") + len(mod.SUBSYSTEMS_END + "\n"):].encode("utf-8")
+        )
+        self.assertEqual(written, expected_text)
+        self.assertFalse(out_dir.exists())
+        self.assertFalse((self.root / "status").exists())
+
+        # Idempotent second write.
+        cp2 = self._run(["--root", str(self.root), "--write-subsystems-md"])
+        self.assertEqual(cp2.returncode, 0, msg=cp2.stderr)
+        self.assertEqual(docs.read_bytes(), expected_text)
+
+        # Failure cases must leave docs/SUBSYSTEMS.md byte-identical.
+        bad_cases = {
+            "no-markers": "# plain doc\n\n| `alpha` | porting | |\n",
+            "missing-end": f"{mod.SUBSYSTEMS_BEGIN}\ninner\n",
+            "duplicate-begin": (
+                f"{mod.SUBSYSTEMS_BEGIN}\na\n{mod.SUBSYSTEMS_BEGIN}\nb\n{mod.SUBSYSTEMS_END}\n"
+            ),
+            "duplicate-end": (
+                f"{mod.SUBSYSTEMS_BEGIN}\na\n{mod.SUBSYSTEMS_END}\nb\n{mod.SUBSYSTEMS_END}\n"
+            ),
+            "reversed": f"{mod.SUBSYSTEMS_END}\ninner\n{mod.SUBSYSTEMS_BEGIN}\n",
+            "inline-marker": f"prefix {mod.SUBSYSTEMS_BEGIN}\nx\n{mod.SUBSYSTEMS_END}\n",
+        }
+        for label, bad_text in bad_cases.items():
+            with self.subTest(label=label):
+                docs.write_text(bad_text, encoding="utf-8")
+                before = docs.read_bytes()
+                bad_cp = self._run(["--root", str(self.root), "--write-subsystems-md"])
+                self.assertNotEqual(bad_cp.returncode, 0, msg=label)
+                self.assertTrue(bad_cp.stderr, msg=label)
+                self.assertEqual(docs.read_bytes(), before, msg=label)
+
+        docs.unlink()
+        missing_cp = self._run(["--root", str(self.root), "--write-subsystems-md"])
+        self.assertNotEqual(missing_cp.returncode, 0)
+        self.assertFalse(docs.exists())
+
+    def test_check_strictly_readonly_and_detects_block_tampering(self) -> None:
+        mod = _load_evidence_module()
+        docs = self.root / "docs/SUBSYSTEMS.md"
+        docs.write_text(self._marked_doc_text("old placeholder"), encoding="utf-8")
+        write_cp = self._run(["--root", str(self.root), "--write-subsystems-md"])
+        self.assertEqual(write_cp.returncode, 0, msg=write_cp.stderr)
+
+        before = self._tree_snapshot(self.root)
+        out_dir = Path(self.tmp.name) / "check-out-must-not-exist"
+        ok_cp = self._run(
+            [
+                "--root",
+                str(self.root),
+                "--out",
+                str(out_dir),
+                "--check",
+                "--json",
+            ]
+        )
+        self.assertEqual(ok_cp.returncode, 0, msg=ok_cp.stderr)
+        self.assertTrue(json.loads(ok_cp.stdout)["ok"])
+        self.assertFalse(out_dir.exists())
+        self.assertEqual(self._tree_snapshot(self.root), before)
+
+        good_block = self._run(["--root", str(self.root), "--render-subsystems-md"]).stdout
+        for bad_row in ("| `alpha` | done |", "| `alpha` | not-a-valid-status! |"):
+            with self.subTest(bad_row=bad_row):
+                tampered = good_block.replace("| `alpha` | porting |", bad_row, 1)
+                self.assertNotEqual(tampered, good_block)
+                text = docs.read_text(encoding="utf-8")
+                start = text.index(mod.SUBSYSTEMS_BEGIN)
+                end = text.index(mod.SUBSYSTEMS_END) + len(mod.SUBSYSTEMS_END) + 1
+                docs.write_text(text[:start] + tampered + text[end:], encoding="utf-8")
+                bad_cp = self._run(
+                    ["--root", str(self.root), "--out", str(out_dir), "--check"]
+                )
+                self.assertNotEqual(bad_cp.returncode, 0)
+                self.assertIn("--write-subsystems-md", bad_cp.stdout + bad_cp.stderr)
+                self.assertFalse(out_dir.exists())
+                self.assertFalse((self.root / "status").exists())
+
+        restore_cp = self._run(["--root", str(self.root), "--write-subsystems-md"])
+        self.assertEqual(restore_cp.returncode, 0)
+        ok_again = self._run(["--root", str(self.root), "--check"])
+        self.assertEqual(ok_again.returncode, 0, msg=ok_again.stderr)
+
+        # Without markers, --check falls back to legacy DOC_ROW_RE row checks.
+        docs.write_text(
+            "| `alpha` | done | x |\n| `beta` | todo | y |\n", encoding="utf-8"
+        )
+        legacy_bad = self._run(["--root", str(self.root), "--check"])
+        self.assertNotEqual(legacy_bad.returncode, 0)
+        self.assertIn("subsystem alpha status done != manifest porting", legacy_bad.stderr)
+
+    def test_check_without_evidence_dir_still_checks_subsystems_doc(self) -> None:
+        docs = self.root / "docs/SUBSYSTEMS.md"
+        docs.write_text(self._marked_doc_text("placeholder"), encoding="utf-8")
+        self.assertEqual(
+            self._run(["--root", str(self.root), "--write-subsystems-md"]).returncode, 0
+        )
+        missing_ev = Path(self.tmp.name) / "absent-调试记录"
+        args = [
+            "--root",
+            str(self.root),
+            "--evidence-dir",
+            str(missing_ev),
+            "--check",
+            "--json",
+        ]
+        ok_cp = self._run(args)
+        self.assertEqual(ok_cp.returncode, 0, msg=ok_cp.stderr)
+        ok_payload = json.loads(ok_cp.stdout)
+        self.assertTrue(ok_payload["ok"])
+        self.assertTrue(ok_payload["evidence_dir_absent_skipped"])
+        self.assertTrue(ok_payload["summary"]["evidence_dir_absent_skipped"])
+        self.assertFalse(missing_ev.exists())
+
+        # Even with evidence_dir absent, a stale/corrupt marker block must fail.
+        text = docs.read_text(encoding="utf-8").replace(
+            "| `alpha` | porting |", "| `alpha` | done |", 1
+        )
+        docs.write_text(text, encoding="utf-8")
+        bad_cp = self._run(args)
+        self.assertNotEqual(bad_cp.returncode, 0)
+        bad_payload = json.loads(bad_cp.stdout)
+        self.assertFalse(bad_payload["ok"])
+        self.assertTrue(bad_payload["evidence_dir_absent_skipped"])
+        self.assertIn("--write-subsystems-md", "\n".join(bad_payload["errors"]))
 
 
 if __name__ == "__main__":

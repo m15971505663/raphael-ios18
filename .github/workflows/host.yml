@@ -16,6 +16,8 @@ jobs:
         run: python3 -m pip install --require-hashes --no-deps -r image/requirements-host-tests.txt
       - name: Repository checks and host tests
         run: ./tools/check
+      - name: Evidence and subsystem matrix consistency check
+        run: python3 tools/evidence --check
       - name: Driver module host tests
         run: ./tools/build drivers --output /tmp/raphael-drivers
       - name: Runtime overlay build

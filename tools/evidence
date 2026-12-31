@@ -16,6 +16,16 @@ arbitrary evidence fields), so private values cannot leak.
 
 --check-subsystems additionally verifies that every kernel/subsystems/*
 manifest row is present in docs/SUBSYSTEMS.md with the same status.
+
+Read-only CI/documentation modes:
+  --render-subsystems-md  print the deterministic marker-delimited subsystem
+                          block (manifests only) to stdout and write nothing
+  --write-subsystems-md   atomically replace only the marked block inside
+                          docs/SUBSYSTEMS.md, leaving surrounding bytes intact
+  --check                 read-only consistency check of manifests, marked
+                          subsystem block (or legacy table rows when unmarked)
+                          and evidence directory (absent evidence directory
+                          is skipped for CI runners without private logs)
 """
 from __future__ import annotations
 
@@ -37,9 +47,11 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 TASK_RE = re.compile(r"^T-[A-Z0-9]+(?:-[A-Z0-9]+)*$")
 VERDICTS = ("pass", "fail", "blocked", "warn")
-RESULTS = ("ok", "pass", "fail", "error", "blocked")
+RESULTS = ("ok", "pass", "success", "fail", "error", "blocked")
 SUBSYSTEM_STATUSES = ("todo", "porting", "done", "blocked")
 DOC_ROW_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([a-z]+)\s*\|")
+SUBSYSTEMS_BEGIN = "<!-- GENERATED:SUBSYSTEMS:BEGIN -->"
+SUBSYSTEMS_END = "<!-- GENERATED:SUBSYSTEMS:END -->"
 
 
 class EvidenceError(RuntimeError):
@@ -90,7 +102,7 @@ def _derive_status(data: dict) -> str:
             return verdict
     result = data.get("result")
     if isinstance(result, str):
-        if result in ("ok", "pass"):
+        if result in ("ok", "pass", "success"):
             return "pass"
         if result in ("fail", "error"):
             return "fail"
@@ -100,15 +112,20 @@ def _derive_status(data: dict) -> str:
     if isinstance(local_checks, dict):
         tools_check = local_checks.get("tools_check")
         if isinstance(tools_check, dict) and tools_check.get("ok") is True:
-            return "pass"
+            return "host-pass"
     return "unknown"
 
 
-def scan_evidence_dir(evidence_dir: Path) -> tuple[list[dict], list[str]]:
+def scan_evidence_dir_detail(
+    evidence_dir: Path, *, strict_all_dirs: bool = False
+) -> tuple[list[dict], list[str], list[str], list[str]]:
+    """Return (items, errors, skipped_dirs, warnings)."""
     errors: list[str] = []
+    warnings: list[str] = []
+    skipped_dirs: list[str] = []
     items: list[dict] = []
     if not evidence_dir.is_dir():
-        return [], [f"evidence directory not found: {evidence_dir}"]
+        return [], [f"evidence directory not found: {evidence_dir}"], [], []
     for child in sorted(evidence_dir.iterdir(), key=lambda p: p.name):
         if not child.is_dir():
             continue
@@ -126,7 +143,10 @@ def scan_evidence_dir(evidence_dir: Path) -> tuple[list[dict], list[str]]:
             errors.append(f"{child.name}/evidence.json: symlink is not allowed")
             continue
         if not evidence_path.is_file():
-            errors.append(f"{child.name}: missing evidence.json")
+            if strict_all_dirs:
+                errors.append(f"{child.name}: missing evidence.json")
+            else:
+                skipped_dirs.append(child.name)
             continue
         try:
             raw = evidence_path.read_bytes()
@@ -155,16 +175,18 @@ def scan_evidence_dir(evidence_dir: Path) -> tuple[list[dict], list[str]]:
             if not isinstance(date_value, str) or not DATE_RE.fullmatch(date_value):
                 file_errors.append(f"{child.name}/evidence.json: invalid date field")
             elif date_value != date_part:
-                file_errors.append(
-                    f"{child.name}/evidence.json: date field does not match directory name"
+                warnings.append(
+                    f"{child.name}/evidence.json: date field {date_value} differs from "
+                    f"directory name {date_part}"
                 )
         topic_value = data.get("topic")
         if topic_value is not None:
             if not isinstance(topic_value, str) or not TOPIC_RE.fullmatch(topic_value):
                 file_errors.append(f"{child.name}/evidence.json: invalid topic field")
             elif topic_value != topic_part:
-                file_errors.append(
-                    f"{child.name}/evidence.json: topic field does not match directory name"
+                warnings.append(
+                    f"{child.name}/evidence.json: topic field {topic_value} differs from "
+                    f"directory name {topic_part}"
                 )
         verdict = data.get("verdict")
         if verdict is not None and verdict not in VERDICTS:
@@ -189,6 +211,11 @@ def scan_evidence_dir(evidence_dir: Path) -> tuple[list[dict], list[str]]:
             }
         )
     items.sort(key=lambda item: (item["date"], item["topic"], item["dir"]))
+    return items, errors, sorted(skipped_dirs), warnings
+
+
+def scan_evidence_dir(evidence_dir: Path) -> tuple[list[dict], list[str]]:
+    items, errors, _skipped_dirs, _warnings = scan_evidence_dir_detail(evidence_dir)
     return items, errors
 
 
@@ -303,6 +330,74 @@ def check_subsystems_docs(root: Path, subsystems: list[dict]) -> list[str]:
     return errors
 
 
+def render_subsystems_block(subsystems: list[dict]) -> str:
+    """Render the manifest-only subsystem table block including marker lines."""
+    lines = [
+        SUBSYSTEMS_BEGIN,
+        "## Subsystems",
+        "",
+        "| Subsystem | Status | Evidence | Device smoke |",
+        "| --- | --- | --- | --- |",
+    ]
+    for item in sorted(subsystems, key=lambda entry: entry["name"]):
+        evidence_text = ", ".join(item["evidence"]) if item["evidence"] else "—"
+        smoke_text = ", ".join(item["device_smoke"]) if item["device_smoke"] else "—"
+        lines.append(
+            f"| `{item['name']}` | {item['status']} | {evidence_text} | {smoke_text} |"
+        )
+    lines.append(SUBSYSTEMS_END)
+    return "\n".join(lines) + "\n"
+
+
+def _locate_subsystems_block(text: str) -> tuple[int, int]:
+    """Locate (start, end) byte/char span of a unique, ordered marker block."""
+    begin_offsets: list[int] = []
+    end_spans: list[tuple[int, int]] = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        if stripped == SUBSYSTEMS_BEGIN:
+            begin_offsets.append(offset)
+        elif stripped == SUBSYSTEMS_END:
+            end_spans.append((offset, offset + len(line)))
+        offset += len(line)
+    if len(begin_offsets) != 1 or len(end_spans) != 1:
+        raise EvidenceError(
+            f"expected exactly one {SUBSYSTEMS_BEGIN} and one {SUBSYSTEMS_END} marker line "
+            f"on their own lines (found {len(begin_offsets)} begin, {len(end_spans)} end)"
+        )
+    start = begin_offsets[0]
+    end_start, end_after = end_spans[0]
+    if start >= end_start:
+        raise EvidenceError("SUBSYSTEMS_BEGIN marker must appear before SUBSYSTEMS_END")
+    return start, end_after
+
+
+def check_subsystems_doc_consistency(root: Path, subsystems: list[dict]) -> list[str]:
+    """Check docs/SUBSYSTEMS.md via marked block byte comparison or legacy rows."""
+    docs_path = root / "docs" / "SUBSYSTEMS.md"
+    if not docs_path.is_file():
+        return ["docs/SUBSYSTEMS.md not found"]
+    try:
+        text = docs_path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"docs/SUBSYSTEMS.md: cannot read UTF-8 text: {exc}"]
+    if SUBSYSTEMS_BEGIN not in text and SUBSYSTEMS_END not in text:
+        return check_subsystems_docs(root, subsystems)
+    try:
+        start, end = _locate_subsystems_block(text)
+    except EvidenceError as exc:
+        return [f"docs/SUBSYSTEMS.md: {exc}"]
+    existing_block = text[start:end].rstrip("\r\n") + "\n"
+    expected_block = render_subsystems_block(subsystems)
+    if existing_block != expected_block:
+        return [
+            "docs/SUBSYSTEMS.md: generated subsystem block does not match manifests; "
+            "run tools/evidence --write-subsystems-md"
+        ]
+    return []
+
+
 def render_subsystems_markdown(subsystems: list[dict], evidence: list[dict], releases: list[dict]) -> str:
     lines = [
         "# Generated status matrix (tools/evidence)",
@@ -368,9 +463,12 @@ def collect(
     release_paths: list[str],
     *,
     check_subsystems: bool = False,
+    strict_all_dirs: bool = False,
 ) -> tuple[dict | None, list[str], str]:
     errors: list[str] = []
-    evidence, ev_errors = scan_evidence_dir(evidence_dir)
+    evidence, ev_errors, skipped_dirs, ev_warnings = scan_evidence_dir_detail(
+        evidence_dir, strict_all_dirs=strict_all_dirs
+    )
     errors.extend(ev_errors)
     release_mod = _load_release_module()
     releases, rel_errors = scan_release_manifests(release_paths, release_mod)
@@ -378,7 +476,7 @@ def collect(
     subsystems, sub_errors = scan_subsystems(root)
     errors.extend(sub_errors)
     if check_subsystems and not sub_errors:
-        errors.extend(check_subsystems_docs(root, subsystems))
+        errors.extend(check_subsystems_doc_consistency(root, subsystems))
     if errors:
         return None, errors, ""
     counts: dict[str, int] = {}
@@ -389,6 +487,8 @@ def collect(
         "evidence": evidence,
         "releases": releases,
         "subsystems": subsystems,
+        "skipped_dirs": skipped_dirs,
+        "warnings": ev_warnings,
         "summary": {
             "evidence_total": len(evidence),
             "evidence_by_status": {key: counts[key] for key in sorted(counts)},
@@ -399,6 +499,74 @@ def collect(
     }
     markdown = render_subsystems_markdown(subsystems, evidence, releases)
     return doc, [], markdown
+
+
+def _run_check(
+    root: Path,
+    evidence_dir: Path,
+    release_paths: list[str],
+    *,
+    require_all_dirs: bool,
+    as_json: bool,
+) -> int:
+    """Strictly read-only consistency check used by CI and local gates."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    skipped_dirs: list[str] = []
+    evidence_total = 0
+    evidence_dir_absent_skipped = False
+
+    subsystems, sub_errors = scan_subsystems(root)
+    errors.extend(sub_errors)
+    errors.extend(check_subsystems_doc_consistency(root, subsystems))
+
+    if release_paths:
+        try:
+            release_mod = _load_release_module()
+            _releases, rel_errors = scan_release_manifests(release_paths, release_mod)
+            errors.extend(rel_errors)
+        except EvidenceError as exc:
+            errors.append(str(exc))
+
+    if evidence_dir.is_dir():
+        evidence, ev_errors, skipped_dirs, warnings = scan_evidence_dir_detail(
+            evidence_dir, strict_all_dirs=require_all_dirs
+        )
+        errors.extend(ev_errors)
+        evidence_total = len(evidence)
+    else:
+        evidence_dir_absent_skipped = True
+
+    ok = not errors
+    result = {
+        "ok": ok,
+        "errors": errors,
+        "warnings": warnings,
+        "warning_count": len(warnings),
+        "skipped": len(skipped_dirs),
+        "skipped_dirs": skipped_dirs,
+        "evidence_dir_absent_skipped": evidence_dir_absent_skipped,
+        "summary": {
+            "subsystem_total": len(subsystems),
+            "evidence_total": evidence_total,
+            "skipped": len(skipped_dirs),
+            "warning_count": len(warnings),
+            "evidence_dir_absent_skipped": evidence_dir_absent_skipped,
+        },
+    }
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    elif ok:
+        print(
+            f"evidence: OK ({len(subsystems)} subsystem(s), {evidence_total} evidence, "
+            f"{len(skipped_dirs)} skipped dir(s), {len(warnings)} warning(s), "
+            f"evidence_dir_absent_skipped={evidence_dir_absent_skipped})"
+        )
+    else:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        print(f"evidence: FAIL ({len(errors)} error(s))", file=sys.stderr)
+    return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -429,6 +597,26 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="verify docs/SUBSYSTEMS.md rows/statuses match subsystem manifests",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="strictly read-only check (never writes --out or status/)",
+    )
+    parser.add_argument(
+        "--render-subsystems-md",
+        action="store_true",
+        help="print manifest-only marked subsystem block to stdout and exit",
+    )
+    parser.add_argument(
+        "--write-subsystems-md",
+        action="store_true",
+        help="atomically update only the marked subsystem block in docs/SUBSYSTEMS.md",
+    )
+    parser.add_argument(
+        "--require-all-dirs",
+        action="store_true",
+        help="treat date-topic directories missing evidence.json as errors",
+    )
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
@@ -438,12 +626,75 @@ def main(argv: list[str] | None = None) -> int:
         else (root.parent / "调试记录")
     )
     out_dir = Path(args.out).resolve() if args.out else (root / "status")
+
+    if args.render_subsystems_md:
+        if args.write_subsystems_md:
+            print(
+                "evidence: --render-subsystems-md and --write-subsystems-md are mutually exclusive",
+                file=sys.stderr,
+            )
+            return 2
+        subsystems, sub_errors = scan_subsystems(root)
+        if sub_errors:
+            for err in sub_errors:
+                print(f"FAIL: {err}", file=sys.stderr)
+            return 1
+        sys.stdout.write(render_subsystems_block(subsystems))
+        return 0
+
+    if args.write_subsystems_md and args.check:
+        print(
+            "evidence: --write-subsystems-md and --check are mutually exclusive",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.write_subsystems_md:
+        subsystems, sub_errors = scan_subsystems(root)
+        if sub_errors:
+            for err in sub_errors:
+                print(f"FAIL: {err}", file=sys.stderr)
+            return 1
+        docs_path = root / "docs" / "SUBSYSTEMS.md"
+        if not docs_path.is_file():
+            print("evidence: docs/SUBSYSTEMS.md not found", file=sys.stderr)
+            return 1
+        try:
+            text = docs_path.read_bytes().decode("utf-8")
+            start, end = _locate_subsystems_block(text)
+        except (OSError, UnicodeDecodeError, EvidenceError) as exc:
+            print(f"evidence: cannot update docs/SUBSYSTEMS.md: {exc}", file=sys.stderr)
+            return 1
+        new_bytes = (
+            text[:start] + render_subsystems_block(subsystems) + text[end:]
+        ).encode("utf-8")
+        try:
+            _atomic_write(docs_path, new_bytes)
+        except OSError as exc:
+            print(f"evidence: cannot write docs/SUBSYSTEMS.md: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps({"ok": True, "path": "docs/SUBSYSTEMS.md"}, sort_keys=True))
+        else:
+            print("evidence: updated docs/SUBSYSTEMS.md subsystem block")
+        return 0
+
+    if args.check:
+        return _run_check(
+            root,
+            evidence_dir,
+            list(args.release_manifest),
+            require_all_dirs=args.require_all_dirs,
+            as_json=args.json,
+        )
+
     try:
         doc, errors, markdown = collect(
             root,
             evidence_dir,
             list(args.release_manifest),
             check_subsystems=args.check_subsystems,
+            strict_all_dirs=args.require_all_dirs,
         )
     except EvidenceError as exc:
         errors, doc, markdown = [str(exc)], None, ""
