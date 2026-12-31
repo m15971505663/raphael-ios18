@@ -172,3 +172,52 @@ Pending device evidence (T-M1-16): actual SM8150 arbiter version/APID map,
 PM8150 USID/register behavior, clock/power dependencies (DTS has no clocks on
 the SPMI node; none invented), SPMI interrupts (not implemented; polling
 only), PON/RTC on-device validation; no charging/fuel gauge (M2).
+
+## RAM-only auto-fastboot watchdog guard core (T-M1-36)
+
+`include/sm8150_ram_guard.h` + `src/sm8150_ram_guard.c` provide a pure C11,
+no-libc, no-global-mutable-state core that configures PMIC PON for the
+bootloader spare reason (`0x2`) and hard reset type from the canonical
+`power_policy_plan_restart(POWER_POLICY_RESTART_BOOTLOADER, ...)` plan, then
+arms the SoC hardware watchdog so the board returns to fastboot after the
+requested timeout. It never executes `POWER_POLICY_STEP_TRIGGER_PON_RESET`
+(no immediate reset), and all hardware access goes through injected callbacks
+in `struct sm8150_ram_guard_io` (`spmi_read`/`spmi_write`/`write32`/
+`delay_us`/`barrier`).
+
+- `sm8150_ram_guard_arm(io, wdt_base, timeout_s)` — validate arguments before
+  any IO (non-NULL callbacks, non-zero 4-byte-aligned `wdt_base`, `timeout_s`
+  in `1..32`), program PON spare reason RMW (preserving bit 0) and PON reset
+  type (rev 0 enable reg `0x85a`, other revisions `0x85b`; clear enable,
+  delay 100..1000 us, update type nibble in `0x85a`, set enable), then write
+  `WDT_EN=0`, `WDT_RST=1`, `WDT_BARK_TIME=ticks`, `WDT_BITE_TIME=ticks`,
+  `WDT_EN=1`, barrier. Any failure disarms (`WDT_EN=0` + barrier) and
+  returns the first error; nothing is retried.
+- `sm8150_ram_guard_disarm(io, wdt_base)` — validate arguments, write
+  `WDT_EN=0`, barrier.
+- `sm8150_ram_guard_timeout_ticks(timeout_s)` — `timeout_s * 32764`;
+  `sm8150_ram_guard_max_timeout_s()` — `0xFFFFF / 32764 = 32`.
+
+Hardware facts use `PLATFORM_PON_*`/`PLATFORM_PM8150_USID` from
+`sm8150_platform.h` and the pinned mainline commit
+`adc218676eef25575469234709c2d87185ca223a`:
+`arch/arm64/boot/dts/qcom/sm8150.dtsi:39-43` (`sleep_clk` = 32764 Hz) and
+`:4378-4383` (`watchdog@17c10000`, no `cpu-offset`), and
+`drivers/watchdog/qcom-wdt.c:23,25-31,75-92,186-190,213-218,266` (kpss
+offsets, enable bit, start/stop sequence, `max_tick_count = 0xFFFFF`,
+`max_timeout_s = 32`). WDT bark/bite equal `timeout_s * 32764` ticks
+(pretimeout 0); bark interrupts/GIC are not used.
+
+This core is deliberately NOT added to `module.json` `sources` in T-M1-36, so
+neither the `daily`, `recovery` nor `debug` profile module object lists nor
+the kernel image change. A follow-up wiring task links it into the `debug`
+RAM boot chain and performs L3 CI plus a single-device L5 RAM validation.
+
+Pending device evidence: SPMI PMIC arbiter v5 transport is still unvalidated
+on device (T-M1-24 open item); PON spare `0x2`/hard reset programming and the
+WDT bite path are unvalidated on raphael; whether the ABL reads PON spare
+`0x2` and returns to fastboot after a WDT bite awaits a single RAM-only device
+test. Host coverage: `tests/test_ram_guard.c` (mock callback event ordering
+and fault injection) and `tests/test_ram_guard.py` (C compile checks,
+forbidden-token scan, `nm -u` whitelist, `ld -r` zero-undefined closure and
+source mutations).
