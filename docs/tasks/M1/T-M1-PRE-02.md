@@ -1,7 +1,9 @@
 # T-M1-PRE-02 — PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml）
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机静态源码核对 + 确定性算术模型；在 retry-10 真机运行前并行预研，不修改任何 XNU 补丁、配置或硬件默认路径）
+- **证据**：实现提交 `ff8e08876f6bd1339c67b53b5b4d52ac678ed5a8` + 主控 review 笔误修正 `7a746e5`（仅报告表格中 `G` 的 hex 少写一个 0 改为 `0xD58000`），经主控 `--no-ff` 合并入 `main`（恰好 2 个新文件 `docs/physmap-alignment-analysis.md` 与 `tests/test_physmap_padding_model.py`，既有文件零改动）。主控独立复核：pinned `arm_vm_init.c`/`proc_reg.h`/`vm_param.h` 源码与宏值逐行核对一致，本仓 7 个补丁无 diff 改 `arm_vm_init.c`；实测 retry-10 原始内核 Mach-O（sha256 `590949c0…`）确认 `__PRELINK_TEXT` `vmsize=0` 被跳过、`segLOWEST = __TEXT vmaddr = 0xfffffe0007004000`，`boot/darwin/src/darwin_xnu.c:151` 确认 `topOfKernelData` 为物理地址；主控另写**逐行照抄 pinned C 语句的 C ground-truth 程序**独立跑全部 65536 个页对齐 slide，得到 `fail=65504 / ok=32`、`max_ov=0x1ffc000`、`min_pos_ov=0x4000` 与报告反例完全一致，闭式公式与 C 差值在 65536 个 slide 零偏差；并对报告第 5 节补丁提案在宽 `R` 矩阵（含 L1 边界带）×全部 65536 slide 验证 `assert` 越界 0 次且 `ROUND_L1(physmap_end) <= VM_MIN_KERNEL_ADDRESS`。合并后干净 `main` 上 `./tools/check`（900 tests across 70 modules，含模型 13 单测与 4 个变异负例）、`tools/evidence --check`、`tools/tasks validate --check-board` 全过。证据归档 `调试记录/2026-12-31-physmap-alignment-analysis/`。
+- **未测/遗留**：**判决为确认边界缺陷**（RAPHAEL 16K、`ARM_LARGE_MEMORY=1`、`XNU_MONITOR=0` 下，`G < 32 MiB` 时除 `slide ≡ gPhysBase (mod 32 MiB)` 的 32 个 slide 外全部越过 `physmap_end`；retry-10 暂定几何 `G=0xD58000 < 32 MiB`，越界范围 `[0x4000, 0x1FFC000]`）。当前 CI `RELEASE` 无 `MACH_ASSERT`（`assert.h:155` 空宏）不会在该行直接 panic，但 `physmap_end` 与实际映射边界不一致（消费者含 `copyio`/`pmap`/`lowGlo`）；DEVELOPMENT/DEBUG 会在 `arm_vm_init.c:1637` panic。本卡未改 XNU/`board.toml`；补丁提案（`physmap_align_pad` 同步加入 `physmap_l1_entries` 分子与 `physmap_end`）已文本给出并经主机验证，**须待 retry-10 真机单变量结果后由主控另立任务经 `tools/xnu-tree` 正式落补丁并跑 L3 CI**，真机 `memSize`/`topOfKernelData` 待实测复算。
 - **目标**：针对 `docs/PRE-MORTEM.md` B1 标记的“高优先宿主风险”（pinned `osfmk/arm64/arm_vm_init.c` 在 `ARM_LARGE_MEMORY && !XNU_MONITOR` 下计算 `physmap_end` **没有**加 `PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE` 对齐 padding，而 `arm_vm_physmap_slide` 滑动与非 `ARM_LARGE_MEMORY` 分支不同），用 **pinned XNU 源码 + 本仓实际生效补丁后的代码 + 配置宏定义**做严格的主机侧证明或证伪：在 `RAPHAEL` 配置（16 KiB 页、`ARM_LARGE_MEMORY` 与 `XNU_MONITOR` 的实际取值以 pinned 配置头/MASTER 为准）下，`temp_ptov_table`/`physmap` 构建循环是否会越出 `physmap_end` 或触发源码里的 `assert(temp_ptov_table[last].va+len <= physmap_end)`（及相邻边界断言），并给出推导公式、数值包络和最小修复提案文本（**只写提案，不实际改 XNU**）。
 - **一句话边界**：只新建 1 份分析报告 + 1 个纯 Python 标准库模型/测试文件；零修改任何既有文件，不改 `kernel/patches`、不改 `board.toml`、不改 `config`、不跑 `tools/xnu-tree export/sync`、不接触真机。
 
@@ -65,11 +67,11 @@
 
 ## 验收
 
-- [ ] `git diff --name-only main...HEAD` 恰好只有 2 个新文件：`docs/physmap-alignment-analysis.md`、`tests/test_physmap_padding_model.py`（均 `A`）；`git status --porcelain` 干净。
-- [ ] 报告给齐所有建模常量的 pinned 文件+行号出处、`ARM_LARGE_MEMORY`/`XNU_MONITOR` 在 RAPHAEL 配置下的实际取值证据、本仓补丁不影响/影响该段的核对结论、明确的三分支判决结论与数学推导，以及（如需修复）兼顾 `physmap_l1_entries`/`physmap_base` 一致性的最小补丁提案文本。
-- [ ] `python3 -m unittest -v tests.test_physmap_padding_model` 全过：闭式模型与逐页源码参考实现互验一致、结论边界断言成立、≥3 个建模变异负例确认能被测试抓出差异。
-- [ ] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过；`python3 tools/evidence --check` 通过。
-- [ ] 证据归档工作区 `调试记录/2026-12-31-physmap-alignment-analysis/`（`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/` 测试输出与源码关键段行号摘录；若写 `evidence.json`：`date`=`"2026-12-31"`、`topic`=`"physmap-alignment-analysis"`，并用主仓 `tools/evidence --check --evidence-dir` 验证 OK 且无新增 warning）。临时目录已清理。
+- [x] `git diff --name-only main...HEAD` 恰好只有 2 个新文件：`docs/physmap-alignment-analysis.md`、`tests/test_physmap_padding_model.py`（均 `A`）；`git status --porcelain` 干净。
+- [x] 报告给齐所有建模常量的 pinned 文件+行号出处、`ARM_LARGE_MEMORY`/`XNU_MONITOR` 在 RAPHAEL 配置下的实际取值证据、本仓补丁不影响/影响该段的核对结论、明确的三分支判决结论与数学推导，以及（如需修复）兼顾 `physmap_l1_entries`/`physmap_base` 一致性的最小补丁提案文本。
+- [x] `python3 -m unittest -v tests.test_physmap_padding_model` 全过：闭式模型与逐页源码参考实现互验一致、结论边界断言成立、≥3 个建模变异负例确认能被测试抓出差异。
+- [x] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate --check-board` 通过；`python3 tools/evidence --check` 通过。
+- [x] 证据归档工作区 `调试记录/2026-12-31-physmap-alignment-analysis/`（`README.md`、`结论.md`、脱敏 `commands.txt`、`logs/` 测试输出与源码关键段行号摘录；若写 `evidence.json`：`date`=`"2026-12-31"`、`topic`=`"physmap-alignment-analysis"`，并用主仓 `tools/evidence --check --evidence-dir` 验证 OK 且无新增 warning）。临时目录已清理。
 
 ## 工作目录与报告纪律
 
