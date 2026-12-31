@@ -1838,10 +1838,27 @@ def _validate_device_boot_manifest(
                     and payload_size is not None
                     and kernel_offset is not None
                     and kernel_offset
-                    != DEVICE_LAYOUT.align_up(payload_offset + payload_size, page_size)
+                    < DEVICE_LAYOUT.align_up(payload_offset + payload_size, page_size)
                 ):
                     errors.append(
-                        "device_image.layout.kernel.offset must follow page-aligned payload"
+                        "device_image.layout.kernel.offset must not overlap payload"
+                    )
+                if (
+                    image_load_base is not None
+                    and kernel_offset is not None
+                    and kernel_text_vmaddr is not None
+                    and (
+                        (image_load_base + kernel_offset)
+                        & (DEVICE_LAYOUT.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1)
+                    )
+                    != (
+                        kernel_text_vmaddr
+                        & (DEVICE_LAYOUT.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1)
+                    )
+                ):
+                    errors.append(
+                        "device_image.layout.kernel base must share the kernel "
+                        "text 32 MiB bootstrap block offset"
                     )
                 if (
                     type(page_size) is int

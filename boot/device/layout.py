@@ -45,6 +45,13 @@ ARM64_NOP = 0xD503201F
 # storage for raphael_device_stage1_state_t (xnu_prepared/boot_args at
 # offset 0).  Two 4 KiB pages hold the 6544-byte state with page alignment.
 DEVICE_HANDOFF_REGION_SIZE = 8192
+# XNU open-source osfmk/arm64/start.s create_l2_block_entries maps 32 MiB
+# L2 block entries for the 16 KiB kernel page size (proc_reg.h:1340
+# ARM_16K_TT_L2_SIZE = 0x02000000).  The block descriptor encodes only the
+# physical block base and uses the virtual address offset within its own
+# 32 MiB block, so the first KVA mapping entry is only correct when
+# kernel_base and kernel_text_vmaddr have the same offset modulo this size.
+XNU_BOOTSTRAP_L2_BLOCK_SIZE = 0x2000000
 
 # Must stay in sync with boot/common/include/raphael_boot_contract.h.
 MEMORY_USABLE = 0
@@ -647,8 +654,25 @@ def plan_layout(
 
     payload_offset = align_up(chain_span_end, page)
     payload_end = _add_u64(payload_offset, payload_size, "payload end")
-    kernel_offset = align_up(payload_end, page)
+    kernel_offset_min = align_up(payload_end, page)
+    if kernel_text_vmaddr & (page - 1):
+        raise DeviceLayoutError(
+            "kernel_text_vmaddr must be page aligned for bootstrap block mapping"
+        )
+    desired_kernel_offset = (
+        kernel_text_vmaddr - image_base
+    ) % XNU_BOOTSTRAP_L2_BLOCK_SIZE
+    kernel_offset = kernel_offset_min + (
+        (desired_kernel_offset - kernel_offset_min) % XNU_BOOTSTRAP_L2_BLOCK_SIZE
+    )
     kernel_base = _add_u64(image_base, kernel_offset, "kernel_base")
+    if (kernel_base & (XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1)) != (
+        kernel_text_vmaddr & (XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1)
+    ):
+        raise DeviceLayoutError(
+            "kernel_base and kernel_text_vmaddr must share the same 32 MiB "
+            "bootstrap block offset for open-source start.s L2 block mapping"
+        )
     kernel_region_size = align_up(kernel_size, page)
     kernel_end = _add_u64(kernel_base, kernel_region_size, "kernel region end")
     kernel_region_offset_end = kernel_offset + kernel_region_size

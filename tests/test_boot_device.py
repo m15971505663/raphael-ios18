@@ -47,7 +47,7 @@ DEVICE_PLAN_C = ROOT / "boot" / "device" / "src" / "device_plan.c"
 DEVICE_TEST_C = ROOT / "boot" / "device" / "tests" / "test_device.c"
 
 IMAGE_BASE = 0x80080000
-XNU_VIRT_BASE = 0xFFFFFE0007000000
+XNU_VIRT_BASE = 0xFFFFFE0006000000
 XNU_TOP_OF_KERNEL_DATA = 0x80100000
 XNU_ENTRY_OFFSET = 0x100
 PHYS_BASE = 0x80000000
@@ -125,7 +125,7 @@ MACHO_HEADER_SIZE = 32
 MACHO_SEGMENT_CMD_SIZE = 72
 MACHO_SEGMENT_COUNT = 5
 MACHO_ENTRY_CMD_OFFSET = MACHO_HEADER_SIZE + MACHO_SEGMENT_CMD_SIZE * MACHO_SEGMENT_COUNT
-SYNTHETIC_TEXT_VMADDR = 0xFFFFFE0007000000
+SYNTHETIC_TEXT_VMADDR = 0xFFFFFE0006085000
 
 
 IDENTITY_MODEL = "RAPHAEL"
@@ -1077,8 +1077,8 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
                 {"xnu_virt_base": 0xFFFFFE0006F47000},
             ),
             (
-                "kernel text vmaddr mismatch",
-                {"kernel_text_vmaddr": SYNTHETIC_TEXT_VMADDR},
+                "kernel text vmaddr unaligned",
+                {"kernel_text_vmaddr": SYNTHETIC_TEXT_VMADDR + 1},
             ),
             ("zero handoff size", {"handoff_size": 0}),
         ]
@@ -1096,6 +1096,30 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
         )
         self.assertGreaterEqual(
             smaller.handoff_base, smaller.adt_base + smaller.adt_region_size
+        )
+        # start.s create_l2_block_entries encodes only the physical 32 MiB
+        # block base and relies on the virtual address offset inside its own
+        # L2 block; kernel_base and kernel_text_vmaddr must share that offset.
+        self.assertEqual(
+            plan.kernel_base & (layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1),
+            plan.kernel_text_vmaddr & (layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1),
+        )
+        padded = layout.plan_layout(
+            self.facts,
+            **self._plan_kwargs(
+                kernel_text_vmaddr=SYNTHETIC_TEXT_VMADDR + 0x100000,
+                xnu_top_of_kernel_data=0x80200000,
+            ),
+        )
+        self.assertEqual(padded.kernel_offset, 0x105000)
+        self.assertEqual(
+            padded.xnu_virt_base
+            + (padded.kernel_base - padded.xnu_phys_base),
+            padded.kernel_text_vmaddr,
+        )
+        self.assertEqual(
+            padded.kernel_base & (layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1),
+            padded.kernel_text_vmaddr & (layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1),
         )
 
 
@@ -2347,10 +2371,16 @@ def _device_derived_params(
         + integrate.STAGE0_PAYLOAD.REGION_SIZE * 6
     )
     payload_offset = layout.align_up(span_end, facts.page_size)
-    kernel_base = (
-        image_base
-        + layout.align_up(payload_offset + payload_size, facts.page_size)
+    kernel_offset_min = layout.align_up(
+        payload_offset + payload_size, facts.page_size
     )
+    desired_offset = (
+        kernel_image.text_vmaddr - image_base
+    ) % layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE
+    kernel_offset = kernel_offset_min + (
+        (desired_offset - kernel_offset_min) % layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE
+    )
+    kernel_base = image_base + kernel_offset
     xnu_virt_base = kernel_image.text_vmaddr - (kernel_base - facts.dram_base)
     kwargs = dict(
         chain_size=static_file_size,
@@ -2530,11 +2560,18 @@ class DeviceFixture(unittest.TestCase):
                     int(meta["symbols"]["static_span_end_offset"], 16),
                     facts.page_size,
                 )
-                kernel_base = IMAGE_BASE + layout.align_up(
+                kernel_offset_min = layout.align_up(
                     payload_offset + payload_size, facts.page_size
                 )
+                desired_offset = (
+                    kimg.text_vmaddr - IMAGE_BASE
+                ) % layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE
+                kernel_offset = kernel_offset_min + (
+                    (desired_offset - kernel_offset_min)
+                    % layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE
+                )
                 xnu_virt_base = kimg.text_vmaddr - (
-                    kernel_base - facts.dram_base
+                    (IMAGE_BASE + kernel_offset) - facts.dram_base
                 )
                 xnu_top = facts.dram_base + facts.xnu_owned_size
             except Exception:  # noqa: BLE001

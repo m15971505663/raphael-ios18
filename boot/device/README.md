@@ -172,6 +172,15 @@ XNU arm64 mapping facts from pinned `xnu-11215.81.4`
   from the kernel header (`x23`/`kernel_base`) upward for `memSize - x18`
   bytes; `start.s:795-797` converts `boot_args` PA to KVA with
   `pa - physBase + virtBase`.
+- `osfmk/arm64/start.s:421-440` `create_l2_block_entries` encodes only the
+  32 MiB block-aligned physical base (`ARM_16K_TT_L2_SIZE`, pinned
+  `osfmk/arm64/proc_reg.h:1340`) and translates the virtual address by its
+  offset inside its own 32 MiB block. The bootstrap KVA mapping is therefore
+  only exact when `kernel_base` and `kernel_text_vmaddr` share the same
+  offset modulo 32 MiB; `plan_layout` pads the gap between the stage0
+  payload and flattened kernel until this congruence holds (and rejects
+  unaligned `kernel_text_vmaddr`). `boot/integrate.py` validates the same
+  invariant in device manifests.
 - `osfmk/arm/arm_init.c:375,389,580` copies/dereferences `boot_args` and calls
   `PE_init_platform` before `arm_vm_init`; `pexpert/arm/pe_init.c:419-424,
   438-444` reads `deviceTreeP`/`deviceTreeLength` and initializes SecureDT.
@@ -213,8 +222,12 @@ offset 0x40  136 B  raphael_device_image_header_t v2 (patched by boot/integrate.
             ...     linked boot chain (entry/text/rodata/data) up to static_file_size
                     [.bss + 32 KiB .stack live in the reserved span, NOLOAD]
 align_page          stage0 payload (72 B header + 24 B * region_count)
-align_page          flattened XNU kernel (VM-offset image, __TEXT at offset 0,
-                    BSS/gaps zero-filled; region size page-aligned)
+align_page (+pad)   flattened XNU kernel (VM-offset image, __TEXT at offset 0,
+                    BSS/gaps zero-filled; region size page-aligned). The offset
+                    is chosen >= page-aligned payload end so `(image_base +
+                    kernel_offset) % 0x2000000 == kernel_text_vmaddr % 0x2000000`
+                    (16 KiB-granule bootstrap L2 block mapping requirement;
+                    the gap is zero-filled and labelled MEMORY_BOOTLOADER)
 align_page          ADT slice (validated ADT with /chosen boot metadata stamped by boot/integrate.py)
 align_page          post-kernel stage1/boot_args storage (8192 B zeroed reservation;
                     C runtime writes raphael_device_stage1_state_t with boot_args at offset 0)
