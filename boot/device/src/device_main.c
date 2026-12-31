@@ -15,6 +15,10 @@
 
 #include "darwin_config.h"
 
+#ifdef RAPHAEL_RAM_GUARD_TIMEOUT_S
+#include "raphael_device_ram_guard.h"
+#endif
+
 static const raphael_boot_config_t device_boot_config =
     RAPHAEL_BOOT_DARWIN_GENERATED_CONFIG_INITIALIZER;
 
@@ -135,6 +139,15 @@ device_stage1_failure_reason(enum raphael_device_stage1_step step)
 static void device_stage1_prepared(void *ctx)
 {
     (void)ctx;
+#ifdef RAPHAEL_RAM_GUARD_TIMEOUT_S
+    if (raphael_device_ram_guard_arm_pre_jump() != 0) {
+        device_stage_fail();
+        device_stage1_status = (int64_t)RAPHAEL_BOOT_ERR_INVALID_CONFIG;
+        for (;;) {
+            __asm__ volatile("wfe" ::: "memory");
+        }
+    }
+#endif
     device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARED;
     device_stage_write(RAPHAEL_EARLY_STAGE_BOOT_STAGE1_PREPARED);
 }

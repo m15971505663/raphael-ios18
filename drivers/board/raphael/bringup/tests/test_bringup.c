@@ -21,6 +21,7 @@
 #include "sm8150_clock_rpmh.h"
 #include "sm8150_clock_rpmh_backend.h"
 #include "sm8150_platform_backend.h"
+#include "sm8150_ram_guard.h"
 
 static int failures;
 
@@ -49,6 +50,7 @@ struct bringup_env {
     uint32_t *spmi_chnls;
     uint32_t *spmi_obsrvr;
     uint32_t *spmi_cnfg;
+    uint32_t *wdt;
     struct map_rec maps[16];
     uint32_t map_calls;
     uint32_t map_unexpected;
@@ -115,10 +117,11 @@ static void env_alloc(struct bringup_env *env)
     env->spmi_chnls = (uint32_t *)calloc(SM8150_SPMI_ARB_CHNLS_SIZE, 1u);
     env->spmi_obsrvr = (uint32_t *)calloc(SM8150_SPMI_ARB_OBSRVR_SIZE, 1u);
     env->spmi_cnfg = (uint32_t *)calloc(SM8150_SPMI_ARB_CNFG_SIZE, 1u);
+    env->wdt = (uint32_t *)calloc(SM8150_RAM_GUARD_WDT_WINDOW_SIZE, 1u);
     if (env->fb == NULL || env->gcc == NULL || env->rsc == NULL ||
         env->cmd_db == NULL || env->spmi_core == NULL ||
         env->spmi_chnls == NULL || env->spmi_obsrvr == NULL ||
-        env->spmi_cnfg == NULL) {
+        env->spmi_cnfg == NULL || env->wdt == NULL) {
         fprintf(stderr, "fixture allocation failed\n");
         failures++;
     }
@@ -134,6 +137,7 @@ static void env_free(struct bringup_env *env)
     free(env->spmi_chnls);
     free(env->spmi_obsrvr);
     free(env->spmi_cnfg);
+    free(env->wdt);
 }
 
 static void env_prepare_success(struct bringup_env *env)
@@ -141,6 +145,8 @@ static void env_prepare_success(struct bringup_env *env)
     uint32_t index;
 
     env_alloc(env);
+    *w(env->wdt, SM8150_RAM_GUARD_WDT_EN_OFFSET) =
+        SM8150_RAM_GUARD_WDT_ENABLE;
     env->version_result = 0x00010000u; /* PSCI 1.0 */
     /* RSC v2.7, max_tcs 8 for drv-2, ncpt 16. */
     *w(env->rsc, SM8150_RPMH_RSC_VERSION_OFFSET) =
@@ -193,6 +199,7 @@ static int fake_map(void *ctx, uint64_t phys, uint64_t size,
         { SM8150_SPMI_ARB_CHNLS_BASE, SM8150_SPMI_ARB_CHNLS_SIZE },
         { SM8150_SPMI_ARB_OBSRVR_BASE, SM8150_SPMI_ARB_OBSRVR_SIZE },
         { SM8150_SPMI_ARB_CNFG_BASE, SM8150_SPMI_ARB_CNFG_SIZE },
+        { SM8150_RAM_GUARD_WDT_BASE, SM8150_RAM_GUARD_WDT_WINDOW_SIZE },
     };
     uint32_t index;
     uint32_t *base = NULL;
@@ -222,6 +229,7 @@ static int fake_map(void *ctx, uint64_t phys, uint64_t size,
     case 5: base = env->spmi_chnls; break;
     case 6: base = env->spmi_obsrvr; break;
     case 7: base = env->spmi_cnfg; break;
+    case 8: base = env->wdt; break;
     default: break;
     }
     if (env->map_calls <= 16u) {
@@ -438,8 +446,8 @@ static void test_success_path(void)
     ops = make_ops(&env);
     check(raphael_bringup_init(&ops, &args) == RAPHAEL_BRINGUP_OK,
           "successful bring-up failed");
-    check(env.map_calls == 8u && env.map_unexpected == 0u,
-          "bring-up must map the framebuffer plus exactly the 7 sourced windows");
+    check(env.map_calls == 9u && env.map_unexpected == 0u,
+          "bring-up must map the framebuffer plus exactly the 8 sourced windows");
     check(env.maps[0].phys == RAPHAEL_EARLY_FB_BASE &&
               env.maps[0].size == RAPHAEL_EARLY_FB_FRAME_BYTES &&
               env.maps[1].phys == SM8150_CLOCK_GCC_BASE &&
@@ -452,8 +460,13 @@ static void test_success_path(void)
               env.maps[4].phys == SM8150_SPMI_ARB_CORE_BASE &&
               env.maps[5].phys == SM8150_SPMI_ARB_CHNLS_BASE &&
               env.maps[6].phys == SM8150_SPMI_ARB_OBSRVR_BASE &&
-              env.maps[7].phys == SM8150_SPMI_ARB_CNFG_BASE,
+              env.maps[7].phys == SM8150_SPMI_ARB_CNFG_BASE &&
+              env.maps[8].phys == SM8150_RAM_GUARD_WDT_BASE &&
+              env.maps[8].size == SM8150_RAM_GUARD_WDT_WINDOW_SIZE,
           "map order/addresses/sizes drifted from board facts");
+    check(*w(env.wdt, SM8150_RAM_GUARD_WDT_EN_OFFSET) ==
+              SM8150_RAM_GUARD_WDT_DISABLE,
+          "bring-up must disarm an enabled RAM guard watchdog");
     check(fb_all_color(&env, stage_color(RAPHAEL_EARLY_STAGE_XNU_READY)),
           "successful bring-up must leave the XNU ready stage color");
     check(env.psci_calls == 1 &&
@@ -477,8 +490,8 @@ static void test_success_path(void)
               copy->deviceTreeLength == args.deviceTreeLength &&
               strcmp(copy->CommandLine, "raphael") == 0,
           "bring-up must expose the validated boot_args copy");
-    check(raphael_kernel_log_pending() == 5u,
-          "successful bring-up must record five milestone records");
+    check(raphael_kernel_log_pending() == 6u,
+          "successful bring-up must record six milestone records");
     check(raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
               strcmp(record.text, "bringup: boot_args accepted") == 0,
           "first bring-up log record wrong");
@@ -492,8 +505,11 @@ static void test_success_path(void)
               strcmp(record.text, "bringup: cpu init ok") == 0,
           "fourth bring-up log record wrong");
     check(raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
-              strcmp(record.text, "bringup: ready") == 0,
+              strcmp(record.text, "bringup: ram guard watchdog disarmed") == 0,
           "fifth bring-up log record wrong");
+    check(raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
+              strcmp(record.text, "bringup: ready") == 0,
+          "sixth bring-up log record wrong");
     env_free(&env);
 }
 
@@ -696,10 +712,32 @@ static void test_fb_map_failure_ignored(void)
     ops = make_ops(&env);
     check(raphael_bringup_init(&ops, &args) == RAPHAEL_BRINGUP_OK,
           "framebuffer map failure must not fail bring-up");
-    check(env.map_calls == 8u && env.psci_calls == 1,
+    check(env.map_calls == 9u && env.psci_calls == 1,
           "framebuffer map failure must still map hardware windows and probe PSCI");
     check(fb_all_color(&env, 0u),
           "failed framebuffer mapping must leave no stage writes");
+    env_free(&env);
+}
+
+static void test_disarmed_watchdog_untouched(void)
+{
+    struct bringup_env env;
+    struct raphael_bringup_ops ops;
+    raphael_xnu_boot_args_t args;
+
+    env_prepare_success(&env);
+    *w(env.wdt, SM8150_RAM_GUARD_WDT_EN_OFFSET) = 0u;
+    make_boot_args(&args);
+    ops = make_ops(&env);
+    check(raphael_bringup_init(&ops, &args) == RAPHAEL_BRINGUP_OK,
+          "bring-up with unarmed watchdog failed");
+    check(env.map_calls == 9u && env.map_unexpected == 0u,
+          "unarmed watchdog bring-up must still map the wdt window");
+    check(*w(env.wdt, SM8150_RAM_GUARD_WDT_EN_OFFSET) ==
+              SM8150_RAM_GUARD_WDT_DISABLE,
+          "unarmed watchdog must remain disabled");
+    check(raphael_kernel_log_pending() == 5u,
+          "unarmed watchdog must not log a disarm record");
     env_free(&env);
 }
 
@@ -714,6 +752,7 @@ int main(void)
     test_cpu_failures();
     test_cpuss_clock_failure();
     test_fb_map_failure_ignored();
+    test_disarmed_watchdog_untouched();
     if (failures != 0) {
         fprintf(stderr, "raphael_bringup_host: %d failure(s)\n", failures);
         return 1;

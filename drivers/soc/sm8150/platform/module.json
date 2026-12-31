@@ -15,7 +15,8 @@
   ],
   "exports": [
     "include/sm8150_platform.h",
-    "include/sm8150_platform_backend.h"
+    "include/sm8150_platform_backend.h",
+    "include/sm8150_ram_guard.h"
   ],
   "link_check": {
     "symbol": "platform_reboot",

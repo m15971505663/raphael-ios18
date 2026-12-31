@@ -174,12 +174,98 @@ def _sources(root: Path) -> list[tuple[Path, bool]]:
     ]
 
 
+def _validate_ram_guard_timeout(ram_guard_timeout_s: object) -> int:
+    """Validate the optional RAM watchdog guard timeout (1..32 seconds).
+
+    Upper bound 32 is 0xFFFFF / 32764 from SM8150_RAM_GUARD_MAX_TIMEOUT_S
+    (sm8150_ram_guard.h, pinned qcom-wdt.c:186-190,266).
+    """
+    if (isinstance(ram_guard_timeout_s, bool) or
+            not isinstance(ram_guard_timeout_s, int)):
+        raise DeviceBuildError(
+            "ram_guard_timeout_s must be an integer in 1..32"
+        )
+    if ram_guard_timeout_s < 1 or ram_guard_timeout_s > 32:
+        raise DeviceBuildError(
+            f"ram_guard_timeout_s {ram_guard_timeout_s} outside 1..32"
+        )
+    return ram_guard_timeout_s
+
+
+def _ram_guard_sources(root: Path) -> list[tuple[Path, bool]]:
+    return [
+        (root / "drivers" / "soc" / "sm8150" / "platform" / "src" /
+         "sm8150_ram_guard.c", True),
+        (root / "drivers" / "protocol" / "power-policy" / "src" /
+         "power_policy.c", True),
+        (root / "drivers" / "soc" / "sm8150" / "platform" / "src" /
+         "sm8150_platform_backend.c", True),
+        (root / "boot" / "device" / "src" / "device_ram_guard.c", True),
+    ]
+
+
+def _ram_guard_board_int(power: dict, key: str) -> int:
+    if key not in power:
+        raise DeviceBuildError(f"missing board [power].{key}")
+    value = power[key]
+    if isinstance(value, bool) or not isinstance(value, int):
+        if not isinstance(value, str):
+            raise DeviceBuildError(f"invalid board [power].{key}")
+        try:
+            return int(value, 0)
+        except ValueError as exc:
+            raise DeviceBuildError(
+                f"invalid board [power].{key}: {value!r}"
+            ) from exc
+    return value
+
+
+def _ram_guard_board_header(board_data: dict) -> str:
+    """Generate ram_guard_board.h from boards/raphael/board.toml [power]."""
+    power = board_data.get("power")
+    if not isinstance(power, dict):
+        raise DeviceBuildError("missing board.toml [power] section")
+    fields = (
+        ("SPMI_ARB_CORE_BASE", "spmi_arb_base"),
+        ("SPMI_ARB_CORE_SIZE", "spmi_arb_core_size"),
+        ("SPMI_ARB_CHNLS_BASE", "spmi_arb_chnls_base"),
+        ("SPMI_ARB_CHNLS_SIZE", "spmi_arb_chnls_size"),
+        ("SPMI_ARB_OBSRVR_BASE", "spmi_arb_obsrvr_base"),
+        ("SPMI_ARB_OBSRVR_SIZE", "spmi_arb_obsrvr_size"),
+        ("SPMI_ARB_CNFG_BASE", "spmi_arb_cnfg_base"),
+        ("SPMI_ARB_CNFG_SIZE", "spmi_arb_cnfg_size"),
+        ("SPMI_ARB_EE", "spmi_arb_ee"),
+    )
+    lines = [
+        "/* SPDX-License-Identifier: BSD-2-Clause-Patent */",
+        "/*",
+        " * Generated from boards/raphael/board.toml [power] by",
+        " * boot/device/build.py for the RAM watchdog guard boot chain.",
+        " */",
+        "#ifndef RAPHAEL_RAM_GUARD_BOARD_H",
+        "#define RAPHAEL_RAM_GUARD_BOARD_H",
+        "",
+    ]
+    for macro, key in fields:
+        value = _ram_guard_board_int(power, key)
+        if value < 0 or value > 0xffffffff:
+            raise DeviceBuildError(
+                f"board [power].{key} out of 32-bit range: {value}"
+            )
+        lines.append(
+            f"#define RAPHAEL_RAM_GUARD_{macro} 0x{value:08x}u"
+        )
+    lines += ["", "#endif /* RAPHAEL_RAM_GUARD_BOARD_H */", ""]
+    return "\n".join(lines)
+
+
 def build_chain(
     root: Path,
     *,
     config_root: Path | None = None,
     output: Path,
     image_base: int,
+    ram_guard_timeout_s: int | None = None,
 ) -> dict:
     root = Path(root).resolve()
     config_root = Path(config_root).resolve() if config_root else root
@@ -198,6 +284,10 @@ def build_chain(
         raise DeviceBuildError(f"invalid board TOML {board_path}: {exc}") from exc
     facts = LAYOUT.parse_board_boot_facts(board_data)
     image_base = LAYOUT.validate_image_base(facts, image_base)
+    if ram_guard_timeout_s is not None:
+        ram_guard_timeout_s = _validate_ram_guard_timeout(
+            ram_guard_timeout_s
+        )
 
     profiles_dir = config_root / "boards" / "profiles"
     manifests_dir = config_root / "kernel" / "subsystems"
@@ -213,6 +303,10 @@ def build_chain(
         gen_dir = work / "gen"
         gen_dir.mkdir()
         (gen_dir / "darwin_config.h").write_text(darwin_header, encoding="utf-8")
+        if ram_guard_timeout_s is not None:
+            (gen_dir / "ram_guard_board.h").write_text(
+                _ram_guard_board_header(board_data), encoding="utf-8"
+            )
         include_dirs = [
             gen_dir,
             root / "boot" / "common" / "include",
@@ -224,6 +318,11 @@ def build_chain(
             root / "boot" / "menu" / "include",
             root / "boot" / "darwin" / "include",
         ]
+        if ram_guard_timeout_s is not None:
+            include_dirs += [
+                root / "drivers" / "soc" / "sm8150" / "platform" / "include",
+                root / "drivers" / "protocol" / "power-policy" / "include",
+            ]
         c_flags = [
             "--target=aarch64-none-elf",
             "-std=c11",
@@ -244,12 +343,19 @@ def build_chain(
             # freestanding memcpy/memset/memmove.
             "-mstrict-align",
         ]
+        if ram_guard_timeout_s is not None:
+            c_flags.append(
+                f"-DRAPHAEL_RAM_GUARD_TIMEOUT_S={ram_guard_timeout_s}"
+            )
         asm_flags = [
             "--target=aarch64-none-elf",
             "-fno-asynchronous-unwind-tables",
         ]
+        sources = _sources(root)
+        if ram_guard_timeout_s is not None:
+            sources += _ram_guard_sources(root)
         objects: list[Path] = []
-        for index, (source, is_c) in enumerate(_sources(root)):
+        for index, (source, is_c) in enumerate(sources):
             if not source.is_file():
                 raise DeviceBuildError(f"missing source: {source}")
             obj = work / f"{index:02d}_{source.name}.o"
@@ -410,6 +516,12 @@ def main(argv: list[str] | None = None) -> int:
         type=lambda s: int(s, 0),
         help="explicit arm64 Image load base (e.g. 0x80080000)",
     )
+    parser.add_argument(
+        "--ram-guard-timeout-s",
+        type=int,
+        default=None,
+        help="arm debug RAM watchdog guard with this timeout in seconds (1..32)",
+    )
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     output = Path(args.output) if args.output else root / "artifacts" / "boot-device"
@@ -419,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
             config_root=Path(args.config_root) if args.config_root else root,
             output=output,
             image_base=args.image_base,
+            ram_guard_timeout_s=args.ram_guard_timeout_s,
         )
     except (DeviceBuildError, LAYOUT.DeviceLayoutError, OSError) as exc:
         print(f"boot/device/build: FAIL: {exc}", file=sys.stderr)
