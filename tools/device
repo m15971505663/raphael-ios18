@@ -59,6 +59,8 @@ DEFAULT_LOG_DURATION_S = 10.0
 # docs/ARCHITECTURE.md §8.2: kernel logs arrive over USB CDC-ECM UDP 5140.
 KERNEL_LOG_PORT = 5140
 DEFAULT_LOG_BIND = "0.0.0.0"
+DEFAULT_OBSERVE_TOPIC = "m1-ram-observe"
+DEFAULT_OBSERVE_EXPECT = "udp"
 
 ENV_CONFIG = "RAPHAEL_DEVICE_CONFIG"
 ENV_USB_TARGET = "RAPHAEL_DEVICE_USB_TARGET"
@@ -1806,8 +1808,66 @@ def _write_ram_boot_log(path: Path, lines: list[str]) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
+def _early_observe_module():
+    import importlib.machinery
+    import importlib.util
+
+    lib_path = Path(__file__).resolve().parent / "lib" / "early_observe.py"
+    if not lib_path.is_file():
+        raise DeviceError(f"missing early observation helper: {lib_path}", EXIT_FAIL)
+    loader = importlib.machinery.SourceFileLoader("raphael_early_observe", str(lib_path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise DeviceError(f"cannot load early observation helper: {lib_path}", EXIT_FAIL)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _parse_ram_observe_options(args: argparse.Namespace, settings: Settings):
+    """Validate observe CLI options before touching device or log paths."""
+    obs_mod = _early_observe_module()
+    try:
+        topic = obs_mod.validate_topic(getattr(args, "topic", DEFAULT_OBSERVE_TOPIC))
+        port = obs_mod.validate_udp_port(getattr(args, "udp_port", KERNEL_LOG_PORT))
+        task_id = obs_mod.validate_task_id(getattr(args, "task_id", None))
+    except obs_mod.ObserveConfigError as exc:
+        raise DeviceError(str(exc), EXIT_USAGE) from exc
+    observe_s = getattr(args, "observe", None)
+    if getattr(args, "evidence_dir", None) and observe_s is None:
+        raise DeviceError("--evidence-dir requires --observe", EXIT_USAGE)
+    if getattr(args, "camera", None) and observe_s is None:
+        raise DeviceError("--camera requires --observe", EXIT_USAGE)
+    if observe_s is None:
+        return None
+    evidence_root = (
+        absolute_path(args.evidence_dir)
+        if getattr(args, "evidence_dir", None)
+        else absolute_path(settings.root / obs_mod.DEFAULT_EVIDENCE_PARENT_NAME)
+    )
+    camera_dir = (
+        absolute_path(args.camera) if getattr(args, "camera", None) else None
+    )
+    try:
+        return obs_mod.ObservationOptions(
+            duration_s=observe_s,
+            expect=getattr(args, "expect", DEFAULT_OBSERVE_EXPECT),
+            udp_bind=getattr(args, "udp_bind", DEFAULT_LOG_BIND),
+            udp_port=port,
+            evidence_root=evidence_root,
+            topic=topic,
+            task_id=task_id,
+            camera_dir=camera_dir,
+            image_name=Path(args.image).name,
+        )
+    except obs_mod.ObserveConfigError as exc:
+        raise DeviceError(str(exc), EXIT_USAGE) from exc
+
+
 def cmd_ram_boot(args: argparse.Namespace) -> int:
     settings = resolve_settings(args)
+    obs_opts = _parse_ram_observe_options(args, settings)
     image_path = absolute_path(args.image)
     if args.board:
         board_path = absolute_path(args.board)
@@ -1859,144 +1919,179 @@ def cmd_ram_boot(args: argparse.Namespace) -> int:
     output_lines: list[str] = []
     fastboot_bin: str | None = None
 
-    try:
-        if not image_path.is_file():
-            raise DeviceError(f"image not found: {image_path}")
-        bootimg = _bootimg_module()
+    observer = None
+    obs_summary = None
+    if obs_opts is not None:
+        observer = _early_observe_module().EarlyObserver(obs_opts)
         try:
-            image_data = image_path.read_bytes()
+            observer.start()
         except OSError as exc:
-            raise DeviceError(f"cannot read image {image_path}: {exc}") from exc
-        if not board_path.is_file():
-            raise DeviceError(f"board.toml not found: {board_path}")
-        try:
-            board_facts = bootimg.read_board_boot(board_path)
-        except bootimg.BootPackError as exc:
-            raise DeviceError(f"board.toml: {exc}") from exc
-        result["board_boot_size_bytes"] = board_facts.boot_size_bytes
-        if board_facts.boot_size_bytes is None:
-            raise DeviceError("board.toml is missing [storage].boot_size_bytes")
-        try:
-            image = bootimg.validate_boot_image(
-                image_data, max_size=board_facts.boot_size_bytes
-            )
-        except bootimg.BootPackError as exc:
+            observer.close_resources()
             raise DeviceError(
-                f"invalid boot image {image_path}: {exc}"
+                f"ram-boot: failed to start UDP observation listener: {exc}"
             ) from exc
-        result["image_size"] = len(image_data)
-        result["image_sha256"] = hashlib.sha256(image_data).hexdigest()
-        result["header_version"] = image.header_version
-        result["page_size"] = image.page_size
-    except DeviceError as exc:
-        error = str(exc)
 
-    if error is None:
-        info = read_rollback_index(settings.rollback_index, settings.root)
-        result["rollback_index"] = str(info.path)
-        if not info.valid:
-            error = "; ".join(info.errors)
-        else:
-            result["rollback_current_sha256"] = info.current_sha256
-            result["rollback_count"] = info.rollback_count
-            result["rollback_index_sha256"] = info.index_sha256
-
-    if error is None:
-        fastboot_bin = shutil.which("fastboot")
-        if not fastboot_bin:
-            error = "fastboot not found in PATH"
-        else:
-            probe = _fastboot_devices_probe(settings.command_timeout)
-            if probe.timed_out:
-                error = f"fastboot devices timed out after {settings.command_timeout}s"
-                hint = FASTBOOT_TIMEOUT_HINT
-            elif not probe.available:
-                error = probe.detail or "fastboot unavailable"
-            elif not probe.has_device:
-                error = f"fastboot: {probe.detail or 'no device in fastboot mode'}"
-
-    if error is None:
-        assert fastboot_bin is not None
-        argv = [fastboot_bin, "boot", str(image_path)]
+    try:
         try:
-            _assert_ram_boot_only(argv)
+            if not image_path.is_file():
+                raise DeviceError(f"image not found: {image_path}")
+            bootimg = _bootimg_module()
+            try:
+                image_data = image_path.read_bytes()
+            except OSError as exc:
+                raise DeviceError(f"cannot read image {image_path}: {exc}") from exc
+            if not board_path.is_file():
+                raise DeviceError(f"board.toml not found: {board_path}")
+            try:
+                board_facts = bootimg.read_board_boot(board_path)
+            except bootimg.BootPackError as exc:
+                raise DeviceError(f"board.toml: {exc}") from exc
+            result["board_boot_size_bytes"] = board_facts.boot_size_bytes
+            if board_facts.boot_size_bytes is None:
+                raise DeviceError("board.toml is missing [storage].boot_size_bytes")
+            try:
+                image = bootimg.validate_boot_image(
+                    image_data, max_size=board_facts.boot_size_bytes
+                )
+            except bootimg.BootPackError as exc:
+                raise DeviceError(
+                    f"invalid boot image {image_path}: {exc}"
+                ) from exc
+            result["image_size"] = len(image_data)
+            result["image_sha256"] = hashlib.sha256(image_data).hexdigest()
+            result["header_version"] = image.header_version
+            result["page_size"] = image.page_size
         except DeviceError as exc:
             error = str(exc)
-        else:
-            res = run_captured(argv, settings.command_timeout, merge_output=True)
-            merged = res.stdout or ""
-            output_lines = sanitize_fastboot_output(merged)
-            result["fastboot_output"] = output_lines
-            if res.timed_out:
-                result["timed_out"] = True
-                error = f"fastboot boot timed out after {settings.command_timeout}s"
-                hint = RAM_BOOT_TIMEOUT_HINT
-            elif not res.started:
-                error = f"fastboot boot could not start: {res.error}"
+
+        if error is None:
+            info = read_rollback_index(settings.rollback_index, settings.root)
+            result["rollback_index"] = str(info.path)
+            if not info.valid:
+                error = "; ".join(info.errors)
             else:
-                result["fastboot_rc"] = res.rc
-                okay_seen = bool(RAM_BOOT_OKAY_RE.search(merged))
-                result["okay_seen"] = okay_seen
-                if res.rc != 0:
-                    error = f"fastboot boot failed rc={res.rc}"
-                elif RAM_BOOT_FAILED_RE.search(merged):
-                    error = "fastboot boot reported FAILED"
-                elif not okay_seen:
-                    error = "fastboot boot returned rc=0 without OKAY"
+                result["rollback_current_sha256"] = info.current_sha256
+                result["rollback_count"] = info.rollback_count
+                result["rollback_index_sha256"] = info.index_sha256
+
+        if error is None:
+            fastboot_bin = shutil.which("fastboot")
+            if not fastboot_bin:
+                error = "fastboot not found in PATH"
+            else:
+                probe = _fastboot_devices_probe(settings.command_timeout)
+                if probe.timed_out:
+                    error = f"fastboot devices timed out after {settings.command_timeout}s"
+                    hint = FASTBOOT_TIMEOUT_HINT
+                elif not probe.available:
+                    error = probe.detail or "fastboot unavailable"
+                elif not probe.has_device:
+                    error = f"fastboot: {probe.detail or 'no device in fastboot mode'}"
+
+        if error is None:
+            assert fastboot_bin is not None
+            argv = [fastboot_bin, "boot", str(image_path)]
+            try:
+                _assert_ram_boot_only(argv)
+            except DeviceError as exc:
+                error = str(exc)
+            else:
+                res = run_captured(argv, settings.command_timeout, merge_output=True)
+                merged = res.stdout or ""
+                output_lines = sanitize_fastboot_output(merged)
+                result["fastboot_output"] = output_lines
+                if res.timed_out:
+                    result["timed_out"] = True
+                    error = f"fastboot boot timed out after {settings.command_timeout}s"
+                    hint = RAM_BOOT_TIMEOUT_HINT
+                elif not res.started:
+                    error = f"fastboot boot could not start: {res.error}"
                 else:
-                    result["ok"] = True
+                    result["fastboot_rc"] = res.rc
+                    okay_seen = bool(RAM_BOOT_OKAY_RE.search(merged))
+                    result["okay_seen"] = okay_seen
+                    if res.rc != 0:
+                        error = f"fastboot boot failed rc={res.rc}"
+                    elif RAM_BOOT_FAILED_RE.search(merged):
+                        error = "fastboot boot reported FAILED"
+                    elif not okay_seen:
+                        error = "fastboot boot returned rc=0 without OKAY"
+                    else:
+                        result["ok"] = True
 
-    if error is not None:
-        result["error"] = error
-    log_lines = [
-        "ram-boot log",
-        f"time_utc={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
-        "mode=ram-only (fastboot boot only; no flash/erase/format/reboot)",
-        f"image={image_path}",
-        f"image_size={result['image_size']}",
-        f"image_sha256={result['image_sha256']}",
-        f"header_version={result['header_version']}",
-        f"page_size={result['page_size']}",
-        f"board={board_path}",
-        f"board_boot_size_bytes={result['board_boot_size_bytes']}",
-        f"rollback_index={result['rollback_index']}",
-        f"rollback_current_sha256={result['rollback_current_sha256']}",
-        f"rollback_count={result['rollback_count']}",
-        f"rollback_index_sha256={result['rollback_index_sha256']}",
-        f"status={'success' if result['ok'] else 'failure'}",
-        f"fastboot_rc={result['fastboot_rc']}",
-        f"timed_out={'true' if result['timed_out'] else 'false'}",
-        f"okay_seen={'true' if result['okay_seen'] else 'false'}",
-        f"error={result['error']}",
-        "fastboot_output:",
-    ]
-    log_lines.extend(f"  {line}" for line in output_lines)
-    try:
-        _write_ram_boot_log(log_path, log_lines)
-    except OSError as exc:
-        raise DeviceError(f"ram-boot: cannot write log file {log_path}: {exc}") from exc
+        if error is not None:
+            result["error"] = error
+        log_lines = [
+            "ram-boot log",
+            f"time_utc={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
+            "mode=ram-only (fastboot boot only; no flash/erase/format/reboot)",
+            f"image={image_path}",
+            f"image_size={result['image_size']}",
+            f"image_sha256={result['image_sha256']}",
+            f"header_version={result['header_version']}",
+            f"page_size={result['page_size']}",
+            f"board={board_path}",
+            f"board_boot_size_bytes={result['board_boot_size_bytes']}",
+            f"rollback_index={result['rollback_index']}",
+            f"rollback_current_sha256={result['rollback_current_sha256']}",
+            f"rollback_count={result['rollback_count']}",
+            f"rollback_index_sha256={result['rollback_index_sha256']}",
+            f"status={'success' if result['ok'] else 'failure'}",
+            f"fastboot_rc={result['fastboot_rc']}",
+            f"timed_out={'true' if result['timed_out'] else 'false'}",
+            f"okay_seen={'true' if result['okay_seen'] else 'false'}",
+            f"error={result['error']}",
+            "fastboot_output:",
+        ]
+        log_lines.extend(f"  {line}" for line in output_lines)
+        try:
+            _write_ram_boot_log(log_path, log_lines)
+        except OSError as exc:
+            raise DeviceError(f"ram-boot: cannot write log file {log_path}: {exc}") from exc
 
-    if args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
-    else:
-        if result["ok"]:
-            print(
-                f"ram-boot: OK (RAM-only fastboot boot; header "
-                f"v{result['header_version']}, {result['image_size']} bytes, "
-                f"sha256 {str(result['image_sha256'])[:12]}…)"
-            )
-            print(f"image: {image_path}")
-            for line in output_lines:
-                print(line)
-            print(f"log: {log_path}")
+        if observer is not None:
+            try:
+                obs_summary = observer.complete(result)
+            except OSError as exc:
+                raise DeviceError(
+                    f"ram-boot: cannot write observation evidence: {exc}"
+                ) from exc
+            result["observation"] = obs_summary
+
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
         else:
-            print(f"ram-boot: FAIL: {error}", file=sys.stderr)
-            for line in output_lines:
-                print(line, file=sys.stderr)
-            if hint:
-                print(hint, file=sys.stderr)
-            print(f"log: {log_path}", file=sys.stderr)
-    return EXIT_OK if result["ok"] else EXIT_FAIL
+            if result["ok"]:
+                print(
+                    f"ram-boot: OK (RAM-only fastboot boot; header "
+                    f"v{result['header_version']}, {result['image_size']} bytes, "
+                    f"sha256 {str(result['image_sha256'])[:12]}…)"
+                )
+                print(f"image: {image_path}")
+                for line in output_lines:
+                    print(line)
+                print(f"log: {log_path}")
+            else:
+                print(f"ram-boot: FAIL: {error}", file=sys.stderr)
+                for line in output_lines:
+                    print(line, file=sys.stderr)
+                if hint:
+                    print(hint, file=sys.stderr)
+                print(f"log: {log_path}", file=sys.stderr)
+            if obs_summary is not None:
+                print(
+                    f"observation: verdict={obs_summary['verdict']} "
+                    f"udp_packets={obs_summary['udp_packets']} "
+                    f"evidence={obs_summary['evidence_dir']}"
+                )
+        if not result["ok"]:
+            return EXIT_FAIL
+        if obs_summary is not None and getattr(args, "strict", False) and obs_summary["verdict"] != "pass":
+            return EXIT_FAIL
+        return EXIT_OK
+    finally:
+        if observer is not None:
+            observer.close_resources()
 
 
 def _add_lock_options(parser: argparse.ArgumentParser) -> None:
@@ -2194,6 +2289,81 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
         ),
     )
     ram_boot_p.add_argument("--json", action="store_true", help="print JSON result")
+    ram_boot_p.add_argument(
+        "--observe",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "after fastboot boot returns OKAY, observe host UDP log arrivals, "
+            "USB VID:PID and net interface names for SECONDS (>0) and write "
+            "evidence; without --observe behavior and JSON fields are unchanged"
+        ),
+    )
+    ram_boot_p.add_argument(
+        "--evidence-dir",
+        default=None,
+        help=(
+            "requires --observe: evidence parent directory (a `<date>-<topic>` "
+            "child is created unless basename already matches `<YYYY-MM-DD>-<topic>`, "
+            "in which case its date/topic are authoritative); default: "
+            "<root>/调试记录"
+        ),
+    )
+    ram_boot_p.add_argument(
+        "--topic",
+        default=DEFAULT_OBSERVE_TOPIC,
+        help=(
+            "observation evidence topic (^[a-z0-9][a-z0-9-]*$; "
+            f"default: {DEFAULT_OBSERVE_TOPIC})"
+        ),
+    )
+    ram_boot_p.add_argument(
+        "--udp-bind",
+        default=DEFAULT_LOG_BIND,
+        help=f"observation UDP listen address (default: {DEFAULT_LOG_BIND})",
+    )
+    ram_boot_p.add_argument(
+        "--udp-port",
+        type=int,
+        default=KERNEL_LOG_PORT,
+        help=f"observation UDP listen port 1..65535 (default: {KERNEL_LOG_PORT})",
+    )
+    ram_boot_p.add_argument(
+        "--camera",
+        default=None,
+        metavar="DIR",
+        help=(
+            "also record bounded host camera frames via ffmpeg into DIR for "
+            "min(observe,30)s before/during boot; never started unless given"
+        ),
+    )
+    ram_boot_p.add_argument(
+        "--expect",
+        choices=("udp", "usb-ecm", "boot-okay", "none"),
+        default=DEFAULT_OBSERVE_EXPECT,
+        help=(
+            "observation pass criterion: udp (>0 packets), usb-ecm (0525:a4a1 or "
+            "1209:0001), boot-okay (fastboot OKAY), none (fastboot OKAY) "
+            "(default: udp)"
+        ),
+    )
+    ram_boot_p.add_argument(
+        "--strict",
+        action="store_true",
+        help=(
+            "exit non-zero when observation verdict is not pass; without --strict "
+            "a completed observation exits 0 unless fastboot boot itself failed"
+        ),
+    )
+    ram_boot_p.add_argument(
+        "--task-id",
+        default=None,
+        help=(
+            "optional task id to record in evidence.json task field "
+            "(must match ^T-[A-Z0-9]+(?:-[A-Z0-9]+)*$; omitted by default)"
+        ),
+    )
 
     logs_p = sub.add_parser(
         "logs",
