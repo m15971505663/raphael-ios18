@@ -1,9 +1,11 @@
 # T-M3-PRE-03 — B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：T-FW-06（外部模块 CI 与 `kernel/manifest.py` 按单一 profile 构建/校验已落地，使候选模块只进 `debug` 而不污染 `daily`；ADR-0004 B1 与 `pins/gpu-userland.toml [turnipmetal]` 已由主控落 `main`）
+- **证据**：实现提交 `f788f37f913ad26abf3b229afb016a640e6223c5`（已普通 push `origin/feat/T-M3-PRE-03`），经主控 `--no-ff` 合并入 `main`；L3 macOS `kernel.yml` run `52941899752`（URL `https://github.com/m15971505663/raphael-ios18/actions/runs/52941899752`）与 `host.yml` run `52941899763` 均在 `f788f37` 上 **completed / success**（GitHub API 已核）：debug 链接 14 模块含 `soc/sm8150/gpu-core`，daily 非链接检查 13 模块/27 对象不含它；合并后 `main` 在 `kernel/ drivers/ boards/ .github/ pins/ tools/` 下与 `f788f37` 零差异。主控独立复验：`nm -u` 证实模块 `.o` 0 个未定义外部符号；gcc/clang `-O2 -fno-builtin` 与 clang ASan+UBSan 下 141 项 C 检查全过；`tests/test_gpu_core_module.py` 9 个源码 mutation 均编译 rc=0、运行非零并命中命名断言；合并后干净 `main` 上 `./tools/check`（853 tests across 68 modules）、`./tools/build drivers`（14 modules, 25/25 tests）、`python3 tools/evidence --check`（8 subsystems, 31 evidence）均通过。证据归档 `调试记录/2026-12-31-b1-gpu-core-single-ring/`。
+- **未测/遗留**：纯主机可移植核心，未接触真机、无 L5/L6，不宣称 M3 Gate 或 GPU 硬件可用；未实现 GMU/HFI/zap/CP/SMMU MMIO、固件加载与内存/驻留/地址空间/页表核心；容量/`hang_ticks` 等均为契约值非硬件事实。范围记录：分支相对原白名单额外修改了 `tests/test_kernel_manifest.py` 1 行（把 `soc/sm8150/gpu-core` 加入精确模块路径期望列表），属 `debug` 加模块引起并集变化的必要同步（未放宽断言），主控审核认可并合入。后续 GPU 内存/页表核心拆小卡接入本模块接口；`origin/feat/T-M3-PRE-03` 远端分支保留在 `f788f37` 未删。
 - **目标**：按 ADR-0004 B1 建立首个 GPU 内核外部模块 `drivers/soc/sm8150/gpu-core/`（纯 C11 可移植核心，实现版本化 GPU ABI、时间线事件与**单硬件环 + job 边界优先级**调度核心），建立 `kernel/subsystems/gpu/manifest.toml`（子系统 manifest 数 7→8 的精确同步），并**只把该模块加入 `boards/raphael/modules.toml` 的 `debug` profile**（绝不加入 `daily`/`recovery`），用 `T-FW-06` 的 profile 隔离在 macOS `kernel.yml` CI 上验证 debug 链接通过且 daily 对象集合不含它。
-- **本次不派发说明**：本卡当前 `todo`，须等 `T-FW-06` 验收合入 `main` 后由主控派发；主机侧预研/实现，不接触真机、不声明任何 M3 Gate 通过。
+- **派发与验收记录**：前置 `T-FW-06` 验收合入 `main` 后，本卡于 2026-12-31 由主控标 `doing` 并派发执行，现已验收合并标 `done`；全程为主机侧实现与 CI，不接触真机、不声明任何 M3 Gate 通过。
 
 ## 背景与设计约束（已核对 `main` 现状，执行时按合并后的 `T-FW-06` 复核）
 
@@ -51,11 +53,11 @@
 
 ## 验收
 
-- [ ] 范围合规：`git diff --name-only main...HEAD` 只含白名单路径；`boards/raphael/modules.toml` 的 `daily` 与 `recovery` 列表与基线完全一致；`docs/SUBSYSTEMS.md` 只有生成标记块内新增 `gpu` 行；`tests/test_tasks_board.py` 只有 `len(manifests)` 的 `7→8` 一行改动。
-- [ ] 模块 C host tests 覆盖上述全部 6 条契约（含同队列前序受阻时后序 job 不得上环、`arrival` 与 `served_seq` 相反的轮次用例），并在 `tests/` 新增（或模块测试经 `./tools/build drivers` 自动运行）Python/C **源码 mutation 测试**：至少覆盖「去队列前驱 `reached` 门禁」「去事件 wait 门禁」「去 Desktop 优先」「去 `served_seq` 轮次」「去挂死阈值单次通知」「去关闭程序跳过」6 种 mutation，每种断言变异源码编译成功且测试进程非零退出；若新建 `tests/test_gpu_core_module.py`（允许作为本卡模块主机测试入口新建该测试文件，属本卡测试范围）须确保 `./tools/check` 自动发现并全绿。
-- [ ] `./tools/build drivers` 全过（模块数随新增 1 个真实增加，报告记录输出），`python3 tools/evidence --check` 与 `python3 tools/evidence --check-subsystems` 通过（注意后者在本仓 `--help` 若标明是 CI 只读兼容模式，以 `tools/evidence --check` 与 `./tools/check` 实际要求为准，不假称命令可用），`python3 tools/tasks validate` 通过，`python3 tools/tasks generate --print`（只打印不写文件）与当前看板除本卡状态行外逻辑一致（本卡状态由主控改，分支内看板无需改动）。
-- [ ] L3 macOS CI：主控授权下将 `feat/T-M3-PRE-03` 普通 push 到 `origin`（禁 `--force`、禁 push `main`），`kernel.yml` 全流程绿：debug 链接对象与 `manifest.py validate --profile debug` 通过、`Build daily profile module objects` 步骤成功且 `daily` 对象列表**不含** `soc/sm8150/gpu-core`（报告给 CI run URL/ID 与证据摘录）。L3 未绿不得合并 `main`、不得标 `done`。
-- [ ] 证据归档工作区 `调试记录/<YYYY-MM-DD>-b1-gpu-core-single-ring/`（`README.md`、`结论.md`、脱敏 `commands.txt`、host/mutation/CI 日志、`evidence.json` 并校验通过）。
+- [x] 范围合规：`git diff --name-only main...HEAD` 含白名单路径及主控验收核准的 `tests/test_kernel_manifest.py` 1 行精确列表同步（详见上方 `未测/遗留`）；`boards/raphael/modules.toml` 的 `daily` 与 `recovery` 列表与基线完全一致；`docs/SUBSYSTEMS.md` 只有生成标记块内新增 `gpu` 行；`tests/test_tasks_board.py` 只有 `len(manifests)` 的 `7→8` 一行改动。
+- [x] 模块 C host tests 覆盖上述全部 6 条契约（含同队列前序受阻时后序 job 不得上环、`arrival` 与 `served_seq` 相反的轮次用例），并在 `tests/` 新增（或模块测试经 `./tools/build drivers` 自动运行）Python/C **源码 mutation 测试**：至少覆盖「去队列前驱 `reached` 门禁」「去事件 wait 门禁」「去 Desktop 优先」「去 `served_seq` 轮次」「去挂死阈值单次通知」「去关闭程序跳过」6 种 mutation，每种断言变异源码编译成功且测试进程非零退出；若新建 `tests/test_gpu_core_module.py`（允许作为本卡模块主机测试入口新建该测试文件，属本卡测试范围）须确保 `./tools/check` 自动发现并全绿。
+- [x] `./tools/build drivers` 全过（模块数随新增 1 个真实增加，报告记录输出），`python3 tools/evidence --check` 与 `python3 tools/evidence --check-subsystems` 通过（注意后者在本仓 `--help` 若标明是 CI 只读兼容模式，以 `tools/evidence --check` 与 `./tools/check` 实际要求为准，不假称命令可用），`python3 tools/tasks validate` 通过，`python3 tools/tasks generate --print`（只打印不写文件）与当前看板除本卡状态行外逻辑一致（本卡状态由主控改，分支内看板无需改动）。
+- [x] L3 macOS CI：主控授权下将 `feat/T-M3-PRE-03` 普通 push 到 `origin`（禁 `--force`、禁 push `main`），`kernel.yml` 全流程绿：debug 链接对象与 `manifest.py validate --profile debug` 通过、`Build daily profile module objects` 步骤成功且 `daily` 对象列表**不含** `soc/sm8150/gpu-core`（报告给 CI run URL/ID 与证据摘录）。L3 未绿不得合并 `main`、不得标 `done`。
+- [x] 证据归档工作区 `调试记录/<YYYY-MM-DD>-b1-gpu-core-single-ring/`（`README.md`、`结论.md`、脱敏 `commands.txt`、host/mutation/CI 日志、`evidence.json` 并校验通过）。
 
 ## 执行会话返回报告模板
 

@@ -8,7 +8,7 @@ implementing the versioned GPU ABI handshake and the single-hardware-ring
 job-boundary scheduler/timeline contract frozen by the `T-M3-PRE-01` research
 model (`tests/gpu_pre/`). It contains no MMIO, GMU/HFI/zap/CP or SMMU access,
 page tables, firmware loading, locking, IOKit, allocation, timing hardware or
-libc calls; the module object defines zero external symbols.
+libc calls; the module object references zero undefined external symbols.
 
 ## Files
 
@@ -61,8 +61,8 @@ libc calls; the module object defines zero external symbols.
    unblamed recovery (`stood == true`), or a job whose program is closed;
    otherwise it replays the in-flight job from work unit zero with
    `stood = true`. A closed program's job is never restarted.
-6. **Reference-counted lifetime.** Jobs retain their program and referenced
-   events; programs retain queues/jobs; events retain waits/signals. Closed
+6. **Reference-counted lifetime.** Queues and jobs hold references to their
+   program; jobs hold references to their wait/signal events. Closed
    program/event handles are immediately invalid while referenced storage
    remains valid until the last job retires. Queue destruction fails with
    `SM8150_GPU_ERR_BUSY` while jobs remain. After all closes/destroys/releases

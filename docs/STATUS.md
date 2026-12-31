@@ -19,7 +19,8 @@
 - retry-9 根因：开源 `start.s` 在 16 KiB 页粒度下建立 32 MiB L2 block，要求 `kernel_base` 与 `kernel_text_vmaddr` 块内偏移同余；旧布局不同余导致开 MMU 后返回地址错位，已由 `1d515c6` 修复。
 - 根卷与 runtime：rootfs 改动唯一入口为 `runtime/overlay.toml`；底包/Recovery/Userland 构建仅完成主机与 macOS CI 验证，真机挂载、`launchd`/AMFI、Safari/工具实机表现尚未验收。
 - Userland 工具链方案 B：macOS CI runner Xcode iPhoneOS SDK 路径（`macos-15-intel` / `--xcode-sdk`）已由 `T-M2-19` 打通，`T-M2-10` 工具链 pin 与宿主构建框架已落地，支撑 `T-M2-02`/`T-M2-11`/`T-M2-12` 源码构建（真机执行与 AMFI 验证留 `T-M2-16`）。
-- 子系统 manifest：`core-kernel`、`cpu`、`display`、`platform`、`storage`、`touch`、`usb` 7 个当前状态均为 `porting`（详见 [`docs/SUBSYSTEMS.md`](SUBSYSTEMS.md) 与各 `kernel/subsystems/*/manifest.toml`）。
+- 子系统 manifest：`core-kernel`、`cpu`、`display`、`platform`、`storage`、`touch`、`usb`、`gpu` 8 个当前状态均为 `porting`（详见 [`docs/SUBSYSTEMS.md`](SUBSYSTEMS.md) 与各 `kernel/subsystems/*/manifest.toml`）。
+- GPU B1 主机侧推进（不改 M1/M2/M3 Gate 未通过口径）：ADR-0004 已按用户决定修订为 B1（`6caf9f0`）；`T-FW-06` 外部模块 CI/manifest 按单一 profile 构建已落地（`kernel.yml` L3 `52932592804`）；`T-M3-PRE-01`/`T-M3-PRE-02` 预研与 iOS 18.7.8 Metal/`MTLCompiler` 静态取证已验收（`e51fe1a`）；`T-M3-PRE-03` 单环 GPU 核心模块仅进 `debug` 并通过 L3 `kernel.yml` `52941899752` 与 `host.yml`（daily 不含它）；真机 a640 revision/preemption 取证 `T-M3-PRE-04` 按用户决定延后至 M1 Gate 与设备就绪后。
 - 已知 pre-mortem 高优先未闭合项：GICv3/timer 路由、PSCI 从核接通、physmap 对齐 padding、root mount 前早期日志盲区与 UFS DMA>4G 检查，详见 [`docs/PRE-MORTEM.md`](PRE-MORTEM.md)。
 - Gate 与验证分层：低层未过不得宣称高层通过；L5 真机 RAM 冒烟未过不得宣称 M1/M2 Gate 通过；任何 L6 持久写入须用户显式确认与回退方案（规则见 `AGENTS.md` 与 `docs/ARCHITECTURE.md` 第 10 节）。
 - 工程框架阶段 0+1 优化已落地（T-FW-01～05）：`./tools/check` 并行化（827 tests 全绿、约 35s，原 340s；测试数对账防漏跑）；设备全局文件锁 `/tmp/raphael-device.lock` 与 `tools/worktree` 并行基础设施就绪并放开 worktree 并行规则；任务卡 `docs/tasks/` 为唯一来源、`TASKS.md` 生成化、`SUBSYSTEMS` 块由 `tools/evidence` 维护并接入 `host.yml`；新增 `tools/device ram-boot --observe` 早期观测（真机 L5 待 retry-10 择机实测）；`xnu-tree verify` 补丁树哈希仍为 `0e38f718…` 未变。

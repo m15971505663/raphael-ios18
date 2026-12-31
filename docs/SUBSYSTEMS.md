@@ -22,7 +22,7 @@
 
 ## 子系统详情索引（详情与历史进展已迁出本文件）
 
-### 已建立 manifest 的子系统（7 个，当前均为 `porting`）
+### 已建立 manifest 的子系统（8 个，当前均为 `porting`）
 
 - [`core-kernel`](subsystems/core-kernel.md) — XNU 通用适配、外部模块链接、启动交接与早期观测；任务记录含 `T-M1-16`、`T-M2-14`。
 - [`platform`](subsystems/platform.md) — SPMI/PMIC/PON/RTC、时钟/RPMh、电量计/充电与电源语义；`T-M1-10`、`T-M2-08`。
