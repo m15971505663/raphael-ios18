@@ -365,7 +365,7 @@ class RealRepositoryMigrationTest(unittest.TestCase):
         for mp in (ROOT / "kernel/subsystems").glob("*/manifest.toml"):
             data = tomllib.loads(mp.read_text(encoding="utf-8"))
             manifests[data["name"]] = data
-        self.assertEqual(len(manifests), 7)
+        self.assertEqual(len(manifests), 8)
 
         rows = dict(re.findall(r"^\|\s*`([^`]+)`\s*\|\s*([a-z]+)\s*\|", block, re.M))
         self.assertEqual(set(rows), set(manifests))

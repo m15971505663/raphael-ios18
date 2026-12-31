@@ -13,6 +13,7 @@
 | `core-kernel` | porting | — | — |
 | `cpu` | porting | — | — |
 | `display` | porting | — | — |
+| `gpu` | porting | — | — |
 | `platform` | porting | — | — |
 | `storage` | porting | — | — |
 | `touch` | porting | — | — |
