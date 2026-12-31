@@ -1,0 +1,33 @@
+schema_version = 1
+license_file = "ARM_SMMU4K_LICENSE.txt"
+
+[[files]]
+path = "include/ArmSmmu4K.h"
+origin_file = "kernel/ArmSmmu4K/ArmSmmu4K.h"
+url = "https://github.com/yzddmr6/TurnipMetal"
+commit = "c84ebbe5011923757825a0e3c980fcba08983913"
+spdx = "MIT"
+sha256 = "69288c3d9fb4ea759bb668e3c6c3bf1aa82058cb6dedff7403a2453a682bc3fa"
+local_modifications = []
+upstream_origin_repo = "https://github.com/UniXNU/ArmSmmu4K"
+upstream_origin_commit = "3ba92451bd44bb742d11758fbfcd3a446ecad685"
+
+[[files]]
+path = "include/ArmSmmu4KPaged.h"
+origin_file = "kernel/ArmSmmu4K/ArmSmmu4KPaged.h"
+url = "https://github.com/yzddmr6/TurnipMetal"
+commit = "c84ebbe5011923757825a0e3c980fcba08983913"
+spdx = "MIT"
+sha256 = "db479d47b5c21de2ab7eda47149d2d57d3bde5bcf5c8af70e30e7587769fb44d"
+local_modifications = []
+origin_note = "authored in TurnipMetal per NOTICE:35-38"
+
+[[files]]
+path = "src/arm_smmu4k/ArmSmmu4KPaged.c"
+origin_file = "kernel/ArmSmmu4K/ArmSmmu4KPaged.c"
+url = "https://github.com/yzddmr6/TurnipMetal"
+commit = "c84ebbe5011923757825a0e3c980fcba08983913"
+spdx = "MIT"
+sha256 = "b9d5cb623d9945849c19a373b1f57ef3f603f22a0cad2befde2da44393475af8"
+local_modifications = []
+origin_note = "authored in TurnipMetal per NOTICE:35-38"

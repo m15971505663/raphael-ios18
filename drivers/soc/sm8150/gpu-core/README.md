@@ -113,3 +113,37 @@ libc calls; the module object references zero undefined external symbols.
   macOS `kernel.yml` L3 object compilation/link validation.
 - Future GPU memory/residency/space/SMMU core and kernel glue are separate
   follow-up tasks after this module interface is frozen.
+
+## Vendored ArmSmmu4KPaged MIT core
+
+- `T-M3-PRE-05` selectively vendors the minimal pure C `ArmSmmu4KPaged` stage-1
+  page-table core from TurnipMetal commit
+  `c84ebbe5011923757825a0e3c980fcba08983913`
+  (`https://github.com/yzddmr6/TurnipMetal`, pinned by
+  `pins/gpu-userland.toml [turnipmetal]`): `include/ArmSmmu4K.h`,
+  `include/ArmSmmu4KPaged.h` and `src/arm_smmu4k/ArmSmmu4KPaged.c` are byte-for-byte
+  upstream copies with `local_modifications = []` recorded in `ORIGIN.toml`.
+- Licence and origin: TurnipMetal `kernel/` files are MIT (upstream `NOTICE:11`);
+  `ARM_SMMU4K_LICENSE.txt` preserves the upstream `kernel/ArmSmmu4K/LICENSE` MIT
+  text. Per upstream `NOTICE:35-38`, `ArmSmmu4K.h` also originates from
+  `https://github.com/UniXNU/ArmSmmu4K` commit
+  `3ba92451bd44bb742d11758fbfcd3a446ecad685` (MIT), while `ArmSmmu4KPaged.h/.c`
+  are authored in TurnipMetal (MIT). `ORIGIN.toml` records both origin chains.
+- Why it links into the XNU module: the core is pure C11 with only
+  `<stddef.h>`/`<stdint.h>`, no libc, no MMIO, no TLB instruction and no C++
+  runtime; allocation, CPU mapping, cache publish and ownership are injected via
+  the `ArmSmmu4KPagedPages` hooks and runs via `ArmSmmu4KPagedRuns`. Compiled
+  with the kernel-style flags (`-fno-builtin -fno-stack-protector`), the object
+  has zero undefined external symbols (`nm -u`), so it joins the existing
+  `sm8150_gpu_core` module in the `debug` profile only (still absent from
+  `daily` and `recovery`).
+- Tests: `tests/test_arm_smmu4k_paged.c` is a hook-injected host C test
+  (`tests/test_gpu_smmu4k_import.py` compiles/runs it, verifies `ORIGIN.toml`
+  hashes/licence, checks `nm -u == 0` and runs six source mutations). It
+  covers init/config rejection, reserve allocation rollback, map/unmap/trim/
+  TLB plans, attribute encoding, shared subtrees and teardown live-page release.
+- Limits: this is the table-building/planning core only. It does not touch
+  SM8150 SMMU MMIO/registers, program hardware TLB broadcasts or shared-subtree
+  firmware policy, and has no real-device/L5 validation; the ARM LPAE 4K-granule
+  format is an architecture specification fact while IOVA windows and TLB
+  timing constraints still need later hardware evidence.
