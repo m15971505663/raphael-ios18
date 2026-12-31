@@ -254,6 +254,27 @@ def _validate_gpu_userland(data: dict, errors: list[str]) -> None:
     policy = _require_table(data, "policy", where, errors)
     if policy and policy.get("prebuilt_binaries_allowed") is not False:
         errors.append(f"{where} [policy]: prebuilt_binaries_allowed must be false")
+    _require_str(policy, "architecture", f"{where} [policy]", errors)
+
+    turnip = _require_table(data, "turnipmetal", where, errors)
+    for key in (
+        "name", "version", "branch", "license", "import_scope",
+        "excluded_scope", "verified_with", "fetch_note",
+    ):
+        _require_str(turnip, key, f"{where} [turnipmetal]", errors)
+    _require_commit(turnip, "commit", f"{where} [turnipmetal]", errors)
+    _require_sha256(turnip, "archive_sha256", f"{where} [turnipmetal]", errors)
+    archive_url = _require_str(turnip, "archive_url", f"{where} [turnipmetal]", errors)
+    if archive_url is not None:
+        if not archive_url.startswith("https://"):
+            errors.append(f"{where} [turnipmetal]: archive_url must be an https URL")
+        commit = turnip.get("commit")
+        if isinstance(commit, str) and commit and commit not in archive_url:
+            errors.append(f"{where} [turnipmetal]: archive_url must reference commit {commit}")
+    turnip_size = turnip.get("archive_size")
+    if not isinstance(turnip_size, int) or isinstance(turnip_size, bool) or turnip_size <= 0:
+        errors.append(f"{where} [turnipmetal]: archive_size must be a positive integer")
+    _require_str_list(turnip, "import_candidates", f"{where} [turnipmetal]", errors)
 
     mesa = _require_table(data, "mesa", where, errors)
     _require_str(mesa, "url", f"{where} [mesa]", errors)
@@ -899,6 +920,41 @@ class PinsValidationTest(unittest.TestCase):
                     errors = validate_pins(root)
                     self.assertTrue(any(needle in e for e in errors), errors)
             path.write_text(original, encoding="utf-8")
+
+    def test_turnipmetal_b1_pin_mutations_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins_dir = _copy_pins(root)
+            path = pins_dir / "gpu-userland.toml"
+            original = path.read_text(encoding="utf-8")
+            cases = (
+                (
+                    'commit = "c84ebbe5011923757825a0e3c980fcba08983913"',
+                    'commit = "c84ebbe"',
+                    "must be a 40-char lowercase hex commit",
+                ),
+                (
+                    'archive_sha256 = "dfe0b02f0c47c5a4ac8c8b3a3b7aeda0a3896e586a4b2760b9de40fdf73cc607"',
+                    'archive_sha256 = "bad"',
+                    "archive_sha256 must be a 64-char lowercase hex sha256",
+                ),
+                (
+                    "archive_size = 3593965",
+                    "archive_size = 0",
+                    "archive_size must be a positive integer",
+                ),
+                (
+                    'archive_url = "https://github.com/yzddmr6/TurnipMetal/archive/c84ebbe5011923757825a0e3c980fcba08983913.tar.gz"',
+                    'archive_url = "https://github.com/yzddmr6/TurnipMetal/archive/deadbeef.tar.gz"',
+                    "archive_url must reference commit",
+                ),
+            )
+            for old, new, needle in cases:
+                with self.subTest(needle=needle):
+                    self.assertIn(old, original)
+                    path.write_text(original.replace(old, new, 1), encoding="utf-8")
+                    errors = validate_pins(root)
+                    self.assertTrue(any(needle in e for e in errors), errors)
 
     def test_llvm_archive_hash_and_size_mutations_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

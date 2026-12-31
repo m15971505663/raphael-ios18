@@ -8,7 +8,7 @@
 schema_version = 1
 
 [policy]
-architecture = "self-developed TurnipMetal-style"
+architecture = "TurnipMetal-style B1 (self-developed mainline + MIT kernel core)"
 adr = "docs/adr/0004-gpu-turnipmetal-style.md"
 prebuilt_binaries_allowed = false
 
@@ -48,3 +48,31 @@ lld_release_url = "https://github.com/llvm/llvm-project/releases/download/llvmor
 lld_release_sha256 = "8d125e7513735c57adbdd1bbce59ff2d5844c2bf64a00ff94fe1c04b941ca2b2"
 lld_release_size = 1645272
 verified_with = "git ls-remote <url> refs/tags/llvmorg-19.1.0 refs/tags/llvmorg-19.1.0^{}; release tarballs sha256sum/size checked 2026-12-29"
+
+[turnipmetal]
+# B1 source pin for selective MIT kernel-core import (ADR-0004, docs/gpu-pre-research.md).
+# Verified 2026-12-31: GitHub commit API sha matches; archive freshly downloaded and checked;
+# extracted file tree is byte-identical to reviewed v1.1.0 snapshot (outer dir TurnipMetal-<full commit>).
+name = "TurnipMetal"
+url = "https://github.com/yzddmr6/TurnipMetal"
+version = "1.1.0"
+branch = "main"
+commit = "c84ebbe5011923757825a0e3c980fcba08983913"
+license = "MIT (kernel/, tests/kernel/); BSD-2-Clause-Patent (gpu_abi.h, shader_abi.h, original code)"
+archive_url = "https://github.com/yzddmr6/TurnipMetal/archive/c84ebbe5011923757825a0e3c980fcba08983913.tar.gz"
+archive_sha256 = "dfe0b02f0c47c5a4ac8c8b3a3b7aeda0a3896e586a4b2760b9de40fdf73cc607"
+archive_size = 3593965
+import_scope = "kernel MIT core (memory/space/residency/ArmSmmu4K/timeline candidates) and BSD-2-Clause-Patent gpu_abi.h with Origin tracking; scheduler adapted to single-ring job-boundary contract"
+excluded_scope = "driver/, backend/, compiler/, shader_abi.h (a8xx/macOS26-27 ABI not vendored in B1); macOS-only GpuWindows/GpuSurfaceCache/GpuUserClient glue rewritten, not copied verbatim; tools/Dockerfile is GPL-2.0-only and must never be copied"
+import_candidates = [
+  "gpu_abi.h",
+  "kernel/GpuMemory.h",
+  "kernel/GpuMemory.cpp",
+  "kernel/GpuResidency.cpp",
+  "kernel/GpuSpace.h",
+  "kernel/GpuSpace.cpp",
+  "kernel/GpuTimeline.h",
+  "kernel/ArmSmmu4K/",
+]
+verified_with = "curl download of archive_url + sha256sum/size check 2026-12-31; GitHub commits API sha c84ebbe5011923757825a0e3c980fcba08983913; diff -r extracted tree vs reviewed snapshot"
+fetch_note = "tools/fetch-inputs currently auto-fetches [mesa] and [llvm] only; B1 vendor tasks must download archive_url into a temporary directory and verify archive_sha256/archive_size before copying selected files."

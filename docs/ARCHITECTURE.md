@@ -156,7 +156,7 @@ raphael-ios18/
 │   ├── boot.toml                    # 自研引导链参考规范/测试基线 + Apple ADT 模板等输入声明（ADR-0003）
 │   ├── linux-reference.toml         # 用于取证的 Linux/msm DTS 与驱动参考 commit
 │   ├── wifi.toml                    # mainline cfg80211/mac80211 + wpa_supplicant 来源/版本 pin（ADR-0005）
-│   ├── gpu-userland.toml            # 自研 TurnipMetal 式 GPU 栈所需第三方/参考源码/工具链锁定（ADR-0004，优先源码构建）
+│   ├── gpu-userland.toml            # TurnipMetal 式 GPU 栈（B1：自研主线 + 按许可引入核心）第三方/参考源码/工具链锁定（ADR-0004，优先源码构建）
 │   └── tooling.toml                 # ldid、lzfse、mtools 等工具/版本/校验
 ├── boot/
 │   ├── common/
@@ -360,9 +360,9 @@ raphael-ios18/
 #### `display` / `touch` / `gpu`
 - `display`：面板上电/初始化/亮度/睡眠序列由 `board.toml` 数据驱动；`display` 驱动只实现通用 DSI/MDP 管线；扫描输出/同步模式由 profile 与子系统参数决定，主机测试检查配置/时序。
 - `touch`：`touch-core` 解析/配置校验主机测试；I2C/HID 胶水薄；错误只按真实硬件路径处理，不写无限重试。
-- `gpu`（ADR-0004，用户决定）：采用**自研 TurnipMetal 式**完整 GPU 用户态栈，参考 `onepluspad` 的四层模块化结构（内核驱动负责内存/时间线/队列；用户态 Metal driver/backend/compiler 分离，通过明确 ABI 头文件交互），适配 Adreno 640 + iOS 18：
-  - 内核：GMU 固件、HFI、zap、CP、SMMU/MMU、GPU ABI；带最小提交/回收测试与超时/故障路径；
-  - 用户态：`userland/gpu/driver`（Metal/Metal 4 入口、资源/编码器/屏障，复用系统 Metal 框架对象与缓存）、`userland/gpu/backend`（Metal 命令 → Adreno 命令流，可参考 Mesa Turnip/freedreno 实现并按规定 pin/Origin/许可引入）、`userland/gpu/compiler`（AIR → GPU 机器码插件，由系统 Metal 编译服务加载）；
+- `gpu`（ADR-0004，用户决定；2026-12-31 修订为 B1）：采用 **TurnipMetal 式四层架构 + B1 许可选择性引入**（自研主线不变；内核侧允许按 MIT/BSD-2-Clause-Patent 选择性引入 TurnipMetal `kernel/` 可移植核心与 `gpu_abi.h` 并记录 `Origin`/pin，用户态 driver/backend/compiler 以面向 iOS 18.7.8 的自研实现为主），适配 Adreno 640 + iOS 18.7.8：
+  - 内核：GMU 固件、HFI、zap、CP、SMMU/MMU、GPU ABI；在真机证实 preemption 可用前采用单硬件环 + job 边界优先级（契约模型见 `tests/gpu_pre/`）；带最小提交/回收测试与超时/故障路径；
+  - 用户态：`userland/gpu/driver`（面向 iOS 18.7.8 实测 Metal SPI/类继承，iOS 18.7.8 无公共 Metal 4 API，不沿用 macOS 27 `MTL4*` SPI）、`userland/gpu/backend`（Metal 命令 → Adreno 640 命令流，按 A6XX 寄存器与 Mesa Turnip/freedreno 参考实现，代码引入按规定 pin/`Origin`/许可）、`userland/gpu/compiler`（AIR → GPU 机器码插件，ABI 以 iOS 18.7.8 `MTLCompiler` 实测为准，由系统 Metal 编译服务加载）；
   - 不依赖无法溯源的预编译 dylib；各层有主机测试/夹具与版本化 ABI；仅当实现依赖/注入系统进程时在 `runtime/` 声明并保留回滚；
   - 以 GPU 提交/完成/恢复/丢帧计数、帧率/温度/功耗作为证据。
 
@@ -572,7 +572,7 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 | ADR-0001 | **旧仓全部废弃，新仓从零重开发**：旧仓代码/补丁/脚本/rootfs 覆盖/镜像产物不作为输入，旧文档仅作待复核线索 | 避免历史债务延续；详见 [`adr/0001-clean-room.md`](adr/0001-clean-room.md) |
 | ADR-0002 | **最小 XNU 树内补丁 + 外部驱动模块 + 可移植协议层**：XNU 改动经 `tools/xnu-tree` Git 提交导出补丁；驱动以 `module.json` 组织并配主机测试；纯协议/策略逻辑放 `drivers/protocol/` 薄胶水调用 | 降低补丁耦合、秒级主机反馈；详见 [`adr/0002-driver-module-model.md`](adr/0002-driver-module-model.md) |
 | ADR-0003 | **引导链全部自研重写**：自研 stage0/UEFI/menu/DarwinLoader/DarwinBoot/ADT/pack，不复用上游 Aloha/UniXNU/DarwinBoot 代码；当前 M1 设备路径为 `boot/device → boot/darwin` 固定 profile 直通链 | 用户决定（2026-12-28）；详见 [`adr/0003-boot-chain-self-developed.md`](adr/0003-boot-chain-self-developed.md) |
-| ADR-0004 | **GPU 用户态采用自研 TurnipMetal 式架构**：内核驱动 + driver/backend/compiler 分层，共享 GPU ABI，优先从源码构建 | 用户决定（2026-12-28）；详见 [`adr/0004-gpu-turnipmetal-style.md`](adr/0004-gpu-turnipmetal-style.md) |
+| ADR-0004 | **GPU 采用 TurnipMetal 式架构（B1：自研主线 + 按许可引入核心）**：内核 + driver/backend/compiler 分层与共享 ABI，允许按许可引入 `kernel/` MIT 核心（记 `Origin`/pin），用户态面向 iOS 18.7.8 自研为主、优先源码构建 | 用户决定（2026-12-28；2026-12-31 修订为 B1）；详见 [`adr/0004-gpu-turnipmetal-style.md`](adr/0004-gpu-turnipmetal-style.md) |
 | ADR-0005 | **Wi-Fi 后端采用 mainline mac80211/cfg80211 + wpa_supplicant**：经受控 LinuxKPI/兼容层运行，wifi-core/Apple80211 桥保持稳定边界 | 用户决定（2026-12-28）；详见 [`adr/0005-wifi-mac80211-wpa-supplicant.md`](adr/0005-wifi-mac80211-wpa-supplicant.md) |
 | ADR-0006 | **Rootfs 构建在一次性 Linux VM/容器中完成**：不依赖宿主 sudo/loop；底包不可变，系统改动经 `runtime/overlay.toml` 声明与事务化安装/校验/回滚 | 参考项目方法与本机 Docker/KVM 验证；详见 [`adr/0006-rootfs-vm-container-build.md`](adr/0006-rootfs-vm-container-build.md) |
 | ADR-0007 | **许可证与来源规则**：项目许可 BSD-2-Clause-Patent；第三方导入保留 Origin/许可/commit；预编译必须可溯源；私有输入与 Apple/固件/设备标识不入库；不做默认地域 IP 屏蔽（geoblock 不进新内核默认路径） | 合规、供应链与隐私边界；详见 [`adr/0007-license-and-provenance.md`](adr/0007-license-and-provenance.md) |
