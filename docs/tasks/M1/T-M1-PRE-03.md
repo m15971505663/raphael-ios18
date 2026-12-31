@@ -1,7 +1,9 @@
 # T-M1-PRE-03 — PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码）
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码/补丁取证与几何模型；在 M1 `T-M1-16` retry-10 真机运行期间并行预研，不修改任何 XNU 补丁、驱动代码、`board.toml` 或 `daily`/`recovery` 配置）
+- **证据**：实现提交 `246050aed16851d7d9b32b1c6f4f4a8c5c7d77fe` 经主控 `--no-ff` 合并入 `main`（恰好 2 个新文件 `docs/early-console-options-analysis.md` 与 `tests/test_early_console_model.py`，既有文件零改动）。主控独立复核：三点 diff 白名单与 `git status` 干净、无 `/home/` 敏感串；抽查 pinned XNU `arm_vm_init.c:2178-2193`（`set_mmu_ttb_alternate(cpu_ttep)` 后 `set_mmu_ttb(invalid_ttep)`）、`pe_init.c:130-142`（`pram` 缺失即返回）与 `raphael_early_stage.c:519-530` 行号真实一致；独立复跑 `tests.test_early_console_model` 14 项全过（含双实现互验与 4 个变异负例）与 `evidence --check`（无新增 warning）；worktree 与合并后 `main` 上 `./tools/check` 均全绿（919 tests across 72 modules）。证据归档 `调试记录/2026-12-31-early-console-options/`。
+- **未测/遗留**：结论：`0x9c000000` 在 `arm_init` 入口蓝标点（`arm_vm_init` 前）可用低恒等 VA（Write-Back 需 `dc civac`），`arm_vm_init` 末尾 TTBR0 切为 `invalid_ttep` 后低 VA 失效、须用 `ml_io_map()` 非缓存 IO view（现有 bringup 已是该路径）；本机无已证实空闲调试 UART（`0xa90000` 为 WCN3990 蓝牙 HCI 口，`0xc8c000` 4 线口引脚/电平未证且 GENI 时钟前置不具备）；XNU paniclog 因 ADT 无 `/pram` 使 `gPanicBase=0`、`debug_buf_size=0` 不落缓冲；推荐方案 A（常开屏幕早期文本日志栏：蓝标前低 VA+缓存清理、之后 `ml_io_map` view）仅为提案未实施。未测真机写屏、warm-reset DRAM 保留与回读；`fastboot fetch` 红线不变；未接触真机。
 - **目标**：针对 `docs/PRE-MORTEM.md` B3/E2（`arm_init` 蓝标后到 `bsd_init` `net_init_run()` 启动 USB ECM/UDP 5140 之间没有内核日志输出，若 retry-10 越过蓝标后 panic/挂死只能看到屏幕色块或黑屏）做严格的主机只读取证：查清三条候选早期日志出口（A. 复用现有早显 framebuffer 映射/机制输出最小文本环或 panic 摘要；B. SM8150 MMIO 轮询 UART TX；C. 保留 DRAM 环形日志区 + 失败后回读）在当前 pinned 源码与本机硬件事实下的真实前置条件（尤其是 **MMU 页表映射是否覆盖 `0x9c000000`**、UART 时钟/供电/pinctrl 依赖、warm-reset DRAM 保留与回读通道是否成立），给出带精确源码/行号引用的方案对比、open-item 清单与一个最小下一步单变量提案文本（**只写提案，不改代码**），并用模型测试验证屏幕日志几何与环形缓冲边界数学。
 - **范围**：**只允许新建 2 个文件**（`A`）：`docs/early-console-options-analysis.md` 与 `tests/test_early_console_model.py`；**既有文件零修改**。
 - **非目标**：不改 `kernel/patches/`、不改 `drivers/`、不改 `boards/raphael/board.toml`、不新增 boot-arg/NVRAM key、不实现 UART/屏幕日志代码、不接触真机。
