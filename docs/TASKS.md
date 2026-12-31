@@ -56,8 +56,11 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
+| T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | doing | [卡片](tasks/M1/T-M1-PRE-03.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
+| T-M2-PRE-01 | PRE-MORTEM D2 UFS >4G DMA 与 CAP_64AS 主机取证证明与补丁提案（不改驱动源码） | doing | [卡片](tasks/M2/T-M2-PRE-01.md) | — |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
+| T-M3-PRE-07 | B1 gpu-core 自研 IOVA 区间分配器与 ArmSmmu4KPaged 纯 C 桥接核心（debug-only） | doing | [卡片](tasks/M3/T-M3-PRE-07.md) | T-M3-PRE-03, T-M3-PRE-05 |
 
 ---
 
