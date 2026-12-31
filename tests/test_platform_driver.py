@@ -231,7 +231,11 @@ class PlatformConstantsAndSourcesTest(unittest.TestCase):
         self.assertEqual(module["depends"], ["protocol/power-policy"])
         self.assertEqual(
             module["exports"],
-            ["include/sm8150_platform.h", "include/sm8150_platform_backend.h"],
+            [
+                "include/sm8150_platform.h",
+                "include/sm8150_platform_backend.h",
+                "include/sm8150_ram_guard.h",
+            ],
         )
         self.assertIn("src/sm8150_platform_backend.c", module["sources"])
         self.assertIn(

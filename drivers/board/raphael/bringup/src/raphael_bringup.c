@@ -17,6 +17,7 @@
 #include "sm8150_cpu.h"
 #include "sm8150_platform.h"
 #include "sm8150_platform_backend.h"
+#include "sm8150_ram_guard.h"
 
 __attribute__((used)) const char raphael_bringup_marker[] =
     "raphael-ios18-bringup-module";
@@ -164,6 +165,8 @@ enum raphael_bringup_status raphael_bringup_init(
     volatile uint32_t *spmi_chnls = NULL;
     volatile uint32_t *spmi_obsrvr = NULL;
     volatile uint32_t *spmi_cnfg = NULL;
+    volatile uint32_t *wdt_regs = NULL;
+    volatile uint32_t *wdt_en;
     struct sm8150_clock_rpmh_hw clock_hw;
     struct sm8150_spmi_arb_hw spmi_hw;
     enum raphael_bringup_status status;
@@ -316,6 +319,21 @@ enum raphael_bringup_status raphael_bringup_init(
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "bringup: cpu init ok");
     bringup_stage_show(RAPHAEL_EARLY_STAGE_XNU_CPU);
+    status = bringup_map_region(ops, SM8150_RAM_GUARD_WDT_BASE,
+                                SM8150_RAM_GUARD_WDT_WINDOW_SIZE,
+                                &wdt_regs, "bringup: map wdt failed");
+    if (status != RAPHAEL_BRINGUP_OK) {
+        return status;
+    }
+    wdt_en = (volatile uint32_t *)(
+        (volatile uint8_t *)(uintptr_t)wdt_regs +
+        SM8150_RAM_GUARD_WDT_EN_OFFSET);
+    if ((*wdt_en & SM8150_RAM_GUARD_WDT_ENABLE) != 0u) {
+        *wdt_en = SM8150_RAM_GUARD_WDT_DISABLE;
+        (void)raphael_kernel_log_emit(
+            RAPHAEL_KERNEL_LOG_INFO,
+            "bringup: ram guard watchdog disarmed");
+    }
     bringup_state.ready = 1u;
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,
                                   "bringup: ready");
