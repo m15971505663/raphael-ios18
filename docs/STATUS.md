@@ -12,6 +12,7 @@
    - 镜像与布局：`artifacts/m1-direct/boot-daily-run1/`，5,713,920 B，sha256 `5a55d11c92bd65f020d7b03f1766666b922d1b3631d839546e44f5cf30f79a92`；已含 `1d515c6` 对齐修复，布局参数 `kernel_offset=0xF84000`、`kernel_base=0x81004000`、`xnu_virt_base=0xfffffe0006000000`。
    - 屏幕阶段（30fps 摄像头）：boot chain 白→黄→青→绿→浅绿全过 → `start.s` 满屏 `XNU_START_ENTRY` 玫瑰填充 → `t≈6.93s` 起稳定纯蓝 `XNU_BOOT_ARGS`（`arm_init` 入口），无故障网格、未自动重启。
    - 主机观测与证据：90s 内 0 新 USB、无 `0525:a4a1` USB ECM、UDP 5140 为 0，未到 `bsd_init` `net_init_run()`。证据 `调试记录/2026-12-31-m1-ram-smoke-retry10b/` 与首次 `调试记录/2026-12-31-m1-ram-smoke/`。
+   - 自动回 fastboot 调试镜像已就绪（L4 已验、L5 未验）：`artifacts/m1-guard-debug/boot-debug-guard-run1/boot-raphael-debug-device-0.1.0.img`（5,730,304 B，sha256 `ae230e6c91e4538aefb93580f3014d16966cffb3d4fc7761db523fbcf55b8fc2`，`debug` profile，L3 `kernel.yml` `52992344425` 与 `host.yml` `52992344218` 通过）。跳 XNU 前武装 PON `bootloader` spare 与 30s 硬件看门狗，`daily` 默认链 sha256 不变；待真机单次 RAM 验证超时后能否自动回 fastboot。
    - 未用参考/回退镜像 `m1-ram-align`：`artifacts/m1-ram-align/boot-daily-run1/`（5,718,016 B，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`）。
 3. **当前阻塞已转为蓝标后早期盲区**：蓝标在 `arm_init` 入口（`arm_vm_init()` 前）写入，而首个外部 bringup 变色为洋红 `XNU_CLOCK_RPMH`（`arm_vm_init`、timebase/console 之后）；两者之间无可用串口日志（`T-M1-PRE-03` 已证 `arm_vm_init` 后 TTBR0 低 VA 失效、无 `/pram` 时 paniclog 不落盘）。下一步建议按单变量立小实施卡，在该窗口内做最小早期屏幕阶段标记/日志出口（不新增 `daily` boot-arg、经 `tools/xnu-tree` 改原补丁并过 L3 CI）后单次 RAM 验证。
 4. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。

@@ -228,7 +228,7 @@ class RealRepositoryMigrationTest(unittest.TestCase):
         self.assertEqual({c.id for c in cards}, self.expected_ids())
         self.assertEqual(len(cards), 85)
         by_id = {c.id: c for c in cards}
-        self.assertEqual(by_id["T-M1-37"].status, "doing")
+        self.assertEqual(by_id["T-M1-37"].status, "done")
         self.assertEqual(by_id["T-FW-08"].status, "done")
         self.assertEqual(by_id["T-M1-36"].status, "done")
         self.assertEqual(by_id["T-M3-PRE-07"].status, "done")
