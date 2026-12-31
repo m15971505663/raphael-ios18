@@ -42,14 +42,21 @@ C++ 测试的命名检查与 mutation 对应关系（`tests/test_gpu_pre_researc
   覆盖“运行中 job 不被中途抢占”）。mutation：`desktop_priority_removed`。
 - `wait_blocks_until_event_reached`：忽略事件 wait 后，等待 job 提前启动。mutation：
   `event_wait_removed`。
+- `queue_reached_blocks_later_same_queue_job`：去掉队列前驱 `reached` 门禁
+  （`q->reached >= job.value - 1`）后，同队列无事件 wait 的后序 job 越过受阻前序 job
+  提前上环。mutation：`queue_predecessor_reached_removed`。
+- `queue_round_robin_at_boundary`：去掉队列轮次 `served_seq` 比较后，较早已提交的后序
+  队列 job 凭 `arrival` 盖过轮转顺序（测试故意让 q3b 的 job 晚于 q3a 的后序 job 提交，
+  使 `arrival` 与 `served_seq` 指向相反顺序）。mutation：`queue_round_robin_removed`。
 - `tick_reports_hang_once_at_threshold`：`hang_ticks` 阈值不可达/不报挂死或重复报。
   mutation：`hang_threshold_removed`。
 - `recover_skips_closed_program_job`：恢复时重放已关闭程序的 job。mutation：
   `closed_program_skip_removed`。
 
+以上共 6 个源码 mutation，均要求编译成功且以非零退出并打印对应 `FAIL <name>`。
 另外还覆盖：配置版本/长度、容量与等待/信号数量越界、过期句柄、事件不回退、同队列
-FIFO、多程序最少服务公平、同程序队列轮转、`stood` 二次恢复规则、跳过 job 仍投递信号
-与 fault 序号、事件在 job 仍引用时释放的引用计数、确定性 trace 可重复。
+FIFO、多程序最少服务公平、`stood` 二次恢复规则、跳过 job 仍投递信号与 fault 序号、
+事件在 job 仍引用时释放的引用计数、确定性 trace 可重复。
 
 ## 非目标
 

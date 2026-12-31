@@ -11,8 +11,13 @@
  *     reporting ring_failed repeatedly for the same stall;
  *   recover_skips_closed_program_job: recovery replaying a closed program's
  *     job (or fault/signal bookkeeping lost when a culprit is skipped);
- *   plus queue order, fairness, replay/stood rules, handle generation, config
- *     version/length handshake, capacity limits and reference-counted cleanup.
+ *   queue_reached_blocks_later_same_queue_job: a same-queue job without event
+ *     waits overtakes an earlier job whose predecessor has not reached yet;
+ *   queue_round_robin_at_boundary: queue round-robin (served_seq) fails to beat
+ *     arrival order when the other queue's job arrived earlier;
+ *   plus queue order, least-served fairness, replay/stood rules, handle
+ *     generation, config version/length handshake, capacity limits and
+ *     reference-counted cleanup.
  */
 #include "single_ring_gpu_core.h"
 
@@ -311,9 +316,12 @@ void test_fairness_and_queue_round_robin()
     JobDesc r3 = make_job(q3a, 1);
     r3.signal_count = 1;
     r3.signals[0] = {e3, 1};
+    /* Submit r3 (q3a) before r2 (q3b) so arrival order prefers r3 at the next
+     * boundary; only queue round-robin (q3b served_seq < q3a served_seq after r1
+     * runs) can place r2 ahead of r3. */
     EXPECT_NAMED("round_robin_submit",
-                 submit_job(core, r1) == Result::Ok && submit_job(core, r2) == Result::Ok &&
-                     submit_job(core, r3) == Result::Ok);
+                 submit_job(core, r1) == Result::Ok && submit_job(core, r3) == Result::Ok &&
+                     submit_job(core, r2) == Result::Ok);
     uint64_t v1 = 0, v2 = 0, v3 = 0;
     EXPECT_NAMED("round_robin_first",
                  core.step() == StepResult::JobFinished && core.interrupt() == Result::Ok &&
@@ -410,6 +418,60 @@ void test_wait_gate()
                      core.release_event(gate) == Result::Ok &&
                      core.release_event(done) == Result::Ok &&
                      core.release_event(blocked) == Result::Ok && core.live_objects() == 0);
+}
+
+void test_queue_reached_dependency_gate()
+{
+    SingleRingGpuCore core;
+    Handle p{}, q{}, gate{}, j1_done{}, j2_done{};
+    EXPECT_NAMED("queue_gate_setup",
+                 core.init(make_config()) == Result::Ok &&
+                     core.open_program(false, &p) == Result::Ok &&
+                     core.open_queue(p, &q) == Result::Ok &&
+                     core.open_event(0, &gate) == Result::Ok &&
+                     core.open_event(0, &j1_done) == Result::Ok &&
+                     core.open_event(0, &j2_done) == Result::Ok);
+
+    JobDesc j1 = make_job(q, 1);
+    j1.wait_count = 1;
+    j1.waits[0] = {gate, 1};
+    j1.signal_count = 1;
+    j1.signals[0] = {j1_done, 1};
+    /* j2 has no event wait of its own; only the queue predecessor reached gate
+     * (q->reached >= j2.value - 1) can stop it overtaking blocked j1. */
+    JobDesc j2 = make_job(q, 1);
+    j2.signal_count = 1;
+    j2.signals[0] = {j2_done, 1};
+    uint64_t v1 = 0, v2 = 0;
+    EXPECT_NAMED("queue_gate_submit_two",
+                 submit_job(core, j1, &v1) == Result::Ok && v1 == 1 &&
+                     submit_job(core, j2, &v2) == Result::Ok && v2 == 2);
+
+    uint64_t j2_val = 99;
+    EXPECT_NAMED("queue_reached_blocks_later_same_queue_job",
+                 core.step() == StepResult::Idle && !core.ring_busy() &&
+                     core.event_value(j2_done, &j2_val) == Result::Ok && j2_val == 0);
+
+    QueueStatus status{};
+    EXPECT_NAMED("queue_gate_predecessor_first",
+                 core.signal_event(gate, 1) == Result::Ok &&
+                     core.step() == StepResult::JobFinished &&
+                     core.interrupt() == Result::Ok &&
+                     core.queue_status(q, &status) == Result::Ok &&
+                     status.reached == 1 && core.event_value(j2_done, &j2_val) == Result::Ok &&
+                     j2_val == 0);
+    EXPECT_NAMED("queue_gate_successor_after_predecessor",
+                 core.step() == StepResult::JobFinished &&
+                     core.interrupt() == Result::Ok &&
+                     core.queue_status(q, &status) == Result::Ok &&
+                     status.reached == 2 && core.event_value(j2_done, &j2_val) == Result::Ok &&
+                     j2_val == 1);
+    EXPECT_NAMED("queue_gate_cleanup",
+                 core.destroy_queue(q) == Result::Ok &&
+                     core.close_program(p) == Result::Ok &&
+                     core.release_event(gate) == Result::Ok &&
+                     core.release_event(j1_done) == Result::Ok &&
+                     core.release_event(j2_done) == Result::Ok && core.live_objects() == 0);
 }
 
 void test_tick_hang()
@@ -795,6 +857,7 @@ int main()
     test_desktop_job_boundary_priority();
     test_fairness_and_queue_round_robin();
     test_wait_gate();
+    test_queue_reached_dependency_gate();
     test_tick_hang();
     test_recover_rules();
     test_close_and_refcounts();

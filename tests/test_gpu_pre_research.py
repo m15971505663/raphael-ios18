@@ -4,14 +4,16 @@ Compiles tests/gpu_pre/src/single_ring_gpu_core.cpp with the C++ contract test
 using the host C++17 compiler and checks that:
   - config version/size handshake, capacity limits, handle generations and
     cleanup references are enforced without corrupting state;
-  - queue order, event waits/signals, job-boundary render-server priority,
-    least-served-program fairness, queue round-robin and determinism work;
+  - queue order, event waits/signals, queue predecessor reached dependency
+    gate, job-boundary render-server priority, least-served-program fairness,
+    queue round-robin (served_seq over arrival) and determinism work;
   - tick() uses the injectable progress probe and reports ring_failed once at
     the threshold per stall, while recover() replays unblamed open jobs and
     skips culprits (including closed-program jobs) with fault/signal records;
-  - four source mutations (desktop priority, event wait, hang threshold,
-    closed-program recovery skip) compile cleanly and make the C++ test fail
-    with the specific named check, proving the tests catch those defects.
+  - six source mutations (desktop priority, event wait, queue predecessor
+    reached, queue round-robin, hang threshold, closed-program recovery skip)
+    compile cleanly and make the C++ test fail with the specific named check,
+    proving the tests catch those defects.
 """
 from __future__ import annotations
 
@@ -41,6 +43,18 @@ MUTATIONS = {
         "            if (wait.event->value < wait.value) return false;\n",
         "            if (false && wait.event->value < wait.value) return false;\n",
         "wait_blocks_until_event_reached",
+    ),
+    "queue_predecessor_reached_removed": (
+        "        if (job.queue->reached < job.value - 1) return false;\n",
+        "        if (false && job.queue->reached < job.value - 1) return false;\n",
+        "queue_reached_blocks_later_same_queue_job",
+    ),
+    "queue_round_robin_removed": (
+        "        if (a.queue->served_seq != b.queue->served_seq)\n"
+        "            return a.queue->served_seq < b.queue->served_seq;\n",
+        "        if (false && a.queue->served_seq != b.queue->served_seq)\n"
+        "            return a.queue->served_seq < b.queue->served_seq;\n",
+        "queue_round_robin_at_boundary",
     ),
     "hang_threshold_removed": (
         "    if (!impl_->failure_notified && impl_->no_progress_ticks >= impl_->config.hang_ticks) {\n",

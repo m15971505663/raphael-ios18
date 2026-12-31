@@ -38,9 +38,9 @@
 | 路径/内容 | 许可 | 来源/commit | 本仓使用建议 |
 |---|---|---|---|
 | 原创 `driver/`、`backend/`、`compiler/`、工具等 | BSD-2-Clause-Patent | `yzddmr6/TurnipMetal`（`NOTICE:8-12`、根 `LICENSE`） | 若引入任何文件：保留版权/许可全文，逐文件 SPDX，并在 `ORIGIN.toml`/提交信息写 `Origin: https://github.com/yzddmr6/TurnipMetal @ <commit> <path>` |
-| `kernel/`、`tests/kernel/` | MIT | 同仓（`NOTICE:10-11`）；`kernel/` 大部分衍生自 `Shad0w23333/Adreno830` commit `1a1321056ffc5428ae925f4680093718b46ca7c2`（MIT，`NOTICE:40`） | 可作为独立 MIT 文件引入；若只引入 `kernel/` 核心，`ORIGIN.toml` 同时列原项目与上游起源 commit |
+| `kernel/`、`tests/kernel/` | MIT | 同仓（`NOTICE:11`）；`kernel/` 大部分衍生自 `Shad0w23333/Adreno830` commit `1a1321056ffc5428ae925f4680093718b46ca7c2`（MIT，`NOTICE:40`） | 可作为独立 MIT 文件引入；若只引入 `kernel/` 核心，`ORIGIN.toml` 同时列原项目与上游起源 commit |
 | `kernel/ArmSmmu4K` | MIT | `UniXNU/ArmSmmu4K` commit `3ba92451bd44bb742d11758fbfcd3a446ecad685`（`NOTICE:35-38`、该目录 `LICENSE`） | 需保留 `ArmSmmu4K/LICENSE` 与 origin；接入 SM8150 SMMU 前核对 stage-1 格式/TLB 序列 |
-| `mesa/` 补丁系列（`mesa/series` 63 个有效补丁） | MIT（与 Mesa 文件同许可） | TurnipMetal pin 的 Mesa commit `410402205e4a54f6b596f30afbfa48903b2a574b`（`pins/mesa.lock.toml`、`NOTICE:18-21`）；补丁 `0006`/`0007`/`0010` 有 `Origin:`（lenzhang/UniXNU-xiaomipad8pro `2438556c…`、Droid-VM/UniXNU `527b8b7a…`、Thxsry/unixnu-elden `07f558…`）；`0034`–`0036` 基于 AetherMetal `7b8ad463…`（`NOTICE:21-30`） | 不能整包套到 `mesa-24.3.0` 或 a640；逐补丁筛选 a6xx 相关项并保留 `Origin:` 与 SPDX |
+| `mesa/` 补丁系列（`mesa/series` 63 个有效补丁） | MIT（与 Mesa 文件同许可） | TurnipMetal pin 的 Mesa commit `410402205e4a54f6b596f30afbfa48903b2a574b`（`pins/mesa.lock.toml`、`NOTICE:18-21`）；补丁 `0006`（lenzhang/UniXNU-xiaomipad8pro `2438556c…`）、`0007`/`0010`（Droid-VM/UniXNU `527b8b7a…`）有 `Origin:`，且 `0007` 另有 Thxsry/unixnu-elden `07f558…`（`NOTICE:22-27`）；`0034`–`0036` 基于 AetherMetal `7b8ad463…`（`NOTICE:21-30`） | 不能整包套到 `mesa-24.3.0` 或 a640；逐补丁筛选 a6xx 相关项并保留 `Origin:` 与 SPDX |
 | 编译器内嵌 LLVM 21.1.8 bitcode reader | Apache-2.0 WITH LLVM-exception | LLVM release archives（`pins/metal-compiler.lock.toml`，sha256 记录于该文件） | 若引入须锁该 LLVM 版本/归档哈希；与本仓 T-M2-10 的 LLVM 19.1.0 工具链分账 |
 | `tools/Dockerfile` 及容器构建输入 | **GPL-2.0-only**（`tools/Dockerfile`；`NOTICE:13,44-47` 还列 apple-libtapi/Apple libdispatch/cctools/apple-codesign 等外部构建输入） | 改编自 GunyahVM 容器等 | **只作构建环境参考，禁止把 GPL 文件混入驱动/内核/用户态代码**；不复制进本仓源码树 |
 
@@ -116,7 +116,7 @@ verified_with = "GitHub tarball + commit API; re-verify commit and license files
 ### 3.2 A6XX 硬件事实与调度前提
 
 - **单硬件环**：A6XX 只有一组 `CP_RB_BASE/CP_RB_CNTL/CP_RB_RPTR_WR/CP_RB_RPTR_ADDR/CP_RB_RPTR/CP_RB_WPTR`（Mesa pin `4104022` 的 `a6xx.xml:147-153`），没有 `CP_RB1_*`。
-- **存在 context-switch 寄存器**：`CP_CONTEXT_SWITCH_CNTL`(0x08a0)、`SMMU_INFO`(0x08a1)、`PRIV_NON_SECURE_RESTORE_ADDR`(0x08a3)、`PRIV_SECURE_RESTORE_ADDR`(0x08a5)、`NON_PRIV_RESTORE_ADDR`(0x08a7) 等 `variants="A6XX-A7XX"`（`a6xx.xml:320-326`）；`PC_CONTEXT_SWITCH_GFX_PREEMPTION_MODE` 0x9e72（`a6xx.xml:3556`）。硬件寄存器存在 ≠ 默认启用。
+- **存在 context-switch 寄存器**：`CP_CONTEXT_SWITCH_CNTL`(0x08a0)、`CP_CONTEXT_SWITCH_SMMU_INFO`(0x08a1)、`PRIV_NON_SECURE_RESTORE_ADDR`(0x08a3)、`PRIV_SECURE_RESTORE_ADDR`(0x08a5)、`NON_PRIV_RESTORE_ADDR`(0x08a7) 等 `variants="A6XX-A7XX"`（`a6xx.xml:320-326`）；`PC_CONTEXT_SWITCH_GFX_PREEMPTION_MODE` 0x9e72（`a6xx.xml:3556`）。硬件寄存器存在 ≠ 默认启用。
 - **Linux v6.12（本仓 `pins/linux-reference.toml` mainline pin，commit `adc218676eef25575469234709c2d87185ca223a`）**：`drivers/gpu/drm/msm/adreno/a6xx_gpu.c:2305` 调 `adreno_gpu_init(..., &funcs, 1)`（1 ring）；v6.12 无 a6xx preemption 实现；`msm_gpu.h:462` 注释“generations without preemption (nr_rings==1)”。
 - **Linux master（非 pin，仅对照）**：`a6xx_preempt.c` 存在但 `gpu->nr_rings == 1` 直接返回；`enable_preemption` 默认 -1 且模块说明“A7xx+ only”或需要 `ADRENO_QUIRK_PREEMPTION`（`a6xx_gpu_master.c:2797-2800`）；master `a6xx_catalog.c` 的 a640 条目 (`revn=640`, `family=ADRENO_6XX_GEN2`, `a6xx_catalog_master.c:1029-1050`) quirks 仅 `HAS_CACHED_COHERENT | 4GB_VA`，**没有 `PREEMPTION`**。
 - **raphael 下游 kernel 线索（`pins/linux-reference.toml` raphael-dts，LineageOS sm8150 commit `59220a048d04516e7fe1dfc094507930166a1e60`，仅供后续真机取证）**：`drivers/gpu/msm/adreno-gpulist.h:418-438` 的 `ADRENO_REV_A640` `patchid=0` features **不含** `ADRENO_PREEMPTION`；`:440-460` 的 `A640` `patchid=ANY_ID` 才含 `ADRENO_PREEMPTION | ADRENO_ACD | ADRENO_LM`。`adreno_ringbuffer.c:385-404` 仅当 `ADRENO_FEATURE(ADRENO_PREEMPTION)` 时 `num_ringbuffers = gpudev->num_prio_levels`（a6xx 为 `KGSL_PRIORITY_MAX_RB_LEVELS=4`，`kgsl.h`），否则为 1。
@@ -227,7 +227,7 @@ verified_with = "GitHub tarball + commit API; re-verify commit and license files
 - `tests/gpu_pre/README.md`
 - `tests/test_gpu_pre_research.py`（接入 `tests/` 自动发现与 `./tools/check` 测试数对账）
 
-模型覆盖（121 个 C++ 检查）：Config/JobDesc 版本+长度握手、容量/工作单元/wait/signal 数量与 stale 句柄拒绝、失败提交不破坏状态、队列 FIFO、事件 wait/signal 与事件不回退、job 边界 render-server 优先且运行中 job 不被中途抢占、最少服务程序公平与同程序队列轮转、可注入 `ProgressProbe` 与 `hang_ticks` 单次 `ring_failed` 通知、`recover(blame)` 对未归责 job 重放/`stood` 二次恢复/已关闭程序 job 跳过且仍投递 signal 与 fault 序号、事件引用计数与清理、确定性 trace 重复一致。`tests/test_gpu_pre_research.py` 另做 4 个源码 mutation（Desktop 优先、事件 wait、挂死阈值、关闭程序跳过）并断言编译成功且测试以对应 `FAIL <check_name>` 非零退出，证明测试能抓到这些缺陷。模型所有阈值/上限均由 fixture 显式传入，不是硬件事实。
+模型覆盖（127 个 C++ 检查）：Config/JobDesc 版本+长度握手、容量/工作单元/wait/signal 数量与 stale 句柄拒绝、失败提交不破坏状态（含重复 init/close/destroy/release 拒绝）、队列 FIFO 与同队列前驱 `reached` 门禁（前序未退休时无事件 wait 的后序 job 不得越过上环）、事件 wait/signal 与事件不回退、job 边界 render-server 优先且运行中 job 不被中途抢占、最少服务程序公平与同程序队列轮转（`served_seq` 优先于 `arrival`）、可注入 `ProgressProbe` 与 `hang_ticks` 单次 `ring_failed` 通知、`recover(blame)` 对未归责 job 重放/`stood` 二次恢复/已关闭程序 job 跳过且仍投递 signal 与 fault 序号、事件引用计数与清理、确定性 trace 重复一致。`tests/test_gpu_pre_research.py` 另做 6 个源码 mutation（`desktop_priority_removed`、`event_wait_removed`、`queue_predecessor_reached_removed`、`queue_round_robin_removed`、`hang_threshold_removed`、`closed_program_skip_removed`）并断言编译成功且测试以对应 `FAIL <check_name>` 非零退出，证明测试能抓到这些缺陷（其中 `queue_predecessor_reached_removed` 与 `queue_round_robin_removed` 对应的两项漏检由主控验收独立 mutation 抽查发现，已在验收 review-fix 提交中补齐测试与 mutation）。模型所有阈值/上限均由 fixture 显式传入，不是硬件事实。
 
 ---
 
@@ -254,7 +254,7 @@ verified_with = "GitHub tarball + commit API; re-verify commit and license files
 证据目录：`调试记录/2026-12-31-gpu-pre-research/`
 - `README.md` / `结论.md` / `evidence.json`：本任务执行摘要与机器可读结果。
 - `commands.txt`：脱敏命令（上游快照、主机测试、iOS 18.7.8 只读提取/计数/哈希、模型编译与 mutation）。
-- `logs/`：`tests/test_gpu_pre_research.py` 输出、4 个 mutation 失败输出、C++ 正常测试输出、iOS 18.7.8 预检摘要（仅哈希/计数/布尔与 Info.plist 版本，无 Apple 二进制/完整 strings/序列号）。
+- `logs/`：`tests/test_gpu_pre_research.py` 输出、6 个注册 mutation 失败输出、C++ 正常测试输出、`acceptance_review.log`（主控验收独立 mutation 抽查与 ASan/UBSan 复核）、iOS 18.7.8 预检摘要（仅哈希/计数/布尔与 Info.plist 版本，无 Apple 二进制/完整 strings/序列号）。
 - 关键复现命令：
   ```sh
   python3 -m unittest -v tests.test_gpu_pre_research
