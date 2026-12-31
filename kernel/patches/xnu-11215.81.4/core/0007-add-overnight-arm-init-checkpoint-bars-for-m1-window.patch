@@ -3,21 +3,22 @@ From: overnight <overnight@local>
 Date: Fri, 1 Jan 2027 01:32:16 +0800
 Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 
-Iteration 3 (three-band) pure instrumentation. Band 0 (y=250..800): bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init (ml_io_map); bar6 after kprintf initialized; bar7 before raphael_kernel_bringup. Band 1 (y=850..1400): PE_init_platform(FALSE) subbars via raphael_arm_init_subbar: 0 entry, 1 after PE_state/video init, 2 after SecureDTInit, 3 after pe_identify_machine, 4 before pe_init_debug, 5 after pe_init_debug. Band 2 (y=1450..2000): pe_identify_machine() subbars via raphael_arm_identify_bar: 0 entry, 1 after pe_arm_get_soc_base_phys, 2 after defaults before /cpus lookup, 3 after SecureDTLookupEntry(/cpus), 4 after SecureDTInitEntryIterator, 5 inside loop after running-cpu state check, 6 end of first cpu body, 7 after loop (before num/den). Never clears screen; low VA + dc civac before arm_vm_init, ml_io_map after.
+Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e5205035458ff7d413 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..f4c9a2f18263d366f20ac9a4f2f662e6d599c123 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -217,6 +217,69 @@ extern int raphael_kernel_bringup(boot_args *args);
+@@ -217,6 +217,70 @@ extern int raphael_kernel_bringup(boot_args *args);
   */
  extern void raphael_early_stage_mark_xnu_entry(void);
  
 +/*
-+ * raphael-ios18 overnight checkpoint bars (iteration 3, three bands): paint
++ * raphael-ios18 overnight checkpoint bars (iteration 5, three bands): paint
 + * white vertical bands per checkpoint without clearing the screen. Band 0
 + * (y=250..800) marks arm_init checkpoints 0..7; band 1 (y=850..1400) marks
-+ * PE_init_platform(FALSE) sub-checkpoints 0..5; band 2 (y=1450..2000) marks
++ * the arm_init phase between PE_init_platform returning and arm_vm_init via
++ * raphael_arm_init_phase_bar 0..7; band 2 (y=1450..2000) marks
 + * pe_identify_machine() sub-checkpoints 0..7. Low identity VA before
 + * arm_vm_init; ml_io_map (non-cached) after it.
 + */
@@ -65,7 +66,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e520503545
 +	}
 +	__asm__ volatile("dsb sy" ::: "memory");
 +}
-+void raphael_arm_init_subbar(int idx)
++void raphael_arm_init_phase_bar(int idx)
 +{
 +	raphael_arm_init_bar_impl(1, idx, 0);
 +}
@@ -79,7 +80,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e520503545
  
  /*
   * JOP rebasing
-@@ -386,8 +449,10 @@ arm_init(
+@@ -386,8 +450,10 @@ arm_init(
  	 * Best-effort: a framebuffer write failure is ignored.
  	 */
  	raphael_early_stage_mark_xnu_entry();
@@ -90,7 +91,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e520503545
  
  	/* If kernel integrity is supported, use a constant copy of the boot args. */
  	const_boot_args = *args;
-@@ -398,6 +463,7 @@ arm_init(
+@@ -398,6 +464,7 @@ arm_init(
  #endif /* APPLEVIRTUALPLATFORM */
  
  	cpu_data_init(&BootCpuData);
@@ -98,7 +99,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e520503545
  #if defined(HAS_APPLE_PAC)
  	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
  	BootCpuData.rop_key = ml_default_rop_pid();
-@@ -405,6 +471,7 @@ arm_init(
+@@ -405,6 +472,7 @@ arm_init(
  #endif /* defined(HAS_APPLE_PAC) */
  
  	PE_init_platform(FALSE, args); /* Get platform expert set up */
@@ -106,7 +107,56 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e520503545
  
  #if __arm64__
  	configure_timer_apple_regs();
-@@ -595,7 +662,9 @@ arm_init(
+@@ -413,6 +481,7 @@ arm_init(
+ 
+ 	configure_misc_apple_boot_args();
+ 	configure_misc_apple_regs(true);
++	raphael_arm_init_phase_bar(0);
+ 
+ #if (DEVELOPMENT || DEBUG)
+ 	unsigned long const *platform_stall_ptr = NULL;
+@@ -472,6 +541,7 @@ arm_init(
+ #endif
+ 
+ 	ml_parse_cpu_topology();
++	raphael_arm_init_phase_bar(1);
+ 
+ 
+ 	master_cpu = ml_get_boot_cpu_number();
+@@ -494,6 +564,7 @@ arm_init(
+ 	thread->machine.pcpu_data_base_and_cpu_number =
+ 	    ml_make_pcpu_base_and_cpu_number(0, BootCpuData.cpu_number);
+ 	machine_set_current_thread(thread);
++	raphael_arm_init_phase_bar(2);
+ 
+ 	/*
+ 	 * Preemption is enabled for this thread so that it can lock mutexes without
+@@ -503,8 +574,10 @@ arm_init(
+ 	 */
+ 	thread->machine.preemption_count = 0;
+ 	cpu_bootstrap();
++	raphael_arm_init_phase_bar(3);
+ 
+ 	rtclock_early_init();
++	raphael_arm_init_phase_bar(4);
+ 
+ 	kernel_debug_string_early("kernel_startup_bootstrap");
+ 	kernel_startup_bootstrap();
+@@ -513,10 +586,13 @@ arm_init(
+ 	 * Initialize the timer callout world
+ 	 */
+ 	timer_call_init();
++	raphael_arm_init_phase_bar(5);
+ 
+ 	cpu_init();
++	raphael_arm_init_phase_bar(6);
+ 
+ 	processor_bootstrap();
++	raphael_arm_init_phase_bar(7);
+ 
+ 	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
+ 		xmaxmem = (uint64_t) maxmem * (1024 * 1024);
+@@ -595,7 +671,9 @@ arm_init(
  	}
  
  
@@ -116,7 +166,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e520503545
  
  	if (debug_boot_arg) {
  		patch_low_glo();
-@@ -611,6 +680,7 @@ arm_init(
+@@ -611,6 +689,7 @@ arm_init(
  	const unsigned int serial_exists = serial_init();
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
  	kprintf("kprintf initialized\n");
@@ -124,7 +174,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5168bb0da20d1c83a9e4e2e520503545
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
-@@ -712,6 +782,7 @@ arm_init(
+@@ -712,6 +791,7 @@ arm_init(
  	 * timebase and console setup are available and before kernel_bootstrap().
  	 * A failure is fatal and never silently ignored.
  	 */
@@ -193,52 +243,3 @@ index 937ce42df60f44eccb8885281d8e8ee621b2910f..5f43ce8d5c376717248c85b668ffec29
  
  	/* Set the num / den pairs form the hz values. */
  	gPEClockFrequencyInfo.bus_clock_rate_num = gPEClockFrequencyInfo.bus_clock_rate_hz;
-diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
-index 6a3fce5aa2c496481915ec2511379b0d6935a413..6168d857f5131e96f3c4e00f9a17e5dd578ddf8a 100644
---- a/pexpert/arm/pe_init.c
-+++ b/pexpert/arm/pe_init.c
-@@ -408,6 +408,8 @@ PE_slide_devicetree(vm_offset_t slide)
- 	SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);
- }
- 
-+extern void raphael_arm_init_subbar(int idx);
-+
- void
- PE_init_platform(boolean_t vm_initialized, void *args)
- {
-@@ -416,6 +418,7 @@ PE_init_platform(boolean_t vm_initialized, void *args)
- 	void * const    *prop;
- 	boot_args      *boot_args_ptr = (boot_args *) args;
- 
-+	raphael_arm_init_subbar(0);
- 	if (PE_state.initialized == FALSE) {
- 		page_protection_type = ml_page_protection_type();
- 		PE_state.initialized = TRUE;
-@@ -435,6 +438,7 @@ PE_init_platform(boolean_t vm_initialized, void *args)
- 		PE_state.video.v_display = boot_args_ptr->Video.v_display;
- 		strlcpy(PE_state.video.v_pixelFormat, "BBBBBBBBGGGGGGGGRRRRRRRR", sizeof(PE_state.video.v_pixelFormat));
- 	}
-+	raphael_arm_init_subbar(1);
- 	if (!vm_initialized) {
- 		/*
- 		 * Setup the Device Tree routines
-@@ -442,7 +446,9 @@ PE_init_platform(boolean_t vm_initialized, void *args)
- 		 * can be used..
- 		 */
- 		SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);
-+		raphael_arm_init_subbar(2);
- 		pe_identify_machine(boot_args_ptr);
-+		raphael_arm_init_subbar(3);
- 	} else {
- 		pe_arm_init_interrupts(args);
- 		pe_arm_init_debug(args);
-@@ -529,7 +535,9 @@ PE_init_platform(boolean_t vm_initialized, void *args)
- 			}
- 		}
- #endif /* not XNU_TARGET_OS_XR */
-+		raphael_arm_init_subbar(4);
- 		pe_init_debug();
-+		raphael_arm_init_subbar(5);
- 	}
- }
- 
