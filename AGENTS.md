@@ -50,7 +50,7 @@ docs/、status/                   docs/ 文档与任务卡（TASKS.md 为 tools/
 
 当前仓库 **M0 已验收关闭**，处于 **M1 引导/内核地基真机打通与 M2 主机模块集成推进阶段**（M1 与 M2 Gate 均未通过；详见一屏 `docs/STATUS.md`）。所有新代码一律按 `docs/ARCHITECTURE.md` 的目标结构落位。
 
-**分支策略**：`main` + 短生命周期特性分支；小步直接提交 `main` 或经 worktree 特性分支由主控合并（合入 `main` 前 `./tools/check` 必须通过）；不设长期 `dev` 分支。多会话并行开发使用独立 git worktree（默认位于仓库外 `../worktrees/<name>`，经 `tools/worktree add/check/remove` 管理，禁止强删脏 worktree 或未合并分支）：每个执行会话只做一个任务、只改本任务声明的文件与范围，**不直接改生成的 `docs/TASKS.md`、他人任务卡、`docs/STATUS.md` 或 `docs/SUBSYSTEMS.md`**；`docs/tasks/<Area>/<ID>.md` 是任务状态唯一来源，合并 `main` 后由主控更新源任务卡状态并运行 `python3 tools/tasks generate` 重新生成看板，以及由主控运行 `tools/evidence --write-subsystems-md`（合并 T-FW-04 提供该开关后）刷新子系统状态块，主控同步维护 `docs/STATUS.md`；真机操作经 `tools/device` 全局文件锁（`/tmp/raphael-device.lock`）严格串行；`main` 合并与验收只由主控执行。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
+**分支策略**：`main` + 短生命周期特性分支；小步直接提交 `main` 或经 worktree 特性分支由主控合并（合入 `main` 前 `./tools/check` 必须通过）；不设长期 `dev` 分支。多会话并行开发使用独立 git worktree（默认位于仓库外 `../worktrees/<name>`，经 `tools/worktree add/check/remove` 管理，禁止强删脏 worktree 或未合并分支）：每个执行会话只做一个任务、只改本任务声明的文件与范围，**不直接改生成的 `docs/TASKS.md`、他人任务卡、`docs/STATUS.md` 或 `docs/SUBSYSTEMS.md`**；`docs/tasks/<Area>/<ID>.md` 是任务状态唯一来源，合并 `main` 后由主控更新源任务卡状态并运行 `python3 tools/tasks generate` 重新生成看板，以及由主控运行 `tools/evidence --write-subsystems-md` 刷新子系统状态块，主控同步维护 `docs/STATUS.md`；真机操作经 `tools/device` 全局文件锁（`/tmp/raphael-device.lock`）严格串行；`main` 合并与验收只由主控执行。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
 
 ---
 
@@ -63,15 +63,13 @@ docs/、status/                   docs/ 文档与任务卡（TASKS.md 为 tools/
 ./tools/preflight      # 主机工具链/QEMU/KVM/Docker/磁盘检查
 ./tools/worktree add|check|list|remove   # worktree 创建/私有输入只读共享/安全移除
 python3 tools/tasks validate --check-board   # 校验任务卡依赖/状态与 TASKS.md 同步（生成：python3 tools/tasks generate）
-
-# 目标统一入口（待实现，落地后使用）：
-tools/xnu-tree sync|verify|export <dir>
-tools/build preflight
-tools/build kernel|drivers|boot|rootfs|runtime|release ...
-tools/device state|preflight|ram-boot|smoke|logs|ssh|shot|overlay|flash-boot|reboot
+python3 tools/evidence --check                # 只读校验证据目录与 SUBSYSTEMS 子系统块一致
+tools/xnu-tree sync|verify|export <dir>     # XNU 补丁树同步/复现校验/导出
+tools/build preflight|drivers|boot|rootfs|runtime|userland|recovery|release ...
+tools/device state|preflight|ram-boot|smoke|logs|ssh|shot|overlay|reboot   # 触机子命令内置全局设备锁
 ```
 
-> 没有实现的命令不要假称存在；按当前实际工具为准，必要时在文档/STATUS 标注“待实现”。
+> 未实现或仅部分实现的子命令不要假称可用：`tools/build kernel`（本地内核预检）尚未实现；`tools/build release` 仅 `--dry-run`/`--validate-manifest`（release assembly 未实现）；`tools/device flash-boot`/`erase` 未实现且调用明确非零拒绝；`tools/device` 持久写闪存必须先获用户显式确认。
 
 ---
 

@@ -22,6 +22,7 @@
 - 子系统 manifest：`core-kernel`、`cpu`、`display`、`platform`、`storage`、`touch`、`usb` 7 个当前状态均为 `porting`（详见 [`docs/SUBSYSTEMS.md`](SUBSYSTEMS.md) 与各 `kernel/subsystems/*/manifest.toml`）。
 - 已知 pre-mortem 高优先未闭合项：GICv3/timer 路由、PSCI 从核接通、physmap 对齐 padding、root mount 前早期日志盲区与 UFS DMA>4G 检查，详见 [`docs/PRE-MORTEM.md`](PRE-MORTEM.md)。
 - Gate 与验证分层：低层未过不得宣称高层通过；L5 真机 RAM 冒烟未过不得宣称 M1/M2 Gate 通过；任何 L6 持久写入须用户显式确认与回退方案（规则见 `AGENTS.md` 与 `docs/ARCHITECTURE.md` 第 10 节）。
+- 工程框架阶段 0+1 优化已落地（T-FW-01～05）：`./tools/check` 并行化（827 tests 全绿、约 35s，原 340s；测试数对账防漏跑）；设备全局文件锁 `/tmp/raphael-device.lock` 与 `tools/worktree` 并行基础设施就绪并放开 worktree 并行规则；任务卡 `docs/tasks/` 为唯一来源、`TASKS.md` 生成化、`SUBSYSTEMS` 块由 `tools/evidence` 维护并接入 `host.yml`；新增 `tools/device ram-boot --observe` 早期观测（真机 L5 待 retry-10 择机实测）；`xnu-tree verify` 补丁树哈希仍为 `0e38f718…` 未变。
 
 ## 待取证项指引
 

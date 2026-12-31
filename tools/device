@@ -1844,7 +1844,7 @@ def _parse_ram_observe_options(args: argparse.Namespace, settings: Settings):
     evidence_root = (
         absolute_path(args.evidence_dir)
         if getattr(args, "evidence_dir", None)
-        else absolute_path(settings.root / obs_mod.DEFAULT_EVIDENCE_PARENT_NAME)
+        else absolute_path(settings.root.parent / obs_mod.DEFAULT_EVIDENCE_PARENT_NAME)
     )
     camera_dir = (
         absolute_path(args.camera) if getattr(args, "camera", None) else None
@@ -2307,7 +2307,7 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
             "requires --observe: evidence parent directory (a `<date>-<topic>` "
             "child is created unless basename already matches `<YYYY-MM-DD>-<topic>`, "
             "in which case its date/topic are authoritative); default: "
-            "<root>/调试记录"
+            "sibling workspace <root-parent>/调试记录 (same as tools/evidence)"
         ),
     )
     ram_boot_p.add_argument(

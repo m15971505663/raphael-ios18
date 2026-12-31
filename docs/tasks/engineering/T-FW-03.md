@@ -1,4 +1,14 @@
-# T-FW-03：`tools/device ram-boot --observe` 早期真机观测正式收编
+# T-FW-03 — ram-boot 早期真机观测正式收编（--observe）
+
+- **状态**：done（实现分支提交 `f09e195bb7cfe71ae0f3f3765dedc70ba7509c55` 已经主控合并入 `main`）
+- **依赖**：T-FW-02
+- **目标**：把早期 bring-up 观测从 `/tmp` 一次性脚本收编为 `tools/device ram-boot --observe` 官方闭环，统一产出符合 `tools/evidence` schema 的证据，并区分工具退出码与观测 verdict。
+- **证据**：实现 commit `f09e195`（merge 入 `main`）；新增 `tools/lib/early_observe.py` 与 `tests/test_device_observe.py`（14 项测试 + 4 项故障注入可失败验证）；合并后全量门禁与 `tools/evidence --check` 通过。
+- **未测/遗留**：真机 L5 观测待 `T-M1-16` retry-10 择机执行（须用户先将手机从玫瑰 halt 恢复 fastboot 并授权单次 RAM-only 启动）。默认 `--evidence-dir` 由主控在收口对齐到工作区 `<root-parent>/调试记录`，与 `tools/evidence` 一致。
+
+---
+
+## T-FW-03：`tools/device ram-boot --observe` 早期真机观测正式收编
 
 - 分支：`feat/T-FW-03`（独立 worktree 执行）
 - 状态：已完成代码与主机门禁验证；**未对真机做验证**（真机验证留给主控在 retry-10 择机执行）

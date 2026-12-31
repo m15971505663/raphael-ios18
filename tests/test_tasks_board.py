@@ -217,13 +217,17 @@ class RealRepositoryMigrationTest(unittest.TestCase):
             | {f"T-M1-{i:02d}" for i in range(1, 36)}
             | {"T-M1-PRE-01"}
             | {f"T-M2-{i:02d}" for i in range(1, 20)}
+            | {f"T-FW-{i:02d}" for i in range(1, 6)}
         )
 
-    def test_exact_65_cards_and_status_and_original_evidence(self) -> None:
+    def test_exact_70_cards_and_status_and_original_evidence(self) -> None:
         cards, load_errors = tb.load_cards(ROOT)
         self.assertEqual(load_errors, [])
         self.assertEqual({c.id for c in cards}, self.expected_ids())
-        self.assertEqual(len(cards), 65)
+        self.assertEqual(len(cards), 70)
+        by_id = {c.id: c for c in cards}
+        for i in range(1, 6):
+            self.assertEqual(by_id[f"T-FW-{i:02d}"].status, "done")
         by_id = {c.id: c for c in cards}
         self.assertEqual(by_id["T-M1-16"].status, "doing")
         self.assertEqual(by_id["T-M0-01"].status, "done")
@@ -274,6 +278,33 @@ class RealRepositoryMigrationTest(unittest.TestCase):
             self.assertIn(cid, active_sec)
         self.assertIn("tasks/M1/T-M1-16.md", active_sec)
         self.assertNotIn("T-M1-待决", board)
+
+    def test_subsystem_block_in_sync_with_evidence_tool(self) -> None:
+        """Catches: docs/SUBSYSTEMS.md block drifting from tools/evidence renderer.
+
+        Runs in ./tools/check so local pre-commit gate enforces the exact same
+        byte-identical marked block as CI's `tools/evidence --check`.
+        """
+        ev_path = ROOT / "tools" / "evidence"
+        loader = importlib.machinery.SourceFileLoader("ev_block_sync", str(ev_path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        ev = importlib.util.module_from_spec(spec)
+        loader.exec_module(ev)
+        subsystems, errs = ev.scan_subsystems(ROOT)
+        self.assertEqual(errs, [])
+        expected_block = ev.render_subsystems_block(subsystems)
+        text = (ROOT / "docs" / "SUBSYSTEMS.md").read_text(encoding="utf-8")
+        self.assertIn(expected_block, text)
+        cp = subprocess.run(
+            [sys.executable, str(ev_path), "--check"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
 
     def test_status_archive_and_compact_status(self) -> None:
         archive = ROOT / "docs/archive/status-2026-12.md"

@@ -503,7 +503,7 @@ tools/device reboot [normal|bootloader|recovery|poweroff]
 ### 8.4 证据与状态
 
 - 本机证据目录 `调试记录/<YYYY-MM-DD>-<topic>/`：`README.md/结论.md`（假设、单一变量、预注册判决、结论、遗留、回退 sha）、`commands.txt`（脱敏）、`camera/*.jpg`、`screenshots/*.png`、`logs/*.log`、`evidence.json`（机器可读摘要）。
-- `status/` 由 `tools/evidence` 从 evidence 与 manifest 在本地汇总生成（默认不入库）；`docs/SUBSYSTEMS.md` 的 `GENERATED:SUBSYSTEMS` 标记块由 `tools/evidence`（合并 T-FW-04 后的 `--write-subsystems-md`）生成，各子系统长文详情在 `docs/subsystems/<name>.md`；`docs/STATUS.md` 只保留一屏当前状态，历史原文归档在 `docs/archive/`；任务索引 `docs/TASKS.md` 由 `tools/tasks generate` 从 `docs/tasks/` 生成。文档不手工堆长日志。
+- `status/` 由 `tools/evidence` 从 evidence 与 manifest 在本地汇总生成（默认不入库）；`docs/SUBSYSTEMS.md` 的 `GENERATED:SUBSYSTEMS` 标记块由 `tools/evidence --write-subsystems-md` 生成，各子系统长文详情在 `docs/subsystems/<name>.md`；`docs/STATUS.md` 只保留一屏当前状态，历史原文归档在 `docs/archive/`；任务索引 `docs/TASKS.md` 由 `tools/tasks generate` 从 `docs/tasks/` 生成。文档不手工堆长日志。
 - **单变量协议**：改动前写清假设、单一变量、预期判决、回退镜像、停止条件；一轮只变一个因素；结论以日志/寄存器/截图/摄像头互证为准；失败先分类再下一步。
 
 ---

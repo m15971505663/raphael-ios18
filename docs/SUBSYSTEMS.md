@@ -6,7 +6,9 @@
 > 下方标记块内的 manifest 子系统状态与 `kernel/subsystems/*/manifest.toml` 保持一致（当前旧版 `tools/evidence --check-subsystems` 可直接核对；合并 T-FW-04 后由主控运行 `tools/evidence --write-subsystems-md` 精确刷新块内内容）。
 
 <!-- GENERATED:SUBSYSTEMS:BEGIN -->
-| 子系统 | 状态 | 证据 | Device smoke |
+## Subsystems
+
+| Subsystem | Status | Evidence | Device smoke |
 | --- | --- | --- | --- |
 | `core-kernel` | porting | — | — |
 | `cpu` | porting | — | — |

@@ -1,4 +1,14 @@
-# T-FW-04 — 修好 `tools/evidence`、消除存量误报与 host-pass 混淆、定义子系统生成块 CLI 契约并接入 `host.yml` CI
+# T-FW-04 — 修复 tools/evidence 证据契约并接入 CI 一致性门禁
+
+- **状态**：done（实现提交 `70ad44765b918cec06a955580097ab5d28675d14` 已快进合入 `main` 并推送 `origin/main`）
+- **依赖**：T-FW-02
+- **目标**：修复 `tools/evidence` 在真实证据目录上的 22 个误报错误，区分 host-pass 与显式 pass，提供确定性 `SUBSYSTEMS` 生成标记块 CLI 契约与严格只读 `--check` 并接入 `host.yml`。
+- **证据**：实现 commit `70ad447`；`tests/test_evidence_tool.py` 15 项全过（安全负例全保留）；`./tools/check` 796 tests OK（34.775s）；`tools/evidence --check` 在本地与真实 `调试记录` 均 0 error（28 证据通过、17 目录 skipped、2 warning）；远端 `host.yml` run `52900139118`（含新 `evidence --check` 步骤）成功。
+- **未测/遗留**：无安全校验放宽；date/topic 与目录名差异保留为 warning 供审计。
+
+---
+
+## T-FW-04 — 修好 `tools/evidence`、消除存量误报与 host-pass 混淆、定义子系统生成块 CLI 契约并接入 `host.yml` CI
 
 ## 任务说明
 

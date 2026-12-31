@@ -797,6 +797,18 @@ class RamBootObserveTest(unittest.TestCase):
         ):
             self.assertIn(flag, cp.stdout)
 
+    def test_default_evidence_dir_is_workspace_sibling_not_repo(self) -> None:
+        """Catches: default evidence dir polluting repo with untracked 调试记录/."""
+        root = Path("/tmp/fixture-main-repo")
+        args = device.build_parser(root).parse_args(
+            ["ram-boot", "--image", "x.img", "--observe", "1"]
+        )
+        settings = device.Settings(root=root, command_timeout=10.0)
+        opts = device._parse_ram_observe_options(args, settings)
+        self.assertIsNotNone(opts)
+        self.assertEqual(opts.evidence_root, root.parent / "调试记录")
+        self.assertNotEqual(opts.evidence_root, root / "调试记录")
+
 
 if __name__ == "__main__":
     unittest.main()

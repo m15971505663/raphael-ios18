@@ -70,7 +70,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：62）
+## 4. 已验收任务汇总（done：67）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -136,3 +136,8 @@
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | [卡片](tasks/M2/T-M2-17.md) |
 | T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | [卡片](tasks/M2/T-M2-18.md) |
 | T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | [卡片](tasks/M2/T-M2-19.md) |
+| T-FW-01 | 测试门禁并行化与 Schema 校验去重 | [卡片](tasks/engineering/T-FW-01.md) |
+| T-FW-02 | 设备全局文件锁、worktree 私有输入共享与缓存并发锁 | [卡片](tasks/engineering/T-FW-02.md) |
+| T-FW-03 | ram-boot 早期真机观测正式收编（--observe） | [卡片](tasks/engineering/T-FW-03.md) |
+| T-FW-04 | 修复 tools/evidence 证据契约并接入 CI 一致性门禁 | [卡片](tasks/engineering/T-FW-04.md) |
+| T-FW-05 | 任务/状态/子系统文档拆分与并行规则收口 | [卡片](tasks/engineering/T-FW-05.md) |
