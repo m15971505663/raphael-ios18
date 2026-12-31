@@ -12,6 +12,8 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -145,9 +147,9 @@ class KernelManifestTest(unittest.TestCase):
         self._write(
             "boards/raphael/modules.toml",
             "schema_version = 1\n\n[profiles]\n"
-            'daily = ["protocol/extra", "common/hello"]\n'
+            'daily = ["common/hello"]\n'
             'debug = ["protocol/extra", "common/hello"]\n'
-            'recovery = ["protocol/extra", "common/hello"]\n',
+            'recovery = ["common/hello"]\n',
         )
         self.kernel_path = self._write(
             "out/kernel.macho",
@@ -162,6 +164,13 @@ class KernelManifestTest(unittest.TestCase):
         extra_obj.write_bytes(b"\x7fOBJ _raphael_extra_probe\0")
         self.hello_obj = hello_obj
         self.extra_obj = extra_obj
+
+    def _make_daily_objects(self) -> Path:
+        daily_dir = self.root / "kernel-ci" / "daily-objects"
+        obj = daily_dir / contract.object_rel_path("common/hello", "hello.c")
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        obj.write_bytes(self.hello_obj.read_bytes())
+        return daily_dir
 
     def _build(self, output: Path | None = None) -> dict:
         return manifest.build_manifest(
@@ -451,6 +460,213 @@ class KernelManifestTest(unittest.TestCase):
         )
         self.assertEqual(cp.returncode, 1)
         self.assertIn("FAIL:", cp.stderr)
+
+    def test_profile_selection_build_and_validation(self) -> None:
+        daily_objects = self._make_daily_objects()
+        daily = manifest.build_manifest(
+            self.root,
+            self.kernel_path,
+            daily_objects,
+            GIT_COMMIT,
+            BUILD_INFO,
+            profile="daily",
+        )
+        self.assertEqual([m["path"] for m in daily["modules"]], ["common/hello"])
+        self.assertEqual(
+            manifest.validate_manifest(daily, root=self.root, profile="daily"), []
+        )
+        debug_errors = manifest.validate_manifest(daily, root=self.root, profile="debug")
+        self.assertTrue(
+            any("modules list does not match enabled modules" in err for err in debug_errors),
+            debug_errors,
+        )
+        self.assertTrue(manifest.validate_manifest(daily, root=self.root))
+
+        # The debug objects directory does not leak its extra module into a
+        # daily-profile manifest.
+        daily_with_shared_objects = manifest.build_manifest(
+            self.root,
+            self.kernel_path,
+            self.objects_dir,
+            GIT_COMMIT,
+            BUILD_INFO,
+            profile="daily",
+        )
+        self.assertEqual(
+            [m["path"] for m in daily_with_shared_objects["modules"]],
+            ["common/hello"],
+        )
+
+        debug = self._build()
+        self.assertEqual(
+            [m["path"] for m in debug["modules"]],
+            ["common/hello", "protocol/extra"],
+        )
+        self.assertEqual(
+            manifest.validate_manifest(debug, root=self.root, profile="debug"), []
+        )
+        self.assertEqual(manifest.validate_manifest(debug, root=self.root), [])
+        daily_errors = manifest.validate_manifest(debug, root=self.root, profile="daily")
+        self.assertTrue(
+            any("modules list does not match enabled modules" in err for err in daily_errors),
+            daily_errors,
+        )
+
+        # Daily and debug object directories are not interchangeable.
+        with self.assertRaises(manifest.ManifestError) as ctx:
+            manifest.build_manifest(
+                self.root,
+                self.kernel_path,
+                daily_objects,
+                GIT_COMMIT,
+                BUILD_INFO,
+                profile="debug",
+            )
+        self.assertIn("missing module object for protocol/extra", str(ctx.exception))
+        with self.assertRaises(manifest.ManifestError) as ctx:
+            manifest.build_manifest(
+                self.root,
+                self.kernel_path,
+                self.objects_dir,
+                GIT_COMMIT,
+                BUILD_INFO,
+                profile="bogus",
+            )
+        self.assertIn("unknown profile 'bogus'", str(ctx.exception))
+        bogus_errors = manifest.validate_manifest(daily, root=self.root, profile="bogus")
+        self.assertTrue(
+            any("unknown profile 'bogus'" in err for err in bogus_errors), bogus_errors
+        )
+
+    def test_cli_build_and_validate_profile_selection(self) -> None:
+        self._make_daily_objects()
+        out_file = self.root / "out" / "daily-manifest.json"
+        build_cmd = [
+            sys.executable,
+            str(MANIFEST_TOOL),
+            "build",
+            "--root",
+            str(self.root),
+            "--profile",
+            "daily",
+            "--kernel",
+            "out/kernel.macho",
+            "--objects-dir",
+            "kernel-ci/daily-objects",
+            "--output",
+            str(out_file),
+            "--git-commit",
+            GIT_COMMIT,
+            "--runner",
+            BUILD_INFO["runner"],
+            "--host-macos",
+            BUILD_INFO["host_macos"],
+            "--xcode-version",
+            BUILD_INFO["xcode_version"],
+            "--target-macos",
+            BUILD_INFO["target_macos"],
+            "--kernel-config",
+            BUILD_INFO["kernel_config"],
+            "--arch",
+            BUILD_INFO["arch"],
+            "--machine-config",
+            BUILD_INFO["machine_config"],
+        ]
+        cp = subprocess.run(build_cmd, capture_output=True, text=True, timeout=60)
+        self.assertEqual(cp.returncode, 0, msg=f"stdout={cp.stdout}\nstderr={cp.stderr}")
+        data = json.loads(out_file.read_text(encoding="utf-8"))
+        self.assertEqual([m["path"] for m in data["modules"]], ["common/hello"])
+
+        validate_cmd = [
+            sys.executable,
+            str(MANIFEST_TOOL),
+            "validate",
+            str(out_file),
+            "--root",
+            str(self.root),
+        ]
+        ok = subprocess.run(
+            validate_cmd + ["--profile", "daily"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("kernel-manifest: OK", ok.stdout)
+        bad = subprocess.run(
+            validate_cmd + ["--profile", "debug"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("FAIL: modules list does not match enabled modules", bad.stderr)
+        default_bad = subprocess.run(
+            validate_cmd, capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(default_bad.returncode, 1)
+
+
+class KernelManifestMutationTest(unittest.TestCase):
+    TEST_METHODS = (
+        "KernelManifestTest.test_profile_selection_build_and_validation",
+        "KernelManifestTest.test_cli_build_and_validate_profile_selection",
+    )
+
+    def _run_selected_tests(self, work: Path) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ)
+        env["RAPHAEL_KERNEL_MANIFEST_MUTATION_CHILD"] = "1"
+        return subprocess.run(
+            [
+                sys.executable,
+                str(work / "tests" / "test_kernel_manifest.py"),
+                *self.TEST_METHODS,
+            ],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_source_mutation_ignoring_profile_is_caught(self) -> None:
+        source_text = MANIFEST_TOOL.read_text(encoding="utf-8")
+        mutations = (
+            (
+                "build_manifest ignores profile",
+                "    modules = MODULE_CONTRACT.enabled_module_specs(root, profile=profile)",
+                "    modules = MODULE_CONTRACT.enabled_module_specs(root)",
+            ),
+            (
+                "validate_manifest ignores profile",
+                "        expected = MODULE_CONTRACT.enabled_module_specs(root, profile=profile)",
+                "        expected = MODULE_CONTRACT.enabled_module_specs(root)",
+            ),
+        )
+        for label, old, new in mutations:
+            with self.subTest(mutation=label):
+                self.assertEqual(source_text.count(old), 1, msg=label)
+                with tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp)
+                    (work / "kernel").mkdir(parents=True)
+                    (work / "tests").mkdir(parents=True)
+                    shutil.copy2(
+                        ROOT / "kernel" / "module_contract.py",
+                        work / "kernel" / "module_contract.py",
+                    )
+                    shutil.copy2(MANIFEST_TOOL, work / "kernel" / "manifest.py")
+                    shutil.copy2(
+                        ROOT / "tests" / "test_kernel_manifest.py",
+                        work / "tests" / "test_kernel_manifest.py",
+                    )
+                    baseline = self._run_selected_tests(work)
+                    self.assertEqual(baseline.returncode, 0, msg=baseline.stderr)
+                    (work / "kernel" / "manifest.py").write_text(
+                        source_text.replace(old, new, 1), encoding="utf-8"
+                    )
+                    mutated = self._run_selected_tests(work)
+                    self.assertNotEqual(mutated.returncode, 0, msg=mutated.stderr)
+                    self.assertIn("FAIL", mutated.stderr)
 
 
 if __name__ == "__main__":
