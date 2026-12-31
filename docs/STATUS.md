@@ -1,16 +1,16 @@
 # 当前状态
 
 > 更新时间：2026-12-31
-> 阶段：**M0 已验收；M1 Gate 未通过（T-M1-16 待 retry-10）；M2 主机侧任务完成但 M2 Gate 未通过**。
+> 阶段：**M0 已验收；M1 Gate 未通过（T-M1-16 retry-10 已到 `arm_init` 蓝标、卡在蓝标后窗口）；M2 主机侧任务完成但 M2 Gate 未通过**。
 
 本页只保留一屏当前状态与行动入口。任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（由 `tools/tasks generate` 生成，卡片在 `docs/tasks/`）；完整历史状态与变更记录原样归档在 [`docs/archive/status-2026-12.md`](archive/status-2026-12.md)。
 
 ## 当前阻塞与需要用户操作的事
 
-1. **手机恢复 fastboot**：手机在 retry-9 后若仍处于玫瑰 `XNU_START_ENTRY` halt 状态，需要用户长按**电源+音量下 10–15 s** 重进 fastboot（恢复后可用 `./tools/device state` 只读确认）；随后由主控执行 retry-10 单次 RAM-only `fastboot boot`（临时启动，不写闪存）。
-2. **retry-10 就绪镜像（布局修复版）**：32 MiB L2 block 同余布局修复提交 `1d515c6`（`kernel_offset=0xF84000`、`kernel_base=0x81004000`、`xnu_virt_base=0xfffffe0006000000`）；镜像 5,718,016 B，路径 `artifacts/m1-ram-align/boot-daily-run1/`，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`。
-3. **直通链收缩背景（`601969e`）**：设备引导链已收缩为 `boot/device → boot/darwin fixed-profile → XNU`（menu/UEFI runtime 移出设备关键路径，stage1 state 2192 B）。`601969e` 重建镜像位于 `artifacts/m1-direct/boot-daily-run1/`（5,713,920 B，sha256 `5a55d11c92bd65f020d7b03f1766666b922d1b3631d839546e44f5cf30f79a92`）；重进 fastboot 后由主控按已登记 manifest 选定单次 RAM-only 重试镜像并单次执行、失败即停。
-4. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖手机恢复、`T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
+1. **手机当前停在蓝屏 halt（非 fastboot）**：retry-10 后手机稳定显示纯蓝 `XNU_BOOT_ARGS`（`arm_init` 入口），不在 fastboot/USB 枚举上；后续需要再次 RAM 启动时，须用户长按**电源+音量下 10–15 s** 重进 fastboot 并用 `./tools/device state` 只读确认。
+2. **retry-10 已执行且越过 retry-9 玫瑰卡点（但未过 M1 Gate）**：2026-12-31 选用直通链镜像 `m1-direct`（`601969e`，5,713,920 B，sha256 `5a55d11c92bd65f020d7b03f1766666b922d1b3631d839546e44f5cf30f79a92`，已含 `1d515c6` 对齐修复）RAM-only `fastboot boot` 成功（零闪存写入、rollback `25b785d2…` 未变）。摄像头录得 boot chain 白→黄→青→绿→浅绿全部通过 → `start.s` 满屏 `XNU_START_ENTRY` 玫瑰填充 → `t≈6.93s` 起稳定蓝屏 `XNU_BOOT_ARGS`；但 90s 观测内 0 新 USB、无 `0525:a4a1` USB ECM、UDP 5140 为 0，未到 `bsd_init` `net_init_run()`。证据：`调试记录/2026-12-31-m1-ram-smoke-retry10b/`（另有首次 `调试记录/2026-12-31-m1-ram-smoke/` 主机侧记录）。`m1-ram-align`（`24e33504…`）未使用，留作参考/回退。
+3. **当前阻塞已转为蓝标后早期盲区**：蓝标在 `arm_init` 入口（`arm_vm_init()` 前）写入，而首个外部 bringup 变色为洋红 `XNU_CLOCK_RPMH`（`arm_vm_init`、timebase/console 之后）；两者之间无可用串口日志（`T-M1-PRE-03` 已证 `arm_vm_init` 后 TTBR0 低 VA 失效、无 `/pram` 时 paniclog 不落盘）。下一步建议按单变量立小实施卡，在该窗口内做最小早期屏幕阶段标记/日志出口（不新增 `daily` boot-arg、经 `tools/xnu-tree` 改原补丁并过 L3 CI）后单次 RAM 验证。
+4. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
 
 ## 当前验证基线与已知限制
 
