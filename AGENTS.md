@@ -52,6 +52,8 @@ docs/、status/                   docs/ 文档与任务卡（TASKS.md 为 tools/
 
 **分支策略**：`main` + 短生命周期特性分支；小步直接提交 `main` 或经 worktree 特性分支由主控合并（合入 `main` 前 `./tools/check` 必须通过）；不设长期 `dev` 分支。多会话并行开发使用独立 git worktree（默认位于仓库外 `../worktrees/<name>`，经 `tools/worktree add/check/remove` 管理，禁止强删脏 worktree 或未合并分支）：每个执行会话只做一个任务、只改本任务声明的文件与范围，**不直接改生成的 `docs/TASKS.md`、他人任务卡、`docs/STATUS.md` 或 `docs/SUBSYSTEMS.md`**；`docs/tasks/<Area>/<ID>.md` 是任务状态唯一来源，合并 `main` 后由主控更新源任务卡状态并运行 `python3 tools/tasks generate` 重新生成看板，以及由主控运行 `tools/evidence --write-subsystems-md` 刷新子系统状态块，主控同步维护 `docs/STATUS.md`；真机操作经 `tools/device` 全局文件锁（`/tmp/raphael-device.lock`）严格串行；`main` 合并与验收只由主控执行。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
 
+**多 Agent 并行模型分工与跨工具派单协议**：主控使用 `k3.2 flash`、子 Agent 执行任务使用 `DeepSeek V4.1 Flash`（OpenCode 内 `opencode-go/deepseek-v4.1-flash#high`）；跨工具（OpenCode / WorkBuddy）派单、worktree 隔离、状态归属与验收合并细则及可复制模板见 [`docs/AGENT-PARALLEL-PROTOCOL.md`](docs/AGENT-PARALLEL-PROTOCOL.md)。
+
 ---
 
 ## 3. 快速命令
