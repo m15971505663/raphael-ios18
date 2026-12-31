@@ -1865,6 +1865,47 @@ def _parse_ram_observe_options(args: argparse.Namespace, settings: Settings):
         raise DeviceError(str(exc), EXIT_USAGE) from exc
 
 
+def _load_device_queue_module():
+    import importlib.machinery
+    import importlib.util
+
+    lib_path = Path(__file__).resolve().parent / "lib" / "device_queue.py"
+    if not lib_path.is_file():
+        raise DeviceError(f"missing device queue helper: {lib_path}", EXIT_FAIL)
+    loader = importlib.machinery.SourceFileLoader(
+        "raphael_device_queue", str(lib_path)
+    )
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise DeviceError(f"cannot load device queue helper: {lib_path}", EXIT_FAIL)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def cmd_queue_run(args: argparse.Namespace) -> int:
+    """Run the allowlisted controlled queue worker (each job is a device subprocess).
+
+    Ignores --config/--device-lock on purpose: the runner never reads device
+    config and never passes those options to child device CLI subprocesses.
+    """
+    dq = _load_device_queue_module()
+    try:
+        summary = dq.run_queue(
+            repo_root=Path(args.root),
+            queue_dir=args.queue_dir,
+            max_jobs=args.max_jobs,
+            idle_timeout=args.idle_timeout,
+            poll_interval=args.poll_interval,
+            once=args.once,
+        )
+    except dq.QueueError as exc:
+        raise DeviceError(str(exc), exc.exit_code) from exc
+    print(json.dumps(summary, sort_keys=True))
+    return EXIT_OK
+
+
 def cmd_ram_boot(args: argparse.Namespace) -> int:
     settings = resolve_settings(args)
     obs_opts = _parse_ram_observe_options(args, settings)
@@ -2131,6 +2172,13 @@ def _device_needs_lock(args: argparse.Namespace) -> bool:
     """True when the invocation touches USB fastboot/SSH/UDP5140 state on host/device."""
     cmd = getattr(args, "command", None)
     if cmd in (None, "state"):
+        return False
+    if cmd == "queue-run":
+        # queue-run itself never opens USB/fastboot/UDP 5140: it only spawns
+        # [sys.executable, <root>/tools/device, ...] subprocesses, and each
+        # subcommand subprocess takes /tmp/raphael-device.lock itself. Holding
+        # the lock here would idle-occupy the device for the whole worker
+        # lifetime and deadlock the child waiting on its parent's lock.
         return False
     if getattr(args, "dry_run", False):
         return False
@@ -2486,6 +2534,44 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
     smoke_p.add_argument("--dry-run", action="store_true", help="plan only; no connection/writes")
     smoke_p.add_argument("--out", default=None, help="evidence output directory (default: <root>/artifacts/smoke/<profile>)")
     smoke_p.add_argument("--json", action="store_true", help="print JSON result")
+
+    queue_p = sub.add_parser(
+        "queue-run",
+        parents=[base],
+        help="run controlled allowlisted device RAM-boot queue worker",
+        description=(
+            "Poll <queue-dir>/inbox for atomic JSON job files and execute only "
+            "allowlisted read-only state or validated RAM-only ram-boot jobs via "
+            "separate tools/device subprocesses (each child takes the global "
+            "device lock itself). Never executes flash/erase/format/oem/fetch/"
+            "reboot/ssh/overlay or arbitrary commands. Exits on --once, "
+            "--max-jobs, --idle-timeout, or a <queue-dir>/STOP file."
+        ),
+    )
+    queue_p.add_argument("--queue-dir", required=True, help="queue root directory")
+    queue_p.add_argument(
+        "--max-jobs",
+        type=int,
+        default=8,
+        help="max jobs per worker run (1..64, default: 8)",
+    )
+    queue_p.add_argument(
+        "--idle-timeout",
+        type=float,
+        default=900.0,
+        help="idle wait seconds before exit (5..7200, default: 900)",
+    )
+    queue_p.add_argument(
+        "--poll-interval",
+        type=float,
+        default=1.0,
+        help="idle poll interval seconds (0.1..30, default: 1.0)",
+    )
+    queue_p.add_argument(
+        "--once",
+        action="store_true",
+        help="process currently available jobs then exit immediately",
+    )
     return parser
 
 
@@ -2524,6 +2610,8 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_reboot(args)
             if args.command == "smoke":
                 return cmd_smoke(args)
+            if args.command == "queue-run":
+                return cmd_queue_run(args)
             parser.error(f"unknown command: {args.command}")
             return EXIT_USAGE
 
