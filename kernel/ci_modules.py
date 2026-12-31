@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Compile enabled external driver modules into macOS kernel objects for CI.
 
-Reads boards/raphael/modules.toml and each enabled module's module.json via
+Compiles the module set of a single boot profile (daily/debug/recovery; default
+debug) from boards/raphael/modules.toml and each module's module.json via
 kernel/module_contract.py; no hard-coded module paths.
 """
 from __future__ import annotations
@@ -117,8 +118,9 @@ def build_objects(
     output_dir: Path,
     object_list: Path | None = None,
     cc_command: str | list[str] | None = None,
+    profile: str = "debug",
 ) -> list[Path]:
-    """Compile every enabled module source to an object; return object paths."""
+    """Compile every module source enabled in one profile; return object paths."""
     if MODULE_CONTRACT is None:
         raise CiBuildError("missing kernel/module_contract.py")
     root = root.resolve()
@@ -127,7 +129,10 @@ def build_objects(
         raise CiBuildError(
             "module validation failed:\n" + "\n".join(f"  {e}" for e in validation_errors)
         )
-    modules = MODULE_CONTRACT.enabled_module_specs(root)
+    try:
+        modules = MODULE_CONTRACT.enabled_module_specs(root, profile=profile)
+    except MODULE_CONTRACT.ModuleContractError as exc:
+        raise CiBuildError(str(exc)) from exc
     all_modules = {info.path: info for info in modules}
     if cc_command is None:
         base_cc = shlex.split(DEFAULT_CC)
@@ -209,11 +214,20 @@ def build_objects(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    build_p = sub.add_parser("build-objects", help="compile enabled module objects")
+    build_p = sub.add_parser(
+        "build-objects",
+        help="compile module objects for a single profile (default: debug)",
+    )
     build_p.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     build_p.add_argument("--output-dir", default="kernel-ci/objects")
     build_p.add_argument("--object-list", default=None)
     build_p.add_argument("--cc", default=DEFAULT_CC)
+    build_p.add_argument(
+        "--profile",
+        choices=("daily", "debug", "recovery"),
+        default="debug",
+        help="boot profile module list to compile (default: debug)",
+    )
     args = parser.parse_args(argv)
     if args.command != "build-objects":
         parser.error(f"unknown command: {args.command}")
@@ -222,7 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     object_list = Path(args.object_list) if args.object_list else None
     try:
         objects = build_objects(
-            root, output_dir, object_list=object_list, cc_command=args.cc
+            root,
+            output_dir,
+            object_list=object_list,
+            cc_command=args.cc,
+            profile=args.profile,
         )
     except CiBuildError as exc:
         print(f"ci modules: FAIL: {exc}", file=sys.stderr)

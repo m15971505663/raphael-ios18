@@ -57,6 +57,9 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
+| T-M3-PRE-02 | iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证 | doing | [卡片](tasks/M3/T-M3-PRE-02.md) | — |
+| T-M3-PRE-03 | B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块 | todo | [卡片](tasks/M3/T-M3-PRE-03.md) | T-FW-06 |
+| T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
 ---
 
@@ -70,7 +73,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：68）
+## 4. 已验收任务汇总（done：69）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -141,4 +144,5 @@
 | T-FW-03 | ram-boot 早期真机观测正式收编（--observe） | [卡片](tasks/engineering/T-FW-03.md) |
 | T-FW-04 | 修复 tools/evidence 证据契约并接入 CI 一致性门禁 | [卡片](tasks/engineering/T-FW-04.md) |
 | T-FW-05 | 任务/状态/子系统文档拆分与并行规则收口 | [卡片](tasks/engineering/T-FW-05.md) |
+| T-FW-06 | 外部驱动模块 CI 与 kernel-manifest 按单一启动 profile 构建（消除跨 profile 并集链接） | [卡片](tasks/engineering/T-FW-06.md) |
 | T-M3-PRE-01 | GPU（TurnipMetal / Adreno 640）主机侧架构与调度核心预研 | [卡片](tasks/M3/T-M3-PRE-01.md) |

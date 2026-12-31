@@ -94,9 +94,61 @@ jobs:
           set -euo pipefail
           python3 kernel/ci_modules.py build-objects \
             --root . \
+            --profile debug \
             --output-dir kernel-ci/objects \
             --object-list kernel-ci/external_objects.txt
           cat kernel-ci/external_objects.txt
+
+      - name: Build daily profile module objects (non-linked check)
+        run: |
+          set -euo pipefail
+          python3 kernel/ci_modules.py build-objects \
+            --root . \
+            --profile daily \
+            --output-dir kernel-ci/daily-objects \
+            --object-list kernel-ci/daily_external_objects.txt
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          root = Path(".").resolve()
+          config = tomllib.loads(
+              (root / "boards/raphael/modules.toml").read_text(encoding="utf-8")
+          )
+          expected = set(config["profiles"]["daily"])
+          daily_dir = (root / "kernel-ci/daily-objects").resolve()
+          list_path = root / "kernel-ci/daily_external_objects.txt"
+          entries = [
+              line.strip()
+              for line in list_path.read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ]
+          if not entries:
+              raise SystemExit("daily object list is empty")
+          modules = set()
+          for entry in entries:
+              obj = Path(entry)
+              if not obj.is_file():
+                  raise SystemExit(f"daily object missing: {entry}")
+              try:
+                  rel = obj.resolve().relative_to(daily_dir)
+              except ValueError:
+                  raise SystemExit(
+                      f"daily object is outside kernel-ci/daily-objects: {entry}"
+                  )
+              if len(rel.parts) < 2:
+                  raise SystemExit(f"daily object has no module directory prefix: {entry}")
+              modules.add(rel.parts[0].replace("__", "/"))
+          if modules != expected:
+              raise SystemExit(
+                  f"daily object module set mismatch: objects={sorted(modules)!r} "
+                  f"expected={sorted(expected)!r}"
+              )
+          print(
+              f"daily profile objects verified: {len(entries)} object(s), "
+              f"{len(modules)} module(s)"
+          )
+          PY
 
       - name: Build XNU with external module link hook
         working-directory: kernel-ci/dxb
@@ -121,6 +173,7 @@ jobs:
           cp kernel-ci/dxb/build/xnu.obj/kernel.release.raphael out/kernel.macho
           python3 kernel/manifest.py build \
             --root . \
+            --profile debug \
             --kernel out/kernel.macho \
             --objects-dir kernel-ci/objects \
             --output out/kernel-manifest.json \
@@ -132,7 +185,7 @@ jobs:
             --kernel-config "$KERNEL_CONFIG" \
             --arch "$ARCH_CONFIG" \
             --machine-config "$MACHINE_CONFIG"
-          python3 kernel/manifest.py validate out/kernel-manifest.json --root .
+          python3 kernel/manifest.py validate out/kernel-manifest.json --root . --profile debug
           cat out/kernel-manifest.json
 
       - name: Compress build log
