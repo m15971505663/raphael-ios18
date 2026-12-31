@@ -16,11 +16,13 @@ host_tests = [
   "drivers/soc/sm8150/charger-fg/tests/test_charger_fg.c",
   "tests/test_charger_fg.py",
   "tests/test_kernel_boot_glue.py",
+  "drivers/soc/sm8150/platform/tests/test_ram_guard.c",
+  "tests/test_ram_guard.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M1-16: validate SPMI PMIC arbiter v5 transport, GCC MMIO and RPMh RSC/TCS votes/PON/RTC on device; T-M2-16: validate PM8150B SMB5/FG gen4 status/ICL/FG reads and minimal charger input policy on device and implement the SPMI/VADC/IMA glue; charging curves/thermal policy remain M4"
+next_action = "T-M1-16: validate SPMI PMIC arbiter v5 transport, GCC MMIO and RPMh RSC/TCS votes/PON/RTC on device; T-M2-16: validate PM8150B SMB5/FG gen4 status/ICL/FG reads and minimal charger input policy on device and implement the SPMI/VADC/IMA glue; charging curves/thermal policy remain M4; T-M1-36: RAM auto-fastboot watchdog guard core is host-tested only and not in module.json sources, so wire it into the debug RAM boot chain before L3/L5 validation"
 limits = [
   "Real-device backends exist for SPMI PMIC arbiter v5 long extended reads/writes (mapped MMIO, APID map/owner, 1000 x 1us status poll, no interrupts; v1-v3/v7 rejected) and RPMh RSC/TCS (mapped GCC/RSC windows + cmd-db image, v2.7/v3.0 register maps, active trigger/completion poll with pinned 10 s timeout, sleep/wake slot management, no RSC IRQ handler)",
   "PON reset-type/spare-reason/PS_HOLD encodings are transcribed from pinned Linux sources but await on-device validation; IMEM magic and normal-restart spare clearing policy are not encoded",
@@ -30,4 +32,5 @@ limits = [
   "Charging curves, JEITA/thermal thresholds, step charging/termination, fuel-gauge battery profile/calibration, ESR/SOH, QNOVO, PM8150B v1/v2-specific SRAM/byte-order workarounds and vendor report_full smoothing are not encoded (M4/pending evidence); VADC USB_IN voltage/current scaling and FG IMA SRAM reads are pending",
   "clock/RPMh module covers only UFS/USB/CPU bring-up clocks plus RPMh CXO/CXO_A votes and generic vote/cmd-db helpers: no full clock tree, fractional MND dividers, DVFS/thermal, display/GPU/RF clocks, power domains, resets or device frequency validation",
   "All new backend/device behavior (arbiter version, APID/owner map, RSC version/TCS completion, GCC halt/rate, RTC/PON/SMB5/FG registers) is unverified on raphael until T-M1-16/T-M2-16",
+  "RAM-only auto-fastboot watchdog guard core (T-M1-36) is host-tested only (pure C11 with injected SPMI/MMIO callbacks reusing the power-policy bootloader plan and qcom-wdt sequence) but is not in any profile module.json sources or linked into any image; SPMI/PON/WDT hardware behavior and ABL PON spare 0x2 fastboot behavior await device validation",
 ]
