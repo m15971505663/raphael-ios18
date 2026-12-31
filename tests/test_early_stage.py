@@ -1257,7 +1257,6 @@ FORBIDDEN_RAPHAEL_DEFINES = (
     "PLATFORM_PANIC_LOG_DISABLED",
     "__ARM_COHERENT_IO__",
     "__ARM_IC_NOALIAS_ICACHE__",
-    "__ARM_16K_PG__",
     "__ARM64_PMAP_SUBPAGE_L1__",
     "__ARM_42BIT_PA_SPACE__",
     "__ARM_RANGE_TLBI__",
@@ -1321,6 +1320,7 @@ def validate_xnu_entry_patch(patch: str) -> list[str]:
             "NO_MONITOR": r"^\s*#\s*define\s+NO_MONITOR\s+1\s*$",
             "NO_ECORE": r"^\s*#\s*define\s+NO_ECORE\s+1\s*$",
             "__ARM_PAN_AVAILABLE__": r"^\s*#\s*define\s+__ARM_PAN_AVAILABLE__\s+1\s*$",
+            "__ARM_16K_PG__": r"^\s*#\s*define\s+__ARM_16K_PG__\s+1\s*$",
             "ARM_ARCH_TIMER": r"^\s*#\s*define\s+ARM_ARCH_TIMER\s*$",
             "__ARM_ARCH__": r"^\s*#\s*define\s+__ARM_ARCH__\s+8\s*$",
             "__ARM_VMSA__": r"^\s*#\s*define\s+__ARM_VMSA__\s+8\s*$",
@@ -1334,6 +1334,8 @@ def validate_xnu_entry_patch(patch: str) -> list[str]:
         for name in FORBIDDEN_RAPHAEL_DEFINES:
             if re.search(rf"^\s*#\s*define\s+{re.escape(name)}\b", code, re.M):
                 errors.append(f"RAPHAEL.h must not define {name}")
+        if not re.search(r"^\s*#\s*undef\s+__ARM64_PMAP_SUBPAGE_L1__\s*$", code, re.M):
+            errors.append("RAPHAEL.h must undef __ARM64_PMAP_SUBPAGE_L1__ for 16K L1-root pmap")
 
     # pexpert/pexpert/arm64/board_config.h
     bc = _patch_section(patch, "pexpert/pexpert/arm64/board_config.h")
@@ -1759,6 +1761,21 @@ class XnuEntryMarkerTest(unittest.TestCase):
             (
                 "RAPHAEL.h drops PAN",
                 "+#define __ARM_PAN_AVAILABLE__            1\n",
+                "",
+            ),
+            (
+                "RAPHAEL.h drops 16K page config",
+                "+#define __ARM_16K_PG__                   1\n",
+                "",
+            ),
+            (
+                "RAPHAEL.h enables 4K subpage L1",
+                "+#define __ARM_16K_PG__                   1\n",
+                "+#define __ARM_16K_PG__                   1\n+#define __ARM64_PMAP_SUBPAGE_L1__ 1\n",
+            ),
+            (
+                "RAPHAEL.h drops 16K subpage undef",
+                "+#undef  __ARM64_PMAP_SUBPAGE_L1__\n",
                 "",
             ),
             (

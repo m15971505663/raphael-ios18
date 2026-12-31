@@ -556,10 +556,10 @@ index aba5c0542c4bc6910661f473e5b306de2d07dd48..e6593d9be76ced2d4b7d28f4808fbeb1
  
 diff --git a/pexpert/pexpert/arm64/RAPHAEL.h b/pexpert/pexpert/arm64/RAPHAEL.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb4f5c5227040e3bd6c054c24ac78a9fe62486fd
+index 0000000000000000000000000000000000000000..0d56cf6e3d6f0a9c57c5f493feb35a84300ef4eb
 --- /dev/null
 +++ b/pexpert/pexpert/arm64/RAPHAEL.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,59 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
 +/*
 + * raphael-ios18 T-M1-35 bare-metal RAPHAEL (SM8150) machine header.
@@ -584,6 +584,14 @@ index 0000000000000000000000000000000000000000..fb4f5c5227040e3bd6c054c24ac78a9f
 + *     __ARM_COHERENT_IO__/__ARM_IC_NOALIAS_ICACHE__ are intentionally not
 + *     claimed: Qualcomm I/O is not fully coherent and the generic cache
 + *     maintenance paths perform the required dc/ic operations.
++ *   - __ARM_16K_PG__=1: pinned XNU MacOSX arm64 uses ARM_LARGE_MEMORY
++ *     (kernel link at -2TB, 41 significant pointer bits) and arm_init()
++ *     selects 16KB kernel pages for >1GB RAM; the 16KB granule gives
++ *     T1SZ_BOOT=17 (128TB kernel VA) and satisfies kalloc's
++ *     T1SZ_BOOT + 1 + VM_KERNEL_POINTER_SIGNIFICANT_BITS <= 64 assertion.
++ *     Cortex-A76/A55 support the 16KB translation granule.
++ *     __ARM64_PMAP_SUBPAGE_L1__ is left undefined (like VMAPPLE/Apple
++ *     MacOSX SoCs) so the native pmap uses the 16KB L1-root layout.
 + *   - __ARM_ARCH_8_2__=1 and the ARMv8.2 baseline are supplied by
 + *     makedefs/MakeInc.def MACHINE_FLAGS_ARM64_RAPHAEL together with
 + *     -mcpu=cortex-a76. The same flags pass -fno-ptrauth-calls,
@@ -601,6 +609,8 @@ index 0000000000000000000000000000000000000000..fb4f5c5227040e3bd6c054c24ac78a9f
 +#define NO_ECORE                         1
 +#define __ARM_PAN_AVAILABLE__            1
 +#define ARM_ARCH_TIMER
++#define __ARM_16K_PG__                   1
++#undef  __ARM64_PMAP_SUBPAGE_L1__
 +
 +#define __ARM_ARCH__                     8
 +#define __ARM_VMSA__                     8
