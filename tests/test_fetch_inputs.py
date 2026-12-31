@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.server
 import importlib.machinery
 import importlib.util
 import io
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -56,6 +59,57 @@ def _write_archive(path: Path, content: bytes) -> tuple[str, str, int]:
     )
 
 
+def _make_tar_gz(dest: Path, src: Path) -> bytes:
+    with tarfile.open(dest, "w:gz") as archive:
+        archive.add(src, arcname=src.name)
+    return dest.read_bytes()
+
+
+def _turnip_table(
+    *,
+    url: str | None = None,
+    sha: str | None = None,
+    size: int | str | None = None,
+) -> str:
+    lines = ["", "[turnipmetal]"]
+    if url is not None:
+        lines.append(f'archive_url = "{url}"')
+    if sha is not None:
+        lines.append(f'archive_sha256 = "{sha}"')
+    if size is not None:
+        lines.append(f"archive_size = {size}")
+    return "\n".join(lines) + "\n"
+
+
+@contextlib.contextmanager
+def _serve_archive_responses(responses: list[bytes]):
+    """Serve fixed HTTP 200 bodies from 127.0.0.1 and record request paths."""
+    recorded: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler API
+            recorded.append(self.path)
+            body = responses[min(len(recorded) - 1, len(responses) - 1)]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        yield f"http://{host}:{port}", recorded
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=10)
+
+
 def _write_pins(
     root: Path,
     *,
@@ -70,6 +124,7 @@ def _write_pins(
     pkg_sha: str,
     break_xnu_commit: bool = False,
     break_ldid_sha: bool = False,
+    turnip_table: str = "",
 ) -> Path:
     pins = root / "pins"
     pins.mkdir(parents=True, exist_ok=True)
@@ -133,6 +188,9 @@ commit = "{commit}"
 """,
         encoding="utf-8",
     )
+    if turnip_table:
+        with (pins / "gpu-userland.toml").open("a", encoding="utf-8") as fh:
+            fh.write(turnip_table)
     (pins / "tooling.toml").write_text(
         f"""schema_version = 1
 [ldid]
@@ -192,6 +250,31 @@ class FetchInputsTest(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = fetch_inputs.main(["--root", str(self.root), *args])
         return rc, out.getvalue(), err.getvalue()
+
+    def _rewrite_pins_with_turnip(self, turnip_table: str) -> None:
+        _write_pins(
+            self.root,
+            git_url=self.git_url,
+            commit=self.commit,
+            wpa_url=self.wpa[0],
+            wpa_sha=self.wpa[1],
+            ldid_url=self.ldid[0],
+            ldid_sha=self.ldid[1],
+            ldid_size=self.ldid[2],
+            pkg_url=self.pkg[0],
+            pkg_sha=self.pkg[1],
+            turnip_table=turnip_table,
+        )
+
+    def _make_turnip_payload(self) -> bytes:
+        src = self.root / "TurnipMetal" / "kernel"
+        src.mkdir(parents=True)
+        (src / "GpuMemory.cpp").write_text("// turnipmetal fixture\n", encoding="utf-8")
+        (src / "GpuSpace.cpp").write_text("// turnipmetal fixture 2\n", encoding="utf-8")
+        return _make_tar_gz(self.root / "turnipmetal.tar.gz", self.root / "TurnipMetal")
+
+    def _turnip_cache_path(self) -> Path:
+        return self.cache / "releases" / "TurnipMetal-fixture.tar.gz"
 
     def test_check_reports_all_missing_without_fetching(self) -> None:
         rc, out, err = self.run_cli()
@@ -316,6 +399,198 @@ class FetchInputsTest(unittest.TestCase):
         rc, out, err = self.run_cli("--fetch")
         self.assertEqual(rc, 1)
         self.assertIn("did not produce commit", err)
+
+    def test_turnipmetal_check_missing_does_not_open_network(self) -> None:
+        payload = self._make_turnip_payload()
+        sha = hashlib.sha256(payload).hexdigest()
+        with _serve_archive_responses([payload]) as (base, requests):
+            self._rewrite_pins_with_turnip(
+                _turnip_table(
+                    url=f"{base}/TurnipMetal-fixture.tar.gz",
+                    sha=sha,
+                    size=len(payload),
+                )
+            )
+            rc, out, err = self.run_cli("--check")
+            self.assertEqual(rc, 1)
+            self.assertIn("MISSING", out)
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", out)
+            self.assertEqual(err, "")
+            self.assertEqual(requests, [])
+            self.assertFalse(self.cache.exists())
+
+    def test_turnipmetal_fetch_populates_cache_then_check_passes(self) -> None:
+        payload = self._make_turnip_payload()
+        sha = hashlib.sha256(payload).hexdigest()
+        with _serve_archive_responses([payload]) as (base, requests):
+            self._rewrite_pins_with_turnip(
+                _turnip_table(
+                    url=f"{base}/TurnipMetal-fixture.tar.gz",
+                    sha=sha,
+                    size=len(payload),
+                )
+            )
+            rc, out, err = self.run_cli("--fetch")
+            self.assertEqual(rc, 0, msg=f"stdout={out}\nstderr={err}")
+            self.assertIn("fetch-inputs: OK", out)
+            self.assertEqual(len(requests), 1)
+            cached = self._turnip_cache_path()
+            self.assertTrue(cached.is_file())
+            self.assertEqual(cached.read_bytes(), payload)
+            self.assertEqual(list(cached.parent.glob("*.part*")), [])
+
+            rc, out, err = self.run_cli("--check")
+            self.assertEqual(rc, 0, msg=f"stdout={out}\nstderr={err}")
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", out)
+            self.assertNotIn("MISSING", out)
+            self.assertEqual(len(requests), 1)
+
+    def test_turnipmetal_bad_sha_fails_fetch_and_leaves_no_cache(self) -> None:
+        payload = self._make_turnip_payload()
+        bad_sha = hashlib.sha256(payload + b"tampered").hexdigest()
+        with _serve_archive_responses([payload]) as (base, requests):
+            self._rewrite_pins_with_turnip(
+                _turnip_table(
+                    url=f"{base}/TurnipMetal-fixture.tar.gz",
+                    sha=bad_sha,
+                    size=len(payload),
+                )
+            )
+            rc, out, err = self.run_cli("--fetch")
+            self.assertEqual(rc, 1)
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", err)
+            self.assertIn("downloaded sha256 check failed", err)
+            self.assertEqual(len(requests), 1)
+            cached = self._turnip_cache_path()
+            self.assertFalse(cached.exists())
+            self.assertEqual(list(cached.parent.glob("*.part*")), [])
+
+            rc, out, err = self.run_cli("--check")
+            self.assertEqual(rc, 1)
+            self.assertIn("MISSING", out)
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", out)
+
+    def test_turnipmetal_bad_sha_does_not_replace_existing_cache(self) -> None:
+        payload = self._make_turnip_payload()
+        good_sha = hashlib.sha256(payload).hexdigest()
+        bad_sha = hashlib.sha256(payload + b"tampered").hexdigest()
+        with _serve_archive_responses([payload]) as (base, requests):
+            url = f"{base}/TurnipMetal-fixture.tar.gz"
+            self._rewrite_pins_with_turnip(
+                _turnip_table(url=url, sha=good_sha, size=len(payload))
+            )
+            rc, out, err = self.run_cli("--fetch")
+            self.assertEqual(rc, 0, msg=f"stdout={out}\nstderr={err}")
+            cached = self._turnip_cache_path()
+            self.assertEqual(cached.read_bytes(), payload)
+
+            self._rewrite_pins_with_turnip(
+                _turnip_table(url=url, sha=bad_sha, size=len(payload))
+            )
+            rc, out, err = self.run_cli("--fetch")
+            self.assertEqual(rc, 1)
+            self.assertIn("downloaded sha256 check failed", err)
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", err)
+            self.assertEqual(cached.read_bytes(), payload)
+            self.assertEqual(list(cached.parent.glob("*.part*")), [])
+            self.assertEqual(len(requests), 2)
+
+            rc, out, err = self.run_cli("--check")
+            self.assertEqual(rc, 1)
+            self.assertIn("MISMATCH", out)
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", out)
+
+    def test_turnipmetal_bad_size_fails_fetch(self) -> None:
+        payload = self._make_turnip_payload()
+        sha = hashlib.sha256(payload).hexdigest()
+        bad_size = len(payload) + 1
+        with _serve_archive_responses([payload]) as (base, requests):
+            self._rewrite_pins_with_turnip(
+                _turnip_table(
+                    url=f"{base}/TurnipMetal-fixture.tar.gz",
+                    sha=sha,
+                    size=bad_size,
+                )
+            )
+            rc, out, err = self.run_cli("--fetch")
+            self.assertEqual(rc, 1)
+            self.assertIn(
+                f"downloaded size {len(payload)} != expected {bad_size}", err
+            )
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", err)
+            self.assertEqual(len(requests), 1)
+            cached = self._turnip_cache_path()
+            self.assertFalse(cached.exists())
+            self.assertEqual(list(cached.parent.glob("*.part*")), [])
+
+    def test_turnipmetal_truncated_download_fails_then_retry_succeeds(self) -> None:
+        payload = self._make_turnip_payload()
+        self.assertGreater(len(payload), 8)
+        truncated = payload[:-8]
+        sha = hashlib.sha256(payload).hexdigest()
+        with _serve_archive_responses([truncated, payload]) as (base, requests):
+            self._rewrite_pins_with_turnip(
+                _turnip_table(
+                    url=f"{base}/TurnipMetal-fixture.tar.gz",
+                    sha=sha,
+                    size=len(payload),
+                )
+            )
+            rc, out, err = self.run_cli("--fetch")
+            self.assertEqual(rc, 1)
+            self.assertIn(
+                f"downloaded size {len(truncated)} != expected {len(payload)}",
+                err,
+            )
+            cached = self._turnip_cache_path()
+            self.assertFalse(cached.exists())
+            self.assertEqual(list(cached.parent.glob("*.part*")), [])
+
+            rc, out, err = self.run_cli("--fetch")
+            self.assertEqual(rc, 0, msg=f"stdout={out}\nstderr={err}")
+            self.assertEqual(len(requests), 2)
+            self.assertEqual(cached.read_bytes(), payload)
+            self.assertEqual(list(cached.parent.glob("*.part*")), [])
+
+            rc, out, err = self.run_cli("--check")
+            self.assertEqual(rc, 0, msg=f"stdout={out}\nstderr={err}")
+            self.assertIn("pins/gpu-userland.toml:turnipmetal", out)
+
+    def test_turnipmetal_bad_config_reports_errors_without_network(self) -> None:
+        payload = self._make_turnip_payload()
+        sha = hashlib.sha256(payload).hexdigest()
+        with _serve_archive_responses([payload]) as (base, requests):
+            url = f"{base}/TurnipMetal-fixture.tar.gz"
+            cases = (
+                (
+                    "missing archive_url",
+                    _turnip_table(sha=sha, size=len(payload)),
+                    "pins/gpu-userland.toml:turnipmetal: missing or empty url",
+                ),
+                (
+                    "missing archive_sha256",
+                    _turnip_table(url=url, size=len(payload)),
+                    "pins/gpu-userland.toml:turnipmetal: sha256 must be a 64-char lowercase hex digest",
+                ),
+                (
+                    "non-positive archive_size",
+                    _turnip_table(url=url, sha=sha, size=0),
+                    "pins/gpu-userland.toml:turnipmetal: size must be a positive integer",
+                ),
+                (
+                    "non-integer archive_size",
+                    _turnip_table(url=url, sha=sha, size='"big"'),
+                    "pins/gpu-userland.toml:turnipmetal: size must be a positive integer",
+                ),
+            )
+            for name, table, needle in cases:
+                with self.subTest(case=name):
+                    self._rewrite_pins_with_turnip(table)
+                    rc, out, err = self.run_cli("--fetch")
+                    self.assertEqual(rc, 1)
+                    self.assertIn(needle, err)
+                    self.assertEqual(requests, [])
+                    self.assertFalse(self._turnip_cache_path().exists())
 
     @unittest.skipUnless(hasattr(fetch_inputs, "run"), "implementation missing")
     def test_check_mode_does_not_open_network_urls(self) -> None:
