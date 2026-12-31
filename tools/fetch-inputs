@@ -296,6 +296,19 @@ def collect_items(root: Path, pins_dir: Path) -> tuple[list[Item], list[str]]:
         where = "pins/gpu-userland.toml"
         _add_git_item(items, errors, where, data, "mesa", ref_key="tag")
         _add_git_item(items, errors, where, data, "llvm", ref_key="tag")
+        table = data.get("turnipmetal")
+        if "turnipmetal" in data and not isinstance(table, dict):
+            errors.append(f"{where}: [turnipmetal] must be a table")
+        if isinstance(table, dict):
+            _add_archive_item(
+                items,
+                errors,
+                where,
+                "turnipmetal",
+                url=table.get("archive_url"),
+                sha256=table.get("archive_sha256"),
+                size=table.get("archive_size"),
+            )
 
     data = loaded.get("tooling.toml")
     if data is not None:

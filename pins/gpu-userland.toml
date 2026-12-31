@@ -75,4 +75,4 @@ import_candidates = [
   "kernel/ArmSmmu4K/",
 ]
 verified_with = "curl download of archive_url + sha256sum/size check 2026-12-31; GitHub commits API sha c84ebbe5011923757825a0e3c980fcba08983913; diff -r extracted tree vs reviewed snapshot"
-fetch_note = "tools/fetch-inputs currently auto-fetches [mesa] and [llvm] only; B1 vendor tasks must download archive_url into a temporary directory and verify archive_sha256/archive_size before copying selected files."
+fetch_note = "tools/fetch-inputs --check/--fetch now caches the TurnipMetal archive from archive_url and verifies archive_sha256 plus archive_size; B1 vendor tasks must still record Origin/ORIGIN.toml and SPDX for selected MIT/BSD files per ADR-0004."
