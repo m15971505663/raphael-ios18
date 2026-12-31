@@ -599,6 +599,61 @@ class XnuTreeTest(unittest.TestCase):
             self.assertIn("SPDX-License-Identifier: APSL-2.0", license_text)
         self.assertTrue((ROOT / "kernel" / "patches" / "README.md").is_file())
 
+    def test_concurrent_syncs_sharing_cache_serialize_fetch_and_checkout(self) -> None:
+        """Catches: races on shared bare caches or shared dxb mutable checkout."""
+        import threading
+
+        for round_idx in range(2):
+            cache_dir = self.fx.root / "research" / "shared-xnu-cache"
+            barrier = threading.Barrier(2)
+            results = {}
+            errors = {}
+            lock = threading.Lock()
+
+            def worker(idx: int) -> None:
+                tree = self.fx.root / f"concurrent-xnu-{round_idx}-{idx}"
+                try:
+                    barrier.wait(timeout=10)
+                    res = xnu_tree.sync_tree(
+                        self.fx.root, tree, cache_dir=cache_dir
+                    )
+                    with lock:
+                        results[idx] = (tree, res)
+                except Exception as exc:  # noqa: BLE001
+                    with lock:
+                        errors[idx] = f"{type(exc).__name__}: {exc}"
+
+            threads = [
+                threading.Thread(target=worker, args=(i,)) for i in range(2)
+            ]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=60)
+            self.assertEqual(errors, {})
+            self.assertEqual(len(results), 2)
+            dxb_paths = []
+            for idx, (tree, res) in results.items():
+                self.assertEqual(res.xnu_commit, self.fx.base)
+                self.assertEqual(res.dxb_commit, self.fx.dxb)
+                self.assertEqual(
+                    _git(tree, "rev-parse", "refs/xnu-tree/baseline").stdout.strip(),
+                    self.fx.base,
+                )
+                self.assertEqual(
+                    _git(tree, "status", "--porcelain").stdout, ""
+                )
+                dxb_paths.append(res.dxb_checkout)
+            # Both syncs share the cache's dxb checkout directory and both
+            # leave it clean at the pinned commit despite starting together.
+            self.assertEqual(dxb_paths[0], dxb_paths[1])
+            self.assertEqual(
+                _git(dxb_paths[0], "rev-parse", "HEAD").stdout.strip(), self.fx.dxb
+            )
+            self.assertEqual(
+                _git(dxb_paths[0], "status", "--porcelain").stdout, ""
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -331,5 +331,182 @@ class FetchInputsTest(unittest.TestCase):
         self.assertNotIn("download failed", err)
 
 
+class ConcurrentCacheSafetyTest(unittest.TestCase):
+    """Catches shared-cache temp file and bare git fetch races across worktrees."""
+
+    def _run_threads(self, target, count: int) -> list:
+        import threading
+
+        barrier = threading.Barrier(count)
+        results = []
+        errors = []
+        lock = threading.Lock()
+
+        def wrapper(idx: int):
+            try:
+                barrier.wait(timeout=10)
+                res = target(idx)
+                with lock:
+                    results.append((idx, res))
+            except Exception as exc:  # noqa: BLE001
+                with lock:
+                    errors.append((idx, f"{type(exc).__name__}: {exc}"))
+
+        threads = [
+            threading.Thread(target=wrapper, args=(i,), name=("fast" if i == 0 else f"slow-{i}"))
+            for i in range(count)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        for t in threads:
+            self.assertFalse(t.is_alive(), "concurrent worker thread hung")
+        self.assertEqual(errors, [])
+        return [res for _, res in sorted(results, key=lambda r: r[0])]
+
+    def _interleave_urlopen(self, payload: bytes, fast_replaced, real_replace):
+        import threading
+
+        class _SyncResp:
+            def __init__(self):
+                self._data = payload
+                self._pos = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, n=-1):
+                if self._pos == 0:
+                    # First read: deliver all but last byte so both threads
+                    # are mid-download simultaneously.
+                    end = len(self._data) - 1
+                    chunk = self._data[:end]
+                    self._pos = end
+                    return chunk
+                if self._pos < len(self._data):
+                    if threading.current_thread().name != "fast":
+                        # Slow threads finish only after fast has replaced its
+                        # temp into place (deterministic old-.part failure).
+                        fast_replaced.wait(timeout=10)
+                    end = len(self._data)
+                    chunk = self._data[self._pos : end]
+                    self._pos = end
+                    return chunk
+                return b""
+
+        def fake_urlopen(req, timeout=None):
+            return _SyncResp()
+
+        def tracking_replace(src, dst):
+            real_replace(src, dst)
+            if threading.current_thread().name == "fast":
+                fast_replaced.set()
+
+        return fake_urlopen, tracking_replace
+
+    def test_fetch_inputs_archive_concurrent_downloads_no_part_collision(self):
+        import os as os_mod
+        import threading
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_root = root / "cache"
+            payload = (bytes(range(256)) * 8)
+            sha = hashlib.sha256(payload).hexdigest()
+            item = fetch_inputs.Item(
+                kind="archive",
+                id="test-pkg",
+                url="https://example.invalid/pkg.tar",
+                cache_rel="releases/pkg.tar",
+                sha256=sha,
+                size=len(payload),
+            )
+            fast_replaced = threading.Event()
+            real_replace = os_mod.replace
+            fake_urlopen, tracking_replace = self._interleave_urlopen(
+                payload, fast_replaced, real_replace
+            )
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch(
+                "os.replace", side_effect=tracking_replace
+            ):
+                results = self._run_threads(
+                    lambda idx: fetch_inputs._fetch_archive(root, cache_root, item), 3
+                )
+            self.assertEqual(results, [None, None, None])
+            final = cache_root / "releases" / "pkg.tar"
+            self.assertTrue(final.is_file())
+            self.assertEqual(hashlib.sha256(final.read_bytes()).hexdigest(), sha)
+            leftovers = list(final.parent.glob("*.part*"))
+            self.assertEqual(leftovers, [])
+
+    def test_hfs_setup_obtain_archive_concurrent_downloads_no_part_collision(self):
+        import os as os_mod
+        import threading
+        from unittest import mock
+
+        hfs_path = ROOT / "kernel" / "setup" / "10-stage-hfs-source.py"
+        loader = importlib.machinery.SourceFileLoader("hfs_setup_concurrency", str(hfs_path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        hfs_mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(hfs_mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload = b"HFS-SOURCE-FIXTURE" * 300
+            sha = hashlib.sha256(payload).hexdigest()
+            pin = {
+                "archive_url": "https://example.invalid/hfs.tar.xz",
+                "commit": "a" * 40,
+                "size": len(payload),
+                "tarball_sha256": sha,
+            }
+            fast_replaced = threading.Event()
+            real_replace = os_mod.replace
+            fake_urlopen, tracking_replace = self._interleave_urlopen(
+                payload, fast_replaced, real_replace
+            )
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch(
+                "os.replace", side_effect=tracking_replace
+            ):
+                results = self._run_threads(
+                    lambda idx: hfs_mod._obtain_archive(root, pin), 3
+                )
+            self.assertEqual(len(results), 3)
+            expected_path = root / "research" / "inputs" / "releases" / pin["archive_url"].rsplit("/", 1)[-1]
+            for r in results:
+                self.assertEqual(r, expected_path)
+                self.assertEqual(hashlib.sha256(r.read_bytes()).hexdigest(), sha)
+            leftovers = list((root / "research" / "inputs" / "releases").glob("*.part*"))
+            self.assertEqual(leftovers, [])
+
+    def test_fetch_git_concurrent_threads_share_bare_cache_safely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            upstream = root / "upstream"
+            commit = _make_git_repo(upstream, "git-cache-fixture\n")
+            cache_root = root / "cache"
+            item = fetch_inputs.Item(
+                kind="git",
+                id="test-git",
+                url=str(upstream),
+                cache_rel="git/test.git",
+                commit=commit,
+                ref="HEAD",
+            )
+            results = self._run_threads(
+                lambda idx: fetch_inputs._fetch_git(root, cache_root, item), 4
+            )
+            self.assertEqual(results, [None, None, None, None])
+            bare = cache_root / "git" / "test.git"
+            self.assertTrue(fetch_inputs._git_commit_present(bare, commit))
+            self.assertTrue((cache_root / "git" / "test.git.fetch.lock").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

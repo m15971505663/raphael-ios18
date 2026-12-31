@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -112,11 +113,20 @@ class DeviceToolTest(unittest.TestCase):
         self.bin.mkdir()
         self._write_mock("fastboot", MOCK_FASTBOOT)
         self._write_mock("ssh", MOCK_SSH)
-        self.env = {"PATH": str(self.bin)}
+        self.env = {
+            "PATH": str(self.bin),
+            "RAPHAEL_DEVICE_LOCK_PATH": str(self.root / "test-device.lock"),
+        }
+        self._env_patcher = unittest.mock.patch.dict(
+            os.environ,
+            {"RAPHAEL_DEVICE_LOCK_PATH": str(self.root / "test-device.lock")},
+        )
+        self._env_patcher.start()
         self.key = self.root / "fixture-identity"
         self.key.write_text("fixture dummy identity file\n", encoding="utf-8")
 
     def tearDown(self) -> None:
+        self._env_patcher.stop()
         self.tmp.cleanup()
 
     def _write_mock(self, name: str, body: str) -> Path:

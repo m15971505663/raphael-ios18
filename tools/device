@@ -66,6 +66,11 @@ ENV_WIFI_TARGET = "RAPHAEL_DEVICE_WIFI_TARGET"
 ENV_IDENTITY = "RAPHAEL_DEVICE_SSH_IDENTITY"
 ENV_BACKUP_REFERENCE = "RAPHAEL_DEVICE_BACKUP_REFERENCE"
 ENV_ROLLBACK_INDEX = "RAPHAEL_DEVICE_ROLLBACK_INDEX"
+ENV_DEVICE_LOCK_PATH = "RAPHAEL_DEVICE_LOCK_PATH"
+ENV_TASK_ID = "RAPHAEL_TASK_ID"
+# Global per-host lock outside any repository so all git worktrees contend on
+# the same inode. Tests override via --device-lock / RAPHAEL_DEVICE_LOCK_PATH.
+DEFAULT_DEVICE_LOCK_PATH = Path("/tmp/raphael-device.lock")
 
 UNIMPLEMENTED_COMMANDS = (
     "flash-boot",
@@ -1994,6 +1999,27 @@ def cmd_ram_boot(args: argparse.Namespace) -> int:
     return EXIT_OK if result["ok"] else EXIT_FAIL
 
 
+def _add_lock_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--device-lock",
+        default=None,
+        help=(
+            "cross-worktree device lock file path "
+            f"(default: {ENV_DEVICE_LOCK_PATH} or {DEFAULT_DEVICE_LOCK_PATH})"
+        ),
+    )
+    parser.add_argument(
+        "--wait-lock",
+        type=float,
+        default=0.0,
+        help=(
+            "max seconds to wait for a busy device lock before failing "
+            "(default: 0 = fail immediately; only affects lock acquisition, "
+            "never hardware retries)"
+        ),
+    )
+
+
 def _common_base_parser(default_root: Path) -> argparse.ArgumentParser:
     base = argparse.ArgumentParser(add_help=False)
     base.add_argument("--root", default=str(default_root), help="repository root")
@@ -2002,7 +2028,52 @@ def _common_base_parser(default_root: Path) -> argparse.ArgumentParser:
         default=None,
         help=f"local TOML config path (or {ENV_CONFIG})",
     )
+    _add_lock_options(base)
     return base
+
+
+def _device_needs_lock(args: argparse.Namespace) -> bool:
+    """True when the invocation touches USB fastboot/SSH/UDP5140 state on host/device."""
+    cmd = getattr(args, "command", None)
+    if cmd in (None, "state"):
+        return False
+    if getattr(args, "dry_run", False):
+        return False
+    if cmd == "overlay":
+        return getattr(args, "via", None) != "local"
+    if cmd == "smoke":
+        return bool(getattr(args, "via_ssh", False))
+    # preflight runs fastboot getvar (claims USB), logs binds UDP 5140, and
+    # ssh/shot/reboot/ram-boot issue remote commands or boot the device.
+    return True
+
+
+def _resolve_device_lock_path(args: argparse.Namespace) -> Path:
+    raw = (
+        getattr(args, "device_lock", None)
+        or os.environ.get(ENV_DEVICE_LOCK_PATH, "").strip()
+    )
+    path = Path(raw) if raw else DEFAULT_DEVICE_LOCK_PATH
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return path
+
+
+def _load_file_lock_module():
+    import importlib.machinery
+    import importlib.util
+
+    lib_path = Path(__file__).resolve().parent / "lib" / "file_lock.py"
+    if not lib_path.is_file():
+        raise DeviceError(f"missing file lock helper: {lib_path}", EXIT_FAIL)
+    loader = importlib.machinery.SourceFileLoader("raphael_device_file_lock", str(lib_path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise DeviceError(f"cannot load file lock helper: {lib_path}", EXIT_FAIL)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
 
 
 def _ssh_parser() -> argparse.ArgumentParser:
@@ -2193,6 +2264,7 @@ def build_parser(default_root: Path) -> argparse.ArgumentParser:
     overlay_p.add_argument("--dry-run", action="store_true", help="validate/plan only; no connection, no changes")
     overlay_p.add_argument("--confirm", action="store_true", help="explicit confirmation for write actions (install/rollback)")
     overlay_p.add_argument("--json", action="store_true", help="print JSON result")
+    _add_lock_options(overlay_p)
     overlay_p.add_argument("overlay_action", choices=("install", "verify", "rollback"), help="overlay transaction action")
     overlay_p.add_argument("--package", default=None, help="built runtime output dir or runtime.tar (install/verify)")
     overlay_p.add_argument("--version", default=None, help="expected manifest version (install) or backup version (rollback)")
@@ -2263,29 +2335,74 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return EXIT_USAGE
     try:
-        if args.command == "state":
-            return cmd_state(args)
-        if args.command == "preflight":
-            return cmd_preflight(args)
-        if args.command == "ram-boot":
-            return cmd_ram_boot(args)
-        if args.command == "logs":
-            return cmd_logs(args)
-        if args.command == "ssh":
-            return cmd_ssh(args)
-        if args.command == "overlay":
-            return cmd_overlay(args)
-        if args.command == "shot":
-            return cmd_shot(args)
-        if args.command == "reboot":
-            return cmd_reboot(args)
-        if args.command == "smoke":
-            return cmd_smoke(args)
-        parser.error(f"unknown command: {args.command}")
-        return EXIT_USAGE
+        def _dispatch() -> int:
+            if args.command == "state":
+                return cmd_state(args)
+            if args.command == "preflight":
+                return cmd_preflight(args)
+            if args.command == "ram-boot":
+                return cmd_ram_boot(args)
+            if args.command == "logs":
+                return cmd_logs(args)
+            if args.command == "ssh":
+                return cmd_ssh(args)
+            if args.command == "overlay":
+                return cmd_overlay(args)
+            if args.command == "shot":
+                return cmd_shot(args)
+            if args.command == "reboot":
+                return cmd_reboot(args)
+            if args.command == "smoke":
+                return cmd_smoke(args)
+            parser.error(f"unknown command: {args.command}")
+            return EXIT_USAGE
+
+        if not _device_needs_lock(args):
+            return _dispatch()
+
+        fl = _load_file_lock_module()
+        wait_lock = float(getattr(args, "wait_lock", 0.0) or 0.0)
+        lock_path = _resolve_device_lock_path(args)
+        metadata = {
+            "kind": "raphael-device",
+            "command": str(args.command),
+            "worktree": str(Path.cwd()),
+        }
+        task_id = os.environ.get(ENV_TASK_ID, "").strip()
+        if task_id:
+            metadata["task"] = task_id[:64]
+        try:
+            with fl.exclusive_file_lock(
+                lock_path,
+                wait_s=wait_lock,
+                metadata=metadata,
+                label=f"device lock ({lock_path})",
+            ):
+                return _dispatch()
+        except fl.LockBusyError as exc:
+            msg = f"{exc}; use --wait-lock <seconds> to queue briefly or wait for the owning session to finish"
+            if getattr(args, "json", False):
+                print(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "command": args.command,
+                            "lock_busy": True,
+                            "lock_path": str(lock_path),
+                            "error": msg,
+                            "holder": exc.holder,
+                        },
+                        sort_keys=True,
+                    )
+                )
+            print(f"device: lock busy: {msg}", file=sys.stderr)
+            return EXIT_FAIL
     except DeviceError as exc:
         print(f"device: {exc}", file=sys.stderr)
         return exc.exit_code
+    except ValueError as exc:
+        print(f"device: invalid lock argument: {exc}", file=sys.stderr)
+        return EXIT_USAGE
 
 
 if __name__ == "__main__":

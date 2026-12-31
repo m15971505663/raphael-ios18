@@ -46,7 +46,7 @@ docs/、status/                   文档与生成状态
 
 当前仓库处于 **M0 工程底座**阶段（全新空骨架，无历史代码）。所有新代码一律按 `docs/ARCHITECTURE.md` 的目标结构落位。
 
-**分支策略**：`main` + 特性分支；小步直接提交 `main`（提交前 `./tools/check` 必须通过），较大改动开短生命周期特性分支后合并；不设长期 `dev` 分支。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
+**分支策略**：`main` + 短生命周期特性分支；小步直接提交 `main` 或经 worktree 特性分支由主控合并（合入 `main` 前 `./tools/check` 必须通过）；不设长期 `dev` 分支。多会话并行开发使用独立 git worktree（默认位于仓库外 `../worktrees/<name>`，经 `tools/worktree add/check/remove` 管理，禁止强删脏 worktree 或未合并分支）：每个执行会话只做一个任务、只改本任务声明的文件与任务卡，**不直接改 `docs/TASKS.md` 状态/`docs/STATUS.md`/`docs/SUBSYSTEMS.md`**（由主控维护）；真机操作经 `tools/device` 全局文件锁（`/tmp/raphael-device.lock`）严格串行；`main` 合并与验收只由主控执行。旧迁移仓 `../UniXNU-raphael-next` 已加 `DEPRECATED.md` 并打 `archive-20261228` tag 归档（本地无远端）；旧主仓 `../UniXNU-raphael-iOS18-K20Pro` 保留作当前手机系统救砖来源。
 
 ---
 
@@ -54,9 +54,10 @@ docs/、status/                   文档与生成状态
 
 ```sh
 # 当前真实入口：
-./tools/check          # 静态规则/schema/敏感内容 + 主机测试（秒级，提交前必跑）
+./tools/check          # 静态规则/schema/敏感内容 + 并行主机测试（约 30–40s，--jobs/-j 可调，提交前必跑）
 ./tools/inputs         # 校验 gitignored 的私有输入与本机 lock 文件
 ./tools/preflight      # 主机工具链/QEMU/KVM/Docker/磁盘检查
+./tools/worktree add|check|list|remove   # worktree 创建/私有输入只读共享/安全移除
 
 # 目标统一入口（待实现，落地后使用）：
 tools/xnu-tree sync|verify|export <dir>
@@ -123,6 +124,7 @@ L0 `tools/check` 校验 → L1 主机测试 → L2 `xnu-tree verify` → L3 内�
 
 ### 设备规则
 
+- **设备串行靠锁强制**：`tools/device` 的触机/占用通道子命令（`preflight`/`ram-boot`/`logs`/`ssh`/`shot`/`reboot`/`smoke --via-ssh`/`overlay --via ssh`）自动获取跨 worktree 排他文件锁（默认 `/tmp/raphael-device.lock`，`--device-lock` 或 `RAPHAEL_DEVICE_LOCK_PATH` 覆盖；`--wait-lock <秒>` 可指定有界等待，默认 0 立即失败并报持有者 pid）；多 Agent 场景下**禁止绕过 `tools/device` 直接裸跑 `fastboot boot`/`fastboot flash` 或手写临时脚本同时占用手机/UDP 5140**（手动救砖除外）。写闪存仍需用户显式确认。
 - **默认只做只读采集与 RAM 启动**（`tools/device state/preflight/ram-boot/smoke`）；任何写手机闪存的操作必须先获得用户明确确认。
 - 优先 `fastboot boot` 临时启动验证；持久刷 `boot` / 安装 overlay 前必须有：可用回退镜像、关键分区备份引用、发布 manifest、用户确认。
 - 强制禁止：`fastboot oem lock`、`fastboot fetch`；`fastboot getvar all` 重定向到文件不要接管道；命令挂死杀 fastboot 进程并让用户长按电源+音量下 10–15 s 重进 fastboot。

@@ -135,7 +135,13 @@ def _obtain_archive(root: Path, pin: dict) -> Path:
         return cache
 
     cache.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache.with_name(cache.name + ".part")
+    # Unique per-process temp name so concurrent worktrees sharing the same
+    # research/inputs cache never interleave writes into one .part file.
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=cache.name + ".part.", dir=str(cache.parent)
+    )
+    os.close(fd)
+    tmp = Path(tmp_name)
     request = urllib.request.Request(
         archive_url,
         headers={"User-Agent": "raphael-ios18-hfs-setup/1"},

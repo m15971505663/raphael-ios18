@@ -7,9 +7,48 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import sys
 import tomllib
 from pathlib import Path
+
+SHARED_ROOT_FILE_REL = "artifacts/raphael-worktree.json"
+
+
+def shared_root_for(root: Path) -> Path | None:
+    """Return the main checkout path recorded by tools/worktree bootstrap."""
+    marker = root / SHARED_ROOT_FILE_REL
+    try:
+        if not marker.is_file():
+            return None
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        raw = data.get("shared_root")
+        if not isinstance(raw, str) or not raw:
+            return None
+        shared = Path(raw).resolve()
+        return shared if shared.is_dir() else None
+    except (OSError, ValueError):
+        return None
+
+
+def resolve_lock_path(root: Path, rel: str) -> Path:
+    """Resolve a lock entry path: worktree-local first, else main checkout path.
+
+    Lock contents (including relative strings such as inputs/... or
+    ../<backup>/...) are never rewritten. Fallback resolves rel identically to
+    how the main checkout resolves it (<shared_root>/<rel>), read-only.
+    """
+    local = root / rel
+    if local.exists():
+        return local
+    shared = shared_root_for(root)
+    if shared is not None and shared != root.resolve():
+        candidate = shared / rel
+        if candidate.exists():
+            return candidate
+    return local
 
 
 def sha256_file(path: Path) -> str:
@@ -20,20 +59,29 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def verify_file(root: Path, rel: str, size: int | None, digest: str) -> list[str]:
+def verify_file(
+    root: Path,
+    rel: str,
+    size: int | None,
+    digest: str,
+    hash_files: bool = True,
+) -> list[str]:
     errors: list[str] = []
-    path = root / rel
+    path = resolve_lock_path(root, rel)
     if not path.is_file():
         return [f"missing file: {rel}"]
     if size is not None and path.stat().st_size != size:
         errors.append(f"size mismatch: {rel} (got {path.stat().st_size}, expected {size})")
-    actual = sha256_file(path)
-    if actual != digest.lower():
-        errors.append(f"sha256 mismatch: {rel}")
+    if hash_files:
+        actual = sha256_file(path)
+        if actual != digest.lower():
+            errors.append(f"sha256 mismatch: {rel}")
     return errors
 
 
-def verify_lock(root: Path, lock_path: Path) -> tuple[int, list[str]]:
+def verify_lock(
+    root: Path, lock_path: Path, hash_files: bool = True
+) -> tuple[int, list[str]]:
     errors: list[str] = []
     data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
     checked = 0
@@ -49,14 +97,14 @@ def verify_lock(root: Path, lock_path: Path) -> tuple[int, list[str]]:
             errors.append(f"invalid [[file]] entry: {entry!r}")
             continue
         size = entry.get("size")
-        errors.extend(verify_file(root, rel, size, digest))
+        errors.extend(verify_file(root, rel, size, digest, hash_files=hash_files))
         checked += 1
 
     d22 = data.get("apple", {}).get("d22ap", {})
     for key, field in (("im4p", "im4p_sha256"), ("adt", "adt_sha256")):
         rel, digest = d22.get(key), d22.get(field)
         if rel and digest:
-            errors.extend(verify_file(root, rel, None, digest))
+            errors.extend(verify_file(root, rel, None, digest, hash_files=hash_files))
             checked += 1
         elif d22:
             errors.append(f"apple.d22ap missing {key}/{field}")
@@ -66,7 +114,7 @@ def verify_lock(root: Path, lock_path: Path) -> tuple[int, list[str]]:
         rel, digest = ios.get("ipsw"), ios.get("sha256")
         size = ios.get("size")
         if rel and digest:
-            errors.extend(verify_file(root, rel, size, digest))
+            errors.extend(verify_file(root, rel, size, digest, hash_files=hash_files))
             checked += 1
         else:
             errors.append("apple.ios1878 missing ipsw/sha256")
@@ -76,7 +124,9 @@ def verify_lock(root: Path, lock_path: Path) -> tuple[int, list[str]]:
         manifest = backup.get("manifest")
         digest = backup.get("manifest_sha256")
         if manifest and digest:
-            errors.extend(verify_file(root, manifest, None, digest))
+            errors.extend(
+                verify_file(root, manifest, None, digest, hash_files=hash_files)
+            )
             checked += 1
         else:
             errors.append("backup missing manifest/manifest_sha256")
@@ -84,7 +134,7 @@ def verify_lock(root: Path, lock_path: Path) -> tuple[int, list[str]]:
     rescue = data.get("rescue", {})
     if rescue:
         rom = rescue.get("rom")
-        if rom and not (root / rom).is_file():
+        if rom and not resolve_lock_path(root, rom).is_file():
             errors.append(f"missing rescue ROM: {rom}")
 
     return checked, errors

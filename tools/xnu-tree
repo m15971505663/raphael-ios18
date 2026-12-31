@@ -250,7 +250,50 @@ def _resolve_cache(root: Path, cache_dir: Path | str | None) -> Path:
     return _resolve_path(root, cache_dir, root / "research" / "xnu")
 
 
+def _file_lock_helper():
+    import importlib.machinery
+    import importlib.util
+
+    lib_path = Path(__file__).resolve().parent / "lib" / "file_lock.py"
+    loader = importlib.machinery.SourceFileLoader("raphael_xnu_tree_file_lock", str(lib_path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise XnuTreeError(f"cannot load file lock helper: {lib_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
 def _fetch_commit(
+    cache_repo: Path,
+    *,
+    url: str,
+    commit: str,
+    ref_names: list[str],
+    reference: Path | None,
+) -> None:
+    fl = _file_lock_helper()
+    lock_path = cache_repo.with_name(cache_repo.name + ".lock")
+    try:
+        with fl.exclusive_file_lock(
+            lock_path,
+            wait_s=300.0,
+            metadata={"kind": "xnu-tree-cache-fetch", "repo": cache_repo.name},
+            label=f"xnu-tree cache fetch ({cache_repo.name})",
+        ):
+            _fetch_commit_locked(
+                cache_repo,
+                url=url,
+                commit=commit,
+                ref_names=ref_names,
+                reference=reference,
+            )
+    except fl.LockBusyError as exc:
+        raise XnuTreeError(f"cache fetch lock timeout for {cache_repo.name}: {exc}") from exc
+
+
+def _fetch_commit_locked(
     cache_repo: Path,
     *,
     url: str,
@@ -312,6 +355,21 @@ def _init_or_verify_checkout(path: Path, label: str) -> None:
 
 
 def _checkout_pinned_aux(path: Path, cache_repo: Path, commit: str) -> None:
+    fl = _file_lock_helper()
+    lock_path = cache_repo.with_name(cache_repo.name + ".lock")
+    try:
+        with fl.exclusive_file_lock(
+            lock_path,
+            wait_s=300.0,
+            metadata={"kind": "xnu-tree-dxb-checkout", "repo": cache_repo.name},
+            label=f"darwin-xnu-build checkout ({cache_repo.name})",
+        ):
+            _checkout_pinned_aux_locked(path, cache_repo, commit)
+    except fl.LockBusyError as exc:
+        raise XnuTreeError(f"checkout lock timeout for {cache_repo.name}: {exc}") from exc
+
+
+def _checkout_pinned_aux_locked(path: Path, cache_repo: Path, commit: str) -> None:
     if path.exists() and (path / ".git").exists():
         _ensure_clean(path)
     else:

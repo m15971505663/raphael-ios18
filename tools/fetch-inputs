@@ -391,7 +391,41 @@ def _verify_item(root: Path, cache_root: Path, item: Item) -> Result:
     return Result(item, "OK", f"sha256 {actual_sha}", shown)
 
 
+def _file_lock_helper():
+    import importlib.machinery
+    import importlib.util
+
+    lib_path = Path(__file__).resolve().parent / "lib" / "file_lock.py"
+    loader = importlib.machinery.SourceFileLoader("raphael_fetch_inputs_file_lock", str(lib_path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise RuntimeError(f"cannot load {lib_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
 def _fetch_git(root: Path, cache_root: Path, item: Item) -> str | None:
+    path = cache_root / item.cache_rel
+    lock_path = path.with_name(path.name + ".fetch.lock")
+    fl = _file_lock_helper()
+    # Serialize bare-cache init/remote/fetch across concurrent worktrees that
+    # share --cache (or symlinked research/inputs). Lock is on a sibling file,
+    # never inside the bare repo, and is never unlinked.
+    try:
+        with fl.exclusive_file_lock(
+            lock_path,
+            wait_s=300.0,
+            metadata={"kind": "fetch-inputs-git", "url": item.url},
+            label=f"git cache fetch ({item.cache_rel})",
+        ):
+            return _fetch_git_locked(root, cache_root, item)
+    except Exception as exc:  # noqa: BLE001 - include lock timeout as fetch failure
+        return f"git fetch lock error: {exc}"
+
+
+def _fetch_git_locked(root: Path, cache_root: Path, item: Item) -> str | None:
     path = cache_root / item.cache_rel
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -436,10 +470,15 @@ def _fetch_git(root: Path, cache_root: Path, item: Item) -> str | None:
 
 
 def _fetch_archive(root: Path, cache_root: Path, item: Item) -> str | None:
+    import tempfile
+
     path = cache_root / item.cache_rel
-    tmp = path.with_name(path.name + ".part")
+    tmp: Path | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".part.", dir=str(path.parent))
+        os.close(fd)
+        tmp = Path(tmp_name)
         req = urllib.request.Request(
             item.url,
             headers={"User-Agent": "raphael-ios18-fetch-inputs/1"},
@@ -447,17 +486,17 @@ def _fetch_archive(root: Path, cache_root: Path, item: Item) -> str | None:
         with urllib.request.urlopen(req, timeout=120) as resp, tmp.open("wb") as out:
             shutil.copyfileobj(resp, out)
         if item.size is not None and tmp.stat().st_size != item.size:
-            actual_size = tmp.stat().st_size
-            tmp.unlink(missing_ok=True)
-            return f"downloaded size {actual_size} != expected {item.size}"
+            return f"downloaded size {tmp.stat().st_size} != expected {item.size}"
         if _sha256_file(tmp) != item.sha256:
-            tmp.unlink(missing_ok=True)
             return "downloaded sha256 check failed"
         os.replace(tmp, path)
+        tmp = None
         return None
     except (OSError, urllib.error.URLError) as exc:
-        tmp.unlink(missing_ok=True)
         return f"download failed: {exc}"
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def run(
