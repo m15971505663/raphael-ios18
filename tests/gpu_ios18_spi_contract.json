@@ -1,0 +1,3398 @@
+{
+ "schema": "raphael-ios18-gpu-ios18-spi-contract-v1",
+ "task": "T-M3-PRE-02",
+ "date": "2026-12-31",
+ "source": {
+  "rootfs_image": "artifacts/rootfs/0.1.0/rootfs-base-0.1.0.img",
+  "rootfs_image_size_bytes": 503224184832,
+  "ios_version": "18.7.8",
+  "cache_dir_in_image": "raphael/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld/",
+  "cache_file_sha256": {
+   "dyld_shared_cache_arm64e.symbols": {
+    "sha256": "f1077bf5cacd4a5f4c0df055f57853bf1d4e6314c23a49a06cc45aa71f180dd7",
+    "size": 870563840
+   },
+   "dyld_shared_cache_arm64e.01": {
+    "sha256": "108e00fc1482089ab6d4a5b68492cdb062253983df2c328059a348fbdc793cf7",
+    "size": 87490560
+   },
+   "dyld_shared_cache_arm64e.23": {
+    "sha256": "36578b9c1671c35b8e1c70162b5cdaec187c90435b4cda15c585e44148cd99b7",
+    "size": 50397184
+   },
+   "dyld_shared_cache_arm64e.35.dylddata": {
+    "sha256": "a1f3528db9e020cf7b8dfd027c676b0b045eda8e76d0693f9272876527fb3ef5",
+    "size": 236716032
+   },
+   "dyld_shared_cache_arm64e.36.dyldreadonly": {
+    "sha256": "b215c573803704a5e54bb93e8b211371820bc5633eaa41507e92fd364b097459",
+    "size": 116948992
+   },
+   "dyld_shared_cache_arm64e.37.dyldlinkedit": {
+    "sha256": "380222f3cab1ed501f7189effcf7f399abd48be35707dd709ccb87fb72cd5012",
+    "size": 187203584
+   },
+   "dyld_shared_cache_arm64e.40": {
+    "sha256": "1bfaed875b3ecbb37d9b909f221533034b71c613223e7f795eefcc4d1589a607",
+    "size": 115638272
+   },
+   "dyld_shared_cache_arm64e.42": {
+    "sha256": "8d55c3620f55c3c40f5e702e701bff2c87e77dd4ec5bbb7894a42ff046ba2692",
+    "size": 115097600
+   },
+   "dyld_shared_cache_arm64e.46": {
+    "sha256": "c8bbb51f6d9d14e1968c56b39ce2c65a4e3ddb05f3dd8a432e98bee52e2a21de",
+    "size": 115146752
+   },
+   "dyld_shared_cache_arm64e.58": {
+    "sha256": "1803229b1f16fb28b94f57ea593afb7b73a1744aa9dfb0fb713641b7eb254f60",
+    "size": 115032064
+   },
+   "dyld_shared_cache_arm64e.66.dyldlinkedit": {
+    "sha256": "fd1b355b2ad2500a9ad6a4b58dab68b336069df787b9b9b13b437ada389796c0",
+    "size": 331776000
+   }
+  },
+  "turnipmetal": {
+   "pin": "c84ebbe5011923757825a0e3c980fcba08983913",
+   "path": "compiler/plugin.cpp",
+   "sha256": "2e38eb102616744aadccb4808890f0ee7adaa31c63e783f358e0a951f70111f2",
+   "source_line_count": 62
+  }
+ },
+ "evidence_levels": [
+  "confirmed-static",
+  "open-item"
+ ],
+ "mappings": [
+  {
+   "file": "dyld_shared_cache_arm64e",
+   "address": 6442450944,
+   "size": 540672,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.01",
+   "address": 6442991616,
+   "size": 87310336,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.02",
+   "address": 6530301952,
+   "size": 229376,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.03",
+   "address": 6530531328,
+   "size": 115474432,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.04",
+   "address": 6646005760,
+   "size": 262144,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.05",
+   "address": 6646267904,
+   "size": 115113984,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.06",
+   "address": 6761381888,
+   "size": 442368,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.07",
+   "address": 6761824256,
+   "size": 95354880,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.08",
+   "address": 6857179136,
+   "size": 229376,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.09",
+   "address": 6857408512,
+   "size": 113098752,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.10",
+   "address": 6970507264,
+   "size": 393216,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.11",
+   "address": 6970900480,
+   "size": 110034944,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.12",
+   "address": 7080935424,
+   "size": 409600,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.13",
+   "address": 7081345024,
+   "size": 114212864,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.14",
+   "address": 7195557888,
+   "size": 442368,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.15",
+   "address": 7196000256,
+   "size": 115736576,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.16",
+   "address": 7311736832,
+   "size": 458752,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.17",
+   "address": 7312195584,
+   "size": 115113984,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.18",
+   "address": 7427309568,
+   "size": 507904,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.19",
+   "address": 7427817472,
+   "size": 113999872,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.20",
+   "address": 7541817344,
+   "size": 507904,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.21",
+   "address": 7542325248,
+   "size": 112279552,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.22",
+   "address": 7654604800,
+   "size": 573440,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.23",
+   "address": 7655178240,
+   "size": 50282496,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.24",
+   "address": 7705460736,
+   "size": 245760,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.25",
+   "address": 7705706496,
+   "size": 114737152,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.26",
+   "address": 7820443648,
+   "size": 229376,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.27",
+   "address": 7820673024,
+   "size": 103251968,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.28",
+   "address": 7923924992,
+   "size": 425984,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.29",
+   "address": 7924350976,
+   "size": 102350848,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.30",
+   "address": 8026701824,
+   "size": 507904,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.31",
+   "address": 8027209728,
+   "size": 115916800,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.32",
+   "address": 8143126528,
+   "size": 606208,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.33",
+   "address": 8143732736,
+   "size": 25411584,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.34",
+   "address": 8169144320,
+   "size": 196608,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "address": 8169340928,
+   "size": 540672,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "address": 8169881600,
+   "size": 36995072,
+   "fileOffset": 540672,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "address": 8240431104,
+   "size": 35209216,
+   "fileOffset": 37535744,
+   "initProt": 3
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "address": 8275640320,
+   "size": 147456,
+   "fileOffset": 72744960,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "address": 8275787776,
+   "size": 29999104,
+   "fileOffset": 72892416,
+   "initProt": 3
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "address": 8305786880,
+   "size": 133316608,
+   "fileOffset": 102891520,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "address": 8472657920,
+   "size": 32768,
+   "fileOffset": 236208128,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.36.dyldreadonly",
+   "address": 8472690688,
+   "size": 540672,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.36.dyldreadonly",
+   "address": 8473231360,
+   "size": 116178944,
+   "fileOffset": 540672,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.37.dyldlinkedit",
+   "address": 8589410304,
+   "size": 540672,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.37.dyldlinkedit",
+   "address": 8589950976,
+   "size": 186286080,
+   "fileOffset": 540672,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.38",
+   "address": 8776237056,
+   "size": 112558080,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.39",
+   "address": 8888795136,
+   "size": 327680,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.40",
+   "address": 8889122816,
+   "size": 115408896,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.41",
+   "address": 9004531712,
+   "size": 589824,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.42",
+   "address": 9005121536,
+   "size": 114868224,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.43",
+   "address": 9119989760,
+   "size": 688128,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.44",
+   "address": 9120677888,
+   "size": 116391936,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.45",
+   "address": 9237069824,
+   "size": 770048,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.46",
+   "address": 9237839872,
+   "size": 114917376,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.47",
+   "address": 9352757248,
+   "size": 917504,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.48",
+   "address": 9353674752,
+   "size": 115802112,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.49",
+   "address": 9469476864,
+   "size": 475136,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.50",
+   "address": 9469952000,
+   "size": 113573888,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.51",
+   "address": 9583525888,
+   "size": 770048,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.52",
+   "address": 9584295936,
+   "size": 116457472,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.53",
+   "address": 9700753408,
+   "size": 1015808,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.54",
+   "address": 9701769216,
+   "size": 104759296,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.55",
+   "address": 9806528512,
+   "size": 835584,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.56",
+   "address": 9807364096,
+   "size": 112902144,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.57",
+   "address": 9920266240,
+   "size": 851968,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.58",
+   "address": 9921118208,
+   "size": 114802688,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.59",
+   "address": 10035920896,
+   "size": 704512,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.60",
+   "address": 10036625408,
+   "size": 116293632,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.61",
+   "address": 10152919040,
+   "size": 1114112,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.62",
+   "address": 10154033152,
+   "size": 68583424,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.63",
+   "address": 10222616576,
+   "size": 573440,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "address": 10223190016,
+   "size": 540672,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "address": 10223730688,
+   "size": 32702464,
+   "fileOffset": 540672,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "address": 10289987584,
+   "size": 55410688,
+   "fileOffset": 33243136,
+   "initProt": 3
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "address": 10345398272,
+   "size": 20316160,
+   "fileOffset": 88653824,
+   "initProt": 3
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "address": 10365714432,
+   "size": 82247680,
+   "fileOffset": 108969984,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "address": 10481516544,
+   "size": 32768,
+   "fileOffset": 191217664,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.65.dyldreadonly",
+   "address": 10481549312,
+   "size": 540672,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.65.dyldreadonly",
+   "address": 10482089984,
+   "size": 3719168,
+   "fileOffset": 540672,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.66.dyldlinkedit",
+   "address": 10485809152,
+   "size": 540672,
+   "fileOffset": 0,
+   "initProt": 5
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.66.dyldlinkedit",
+   "address": 10486349824,
+   "size": 330579968,
+   "fileOffset": 540672,
+   "initProt": 1
+  },
+  {
+   "file": "dyld_shared_cache_arm64e.symbols",
+   "address": 10816946176,
+   "size": 16384,
+   "fileOffset": 0,
+   "initProt": 5
+  }
+ ],
+ "standalone_binaries": {
+  "MTLCompilerService": {
+   "path": "raphael/System/Library/Frameworks/Metal.framework/XPCServices/MTLCompilerService.xpc/MTLCompilerService",
+   "size": 66672,
+   "sha256": "d2cc8fcb7b6ca06cfd1f1af11cdab588b574846d4b07fd8675355f70289926c5",
+   "vm_base": 4294967296,
+   "text_va": 4294967296,
+   "text_size": 16384,
+   "text_file_offset": 0
+  }
+ },
+ "dylibs": {
+  "metal": {
+   "path": "/System/Library/Frameworks/Metal.framework/Metal",
+   "base_va": 6483243008,
+   "size": 2467456,
+   "subcache_file": "dyld_shared_cache_arm64e.01",
+   "header_file_offset": 40251392
+  },
+  "iogpu": {
+   "path": "/System/Library/PrivateFrameworks/IOGPU.framework/IOGPU",
+   "base_va": 9061560320,
+   "size": 262720,
+   "subcache_file": "dyld_shared_cache_arm64e.42",
+   "header_file_offset": 56438784
+  },
+  "mtlc_32023": {
+   "path": "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32023/MTLCompiler",
+   "base_va": 9997897728,
+   "size": 819776,
+   "subcache_file": "dyld_shared_cache_arm64e.58",
+   "header_file_offset": 76779520
+  },
+  "mtlc_32024": {
+   "path": "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32024/MTLCompiler",
+   "base_va": 9998721024,
+   "size": 761600,
+   "subcache_file": "dyld_shared_cache_arm64e.58",
+   "header_file_offset": 77602816
+  },
+  "mtlc_helper": {
+   "path": "/System/Library/PrivateFrameworks/MTLCompiler.framework/libMTLCompilerHelper.dylib",
+   "base_va": 9004269568,
+   "size": 8392,
+   "subcache_file": "dyld_shared_cache_arm64e.40",
+   "header_file_offset": 115146752
+  },
+  "agx_core": {
+   "path": "/System/Library/PrivateFrameworks/AGXCompilerCore.framework/AGXCompilerCore",
+   "base_va": 7693692928,
+   "size": 2297024,
+   "subcache_file": "dyld_shared_cache_arm64e.23",
+   "header_file_offset": 38514688
+  },
+  "agx_s2a8": {
+   "path": "/System/Library/PrivateFrameworks/AGXCompilerCore-S2A8.framework/AGXCompilerCore-S2A8",
+   "base_va": 9294786560,
+   "size": 701120,
+   "subcache_file": "dyld_shared_cache_arm64e.46",
+   "header_file_offset": 56946688
+  }
+ },
+ "functions": {
+  "getMetalPluginClassForService": {
+   "dylib": "metal",
+   "name": "_getMetalPluginClassForService",
+   "va": 6483312516,
+   "size": 308,
+   "file": "dyld_shared_cache_arm64e.01",
+   "file_offset": 40320900
+  },
+  "MTLIOAccelServiceGlobalContext_init": {
+   "dylib": "metal",
+   "name": "-[MTLIOAccelServiceGlobalContext init]",
+   "va": 6483312824,
+   "size": 332,
+   "file": "dyld_shared_cache_arm64e.01",
+   "file_offset": 40321208
+  },
+  "MTLRegisterDevices": {
+   "dylib": "metal",
+   "name": "_MTLRegisterDevices",
+   "va": 6483313156,
+   "size": 172,
+   "file": "dyld_shared_cache_arm64e.01",
+   "file_offset": 40321540
+  },
+  "MTLIOAccelServiceGlobalContext_processPending": {
+   "dylib": "metal",
+   "name": "-[MTLIOAccelServiceGlobalContext processPendingCreateIOAccelServiceRequests]",
+   "va": 6483313328,
+   "size": 152,
+   "file": "dyld_shared_cache_arm64e.01",
+   "file_offset": 40321712
+  },
+  "MTLIOAccelServiceDescriptor_init": {
+   "dylib": "metal",
+   "name": "-[MTLIOAccelServiceDescriptor initWithAcceleratorPort:deviceClass:]",
+   "va": 6483609700,
+   "size": 108,
+   "file": "dyld_shared_cache_arm64e.01",
+   "file_offset": 40618084
+  },
+  "MTLDevice_initWithAcceleratorPort": {
+   "dylib": "metal",
+   "name": "-[_MTLDevice initWithAcceleratorPort:]",
+   "va": 6484385360,
+   "size": 32,
+   "file": "dyld_shared_cache_arm64e.01",
+   "file_offset": 41393744
+  },
+  "MTLIOAccelDevice_initWithAcceleratorPort": {
+   "dylib": "metal",
+   "name": "-[MTLIOAccelDevice initWithAcceleratorPort:]",
+   "va": 6484455308,
+   "size": 384,
+   "file": "dyld_shared_cache_arm64e.01",
+   "file_offset": 41463692
+  },
+  "IOGPUMetalDevice_registerService": {
+   "dylib": "iogpu",
+   "name": "+[IOGPUMetalDevice registerService:]",
+   "va": 9061632744,
+   "size": 364,
+   "file": "dyld_shared_cache_arm64e.42",
+   "file_offset": 56511208
+  },
+  "IOGPUMetalDevice_initWithAcceleratorPort": {
+   "dylib": "iogpu",
+   "name": "-[IOGPUMetalDevice initWithAcceleratorPort:]",
+   "va": 9061633992,
+   "size": 8,
+   "file": "dyld_shared_cache_arm64e.42",
+   "file_offset": 56512456
+  },
+  "IOGPUMetalDevice_initWithAcceleratorPort_options": {
+   "dylib": "iogpu",
+   "name": "-[IOGPUMetalDevice initWithAcceleratorPort:options:]",
+   "va": 9061587776,
+   "size": 1236,
+   "file": "dyld_shared_cache_arm64e.42",
+   "file_offset": 56466240
+  },
+  "PluginInterface_compilerBuildRequest_32023": {
+   "dylib": "mtlc_32023",
+   "name": "MTLCompilerPluginInterface::compilerBuildRequest(bool,unsigned int,void const*,unsigned long,unsigned int,void const*,BackendCompilationOutput&)",
+   "va": 9998510948,
+   "size": 488,
+   "file": "dyld_shared_cache_arm64e.58",
+   "file_offset": 77392740
+  },
+  "PluginInterface_init_32023": {
+   "dylib": "mtlc_32023",
+   "name": "MTLCompilerPluginInterface::init(char const*,void const*,unsigned long)",
+   "va": 9998514024,
+   "size": 2036,
+   "file": "dyld_shared_cache_arm64e.58",
+   "file_offset": 77395816
+  },
+  "PluginInterface_D2Ev_32023": {
+   "dylib": "mtlc_32023",
+   "name": "MTLCompilerPluginInterface::~MTLCompilerPluginInterface()",
+   "va": 9998513900,
+   "size": 124,
+   "file": "dyld_shared_cache_arm64e.58",
+   "file_offset": 77395692
+  },
+  "MTLCompilerCreate__agx_core": {
+   "dylib": "agx_core",
+   "name": "_MTLCompilerCreate",
+   "va": 7694167820,
+   "size": 220,
+   "file": "dyld_shared_cache_arm64e.23",
+   "file_offset": 38989580
+  },
+  "MTLCompilerCreate__agx_s2a8": {
+   "dylib": "agx_s2a8",
+   "name": "_MTLCompilerCreate",
+   "va": 9294882232,
+   "size": 220,
+   "file": "dyld_shared_cache_arm64e.46",
+   "file_offset": 57042360
+  },
+  "MTLCompilerDelete__agx_core": {
+   "dylib": "agx_core",
+   "name": "_MTLCompilerDelete",
+   "va": 7694168040,
+   "size": 4,
+   "file": "dyld_shared_cache_arm64e.23",
+   "file_offset": 38989800
+  },
+  "MTLCompilerDelete__agx_s2a8": {
+   "dylib": "agx_s2a8",
+   "name": "_MTLCompilerDelete",
+   "va": 9294882452,
+   "size": 4,
+   "file": "dyld_shared_cache_arm64e.46",
+   "file_offset": 57042580
+  },
+  "MTLCompilerBuildRequest__agx_core": {
+   "dylib": "agx_core",
+   "name": "_MTLCompilerBuildRequest",
+   "va": 7694168312,
+   "size": 148,
+   "file": "dyld_shared_cache_arm64e.23",
+   "file_offset": 38990072
+  },
+  "MTLCompilerBuildRequest__agx_s2a8": {
+   "dylib": "agx_s2a8",
+   "name": "_MTLCompilerBuildRequest",
+   "va": 9294883000,
+   "size": 144,
+   "file": "dyld_shared_cache_arm64e.46",
+   "file_offset": 57043128
+  },
+  "MTLCompilerBuildRequestWithOptions__agx_core": {
+   "dylib": "agx_core",
+   "name": "_MTLCompilerBuildRequestWithOptions",
+   "va": 7693696016,
+   "size": 316,
+   "file": "dyld_shared_cache_arm64e.23",
+   "file_offset": 38517776
+  },
+  "MTLCompilerBuildRequestWithOptions__agx_s2a8": {
+   "dylib": "agx_s2a8",
+   "name": "_MTLCompilerBuildRequestWithOptions",
+   "va": 9294882456,
+   "size": 276,
+   "file": "dyld_shared_cache_arm64e.46",
+   "file_offset": 57042584
+  },
+  "MTLCompilerBuildRequestWithSerializedBitcode__agx_core": {
+   "dylib": "agx_core",
+   "name": "_MTLCompilerBuildRequestWithSerializedBitcode",
+   "va": 7694168220,
+   "size": 92,
+   "file": "dyld_shared_cache_arm64e.23",
+   "file_offset": 38989980
+  },
+  "MTLCompilerBuildRequestWithSerializedBitcode__agx_s2a8": {
+   "dylib": "agx_s2a8",
+   "name": "_MTLCompilerBuildRequestWithSerializedBitcode",
+   "va": 9294882908,
+   "size": 92,
+   "file": "dyld_shared_cache_arm64e.46",
+   "file_offset": 57043036
+  },
+  "MTLCompilerReleaseReply__agx_core": {
+   "dylib": "agx_core",
+   "name": "_MTLCompilerReleaseReply",
+   "va": 7694098436,
+   "size": 56,
+   "file": "dyld_shared_cache_arm64e.23",
+   "file_offset": 38920196
+  },
+  "MTLCompilerReleaseReply__agx_s2a8": {
+   "dylib": "agx_s2a8",
+   "name": "_MTLCompilerReleaseReply",
+   "va": 9294883144,
+   "size": 56,
+   "file": "dyld_shared_cache_arm64e.46",
+   "file_offset": 57043272
+  }
+ },
+ "references": {
+  "getMetalPluginClassForService": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312516,
+   "file_offset": 40320900,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLIOAccelServiceGlobalContext_init": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312824,
+   "file_offset": 40321208,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLRegisterDevices": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313156,
+   "file_offset": 40321540,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLIOAccelServiceGlobalContext_processPending": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313328,
+   "file_offset": 40321712,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLIOAccelServiceDescriptor_init": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483609700,
+   "file_offset": 40618084,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLDevice_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6484385360,
+   "file_offset": 41393744,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLIOAccelDevice_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6484455308,
+   "file_offset": 41463692,
+   "kind": "function",
+   "note": ""
+  },
+  "IOGPUMetalDevice_registerService": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632744,
+   "file_offset": 56511208,
+   "kind": "function",
+   "note": ""
+  },
+  "IOGPUMetalDevice_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061633992,
+   "file_offset": 56512456,
+   "kind": "function",
+   "note": ""
+  },
+  "IOGPUMetalDevice_initWithAcceleratorPort_options": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061587776,
+   "file_offset": 56466240,
+   "kind": "function",
+   "note": ""
+  },
+  "PluginInterface_compilerBuildRequest_32023": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998510948,
+   "file_offset": 77392740,
+   "kind": "function",
+   "note": ""
+  },
+  "PluginInterface_init_32023": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998514024,
+   "file_offset": 77395816,
+   "kind": "function",
+   "note": ""
+  },
+  "PluginInterface_D2Ev_32023": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998513900,
+   "file_offset": 77395692,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerCreate__agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694167820,
+   "file_offset": 38989580,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerCreate__agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882232,
+   "file_offset": 57042360,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerDelete__agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168040,
+   "file_offset": 38989800,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerDelete__agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882452,
+   "file_offset": 57042580,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerBuildRequest__agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168312,
+   "file_offset": 38990072,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerBuildRequest__agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883000,
+   "file_offset": 57043128,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerBuildRequestWithOptions__agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7693696016,
+   "file_offset": 38517776,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerBuildRequestWithOptions__agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882456,
+   "file_offset": 57042584,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerBuildRequestWithSerializedBitcode__agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168220,
+   "file_offset": 38989980,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerBuildRequestWithSerializedBitcode__agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882908,
+   "file_offset": 57043036,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerReleaseReply__agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694098436,
+   "file_offset": 38920196,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLCompilerReleaseReply__agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883144,
+   "file_offset": 57043272,
+   "kind": "function",
+   "note": ""
+  },
+  "getMetalPluginClassForService_entry": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312516,
+   "file_offset": 40320900,
+   "kind": "function",
+   "note": ""
+  },
+  "getMetalPluginClassForService_caller_bl": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313068,
+   "file_offset": 40321452,
+   "kind": "instruction",
+   "note": "bl caller in MTLIOAccelServiceGlobalContext init"
+  },
+  "getMetalPluginClassForService_read_MetalPluginName": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312556,
+   "file_offset": 40320940,
+   "kind": "instruction",
+   "note": "IORegistryEntryCreateCFProperty(service, MetalPluginName)"
+  },
+  "getMetalPluginClassForService_cfgettypeid": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312568,
+   "file_offset": 40320952,
+   "kind": "instruction",
+   "note": ""
+  },
+  "getMetalPluginClassForService_cfstringgettypeid": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312576,
+   "file_offset": 40320960,
+   "kind": "instruction",
+   "note": ""
+  },
+  "getMetalPluginClassForService_append_path": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312608,
+   "file_offset": 40320992,
+   "kind": "instruction",
+   "note": "stringByAppendingPathComponent:"
+  },
+  "getMetalPluginClassForService_append_bundle": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312620,
+   "file_offset": 40321004,
+   "kind": "instruction",
+   "note": "stringByAppendingString:"
+  },
+  "getMetalPluginClassForService_bundleWithPath": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312632,
+   "file_offset": 40321016,
+   "kind": "instruction",
+   "note": ""
+  },
+  "getMetalPluginClassForService_read_MetalPluginClassName": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312664,
+   "file_offset": 40321048,
+   "kind": "instruction",
+   "note": "IORegistryEntryCreateCFProperty(service, MetalPluginClassName)"
+  },
+  "getMetalPluginClassForService_classNamed": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312704,
+   "file_offset": 40321088,
+   "kind": "instruction",
+   "note": ""
+  },
+  "getMetalPluginClassForService_principalClass": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312756,
+   "file_offset": 40321140,
+   "kind": "instruction",
+   "note": ""
+  },
+  "getMetalPluginClassForService_isSubclassOfClass": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312784,
+   "file_offset": 40321168,
+   "kind": "instruction",
+   "note": ""
+  },
+  "CFString_MetalPluginName": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8308368648,
+   "file_offset": 105473288,
+   "kind": "string_data",
+   "note": "CFString object"
+  },
+  "CFString_SystemLibraryExtensions": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8308368680,
+   "file_offset": 105473320,
+   "kind": "string_data",
+   "note": ""
+  },
+  "CFString_bundle_suffix": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8308368712,
+   "file_offset": 105473352,
+   "kind": "string_data",
+   "note": ""
+  },
+  "CFString_MetalPluginClassName": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8308368744,
+   "file_offset": 105473384,
+   "kind": "string_data",
+   "note": ""
+  },
+  "cstring_IOAcceleratorES": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6485147026,
+   "file_offset": 42155410,
+   "kind": "string",
+   "note": ""
+  },
+  "global_NSBundle_classref": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8169959520,
+   "file_offset": 618592,
+   "kind": "data",
+   "note": ""
+  },
+  "global_MTLDevice_classref": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8173341712,
+   "file_offset": 4000784,
+   "kind": "data",
+   "note": ""
+  },
+  "IOKit_IORegistryEntryCreateCFProperty": {
+   "file": "dyld_shared_cache_arm64e.03",
+   "va": 6634310820,
+   "file_offset": 103779492,
+   "kind": "function",
+   "note": ""
+  },
+  "IOKit_IOMainPort": {
+   "file": "dyld_shared_cache_arm64e.03",
+   "va": 6634330100,
+   "file_offset": 103798772,
+   "kind": "function",
+   "note": ""
+  },
+  "IOKit_IOServiceMatching": {
+   "file": "dyld_shared_cache_arm64e.03",
+   "va": 6634257532,
+   "file_offset": 103726204,
+   "kind": "function",
+   "note": ""
+  },
+  "IOKit_IOServiceGetMatchingServices": {
+   "file": "dyld_shared_cache_arm64e.03",
+   "va": 6634232564,
+   "file_offset": 103701236,
+   "kind": "function",
+   "note": ""
+  },
+  "IOKit_IOIteratorNext": {
+   "file": "dyld_shared_cache_arm64e.03",
+   "va": 6634258688,
+   "file_offset": 103727360,
+   "kind": "function",
+   "note": ""
+  },
+  "IOKit_IOObjectRelease": {
+   "file": "dyld_shared_cache_arm64e.03",
+   "va": 6634257548,
+   "file_offset": 103726220,
+   "kind": "function",
+   "note": ""
+  },
+  "MTLIOAccelServiceGlobalContext_init_entry": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312824,
+   "file_offset": 40321208,
+   "kind": "function",
+   "note": ""
+  },
+  "init_IOMainPort_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312904,
+   "file_offset": 40321288,
+   "kind": "instruction",
+   "note": ""
+  },
+  "init_IOServiceMatching_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312952,
+   "file_offset": 40321336,
+   "kind": "instruction",
+   "note": ""
+  },
+  "init_IOServiceGetMatchingServices_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483312968,
+   "file_offset": 40321352,
+   "kind": "instruction",
+   "note": ""
+  },
+  "init_array_alloc_init_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313036,
+   "file_offset": 40321420,
+   "kind": "instruction",
+   "note": ""
+  },
+  "init_IOIteratorNext_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313048,
+   "file_offset": 40321432,
+   "kind": "instruction",
+   "note": ""
+  },
+  "init_descriptor_alloc_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313084,
+   "file_offset": 40321468,
+   "kind": "instruction",
+   "note": ""
+  },
+  "init_descriptor_init_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313096,
+   "file_offset": 40321480,
+   "kind": "instruction",
+   "note": "initWithAcceleratorPort:deviceClass:"
+  },
+  "init_addObject_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313112,
+   "file_offset": 40321496,
+   "kind": "instruction",
+   "note": ""
+  },
+  "init_IOObjectRelease_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313124,
+   "file_offset": 40321508,
+   "kind": "instruction",
+   "note": ""
+  },
+  "MTLRegisterDevices_entry": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313156,
+   "file_offset": 40321540,
+   "kind": "function",
+   "note": ""
+  },
+  "registerDevices_alloc_init_global_context_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313236,
+   "file_offset": 40321620,
+   "kind": "instruction",
+   "note": ""
+  },
+  "registerDevices_processPending_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313268,
+   "file_offset": 40321652,
+   "kind": "instruction",
+   "note": ""
+  },
+  "processPending_entry": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313328,
+   "file_offset": 40321712,
+   "kind": "function",
+   "note": ""
+  },
+  "processPending_acceleratorPort_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313392,
+   "file_offset": 40321776,
+   "kind": "instruction",
+   "note": ""
+  },
+  "processPending_alloc_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313408,
+   "file_offset": 40321792,
+   "kind": "instruction",
+   "note": ""
+  },
+  "processPending_deviceClass_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313404,
+   "file_offset": 40321788,
+   "kind": "instruction",
+   "note": ""
+  },
+  "processPending_initWithAcceleratorPort_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313416,
+   "file_offset": 40321800,
+   "kind": "instruction",
+   "note": "bl to selector stub 0x182934e40"
+  },
+  "processPending_MTLAddDevice_call": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483313428,
+   "file_offset": 40321812,
+   "kind": "instruction",
+   "note": ""
+  },
+  "class_MTLDevice": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8279220000,
+   "file_offset": 76324640,
+   "kind": "class",
+   "note": ""
+  },
+  "class_MTLIOAccelDevice": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8279216840,
+   "file_offset": 76321480,
+   "kind": "class",
+   "note": ""
+  },
+  "class_MTLIOAccelServiceDescriptor": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8279215120,
+   "file_offset": 76319760,
+   "kind": "class",
+   "note": ""
+  },
+  "class_MTLIOAccelServiceGlobalContext": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8279215200,
+   "file_offset": 76319840,
+   "kind": "class",
+   "note": ""
+  },
+  "class_IOGPUMetalDevice": {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "va": 10345451848,
+   "file_offset": 88707400,
+   "kind": "class",
+   "note": ""
+  },
+  "IMP_MTLDevice_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6484385360,
+   "file_offset": 41393744,
+   "kind": "function",
+   "note": ""
+  },
+  "IMP_MTLIOAccelDevice_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6484455308,
+   "file_offset": 41463692,
+   "kind": "function",
+   "note": ""
+  },
+  "IMP_MTLIOAccelServiceDescriptor_init": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6483609700,
+   "file_offset": 40618084,
+   "kind": "function",
+   "note": ""
+  },
+  "IMP_IOGPUMetalDevice_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061633992,
+   "file_offset": 56512456,
+   "kind": "function",
+   "note": ""
+  },
+  "IMP_IOGPUMetalDevice_initWithAcceleratorPort_options": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061587776,
+   "file_offset": 56466240,
+   "kind": "function",
+   "note": ""
+  },
+  "IMP_IOGPUMetalDevice_registerService": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632744,
+   "file_offset": 56511208,
+   "kind": "function",
+   "note": ""
+  },
+  "iogpu_registerService_read_MetalPluginName": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632792,
+   "file_offset": 56511256,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_append_path": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632844,
+   "file_offset": 56511308,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_append_bundle": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632856,
+   "file_offset": 56511320,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_bundleWithPath": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632868,
+   "file_offset": 56511332,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_classNamed": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632940,
+   "file_offset": 56511404,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_principalClass": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061632996,
+   "file_offset": 56511460,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_isSubclassOfClass": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061633024,
+   "file_offset": 56511488,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_init_call": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061633044,
+   "file_offset": 56511508,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_registerService_MTLAddDevice_call": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061633060,
+   "file_offset": 56511524,
+   "kind": "instruction",
+   "note": ""
+  },
+  "iogpu_init_thunk_options_branch": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061633996,
+   "file_offset": 56512460,
+   "kind": "instruction",
+   "note": "mov x3,#0; b options stub"
+  },
+  "sel_stub_metal_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6485659200,
+   "file_offset": 42667584,
+   "kind": "function",
+   "note": ""
+  },
+  "sel_string_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.36.dyldreadonly",
+   "va": 8516922384,
+   "file_offset": 44231696,
+   "kind": "string",
+   "note": ""
+  },
+  "selref_metal_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.35.dylddata",
+   "va": 8173364432,
+   "file_offset": 4023504,
+   "kind": "data",
+   "note": ""
+  },
+  "sel_stub_metal_initWithAcceleratorPort_deviceClass": {
+   "file": "dyld_shared_cache_arm64e.01",
+   "va": 6485659232,
+   "file_offset": 42667616,
+   "kind": "function",
+   "note": ""
+  },
+  "sel_string_initWithAcceleratorPort_deviceClass": {
+   "file": "dyld_shared_cache_arm64e.36.dyldreadonly",
+   "va": 8521407706,
+   "file_offset": 48717018,
+   "kind": "string",
+   "note": ""
+  },
+  "sel_stub_iogpu_initWithAcceleratorPort": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061816704,
+   "file_offset": 56695168,
+   "kind": "function",
+   "note": ""
+  },
+  "sel_stub_iogpu_initWithAcceleratorPort_options": {
+   "file": "dyld_shared_cache_arm64e.42",
+   "va": 9061816736,
+   "file_offset": 56695200,
+   "kind": "function",
+   "note": ""
+  },
+  "sel_string_initWithAcceleratorPort_options": {
+   "file": "dyld_shared_cache_arm64e.36.dyldreadonly",
+   "va": 8509790864,
+   "file_offset": 37100176,
+   "kind": "string",
+   "note": ""
+  },
+  "selref_iogpu_initWithAcceleratorPort_options": {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "va": 10228236272,
+   "file_offset": 5046256,
+   "kind": "data",
+   "note": ""
+  },
+  "global_IOGPU_classref": {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "va": 10228232256,
+   "file_offset": 5042240,
+   "kind": "data",
+   "note": ""
+  },
+  "svc_CompilerPluginInterface_ctor": {
+   "file": "MTLCompilerService",
+   "va": 4294975004,
+   "file_offset": 7708,
+   "kind": "function",
+   "note": "CompilerPluginInterface::CompilerPluginInterface(int)"
+  },
+  "svc_ctor_cmp_32023": {
+   "file": "MTLCompilerService",
+   "va": 4294975036,
+   "file_offset": 7740,
+   "kind": "instruction",
+   "note": "mov w9,#0x7d17"
+  },
+  "svc_ctor_cmp_32023_branch": {
+   "file": "MTLCompilerService",
+   "va": 4294975040,
+   "file_offset": 7744,
+   "kind": "instruction",
+   "note": ""
+  },
+  "svc_ctor_cmp_32024": {
+   "file": "MTLCompilerService",
+   "va": 4294975056,
+   "file_offset": 7760,
+   "kind": "instruction",
+   "note": "mov w10,#0x7d18"
+  },
+  "svc_ctor_cmp_32024_branch": {
+   "file": "MTLCompilerService",
+   "va": 4294975060,
+   "file_offset": 7764,
+   "kind": "instruction",
+   "note": ""
+  },
+  "svc_ctor_select_path": {
+   "file": "MTLCompilerService",
+   "va": 4294975064,
+   "file_offset": 7768,
+   "kind": "instruction",
+   "note": "csel x0,x9,x8,eq"
+  },
+  "svc_ctor_dlopen_call": {
+   "file": "MTLCompilerService",
+   "va": 4294975072,
+   "file_offset": 7776,
+   "kind": "instruction",
+   "note": "dlopen(path, 5)"
+  },
+  "svc_path_32023": {
+   "file": "MTLCompilerService",
+   "va": 4294978069,
+   "file_offset": 10773,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_path_32024": {
+   "file": "MTLCompilerService",
+   "va": 4294978152,
+   "file_offset": 10856,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_dlsym_Create_name": {
+   "file": "MTLCompilerService",
+   "va": 4294978235,
+   "file_offset": 10939,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_dlsym_Destroy_name": {
+   "file": "MTLCompilerService",
+   "va": 4294978259,
+   "file_offset": 10963,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_dlsym_BuildRequest_name": {
+   "file": "MTLCompilerService",
+   "va": 4294978284,
+   "file_offset": 10988,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_dlsym_SetPluginPath_name": {
+   "file": "MTLCompilerService",
+   "va": 4294978314,
+   "file_offset": 11018,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_key_llvmVersion": {
+   "file": "MTLCompilerService",
+   "va": 4294977701,
+   "file_offset": 10405,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_key_pluginPath": {
+   "file": "MTLCompilerService",
+   "va": 4294977742,
+   "file_offset": 10446,
+   "kind": "string",
+   "note": ""
+  },
+  "svc_HandleEvent_read_llvmVersion": {
+   "file": "MTLCompilerService",
+   "va": 4294970684,
+   "file_offset": 3388,
+   "kind": "instruction",
+   "note": ""
+  },
+  "svc_HandleEvent_read_pluginPath": {
+   "file": "MTLCompilerService",
+   "va": 4294970860,
+   "file_offset": 3564,
+   "kind": "instruction",
+   "note": ""
+  },
+  "svc_ctxi_block_invoke": {
+   "file": "MTLCompilerService",
+   "va": 4294974736,
+   "file_offset": 7440,
+   "kind": "function",
+   "note": ""
+  },
+  "svc_ctxi_load_version": {
+   "file": "MTLCompilerService",
+   "va": 4294974792,
+   "file_offset": 7496,
+   "kind": "instruction",
+   "note": "ldr w1,[x21,#0x28]"
+  },
+  "svc_MTLConnectionCtx_ctor": {
+   "file": "MTLCompilerService",
+   "va": 4294974852,
+   "file_offset": 7556,
+   "kind": "function",
+   "note": ""
+  },
+  "svc_MTLConnectionCtx_call_plugin_ctor": {
+   "file": "MTLCompilerService",
+   "va": 4294974932,
+   "file_offset": 7636,
+   "kind": "instruction",
+   "note": ""
+  },
+  "svc_dlopen_error_msg": {
+   "file": "MTLCompilerService",
+   "va": 4294978596,
+   "file_offset": 11300,
+   "kind": "string",
+   "note": ""
+  },
+  "mtlc_32023_entry": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9997897728,
+   "file_offset": 76779520,
+   "kind": "function",
+   "note": ""
+  },
+  "mtlc_32024_entry": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998721024,
+   "file_offset": 77602816,
+   "kind": "function",
+   "note": ""
+  },
+  "PluginInterface_init_32023_entry": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998514024,
+   "file_offset": 77395816,
+   "kind": "function",
+   "note": ""
+  },
+  "PluginInterface_compilerBuildRequest_32023_entry": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998510948,
+   "file_offset": 77392740,
+   "kind": "function",
+   "note": ""
+  },
+  "PluginInterface_D2Ev_32023_entry": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998513900,
+   "file_offset": 77395692,
+   "kind": "function",
+   "note": ""
+  },
+  "PluginInterface_init_pathcheck_prefix_loop": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998514328,
+   "file_offset": 77396120,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_validpathprefixes_init": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515668,
+   "file_offset": 77397460,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_validpluginsuffixes_init": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515776,
+   "file_offset": 77397568,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlopen_call": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998514968,
+   "file_offset": 77396760,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlsym_Create": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515180,
+   "file_offset": 77396972,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlsym_Delete": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515200,
+   "file_offset": 77396992,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlsym_Options": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515220,
+   "file_offset": 77397012,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlsym_BuildRequest_fallback": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515244,
+   "file_offset": 77397036,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlsym_Serialized": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515268,
+   "file_offset": 77397060,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlsym_ReleaseReply": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515288,
+   "file_offset": 77397080,
+   "kind": "instruction",
+   "note": ""
+  },
+  "PluginInterface_init_dlsym_AIRNT": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998515324,
+   "file_offset": 77397116,
+   "kind": "instruction",
+   "note": ""
+  },
+  "str_simulatorDummyPlugin": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699856,
+   "file_offset": 77581648,
+   "kind": "string",
+   "note": ""
+  },
+  "str_prefix_SystemLibraryExtensions": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699877,
+   "file_offset": 77581669,
+   "kind": "string",
+   "note": ""
+  },
+  "str_prefix_SystemLibraryPrivateFrameworks": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699905,
+   "file_offset": 77581697,
+   "kind": "string",
+   "note": ""
+  },
+  "str_suffix_framework": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699940,
+   "file_offset": 77581732,
+   "kind": "string",
+   "note": ""
+  },
+  "str_suffix_bundle": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699951,
+   "file_offset": 77581743,
+   "kind": "string",
+   "note": ""
+  },
+  "str_MTLCompilerCreate": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699959,
+   "file_offset": 77581751,
+   "kind": "string",
+   "note": ""
+  },
+  "str_MTLCompilerDelete": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699977,
+   "file_offset": 77581769,
+   "kind": "string",
+   "note": ""
+  },
+  "str_MTLCompilerBuildRequestWithOptions": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998699995,
+   "file_offset": 77581787,
+   "kind": "string",
+   "note": ""
+  },
+  "str_MTLCompilerBuildRequest": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998700030,
+   "file_offset": 77581822,
+   "kind": "string",
+   "note": ""
+  },
+  "str_MTLCompilerBuildRequestWithSerializedBitcode": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998700054,
+   "file_offset": 77581846,
+   "kind": "string",
+   "note": ""
+  },
+  "str_MTLCompilerReleaseReply": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998700099,
+   "file_offset": 77581891,
+   "kind": "string",
+   "note": ""
+  },
+  "validPathPrefixes_vector_32023": {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "va": 10354126624,
+   "file_offset": 97382176,
+   "kind": "data",
+   "note": ""
+  },
+  "validPluginSuffixes_vector_32023": {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "va": 10354126672,
+   "file_offset": 97382224,
+   "kind": "data",
+   "note": ""
+  },
+  "validPathPrefixes_vector_32024": {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "va": 10354128392,
+   "file_offset": 97383944,
+   "kind": "data",
+   "note": ""
+  },
+  "validPluginSuffixes_vector_32024": {
+   "file": "dyld_shared_cache_arm64e.64.dylddata",
+   "va": 10354128440,
+   "file_offset": 97383992,
+   "kind": "data",
+   "note": ""
+  },
+  "PluginInterface_compilerBuildRequest_version_cmp": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998511004,
+   "file_offset": 77392796,
+   "kind": "instruction",
+   "note": "mov w8,#0x7d17; cmp w2,w8"
+  },
+  "PluginInterface_compilerBuildRequest_plugin_call": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998511116,
+   "file_offset": 77392908,
+   "kind": "instruction",
+   "note": "blraaz x8 (serialized bitcode entry)"
+  },
+  "PluginInterface_compilerBuildRequest_options_call": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998511200,
+   "file_offset": 77392992,
+   "kind": "instruction",
+   "note": "blraaz x8 (BuildRequestWithOptions entry)"
+  },
+  "getSerializedModule_32023_version_cmp": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998462156,
+   "file_offset": 77343948,
+   "kind": "instruction",
+   "note": ""
+  },
+  "ReleaseReply_caller_site_serializeBackend": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998492400,
+   "file_offset": 77374192,
+   "kind": "instruction",
+   "note": ""
+  },
+  "ReleaseReply_caller_site_serializeBackend_call": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998492408,
+   "file_offset": 77374200,
+   "kind": "instruction",
+   "note": ""
+  },
+  "ReleaseReply_caller_site_build": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998531524,
+   "file_offset": 77413316,
+   "kind": "instruction",
+   "note": ""
+  },
+  "ReleaseReply_caller_site_build_call": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998531532,
+   "file_offset": 77413324,
+   "kind": "instruction",
+   "note": ""
+  },
+  "str_32024_MTLCompilerCreate": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9999466682,
+   "file_offset": 78348474,
+   "kind": "string",
+   "note": ""
+  },
+  "str_32024_MTLCompilerReleaseReply": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9999466822,
+   "file_offset": 78348614,
+   "kind": "string",
+   "note": ""
+  },
+  "version_constant_32023_site2": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998489044,
+   "file_offset": 77370836,
+   "kind": "instruction",
+   "note": ""
+  },
+  "version_constant_32023_site3": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998499552,
+   "file_offset": 77381344,
+   "kind": "instruction",
+   "note": ""
+  },
+  "version_constant_32024_site_compilerBuildRequest": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9998786704,
+   "file_offset": 77668496,
+   "kind": "instruction",
+   "note": ""
+  },
+  "version_constant_32024_0x7d18": {
+   "file": "dyld_shared_cache_arm64e.58",
+   "va": 9999302128,
+   "file_offset": 78183920,
+   "kind": "instruction",
+   "note": "mov w8,#0x7d18"
+  },
+  "entry_MTLCompilerCreate_agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694167820,
+   "file_offset": 38989580,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerCreate_agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882232,
+   "file_offset": 57042360,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerDelete_agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168040,
+   "file_offset": 38989800,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerDelete_agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882452,
+   "file_offset": 57042580,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerBuildRequest_agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168312,
+   "file_offset": 38990072,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerBuildRequest_agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883000,
+   "file_offset": 57043128,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerBuildRequestWithOptions_agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7693696016,
+   "file_offset": 38517776,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerBuildRequestWithOptions_agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882456,
+   "file_offset": 57042584,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerBuildRequestWithSerializedBitcode_agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168220,
+   "file_offset": 38989980,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerBuildRequestWithSerializedBitcode_agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882908,
+   "file_offset": 57043036,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerReleaseReply_agx_core": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694098436,
+   "file_offset": 38920196,
+   "kind": "function",
+   "note": ""
+  },
+  "entry_MTLCompilerReleaseReply_agx_s2a8": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883144,
+   "file_offset": 57043272,
+   "kind": "function",
+   "note": ""
+  },
+  "agx_core_Create_header_ldp": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694167856,
+   "file_offset": 38989616,
+   "kind": "instruction",
+   "note": "ldp w19,w22,[x0]"
+  },
+  "agx_core_Create_header_ldr": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694167860,
+   "file_offset": 38989620,
+   "kind": "instruction",
+   "note": "ldr w23,[x0,#8]"
+  },
+  "agx_core_Create_payload": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694167864,
+   "file_offset": 38989624,
+   "kind": "instruction",
+   "note": "add x24,x0,#0xc"
+  },
+  "agx_core_Create_size_check": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694167916,
+   "file_offset": 38989676,
+   "kind": "instruction",
+   "note": "subs x2,x21,x8"
+  },
+  "agx_core_Serialized_prologue_load_args": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168240,
+   "file_offset": 38990000,
+   "kind": "instruction",
+   "note": "ldp x10,x19,[x29,#0x28]"
+  },
+  "agx_core_Serialized_zero_x6": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168260,
+   "file_offset": 38990020,
+   "kind": "instruction",
+   "note": "str xzr,[x6]"
+  },
+  "agx_core_Serialized_zero_x7": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168272,
+   "file_offset": 38990032,
+   "kind": "instruction",
+   "note": "str xzr,[x7]"
+  },
+  "agx_core_Serialized_write_error_arg13": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168288,
+   "file_offset": 38990048,
+   "kind": "instruction",
+   "note": "str x0,[x19]"
+  },
+  "agx_core_Serialized_ret_int": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168292,
+   "file_offset": 38990052,
+   "kind": "instruction",
+   "note": "mov w0,#1"
+  },
+  "agx_core_ReleaseReply_load0": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694098456,
+   "file_offset": 38920216,
+   "kind": "instruction",
+   "note": "ldr x0,[x0]"
+  },
+  "agx_core_ReleaseReply_load10": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694098464,
+   "file_offset": 38920224,
+   "kind": "instruction",
+   "note": "ldr x0,[x19,#0x10]"
+  },
+  "agx_core_ReleaseReply_zero": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694098472,
+   "file_offset": 38920232,
+   "kind": "instruction",
+   "note": "stp xzr,xzr,[x19]"
+  },
+  "agx_core_ReleaseReply_zero10": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694098476,
+   "file_offset": 38920236,
+   "kind": "instruction",
+   "note": "str xzr,[x19,#0x10]"
+  },
+  "agx_core_BuildRequest_output_arg": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7694168332,
+   "file_offset": 38990092,
+   "kind": "instruction",
+   "note": "mov x19,x6"
+  },
+  "agx_core_Options_stack_load": {
+   "file": "dyld_shared_cache_arm64e.23",
+   "va": 7693696080,
+   "file_offset": 38517840,
+   "kind": "instruction",
+   "note": "ldp x28,x27,[x29,#0x20]"
+  },
+  "s2a8_Create_header_ldp": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882268,
+   "file_offset": 57042396,
+   "kind": "instruction",
+   "note": "ldp w19,w22,[x0]"
+  },
+  "s2a8_Serialized_ret_int": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882980,
+   "file_offset": 57043108,
+   "kind": "instruction",
+   "note": "mov w0,#1"
+  },
+  "s2a8_ReleaseReply_load0": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883164,
+   "file_offset": 57043292,
+   "kind": "instruction",
+   "note": "ldr x0,[x0]"
+  },
+  "s2a8_ReleaseReply_load10": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883172,
+   "file_offset": 57043300,
+   "kind": "instruction",
+   "note": "ldr x0,[x19,#0x10]"
+  },
+  "s2a8_ReleaseReply_zero": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883180,
+   "file_offset": 57043308,
+   "kind": "instruction",
+   "note": "stp xzr,xzr,[x19]"
+  },
+  "s2a8_ReleaseReply_zero10": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883184,
+   "file_offset": 57043312,
+   "kind": "instruction",
+   "note": "str xzr,[x19,#0x10]"
+  },
+  "s2a8_Delete_branch": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294882452,
+   "file_offset": 57042580,
+   "kind": "instruction",
+   "note": "b helper"
+  },
+  "s2a8_BuildRequest_output_arg": {
+   "file": "dyld_shared_cache_arm64e.46",
+   "va": 9294883020,
+   "file_offset": 57043148,
+   "kind": "instruction",
+   "note": "mov x19,x6"
+  }
+ },
+ "problem1": {
+  "status": "confirmed-static",
+  "getMetalPluginClassForService": {
+   "function": "getMetalPluginClassForService",
+   "callers": [
+    {
+     "va": 6483313068,
+     "caller_function": "MTLIOAccelServiceGlobalContext_init",
+     "kind": "bl"
+    }
+   ],
+   "tail_callers": [],
+   "reads_properties": [
+    "MetalPluginName",
+    "MetalPluginClassName"
+   ],
+   "property_order": [
+    "MetalPluginName",
+    "MetalPluginClassName"
+   ],
+   "bundle_dir": "/System/Library/Extensions",
+   "bundle_suffix": ".bundle",
+   "uses_principal_class_fallback": true,
+   "checks_subclass_of": "_MTLDevice",
+   "checks_subclass_class_va": 8279220000,
+   "returns": "plugin Class or nil"
+  },
+  "io_kit_service": "IOAcceleratorES",
+  "loader_sequence": [
+   {
+    "order": 1,
+    "function": "MTLIOAccelServiceGlobalContext_init",
+    "action": "IOMainPort + IOServiceMatching(\"IOAcceleratorES\") + IOServiceGetMatchingServices",
+    "evidence": [
+     "init_IOMainPort_call",
+     "init_IOServiceMatching_call",
+     "init_IOServiceGetMatchingServices_call"
+    ]
+   },
+   {
+    "order": 2,
+    "function": "MTLIOAccelServiceGlobalContext_init",
+    "action": "IOIteratorNext loop; getMetalPluginClassForService(service); alloc/init MTLIOAccelServiceDescriptor(initWithAcceleratorPort:deviceClass:); addObject:",
+    "evidence": [
+     "init_IOIteratorNext_call",
+     "getMetalPluginClassForService_caller_bl",
+     "init_descriptor_alloc_call",
+     "init_descriptor_init_call",
+     "init_addObject_call"
+    ]
+   },
+   {
+    "order": 3,
+    "function": "MTLRegisterDevices",
+    "action": "alloc_init MTLIOAccelServiceGlobalContext; processPendingCreateIOAccelServiceRequests",
+    "evidence": [
+     "registerDevices_alloc_init_global_context_call",
+     "registerDevices_processPending_call"
+    ]
+   },
+   {
+    "order": 4,
+    "function": "MTLIOAccelServiceGlobalContext_processPending",
+    "action": "descriptor.acceleratorPort -> descriptor.deviceClass -> _objc_alloc -> initWithAcceleratorPort: -> _MTLAddDevice",
+    "evidence": [
+     "processPending_acceleratorPort_call",
+     "processPending_deviceClass_call",
+     "processPending_alloc_call",
+     "processPending_initWithAcceleratorPort_call",
+     "processPending_MTLAddDevice_call"
+    ]
+   }
+  ],
+  "selector_ownership": {
+   "initWithAcceleratorPort:": {
+    "implemented_by": [
+     "_MTLDevice",
+     "MTLIOAccelDevice",
+     "IOGPUMetalDevice"
+    ],
+    "implementations": {
+     "_MTLDevice": 6484385360,
+     "MTLIOAccelDevice": 6484455308,
+     "IOGPUMetalDevice": 9061633992
+    },
+    "metal_selector_stub_va": 6485659200,
+    "metal_selector_string_va": 8516922384,
+    "called_from": [
+     {
+      "function": "MTLIOAccelServiceGlobalContext_processPending",
+      "va": 6483313416,
+      "kind": "bl"
+     }
+    ]
+   },
+   "initWithAcceleratorPort:options:": {
+    "implemented_by": [
+     "IOGPUMetalDevice"
+    ],
+    "implementations": {
+     "IOGPUMetalDevice": 9061587776
+    },
+    "iogpu_selector_stub_va": 9061816736,
+    "iogpu_selector_string_va": 8509790864,
+    "called_from": [],
+    "tail_branch_from": [
+     {
+      "function": "IOGPUMetalDevice_initWithAcceleratorPort",
+      "va": 9061633992,
+      "branch_va": 9061633996,
+      "options_reg_x3": 0
+     }
+    ]
+   },
+   "initWithAcceleratorPort:deviceClass:": {
+    "implemented_by": [
+     "MTLIOAccelServiceDescriptor"
+    ],
+    "implementations": {
+     "MTLIOAccelServiceDescriptor": 6483609700
+    },
+    "metal_selector_stub_va": 6485659232,
+    "called_from": [
+     {
+      "function": "MTLIOAccelServiceGlobalContext_init",
+      "va": 6483313096
+     }
+    ]
+   },
+   "plugin_device_init_selector": "initWithAcceleratorPort:",
+   "plugin_device_init_call_va": 6483313416
+  },
+  "class_hierarchy": {
+   "_MTLDevice": {
+    "class_va": 8279220000,
+    "superclass": "NSObject",
+    "superclass_va": 8278850584
+   },
+   "MTLIOAccelDevice": {
+    "class_va": 8279216840,
+    "superclass": "_MTLDevice",
+    "superclass_va": 8279220000
+   },
+   "IOGPUMetalDevice": {
+    "class_va": 10345451848,
+    "superclass": "_MTLDevice",
+    "superclass_va": 8279220000
+   },
+   "MTLIOAccelServiceDescriptor": {
+    "class_va": 8279215120,
+    "superclass": "NSObject",
+    "superclass_va": 8278850584
+   },
+   "MTLIOAccelServiceGlobalContext": {
+    "class_va": 8279215200,
+    "superclass": "NSObject",
+    "superclass_va": 8278850584
+   }
+  },
+  "base_class_candidates": [
+   "_MTLDevice",
+   "MTLIOAccelDevice",
+   "IOGPUMetalDevice"
+  ],
+  "recommended_base_class": "_MTLDevice",
+  "recommended_base_class_note": "getMetalPluginClassForService enforces isSubclassOfClass:_MTLDevice; subclassing _MTLDevice and implementing initWithAcceleratorPort: is the minimum statically supported contract. IOGPUMetalDevice is also a _MTLDevice subclass that implements both selectors; its single-arg init forwards to options: with x3=0.",
+  "info_plist": {
+   "class_resolution": "MetalPluginName selects /System/Library/Extensions/<MetalPluginName>.bundle; MetalPluginClassName (IOKit property) is passed to [NSBundle classNamed:]; otherwise [NSBundle principalClass] is used; candidate must subclass _MTLDevice.",
+   "iokit_property_keys": [
+    "MetalPluginName",
+    "MetalPluginClassName"
+   ],
+   "static_code_supported_bundle_path_and_class": true,
+   "ns_principal_class_referenced_by_metal_loader": false,
+   "ns_principal_class_indirect_via_ns_bundle": true,
+   "generic_plist_keys_not_statically_confirmed": [
+    "NSPrincipalClass",
+    "CFBundleIdentifier",
+    "CFBundleExecutable",
+    "CFBundlePackageType"
+   ],
+   "status": "confirmed-static"
+  },
+  "entitlements": {
+   "exact_entitlement_keys_found": [],
+   "status": "open-item",
+   "note": "No explicit Metal/GPU/Accelerator/Compiler entitlement key string found in cache scan; no entitlement check visible in Metal/IOGPU loader code; runtime AMFI/code-signing enforcement not tested.",
+   "unlock": "Inspect existing IOAcceleratorES driver bundle entitlements on raphael (read-only ldid -e/codesign) and run a signed minimal custom _MTLDevice bundle probe with user authorization."
+  },
+  "compiler_plugin_path_constraints": {
+   "validPathPrefixes": [
+    "/System/Library/Extensions/",
+    "/System/Library/PrivateFrameworks/"
+   ],
+   "validPluginSuffixes": [
+    ".framework",
+    ".bundle"
+   ],
+   "vector_vas": {
+    "validPathPrefixes_32023": 10354126624,
+    "validPluginSuffixes_32023": 10354126672
+   },
+   "evidence": [
+    "PluginInterface_init_pathcheck_prefix_loop",
+    "PluginInterface_init_validpathprefixes_init",
+    "PluginInterface_init_validpluginsuffixes_init",
+    "str_prefix_SystemLibraryExtensions",
+    "str_prefix_SystemLibraryPrivateFrameworks",
+    "str_suffix_framework",
+    "str_suffix_bundle"
+   ]
+  },
+  "conclusions": [
+   {
+    "id": "p1_get_class_function",
+    "status": "confirmed-static",
+    "text": "getMetalPluginClassForService is at 0x1826f7f84 in Metal.framework/Metal; its only direct bl caller is 0x1826f81ac in -[MTLIOAccelServiceGlobalContext init].",
+    "evidence": [
+     "getMetalPluginClassForService_entry",
+     "getMetalPluginClassForService_caller_bl"
+    ]
+   },
+   {
+    "id": "p1_properties",
+    "status": "confirmed-static",
+    "text": "The function reads IOKit properties MetalPluginName then MetalPluginClassName from the service via IORegistryEntryCreateCFProperty, checks CFString type IDs, and uses NSBundle path/class APIs.",
+    "evidence": [
+     "getMetalPluginClassForService_read_MetalPluginName",
+     "CFString_MetalPluginName",
+     "getMetalPluginClassForService_read_MetalPluginClassName",
+     "CFString_MetalPluginClassName",
+     "getMetalPluginClassForService_cfgettypeid",
+     "getMetalPluginClassForService_cfstringgettypeid"
+    ]
+   },
+   {
+    "id": "p1_bundle_path",
+    "status": "confirmed-static",
+    "text": "Bundle path is constructed as /System/Library/Extensions/<MetalPluginName>.bundle and loaded with [NSBundle bundleWithPath:].",
+    "evidence": [
+     "CFString_SystemLibraryExtensions",
+     "getMetalPluginClassForService_append_path",
+     "CFString_bundle_suffix",
+     "getMetalPluginClassForService_append_bundle",
+     "getMetalPluginClassForService_bundleWithPath"
+    ]
+   },
+   {
+    "id": "p1_class_resolution",
+    "status": "confirmed-static",
+    "text": "Class is [bundle classNamed:MetalPluginClassName] when the second property is a CFString and returns a class; otherwise [bundle principalClass]; result must be subclass of _MTLDevice (class VA 0x1ed7adf20), else nil.",
+    "evidence": [
+     "getMetalPluginClassForService_classNamed",
+     "getMetalPluginClassForService_principalClass",
+     "getMetalPluginClassForService_isSubclassOfClass",
+     "global_MTLDevice_classref",
+     "class_MTLDevice"
+    ]
+   },
+   {
+    "id": "p1_service_match",
+    "status": "confirmed-static",
+    "text": "-[MTLIOAccelServiceGlobalContext init] calls IOMainPort(0,&port), IOServiceMatching(\"IOAcceleratorES\"), IOServiceGetMatchingServices, then iterates IOIteratorNext and creates MTLIOAccelServiceDescriptor(initWithAcceleratorPort:deviceClass:) for each service with a non-nil plugin class.",
+    "evidence": [
+     "cstring_IOAcceleratorES",
+     "init_IOServiceMatching_call",
+     "init_IOServiceGetMatchingServices_call",
+     "init_IOIteratorNext_call",
+     "init_descriptor_init_call",
+     "init_addObject_call"
+    ]
+   },
+   {
+    "id": "p1_selector_ownership",
+    "status": "confirmed-static",
+    "text": "initWithAcceleratorPort: is implemented by _MTLDevice (0x1827fde50), MTLIOAccelDevice (0x18280ef8c) and IOGPUMetalDevice (0x21c1d8fc8); initWithAcceleratorPort:options: is implemented by IOGPUMetalDevice (0x21c1cdb40) and is reached only by the thunk in -[IOGPUMetalDevice initWithAcceleratorPort:] with x3=0 (0x21c1d8fcc -> options stub 0x21c2059a0). Metal instantiates plugin device classes using single-arg initWithAcceleratorPort: at 0x1826f8308.",
+    "evidence": [
+     "IMP_MTLDevice_initWithAcceleratorPort",
+     "IMP_MTLIOAccelDevice_initWithAcceleratorPort",
+     "IMP_IOGPUMetalDevice_initWithAcceleratorPort",
+     "IMP_IOGPUMetalDevice_initWithAcceleratorPort_options",
+     "iogpu_init_thunk_options_branch",
+     "processPending_initWithAcceleratorPort_call",
+     "sel_stub_metal_initWithAcceleratorPort",
+     "sel_string_initWithAcceleratorPort"
+    ]
+   },
+   {
+    "id": "p1_superclass_chain",
+    "status": "confirmed-static",
+    "text": "Obcj metadata parsed from __objc_classlist: _MTLDevice superclass NSObject; MTLIOAccelDevice and IOGPUMetalDevice both directly subclass _MTLDevice; MTLIOAccelServiceDescriptor and MTLIOAccelServiceGlobalContext subclass NSObject.",
+    "evidence": [
+     "class_MTLDevice",
+     "class_MTLIOAccelDevice",
+     "class_IOGPUMetalDevice",
+     "class_MTLIOAccelServiceDescriptor",
+     "class_MTLIOAccelServiceGlobalContext"
+    ]
+   },
+   {
+    "id": "p1_nsprincipalclass_direct",
+    "status": "open-item",
+    "text": "Metal/IOGPU loader code does not reference the NSPrincipalClass string directly; it only calls -[NSBundle principalClass]. Whether Foundation principalClass selects NSPrincipalClass from Info.plist for the custom bundle and what keys are required at runtime is not verified statically here.",
+    "evidence": [
+     "getMetalPluginClassForService_principalClass"
+    ],
+    "unlock": "On-device/Info.plist probe of a signed test bundle and disassembly/runtime observation of -[NSBundle principalClass] and launch of the bundle on raphael iOS 18.7.8."
+   },
+   {
+    "id": "p1_entitlement_amfi",
+    "status": "open-item",
+    "text": "No explicit entitlement key string or entitlement check was found in the Metal/IOGPU plugin loader; no com.apple.private.*Metal/GPU/Accelerator/Compiler entitlement string was found in the cache scan. Runtime AMFI/code-signing enforcement and required entitlements are not established.",
+    "evidence": [
+     "getMetalPluginClassForService_entry",
+     "MTLIOAccelServiceGlobalContext_init"
+    ],
+    "unlock": "On-device inspect the existing IOAcceleratorES driver bundle entitlements/CodeDirectory (ldid -e / codesign) and test a signed minimal custom _MTLDevice bundle under the device AMFI policy after user confirmation."
+   },
+   {
+    "id": "p1_service_property_values",
+    "status": "open-item",
+    "text": "The actual IOKit property values MetalPluginName/MetalPluginClassName on raphael iOS 18.7.8 IOAcceleratorES services are not in the static cache and are not observed in this task.",
+    "evidence": [
+     "cstring_IOAcceleratorES",
+     "getMetalPluginClassForService_read_MetalPluginName"
+    ],
+    "unlock": "On-device read-only IORegistry dump of IOAcceleratorES services (properties MetalPluginName/MetalPluginClassName) once device access is authorized."
+   }
+  ],
+  "open_items": [
+   {
+    "id": "p1_nsprincipalclass_direct",
+    "status": "open-item",
+    "text": "Metal/IOGPU loader code does not reference the NSPrincipalClass string directly; it only calls -[NSBundle principalClass]. Whether Foundation principalClass selects NSPrincipalClass from Info.plist for the custom bundle and what keys are required at runtime is not verified statically here.",
+    "evidence": [
+     "getMetalPluginClassForService_principalClass"
+    ],
+    "unlock": "On-device/Info.plist probe of a signed test bundle and disassembly/runtime observation of -[NSBundle principalClass] and launch of the bundle on raphael iOS 18.7.8."
+   },
+   {
+    "id": "p1_entitlement_amfi",
+    "status": "open-item",
+    "text": "No explicit entitlement key string or entitlement check was found in the Metal/IOGPU plugin loader; no com.apple.private.*Metal/GPU/Accelerator/Compiler entitlement string was found in the cache scan. Runtime AMFI/code-signing enforcement and required entitlements are not established.",
+    "evidence": [
+     "getMetalPluginClassForService_entry",
+     "MTLIOAccelServiceGlobalContext_init"
+    ],
+    "unlock": "On-device inspect the existing IOAcceleratorES driver bundle entitlements/CodeDirectory (ldid -e / codesign) and test a signed minimal custom _MTLDevice bundle under the device AMFI policy after user confirmation."
+   },
+   {
+    "id": "p1_service_property_values",
+    "status": "open-item",
+    "text": "The actual IOKit property values MetalPluginName/MetalPluginClassName on raphael iOS 18.7.8 IOAcceleratorES services are not in the static cache and are not observed in this task.",
+    "evidence": [
+     "cstring_IOAcceleratorES",
+     "getMetalPluginClassForService_read_MetalPluginName"
+    ],
+    "unlock": "On-device read-only IORegistry dump of IOAcceleratorES services (properties MetalPluginName/MetalPluginClassName) once device access is authorized."
+   }
+  ]
+ },
+ "problem2": {
+  "method": "byte_count_all_69_dyld_cache_files",
+  "scope_file_count": 69,
+  "scope_total_bytes": 5122335914,
+  "public_metal4_names": {
+   "MTL4CommandQueue": 0,
+   "MTL4CommandBuffer": 0,
+   "MTL4Compiler": 0,
+   "MTL4CommandAllocator": 0,
+   "MTL4RenderCommandEncoder": 0,
+   "MTL4ComputeCommandEncoder": 0,
+   "MTL4ArgumentTable": 0,
+   "MTLTensor": 0
+  },
+  "all_zero": true,
+  "generation": "Metal 3",
+  "status": "confirmed-static",
+  "conclusion": {
+   "id": "p2_no_public_metal4",
+   "status": "confirmed-static",
+   "text": "All eight public Metal 4 class/protocol names have zero byte occurrences across all 69 iOS 18.7.8 dyld shared cache files; B1 driver targets Metal 3 generation and must not introduce MTL4*.",
+   "evidence": [
+    {
+     "kind": "byte_count_scan",
+     "scope_file_count": 69,
+     "scope_total_bytes": 5122335914,
+     "names_checked": [
+      "MTL4CommandQueue",
+      "MTL4CommandBuffer",
+      "MTL4Compiler",
+      "MTL4CommandAllocator",
+      "MTL4RenderCommandEncoder",
+      "MTL4ComputeCommandEncoder",
+      "MTL4ArgumentTable",
+      "MTLTensor"
+     ],
+     "all_zero": true
+    }
+   ]
+  },
+  "open_items": []
+ },
+ "problem3": {
+  "image_scan": {
+   "images_scanned": 3860,
+   "exports_scanned": 2943948,
+   "dylib_paths_with_mtlcompiler": [
+    "/System/Library/PrivateFrameworks/MTLCompiler.framework/libMTLCompilerHelper.dylib",
+    "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32023/MTLCompiler",
+    "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32024/MTLCompiler"
+   ]
+  },
+  "mtlcompiler_images": {
+   "helper": {
+    "dylib": "mtlc_helper",
+    "base_va": 9004269568,
+    "text_size": 8392,
+    "subcache_file": "dyld_shared_cache_arm64e.40",
+    "header_file_offset": 115146752,
+    "exports": [
+     "_createCompilerHelper",
+     "_deleteCompilerHelper"
+    ]
+   },
+   "32023": {
+    "dylib": "mtlc_32023",
+    "base_va": 9997897728,
+    "text_size": 819776,
+    "subcache_file": "dyld_shared_cache_arm64e.58",
+    "header_file_offset": 76779520,
+    "export_count": 4,
+    "exported_symbols": [
+     {
+      "name": "_MTLCodeGenServiceBuildRequest",
+      "va": 9998513440
+     },
+     {
+      "name": "_MTLCodeGenServiceCreate",
+      "va": 9998452720
+     },
+     {
+      "name": "_MTLCodeGenServiceDestroy",
+      "va": 9998452828
+     },
+     {
+      "name": "_MTLCodeGenServiceSetPluginPath",
+      "va": 9998452892
+     }
+    ],
+    "mtlcompiler_prefix_exports": [],
+    "plugin_entry_strings": {
+     "MTLCompilerCreate": 9998699959,
+     "MTLCompilerDelete": 9998699977,
+     "MTLCompilerBuildRequestWithOptions": 9998699995,
+     "MTLCompilerBuildRequest": 9998700030,
+     "MTLCompilerBuildRequestWithSerializedBitcode": 9998700054,
+     "MTLCompilerReleaseReply": 9998700099
+    }
+   },
+   "32024": {
+    "dylib": "mtlc_32024",
+    "base_va": 9998721024,
+    "text_size": 761600,
+    "subcache_file": "dyld_shared_cache_arm64e.58",
+    "header_file_offset": 77602816,
+    "export_count": 4,
+    "exported_symbols": [
+     {
+      "name": "_MTLCodeGenServiceBuildRequest",
+      "va": 9998724528
+     },
+     {
+      "name": "_MTLCodeGenServiceCreate",
+      "va": 9999278476
+     },
+     {
+      "name": "_MTLCodeGenServiceDestroy",
+      "va": 9999278584
+     },
+     {
+      "name": "_MTLCodeGenServiceSetPluginPath",
+      "va": 9998742280
+     }
+    ],
+    "mtlcompiler_prefix_exports": [],
+    "plugin_entry_strings": {
+     "MTLCompilerCreate": 9999466682,
+     "MTLCompilerDelete": 9999466700,
+     "MTLCompilerBuildRequestWithOptions": 9999466718,
+     "MTLCompilerBuildRequest": 9999466753,
+     "MTLCompilerBuildRequestWithSerializedBitcode": 9999466777,
+     "MTLCompilerReleaseReply": 9999466822
+    }
+   }
+  },
+  "mtlcompiler_versions": {
+   "32023": {
+    "dylib": "mtlc_32023",
+    "base_va": 9997897728,
+    "size": 819776,
+    "subcache_file": "dyld_shared_cache_arm64e.58",
+    "exported_symbols": [
+     {
+      "name": "_MTLCodeGenServiceBuildRequest",
+      "va": 9998513440
+     },
+     {
+      "name": "_MTLCodeGenServiceCreate",
+      "va": 9998452720
+     },
+     {
+      "name": "_MTLCodeGenServiceDestroy",
+      "va": 9998452828
+     },
+     {
+      "name": "_MTLCodeGenServiceSetPluginPath",
+      "va": 9998452892
+     }
+    ],
+    "mtlcompiler_prefix_exports": []
+   },
+   "32024": {
+    "dylib": "mtlc_32024",
+    "base_va": 9998721024,
+    "size": 761600,
+    "subcache_file": "dyld_shared_cache_arm64e.58",
+    "exported_symbols": [
+     {
+      "name": "_MTLCodeGenServiceBuildRequest",
+      "va": 9998724528
+     },
+     {
+      "name": "_MTLCodeGenServiceCreate",
+      "va": 9999278476
+     },
+     {
+      "name": "_MTLCodeGenServiceDestroy",
+      "va": 9999278584
+     },
+     {
+      "name": "_MTLCodeGenServiceSetPluginPath",
+      "va": 9998742280
+     }
+    ],
+    "mtlcompiler_prefix_exports": []
+   }
+  },
+  "compiler_plugin_implementations": {
+   "AGXCompilerCore": {
+    "dylib": "agx_core",
+    "total_exports": 38,
+    "exported_symbols": [
+     {
+      "name": "_MTLCompilerCreate",
+      "va": 7694167820
+     },
+     {
+      "name": "_MTLCompilerDelete",
+      "va": 7694168040
+     },
+     {
+      "name": "_MTLCompilerBuildRequest",
+      "va": 7694168312
+     },
+     {
+      "name": "_MTLCompilerBuildRequestWithOptions",
+      "va": 7693696016
+     },
+     {
+      "name": "_MTLCompilerBuildRequestWithSerializedBitcode",
+      "va": 7694168220
+     },
+     {
+      "name": "_MTLCompilerReleaseReply",
+      "va": 7694098436
+     }
+    ],
+    "mtlcompiler_prefix_exports": [
+     "_MTLCompilerCreate",
+     "_MTLCompilerDelete",
+     "_MTLCompilerBuildRequest",
+     "_MTLCompilerBuildRequestWithOptions",
+     "_MTLCompilerBuildRequestWithSerializedBitcode",
+     "_MTLCompilerReleaseReply"
+    ]
+   },
+   "AGXCompilerCore-S2A8": {
+    "dylib": "agx_s2a8",
+    "total_exports": 16,
+    "exported_symbols": [
+     {
+      "name": "_MTLCompilerCreate",
+      "va": 9294882232
+     },
+     {
+      "name": "_MTLCompilerDelete",
+      "va": 9294882452
+     },
+     {
+      "name": "_MTLCompilerBuildRequest",
+      "va": 9294883000
+     },
+     {
+      "name": "_MTLCompilerBuildRequestWithOptions",
+      "va": 9294882456
+     },
+     {
+      "name": "_MTLCompilerBuildRequestWithSerializedBitcode",
+      "va": 9294882908
+     },
+     {
+      "name": "_MTLCompilerReleaseReply",
+      "va": 9294883144
+     }
+    ],
+    "mtlcompiler_prefix_exports": [
+     "_MTLCompilerCreate",
+     "_MTLCompilerDelete",
+     "_MTLCompilerBuildRequest",
+     "_MTLCompilerBuildRequestWithOptions",
+     "_MTLCompilerBuildRequestWithSerializedBitcode",
+     "_MTLCompilerReleaseReply"
+    ]
+   }
+  },
+  "six_entry_names": [
+   "_MTLCompilerCreate",
+   "_MTLCompilerDelete",
+   "_MTLCompilerBuildRequest",
+   "_MTLCompilerBuildRequestWithOptions",
+   "_MTLCompilerBuildRequestWithSerializedBitcode",
+   "_MTLCompilerReleaseReply"
+  ],
+  "abi_entries": {
+   "_MTLCompilerCreate": {
+    "turnipmetal_lines": [
+     22,
+     29
+    ],
+    "turnipmetal_prototype": "void *MTLCompilerCreate(const void *targetData, size_t size)",
+    "register_usage": "x0=targetData pointer, x1=size; returns x0 pointer; no x8 sret; both AGX implementations read a 12-byte header (w0,w1,w2 at x0+0/4/8) plus payload at x0+0xc and compare 0xc+w1+w2 with x1.",
+    "status": "confirmed-static",
+    "evidence": [
+     "entry_MTLCompilerCreate_agx_core",
+     "agx_core_Create_header_ldp",
+     "agx_core_Create_header_ldr",
+     "agx_core_Create_payload",
+     "agx_core_Create_size_check",
+     "entry_MTLCompilerCreate_agx_s2a8"
+    ]
+   },
+   "_MTLCompilerDelete": {
+    "turnipmetal_lines": [
+     31
+    ],
+    "turnipmetal_prototype": "void MTLCompilerDelete(void *plugin)",
+    "register_usage": "x0=plugin; 1 argument; both implementations tail-branch to internal destructor (AGXCore 0x1ca9ba9a0, S2A8 0x22a04785c).",
+    "status": "confirmed-static",
+    "evidence": [
+     "entry_MTLCompilerDelete_agx_core",
+     "entry_MTLCompilerDelete_agx_s2a8",
+     "s2a8_Delete_branch",
+     "PluginInterface_D2Ev_32023_entry"
+    ]
+   },
+   "_MTLCompilerBuildRequest": {
+    "turnipmetal_lines": [],
+    "turnipmetal_prototype": "(not present in TurnipMetal plugin.cpp)",
+    "register_usage": "x0=plugin, x1..x5 input data/sizes per caller, x6=output pointer (stored at *x6); x7 not read in prologue; returns int w0; no x8 sret. Exact input semantics open-item.",
+    "status": "confirmed-static",
+    "evidence": [
+     "entry_MTLCompilerBuildRequest_agx_core",
+     "entry_MTLCompilerBuildRequest_agx_s2a8",
+     "agx_core_BuildRequest_output_arg",
+     "s2a8_BuildRequest_output_arg"
+    ]
+   },
+   "_MTLCompilerBuildRequestWithOptions": {
+    "turnipmetal_lines": [],
+    "turnipmetal_prototype": "(not present in TurnipMetal plugin.cpp)",
+    "register_usage": "x0=plugin, x1..x6 inputs (x6 saved), plus four stack pointer args at [sp+0..+24] used as output pointers; returns int w0; no x8 sret. Exact input/output pairing open-item.",
+    "status": "confirmed-static",
+    "evidence": [
+     "entry_MTLCompilerBuildRequestWithOptions_agx_core",
+     "entry_MTLCompilerBuildRequestWithOptions_agx_s2a8",
+     "agx_core_Options_stack_load"
+    ]
+   },
+   "_MTLCompilerBuildRequestWithSerializedBitcode": {
+    "turnipmetal_lines": [
+     33,
+     34,
+     59
+    ],
+    "turnipmetal_prototype": "int MTLCompilerBuildRequestWithSerializedBitcode(void *opaque, const void *keyBytes, size_t keySize, uint32_t, const void *bitcode, size_t bitcodeSize, const void **binary, size_t *binarySize, const void **statistics, size_t *statisticsSize, const void **compileTime, size_t *compileTimeSize, const char **error)",
+    "register_usage": "13 arguments: x0=plugin, x1=arg3(const void*), x2=arg4(size), x3=arg5(uint32), x4=serialized module bytes pointer, x5=serialized module size, x6..x7 and five stack slots arg9..arg13; function zeroes [x6],[x7],arg9,arg10,arg11,arg12 and writes *arg13 with constructed error string; returns int w0=1; no x8 sret. Caller MTLCompilerPluginInterface::compilerBuildRequest (0x253f52b64) sets x6=out+0, x7=out+8, stack [out+0x20,out+0x28,out+0x30,out+0x38,out+0x10] where out=BackendCompilationOutput&, matching the 13-slot layout.",
+    "status": "confirmed-static",
+    "evidence": [
+     "entry_MTLCompilerBuildRequestWithSerializedBitcode_agx_core",
+     "agx_core_Serialized_prologue_load_args",
+     "agx_core_Serialized_zero_x6",
+     "agx_core_Serialized_zero_x7",
+     "agx_core_Serialized_write_error_arg13",
+     "agx_core_Serialized_ret_int",
+     "entry_MTLCompilerBuildRequestWithSerializedBitcode_agx_s2a8",
+     "s2a8_Serialized_ret_int",
+     "PluginInterface_compilerBuildRequest_plugin_call"
+    ]
+   },
+   "_MTLCompilerReleaseReply": {
+    "turnipmetal_lines": [
+     62
+    ],
+    "turnipmetal_prototype": "void MTLCompilerReleaseReply(void *plugin)",
+    "register_usage": "x0=plugin only; x1 is never read; both AGX implementations free/zero fields at [plugin+0] and [plugin+0x10] and zero 24 bytes; callers load function pointer from [interface+0x10] and x0 from [interface+0x70], no x1 setup; returns void.",
+    "status": "confirmed-static",
+    "evidence": [
+     "entry_MTLCompilerReleaseReply_agx_core",
+     "agx_core_ReleaseReply_load0",
+     "agx_core_ReleaseReply_load10",
+     "agx_core_ReleaseReply_zero",
+     "agx_core_ReleaseReply_zero10",
+     "entry_MTLCompilerReleaseReply_agx_s2a8",
+     "s2a8_ReleaseReply_load0",
+     "s2a8_ReleaseReply_load10",
+     "s2a8_ReleaseReply_zero",
+     "s2a8_ReleaseReply_zero10",
+     "ReleaseReply_caller_site_serializeBackend",
+     "ReleaseReply_caller_site_serializeBackend_call",
+     "ReleaseReply_caller_site_build",
+     "ReleaseReply_caller_site_build_call"
+    ]
+   }
+  },
+  "dlopen_selection": {
+   "binary": "MTLCompilerService",
+   "version_key": "llvmVersion",
+   "key_string_va": 4294977701,
+   "version_constants": {
+    "32023": 32023,
+    "32024": 32024
+   },
+   "paths": {
+    "32023": "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32023/MTLCompiler",
+    "32024": "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32024/MTLCompiler"
+   },
+   "comparison_vas": [
+    4294975036,
+    4294975040,
+    4294975056,
+    4294975060,
+    4294975064
+   ],
+   "dlopen_call_va": 4294975072,
+   "dlopen_flags": 5,
+   "fallback_or_retry": false,
+   "status": "confirmed-static"
+  },
+  "release_reply": {
+   "arg_count": 1,
+   "reads_x1": false,
+   "sret_x8_used": false,
+   "implementations": {
+    "AGXCompilerCore": 7694098436,
+    "AGXCompilerCore-S2A8": 9294883144
+   },
+   "caller_sites": [
+    9998492400,
+    9998492408,
+    9998493136,
+    9998493144,
+    9998531524,
+    9998531532
+   ],
+   "turnipmetal_lines": [
+    62
+   ],
+   "status": "confirmed-static"
+  },
+  "valid_path_validation": {
+   "validPathPrefixes": [
+    "/System/Library/Extensions/",
+    "/System/Library/PrivateFrameworks/"
+   ],
+   "validPluginSuffixes": [
+    ".framework",
+    ".bundle"
+   ],
+   "prefix_string_vas": [
+    9998699877,
+    9998699905
+   ],
+   "suffix_string_vas": [
+    9998699940,
+    9998699951
+   ],
+   "vector_vas_32023": {
+    "validPathPrefixes": 10354126624,
+    "validPluginSuffixes": 10354126672
+   },
+   "vector_vas_32024": {
+    "validPathPrefixes": 10354128392,
+    "validPluginSuffixes": 10354128440
+   },
+   "dlsym_names": [
+    "MTLCompilerCreate",
+    "MTLCompilerDelete",
+    "MTLCompilerBuildRequestWithOptions",
+    "MTLCompilerBuildRequest",
+    "MTLCompilerBuildRequestWithSerializedBitcode",
+    "MTLCompilerReleaseReply"
+   ],
+   "status": "confirmed-static"
+  },
+  "bitcode_version_and_flags": {
+   "bitcodeVersion": {
+    "32023": 32023,
+    "32024": 32024
+   },
+   "movz_0x7d17_sites": {
+    "mtlc_32023": [
+     9998462156,
+     9998489044,
+     9998499552,
+     9998511004
+    ],
+    "mtlc_32024": [
+     9998785548,
+     9998786704,
+     9999281064
+    ],
+    "mtlc_service": [
+     4294975036
+    ]
+   },
+   "movz_0x7d18_sites": {
+    "mtlc_32024": [
+     9999302128
+    ],
+    "mtlc_service": [
+     4294975056
+    ]
+   },
+   "serviceFlags": {
+    "status": "open-item",
+    "unlock": "On-device trace/test plugin logging of compiler request flags; static cache scan had only generic serviceFlags strings."
+   },
+   "openGLServiceFlags": {
+    "status": "open-item",
+    "unlock": "string not present in cache; validate with on-device compiler request trace or Apple header/behavior probe."
+   },
+   "status": "confirmed-static"
+  },
+  "turnipmetal_comparison": [
+   {
+    "entry": "_MTLCompilerCreate",
+    "turnipmetal_lines": [
+     22,
+     29
+    ],
+    "turnipmetal_prototype": "void *MTLCompilerCreate(const void *targetData, size_t size)",
+    "ios_slot_evidence": "x0 targetData, x1 size, return x0 pointer",
+    "same_slots": true,
+    "semantic_note": "iOS targetData has 12-byte header + two payloads, not bare uint32 chipID; layout open-item",
+    "status": "confirmed-static"
+   },
+   {
+    "entry": "_MTLCompilerDelete",
+    "turnipmetal_lines": [
+     31
+    ],
+    "turnipmetal_prototype": "void MTLCompilerDelete(void *plugin)",
+    "ios_slot_evidence": "x0 plugin only",
+    "same_slots": true,
+    "status": "confirmed-static"
+   },
+   {
+    "entry": "_MTLCompilerBuildRequest",
+    "turnipmetal_lines": [],
+    "turnipmetal_prototype": "(not in plugin.cpp)",
+    "ios_slot_evidence": "x0..x6, x6 output ptr, return int w0; x7 unused",
+    "same_slots": false,
+    "semantic_note": "iOS-only entry; exact argument types open-item",
+    "status": "confirmed-static"
+   },
+   {
+    "entry": "_MTLCompilerBuildRequestWithOptions",
+    "turnipmetal_lines": [],
+    "turnipmetal_prototype": "(not in plugin.cpp)",
+    "ios_slot_evidence": "x0..x6 + four stack pointer args, return int w0; x7 not observed read",
+    "same_slots": false,
+    "semantic_note": "iOS-only entry; exact types open-item",
+    "status": "confirmed-static"
+   },
+   {
+    "entry": "_MTLCompilerBuildRequestWithSerializedBitcode",
+    "turnipmetal_lines": [
+     33,
+     34,
+     59
+    ],
+    "turnipmetal_prototype": "int MTLCompilerBuildRequestWithSerializedBitcode(void*,const void*,size_t,uint32_t,const void*,size_t,const void**,size_t*,const void**,size_t*,const void**,size_t*,const char**)",
+    "ios_slot_evidence": "13 slots x0..x7 + stack5; outputs x6,x7,arg9..arg12; error arg13; return int w0; no x8 sret",
+    "same_slots": true,
+    "semantic_note": "slot layout matches; AGX implementation observed returns error without reading inputs; runtime path open-item",
+    "status": "confirmed-static"
+   },
+   {
+    "entry": "_MTLCompilerReleaseReply",
+    "turnipmetal_lines": [
+     62
+    ],
+    "turnipmetal_prototype": "void MTLCompilerReleaseReply(void *plugin)",
+    "ios_slot_evidence": "x0 plugin only; x1 never read",
+    "same_slots": true,
+    "status": "confirmed-static"
+   }
+  ],
+  "conclusions": [
+   {
+    "id": "p3_two_versions",
+    "status": "confirmed-static",
+    "text": "Both MTLCompiler.framework/Versions/32023/MTLCompiler and Versions/32024/MTLCompiler are independent Mach-O dylibs in .58; each exports the same four _MTLCodeGenService* symbols at distinct VAs and contains dlsym name strings for the six _MTLCompiler* plugin entries.",
+    "evidence": [
+     "mtlc_32023_entry",
+     "mtlc_32024_entry",
+     "str_MTLCompilerCreate",
+     "str_32024_MTLCompilerCreate"
+    ]
+   },
+   {
+    "id": "p3_plugin_exporters",
+    "status": "confirmed-static",
+    "text": "The six _MTLCompiler* entries are exported only by AGXCompilerCore and AGXCompilerCore-S2A8 among all 3860 cached images (2,943,948 exports scanned); 32023/32024 export zero _MTLCompiler* symbols.",
+    "evidence": [
+     "entry_MTLCompilerCreate_agx_core",
+     "entry_MTLCompilerCreate_agx_s2a8",
+     "str_MTLCompilerCreate"
+    ]
+   },
+   {
+    "id": "p3_dlopen_selection",
+    "status": "confirmed-static",
+    "text": "MTLCompilerService selects the plugin framework strictly by the XPC llvmVersion integer: 0x7d17 opens Versions/32023, 0x7d18 opens Versions/32024; there is no sequential dlopen/fallback retry.",
+    "evidence": [
+     "svc_ctor_cmp_32023",
+     "svc_ctor_cmp_32024",
+     "svc_ctor_select_path",
+     "svc_ctor_dlopen_call",
+     "svc_key_llvmVersion",
+     "svc_HandleEvent_read_llvmVersion",
+     "svc_ctxi_load_version"
+    ]
+   },
+   {
+    "id": "p3_path_validation",
+    "status": "confirmed-static",
+    "text": "MTLCompilerPluginInterface::init requires the plugin path to match one of validPathPrefixes {/System/Library/Extensions/, /System/Library/PrivateFrameworks/} and one of validPluginSuffixes {.framework, .bundle}, then dlopen(path,5) and dlsym the six entries (plus optional AIRNT names).",
+    "evidence": [
+     "PluginInterface_init_pathcheck_prefix_loop",
+     "PluginInterface_init_validpathprefixes_init",
+     "PluginInterface_init_validpluginsuffixes_init",
+     "str_prefix_SystemLibraryExtensions",
+     "str_prefix_SystemLibraryPrivateFrameworks",
+     "str_suffix_framework",
+     "str_suffix_bundle",
+     "PluginInterface_init_dlopen_call",
+     "PluginInterface_init_dlsym_Create",
+     "PluginInterface_init_dlsym_Serialized",
+     "PluginInterface_init_dlsym_ReleaseReply"
+    ]
+   },
+   {
+    "id": "p3_release_reply_one_arg",
+    "status": "confirmed-static",
+    "text": "MTLCompilerReleaseReply takes exactly one argument in x0 and never reads x1; its six output/entry-argument slot structure does not use x8 sret; TurnipMetal plugin.cpp:62 has the same one-argument signature.",
+    "evidence": [
+     "entry_MTLCompilerReleaseReply_agx_core",
+     "entry_MTLCompilerReleaseReply_agx_s2a8",
+     "agx_core_ReleaseReply_load0",
+     "s2a8_ReleaseReply_load0",
+     "ReleaseReply_caller_site_serializeBackend_call"
+    ]
+   },
+   {
+    "id": "p3_serialized_13_args",
+    "status": "confirmed-static",
+    "text": "MTLCompilerBuildRequestWithSerializedBitcode has 13 argument slots (x0..x7 plus five stack slots) and uses arg13 as error**; it does not use x8 sret and returns int w0. The six output pointers at x6,x7,arg9..arg12 match TurnipMetal plugin.cpp:33-34.",
+    "evidence": [
+     "entry_MTLCompilerBuildRequestWithSerializedBitcode_agx_core",
+     "agx_core_Serialized_prologue_load_args",
+     "agx_core_Serialized_zero_x6",
+     "agx_core_Serialized_zero_x7",
+     "agx_core_Serialized_write_error_arg13",
+     "PluginInterface_compilerBuildRequest_plugin_call"
+    ]
+   },
+   {
+    "id": "p3_service_flags_open",
+    "status": "open-item",
+    "text": "serviceFlags/openGLServiceFlags bit semantics are not anchored by static strings/symbols in iOS 18.7.8; openGLServiceFlags is absent from the cache string scan and serviceFlags hits are generic. bitcodeVersion constants 0x7d17/0x7d18 are present in code, but the flag bit meanings from macOS shader_abi.h cannot be assumed for iOS.",
+    "unlock": "On-device trace or test plugin logging of compiler request options/service flags and bit tests in MTLCompilerService/MTLCompilerPluginInterface, plus comparing generated AIR metadata."
+   },
+   {
+    "id": "p3_serialized_runtime",
+    "status": "open-item",
+    "text": "The observed AGXCompilerCore/AGXCompilerCore-S2A8 _MTLCompilerBuildRequestWithSerializedBitcode implementations zero outputs and return 1 with an error string without reading x1..x5; when iOS actually uses this path and whether it can succeed is not established statically.",
+    "unlock": "On-device instrumentation of MTLCompilerPluginInterface::compilerBuildRequest and a test plugin returning success/error to determine which entry path Metal uses and whether SerializedBitcode is supported in this build."
+   },
+   {
+    "id": "p3_agent_target_data",
+    "status": "open-item",
+    "text": "The exact meaning/layout of the targetData header and two payloads read by AGXCompilerCore/AGXCompilerCore-S2A8 MTLCompilerCreate is not identified (Apple reads 12-byte header + two variable payloads).",
+    "unlock": "On-device capture of the targetData pointer/size passed to MTLCompilerCreate via a minimal logging compiler plugin loaded through MTLCompilerService with authorized pluginPath."
+   }
+  ],
+  "open_items": [
+   {
+    "id": "p3_service_flags_open",
+    "status": "open-item",
+    "text": "serviceFlags/openGLServiceFlags bit semantics are not anchored by static strings/symbols in iOS 18.7.8; openGLServiceFlags is absent from the cache string scan and serviceFlags hits are generic. bitcodeVersion constants 0x7d17/0x7d18 are present in code, but the flag bit meanings from macOS shader_abi.h cannot be assumed for iOS.",
+    "unlock": "On-device trace or test plugin logging of compiler request options/service flags and bit tests in MTLCompilerService/MTLCompilerPluginInterface, plus comparing generated AIR metadata."
+   },
+   {
+    "id": "p3_serialized_runtime",
+    "status": "open-item",
+    "text": "The observed AGXCompilerCore/AGXCompilerCore-S2A8 _MTLCompilerBuildRequestWithSerializedBitcode implementations zero outputs and return 1 with an error string without reading x1..x5; when iOS actually uses this path and whether it can succeed is not established statically.",
+    "unlock": "On-device instrumentation of MTLCompilerPluginInterface::compilerBuildRequest and a test plugin returning success/error to determine which entry path Metal uses and whether SerializedBitcode is supported in this build."
+   },
+   {
+    "id": "p3_agent_target_data",
+    "status": "open-item",
+    "text": "The exact meaning/layout of the targetData header and two payloads read by AGXCompilerCore/AGXCompilerCore-S2A8 MTLCompilerCreate is not identified (Apple reads 12-byte header + two variable payloads).",
+    "unlock": "On-device capture of the targetData pointer/size passed to MTLCompilerCreate via a minimal logging compiler plugin loaded through MTLCompilerService with authorized pluginPath."
+   }
+  ]
+ },
+ "open_items": [
+  {
+   "id": "p1_nsprincipalclass_runtime",
+   "unlock": "On-device signed test bundle + observe -[NSBundle principalClass]/Info.plist resolution."
+  },
+  {
+   "id": "p1_entitlements_amfi",
+   "unlock": "Read-only inspect IOAcceleratorES bundle entitlements and test signed custom plugin under device AMFI policy with user authorization."
+  },
+  {
+   "id": "p1_service_properties",
+   "unlock": "On-device read-only IORegistry dump of IOAcceleratorES MetalPluginName/MetalPluginClassName."
+  },
+  {
+   "id": "p3_target_data_layout",
+   "unlock": "On-device capture of targetData buffer/size at MTLCompilerCreate via authorized logging compiler plugin."
+  },
+  {
+   "id": "p3_buildrequest_types",
+   "unlock": "On-device capture of argument values/types for MTLCompilerBuildRequest/WithOptions and SerializedBitcode via authorized plugin or service trace."
+  },
+  {
+   "id": "p3_service_flags",
+   "unlock": "On-device trace of compiler request options/serviceFlags/openGLServiceFlags bit values."
+  },
+  {
+   "id": "p3_runtime_plugins",
+   "unlock": "On-device verify 32023 vs 32024 selection for raphael A640 and pluginPath/dlsym behavior under MTLCompilerService."
+  }
+ ]
+}
