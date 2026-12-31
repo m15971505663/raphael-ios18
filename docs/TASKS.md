@@ -56,7 +56,6 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-36 | platform RAM 自动回 fastboot 看门狗防护核心（复用 power-policy PON 计划 + qcom-wdt 纯 C 序列） | doing | [卡片](tasks/M1/T-M1-36.md) | T-M1-24 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-FW-08 | tools/device 受控队列执行器 queue-run（夜间无人值守 RAM 实验执行底座，严格白名单） | doing | [卡片](tasks/engineering/T-FW-08.md) | T-FW-03 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
@@ -73,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：78）
+## 4. 已验收任务汇总（done：79）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -120,6 +119,7 @@
 | T-M1-33 | 引导链异常诊断/修复：BGRX 色序修正 + 异常故障码屏显（vector/ESR/ELR/FAR/阶段）与早期异常根因排查 | [卡片](tasks/M1/T-M1-33.md) |
 | T-M1-34 | XNU `start.s` 最早阶段色标（BGRX 新 kernel）+ XNU 早期停滞定位 | [卡片](tasks/M1/T-M1-34.md) |
 | T-M1-35 | 裸机 RAPHAEL XNU 机器配置（去 KDK/VMAPPLE）与无 KDK 内核构建 | [卡片](tasks/M1/T-M1-35.md) |
+| T-M1-36 | platform RAM 自动回 fastboot 看门狗防护核心（复用 power-policy PON 计划 + qcom-wdt 纯 C 序列） | [卡片](tasks/M1/T-M1-36.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
