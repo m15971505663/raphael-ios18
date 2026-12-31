@@ -401,6 +401,8 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             changed_files,
             [
                 ("config/MASTER.arm64.raphael", "config/MASTER.arm64.raphael"),
+                ("config/Makefile", "config/Makefile"),
+                ("config/RAPHAEL.unavailable.exports", "config/RAPHAEL.unavailable.exports"),
                 ("libkern/libkern/Block_private.h", "libkern/libkern/Block_private.h"),
                 ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
                 ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
@@ -438,6 +440,9 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
             "pmap_phys_write_disable",
             "ptep_get_iommu",
             "PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING",
+            "RAPHAEL.unavailable.exports",
+            "EXPORTS_FILES_RESOLVED",
+            "Private.Tightbeam.exports",
         ):
             self.assertIn(marker, patch_body)
         for forbidden in ("stage-", "fuzz", "--3way"):

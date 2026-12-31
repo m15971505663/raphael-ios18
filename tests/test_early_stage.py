@@ -525,6 +525,8 @@ class BoardFactsAndSourcesTest(unittest.TestCase):
         self.assertIn("generic_arm64_support.c", xnu["baremetal_support_source"])
         self.assertIn("osfmk/arm/pmap/pmap.c", xnu["baremetal_support_source"])
         self.assertIn("osfmk/arm/pmap/pmap_data.h", xnu["baremetal_support_source"])
+        self.assertIn("config/Makefile", xnu["baremetal_support_source"])
+        self.assertIn("config/RAPHAEL.unavailable.exports", xnu["baremetal_support_source"])
         self.assertIn("patches/README.md:68-72", xnu["early_entry_kdk_source"])
         self.assertIn("start.o", xnu["early_entry_kdk_source"])
         self.assertIn("RAPHAEL not matched", xnu["early_entry_kdk_source"])
@@ -1220,6 +1222,8 @@ def _entry_marker_instructions(source: str) -> list[str]:
 
 EXPECTED_CORE0001_FILES = [
     ("config/MASTER.arm64.raphael", "config/MASTER.arm64.raphael"),
+    ("config/Makefile", "config/Makefile"),
+    ("config/RAPHAEL.unavailable.exports", "config/RAPHAEL.unavailable.exports"),
     ("libkern/libkern/Block_private.h", "libkern/libkern/Block_private.h"),
     ("makedefs/MakeInc.def", "makedefs/MakeInc.def"),
     ("osfmk/arm/arm_init.c", "osfmk/arm/arm_init.c"),
@@ -1310,6 +1314,95 @@ def validate_xnu_entry_patch(patch: str) -> list[str]:
         for token in ("VMAPPLE", "APPLEVIRTUALPLATFORM"):
             if token in source:
                 errors.append(f"MASTER.arm64.raphael must not contain {token!r}")
+
+    # config/Makefile: RAPHAEL-only export filtering (no KDK exports).
+    config_mk = _patch_section(patch, "config/Makefile")
+    if config_mk is None:
+        errors.append("missing config/Makefile diff in core/0001")
+    else:
+        added = _added_text(config_mk)
+        if (
+            "+ifneq ($(CURRENT_MACHINE_CONFIG),RAPHAEL)\n"
+            " EXPORTS_FILES += Private.Tightbeam.exports\n"
+            "+endif"
+        ) not in config_mk:
+            errors.append(
+                "config/Makefile must skip Private.Tightbeam.exports for RAPHAEL only"
+            )
+        for snippet in (
+            "ifeq ($(CURRENT_MACHINE_CONFIG),RAPHAEL)",
+            "RAPHAEL_FILTERED_EXPORTS := Private.exports Private.arm64.exports",
+            "RAPHAEL_UNAVAILABLE_EXPORTS := $(SOURCE)/RAPHAEL.unavailable.exports",
+            "$(GREP) -F -x -v -f $(RAPHAEL_UNAVAILABLE_EXPORTS) $< > $@",
+            "define EXPORT_FILE_PATH",
+            "EXPORTS_FILES_RESOLVED := $(foreach file,$(EXPORTS_FILES),$(call EXPORT_FILE_PATH,$(file)))",
+            "$(OBJPATH)/all-kpi.exp: $(EXPORTS_FILES_RESOLVED)",
+            "$(OBJPATH)/all-alias.exp: $(EXPORTS_FILES_RESOLVED)",
+            "$(foreach file,$$(filter $(1)%,$$(EXPORTS_FILES)),$$(call EXPORT_FILE_PATH,$$(file)))",
+        ):
+            if snippet not in added:
+                errors.append(f"config/Makefile RAPHAEL export filter missing {snippet!r}")
+        if added.count("-export $(call EXPORT_FILE_PATH,$(symbolset).exports)") != 2:
+            errors.append("config/Makefile check_all_exports must use filtered export paths")
+    unavail = _patch_section(patch, "config/RAPHAEL.unavailable.exports")
+    if unavail is None:
+        errors.append("missing config/RAPHAEL.unavailable.exports diff in core/0001")
+    else:
+        if "new file mode 100644" not in unavail:
+            errors.append("config/RAPHAEL.unavailable.exports must be a new file")
+        lines = [
+            line for line in _added_text(unavail).splitlines()
+            if line and not line.startswith("#")
+        ]
+        expected_unavail = {
+            "_pmap_iommu_init",
+            "_pmap_iommu_iovmalloc",
+            "_pmap_iommu_map",
+            "_pmap_iommu_unmap",
+            "_pmap_iommu_iovmfree",
+            "_pmap_iommu_ioctl",
+            "_pmap_iommu_alloc_contiguous_pages",
+            "_nvme_ppl_get_desc",
+            "_sart_get_desc",
+            "_t8020dart_get_desc",
+            "_t8020dart_vo_tte",
+            "_t6000dart_get_desc",
+            "_t6000dart_vo_tte",
+            "_t8110dart_get_desc",
+            "_t8110dart_max_translation_levels",
+            "_t8110dart_vo_tte",
+            "_t8110dart_vo_tt_index",
+            "_uat_get_desc",
+            "__ZN26IOUnifiedAddressTranslator10gMetaClassE",
+            "__ZN26IOUnifiedAddressTranslator10superClassE",
+            "__ZN26IOUnifiedAddressTranslator17getPageTableEntryEy",
+            "__ZN26IOUnifiedAddressTranslator18setClientContextIDEjb",
+            "__ZN26IOUnifiedAddressTranslator21removeClientContextIDEv",
+            "__ZN26IOUnifiedAddressTranslator19isPageFaultExpectedEyj",
+            "__ZN26IOUnifiedAddressTranslator22registerTaskForServiceEP4taskP9IOService",
+            "__ZN26IOUnifiedAddressTranslator23createMappingInApertureEjP18IOMemoryDescriptorjym",
+            "__ZN26IOUnifiedAddressTranslator23getTotalPageTableMemoryEv",
+            "__ZN26IOUnifiedAddressTranslator3mapEP11IOMemoryMapj",
+            "__ZN26IOUnifiedAddressTranslator5doMapEP18IOMemoryDescriptoryyj",
+            "__ZN26IOUnifiedAddressTranslator5unmapEP11IOMemoryMap",
+            "__ZN26IOUnifiedAddressTranslator7doUnmapEP18IOMemoryDescriptoryy",
+            "__ZN26IOUnifiedAddressTranslator8taskDiedEv",
+            "__ZN26IOUnifiedAddressTranslator12commitUnmapsEv",
+            "__ZN26IOUnifiedAddressTranslator14prepareFWUnmapEyy",
+            "__ZTV26IOUnifiedAddressTranslator",
+            "_pmap_has_iofilter_protected_write",
+            "_pmap_cs_configuration",
+        }
+        if len(lines) != 37 or set(lines) != expected_unavail:
+            errors.append(
+                "config/RAPHAEL.unavailable.exports must list exactly the 37 "
+                "Apple-KDK-only Private symbols"
+            )
+        if any(line.startswith("_tb_") for line in lines):
+            errors.append(
+                "config/RAPHAEL.unavailable.exports must not list Tightbeam symbols "
+                "(Private.Tightbeam.exports is omitted wholesale)"
+            )
 
     # pexpert/pexpert/arm64/RAPHAEL.h
     rh = _patch_section(patch, "pexpert/pexpert/arm64/RAPHAEL.h")
@@ -1745,8 +1838,11 @@ class XnuEntryMarkerTest(unittest.TestCase):
         cpu_sec = _patch_section(patch, "pexpert/pexpert/arm64/apple_arm64_cpu.h")
         pmap_sec = _patch_section(patch, "osfmk/arm/pmap/pmap.c")
         pmap_data_sec = _patch_section(patch, "osfmk/arm/pmap/pmap_data.h")
+        config_mk_sec = _patch_section(patch, "config/Makefile")
+        unavail_sec = _patch_section(patch, "config/RAPHAEL.unavailable.exports")
         assert config_sec and rheader_sec and start_sec and files_sec and makeinc_sec and gen_sec
         assert block_sec and cpu_sec and pmap_sec and pmap_data_sec
+        assert config_mk_sec and unavail_sec
         mutations = (
             ("missing MASTER.arm64.raphael", config_sec, ""),
             (
@@ -1923,6 +2019,36 @@ class XnuEntryMarkerTest(unittest.TestCase):
                 "pmap_data.h ptep_get_iommu drops PVH_FLAG_IOMMU mask",
                 "+\treturn (void *)((vm_offset_t)ptep & ~PVH_FLAG_IOMMU);\n",
                 "+\treturn (void *)ptep;\n",
+            ),
+            (
+                "config/Makefile drops RAPHAEL tightbeam exclusion",
+                "+ifneq ($(CURRENT_MACHINE_CONFIG),RAPHAEL)\n",
+                "",
+            ),
+            (
+                "config/Makefile drops RAPHAEL export filter conditional",
+                "+ifeq ($(CURRENT_MACHINE_CONFIG),RAPHAEL)\n",
+                "+ifeq ($(CURRENT_MACHINE_CONFIG),VMAPPLE)\n",
+            ),
+            (
+                "config/Makefile drops RAPHAEL filtered export mapping",
+                "+RAPHAEL_FILTERED_EXPORTS := Private.exports Private.arm64.exports\n",
+                "",
+            ),
+            (
+                "config/Makefile drops filtered all-kpi dependency",
+                "+$(OBJPATH)/all-kpi.exp: $(EXPORTS_FILES_RESOLVED)\n",
+                "+$(OBJPATH)/all-kpi.exp: $(EXPORTS_FILES)\n",
+            ),
+            (
+                "RAPHAEL.unavailable.exports drops pmap IOMMU symbol",
+                "+_pmap_iommu_init\n",
+                "",
+            ),
+            (
+                "RAPHAEL.unavailable.exports includes Tightbeam symbol",
+                "+# wholesale for RAPHAEL.\n",
+                "+# wholesale for RAPHAEL.\n+_tb_message_decode_bool\n",
             ),
             (
                 "wrong marker color immediate",

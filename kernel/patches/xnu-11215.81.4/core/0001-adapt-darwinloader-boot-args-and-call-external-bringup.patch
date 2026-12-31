@@ -65,6 +65,14 @@ xnu-11215.81.4 (commit d4514f0bc1d3f944c22d92e68b646ac3fb40d452):
     RAPHAEL is non-PPL, so missing KDK PPL range helpers are not referenced);
     osfmk/arm/pmap/pmap_data.h adds the ptep_get_iommu() diagnostic helper
     used by pmap.c's IOMMU panic path.
+  * config/Makefile: for CURRENT_MACHINE_CONFIG=RAPHAEL only, skip
+    Private.Tightbeam.exports (Tightbeam/exclaves are not built), filter the
+    Apple-KDK-only Private exports (DART/IOMMU/SART/UAT/NVMe PPL,
+    IOUnifiedAddressTranslator, pmap code-signing PPL hooks) through the new
+    config/RAPHAEL.unavailable.exports denylist into per-build filtered copies,
+    and use those filtered lists for all-kpi/all-alias exp, symbol sets and
+    check_all_exports. Without KDK these 133 export entries have no definitions;
+    no fake driver symbols are added and other machine configs are unchanged.
   * put the T-M1-34 XNU_START_ENTRY rose marker back at the earliest safe
     point of the open-source osfmk/arm64/start.s (_start, before branching to
     start_first_cpu): BGRX8888 #ff0080 (0xffff0080) fill of physical splash
@@ -76,6 +84,7 @@ Sources: pinned XNU commit above (osfmk/arm/arm_init.c:363,545-563,677;
 osfmk/arm64/start.s:229-232,460-478,481-486,533-542,560-625,643-755,795-813;
 osfmk/arm64/arm_vm_init.c:2182; osfmk/arm/pmap/pmap.c:87-88,871,2323,2329,11018,12183-12208;
 osfmk/arm/pmap/pmap_data.h:477-497; osfmk/arm64/arm_init.c:443-458;
+config/Makefile:48-70,90-97,145-166,227-235; config/RAPHAEL.unavailable.exports:1-42;
 osfmk/arm64/caches_asm.s:318-350; osfmk/conf/files.arm64:36-39,51,57-70;
 makedefs/MakeInc.def:29-32,71-80,723-730; proc_reg.h:137-225,609,638,644,
 667-671,1148,1155,1614-1621; pexpert/pexpert/arm64/apple_arm64_common.h:32-38;
@@ -219,6 +228,138 @@ index 0000000000000000000000000000000000000000..1bb365e62040262258ae2667eff93c56
 +options   CONFIG_RESLIDE_SHARED_CACHE		# <reslide_shared_cache>
 +options   CONFIG_KERNEL_TBI		# <kernel_tbi>
 +options   CONFIG_KERNEL_TAGGING		# <kernel_tagging>
+diff --git a/config/Makefile b/config/Makefile
+index b8cd7a7760f4403fb9846eeca59726f8699b33f8..0fad69bf9eb002b851ffb56c33a08dbaf8230e4b 100644
+--- a/config/Makefile
++++ b/config/Makefile
+@@ -49,7 +49,28 @@ EXPORTS_FILES := $(foreach symbolset,$(SYMBOL_COMPONENT_LIST),$(symbolset).expor
+ 	$(symbolset).$(EXPORT_SOURCE_ARCH_CONFIG_LC).exports \
+ 	$(notdir $(wildcard $(SOURCE)/$(symbolset).$(EXPORT_SOURCE_ARCH_CONFIG_LC).$(PLATFORM).exports))) \
+ 	Unused.exports
++ifneq ($(CURRENT_MACHINE_CONFIG),RAPHAEL)
+ EXPORTS_FILES += Private.Tightbeam.exports
++endif
++
++# T-M1-35 bare-metal RAPHAEL has no KDK force-load and does not build the
++# Apple-only Private exports (Tightbeam/exclaves, DART/IOMMU/SART/UAT,
++# IOUnifiedAddressTranslator, pmap code-signing PPL hooks). Filter those
++# symbols out of Private.exports/Private.arm64.exports for RAPHAEL only; all
++# other machine configs keep the original export lists.
++ifeq ($(CURRENT_MACHINE_CONFIG),RAPHAEL)
++RAPHAEL_FILTERED_EXPORTS := Private.exports Private.arm64.exports
++RAPHAEL_UNAVAILABLE_EXPORTS := $(SOURCE)/RAPHAEL.unavailable.exports
++$(TARGET)/exports/%: $(SOURCE)/% $(RAPHAEL_UNAVAILABLE_EXPORTS)
++	$(_v)$(MKDIR) $(@D)
++	$(_v)$(GREP) -F -x -v -f $(RAPHAEL_UNAVAILABLE_EXPORTS) $< > $@
++endif
++
++define EXPORT_FILE_PATH
++$(if $(filter $(1),$(RAPHAEL_FILTERED_EXPORTS)),$(TARGET)/exports/$(1),$(SOURCE)/$(1))
++endef
++
++EXPORTS_FILES_RESOLVED := $(foreach file,$(EXPORTS_FILES),$(call EXPORT_FILE_PATH,$(file)))
+ 
+ 
+ Kasan_EXPORTS := $(SRCROOT)/config/Kasan_disabled.exports
+@@ -69,7 +90,7 @@ Kasan_EXPORTS := $(SRCROOT)/config/Kasan_enabled.$(KASAN_ARCH_SUFFIX).exports
+ endif
+ 
+ define symbol_set_template
+-$(1)_EXPORTS := $$(addprefix $$(SOURCE)/,$$(filter $(1)%,$$(EXPORTS_FILES)))
++$(1)_EXPORTS := $$(foreach file,$$(filter $(1)%,$$(EXPORTS_FILES)),$$(call EXPORT_FILE_PATH,$$(file)))
+ $$(TARGET)/$(1).symbolset: MY_EXPORTS_ARGS := $$(foreach file,$$($(1)_EXPORTS),-export $$(file))
+ $$(TARGET)/$(1).symbolset: $$($(1)_EXPORTS) $$(TARGET)/allsymbols $$(KEXT_CREATE_SYMBOL_SET)
+ 	@$$(LOG_SYMBOLSET) "$(1)$$(Color0) ($$(ColorLF)$$(CURRENT_ARCH_CONFIG_LC)$$(Color0))"
+@@ -124,22 +145,22 @@ check_all_exports: $(TARGET)/allsymbols $(KEXT_CREATE_SYMBOL_SET)
+ 		$(ARCH_FLAGS_$(CURRENT_ARCH_CONFIG))			\
+ 		-import $(TARGET)/allsymbols				\
+ 		$(foreach symbolset,$(filter-out Private,$(SYMBOL_COMPONENT_LIST)),	\
+-			-export $(SOURCE)/$(symbolset).exports		\
+-			-export $(SOURCE)/$(symbolset).$(EXPORT_SOURCE_ARCH_CONFIG_LC).exports)	\
++			-export $(call EXPORT_FILE_PATH,$(symbolset).exports)		\
++			-export $(call EXPORT_FILE_PATH,$(symbolset).$(EXPORT_SOURCE_ARCH_CONFIG_LC).exports))	\
+ 		-output /dev/null $(_vstdout)
+ 	$(_v)$(KEXT_CREATE_SYMBOL_SET)					\
+ 		$(ARCH_FLAGS_$(CURRENT_ARCH_CONFIG))			\
+ 		-import $(TARGET)/allsymbols				\
+ 		$(foreach symbolset,$(filter-out Unsupported,$(SYMBOL_COMPONENT_LIST)),	\
+-			-export $(SOURCE)/$(symbolset).exports		\
+-			-export $(SOURCE)/$(symbolset).$(EXPORT_SOURCE_ARCH_CONFIG_LC).exports)	\
++			-export $(call EXPORT_FILE_PATH,$(symbolset).exports)		\
++			-export $(call EXPORT_FILE_PATH,$(symbolset).$(EXPORT_SOURCE_ARCH_CONFIG_LC).exports))	\
+ 		-output /dev/null $(_vstdout)
+ 
+-$(OBJPATH)/$(MD_SUPPORTED_KPI_FILENAME): $(EXPORTS_FILES)
++$(OBJPATH)/$(MD_SUPPORTED_KPI_FILENAME): $(EXPORTS_FILES_RESOLVED)
+ 	@$(LOG_SUPPORTED_KPI) "$(CURRENT_ARCH_CONFIG_LC)"
+ 	$(_v)$(SRCROOT)/config/list_supported.sh $(SOURCE) $(EXPORT_SOURCE_ARCH_CONFIG_LC) $@
+ 
+-$(OBJPATH)/$(MI_SUPPORTED_KPI_FILENAME): $(EXPORTS_FILES)
++$(OBJPATH)/$(MI_SUPPORTED_KPI_FILENAME): $(EXPORTS_FILES_RESOLVED)
+ 	@$(LOG_SUPPORTED_KPI) "all"
+ 	$(_v)$(SRCROOT)/config/list_supported.sh $(SOURCE) all $@
+ 
+@@ -206,10 +227,10 @@ else
+ # We are building XNU as a static library - avoid creating symbol sets
+ endif
+ 
+-$(OBJPATH)/all-kpi.exp: $(EXPORTS_FILES)
++$(OBJPATH)/all-kpi.exp: $(EXPORTS_FILES_RESOLVED)
+ 	$(_v)$(SOURCE)/generate_linker_exports.sh $@ $+ $(Kasan_EXPORTS) $(Kcov_EXPORTS)
+ 
+-$(OBJPATH)/all-alias.exp: $(EXPORTS_FILES)
++$(OBJPATH)/all-alias.exp: $(EXPORTS_FILES_RESOLVED)
+ 	$(_v)$(SOURCE)/generate_linker_aliases.sh $@ $+ $(Kasan_EXPORTS) $(Kcov_EXPORTS)
+ 
+ do_build_all:: $(OBJPATH)/all-kpi.exp $(OBJPATH)/all-alias.exp
+diff --git a/config/RAPHAEL.unavailable.exports b/config/RAPHAEL.unavailable.exports
+new file mode 100644
+index 0000000000000000000000000000000000000000..32c0c4a3c054a4bb2308c9b144c87e9805fdd011
+--- /dev/null
++++ b/config/RAPHAEL.unavailable.exports
+@@ -0,0 +1,42 @@
++# T-M1-35: Apple KDK/Apple-SoC-only Private exports absent from the open-source
++# bare-metal RAPHAEL kernel (no KDK force-load). Used by config/Makefile only to
++# filter Private.exports and Private.arm64.exports for CURRENT_MACHINE_CONFIG=RAPHAEL.
++# Private.Tightbeam.exports (Tightbeam/exclaves, config_exclaves off) is omitted
++# wholesale for RAPHAEL.
++_pmap_iommu_init
++_pmap_iommu_iovmalloc
++_pmap_iommu_map
++_pmap_iommu_unmap
++_pmap_iommu_iovmfree
++_pmap_iommu_ioctl
++_pmap_iommu_alloc_contiguous_pages
++_nvme_ppl_get_desc
++_sart_get_desc
++_t8020dart_get_desc
++_t8020dart_vo_tte
++_t6000dart_get_desc
++_t6000dart_vo_tte
++_t8110dart_get_desc
++_t8110dart_max_translation_levels
++_t8110dart_vo_tte
++_t8110dart_vo_tt_index
++_uat_get_desc
++__ZN26IOUnifiedAddressTranslator10gMetaClassE
++__ZN26IOUnifiedAddressTranslator10superClassE
++__ZN26IOUnifiedAddressTranslator17getPageTableEntryEy
++__ZN26IOUnifiedAddressTranslator18setClientContextIDEjb
++__ZN26IOUnifiedAddressTranslator21removeClientContextIDEv
++__ZN26IOUnifiedAddressTranslator19isPageFaultExpectedEyj
++__ZN26IOUnifiedAddressTranslator22registerTaskForServiceEP4taskP9IOService
++__ZN26IOUnifiedAddressTranslator23createMappingInApertureEjP18IOMemoryDescriptorjym
++__ZN26IOUnifiedAddressTranslator23getTotalPageTableMemoryEv
++__ZN26IOUnifiedAddressTranslator3mapEP11IOMemoryMapj
++__ZN26IOUnifiedAddressTranslator5doMapEP18IOMemoryDescriptoryyj
++__ZN26IOUnifiedAddressTranslator5unmapEP11IOMemoryMap
++__ZN26IOUnifiedAddressTranslator7doUnmapEP18IOMemoryDescriptoryy
++__ZN26IOUnifiedAddressTranslator8taskDiedEv
++__ZN26IOUnifiedAddressTranslator12commitUnmapsEv
++__ZN26IOUnifiedAddressTranslator14prepareFWUnmapEyy
++__ZTV26IOUnifiedAddressTranslator
++_pmap_has_iofilter_protected_write
++_pmap_cs_configuration
 diff --git a/libkern/libkern/Block_private.h b/libkern/libkern/Block_private.h
 index d1f1a3686b91fdea9b3e0153857428f4a9df940c..9d186e3f50990105334f3dd45150f56cdd5f6fd7 100644
 --- a/libkern/libkern/Block_private.h

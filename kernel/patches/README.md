@@ -42,7 +42,9 @@ Rules:
   zero-PAC arm64e SM8150 codegen, open-source pmap compile-gap fixes
   (`pmap_phys_write_disable` forward declaration, PPL code-signing lockdown
   helper guards for `PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING`,
-  `ptep_get_iommu` diagnostic helper), and the T-M1-35 `XNU_START_ENTRY` rose
+  `ptep_get_iommu` diagnostic helper, and RAPHAEL-only export filtering in
+`config/Makefile`/`config/RAPHAEL.unavailable.exports` for Apple-KDK-only
+  Private/Tightbeam symbols), and the T-M1-35 `XNU_START_ENTRY` rose
   marker at open-source `osfmk/arm64/start.s` `_start`; the T-M1-34
   `raphael_start.s`/`_raphael_start` entry override is removed),
   `core/0002-add-built-in-apple-oss-hfs-filesystem.patch`
