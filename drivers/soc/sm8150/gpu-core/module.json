@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "sm8150_gpu_core",
+  "subsystem": "gpu",
+  "description": "Portable SM8150/Adreno 640 single-ring GPU scheduler/timeline and versioned GPU ABI core for ADR-0004 B1 (pure C11, no MMIO, GMU, SMMU, locks, allocation or libc).",
+  "sources": [
+    "src/sm8150_gpu_core.c"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "depends": [],
+  "exports": [
+    "include/sm8150_gpu_abi.h",
+    "include/sm8150_gpu_core.h"
+  ],
+  "link_check": {
+    "symbol": "sm8150_gpu_core_init",
+    "marker": "raphael-sm8150-gpu-core-module"
+  },
+  "tests": [
+    {
+      "name": "gpu_core_host",
+      "sources": [
+        "tests/test_gpu_core.c",
+        "src/sm8150_gpu_core.c"
+      ]
+    }
+  ]
+}

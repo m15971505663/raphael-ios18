@@ -1,0 +1,19 @@
+schema_version = 1
+name = "gpu"
+status = "porting"
+description = "Adreno 640 single-ring GPU scheduler/timeline portable core, versioned GPU ABI and future GMU/HFI/SMMU/GPU memory integration (ADR-0004 B1)"
+depends = ["platform"]
+modules = ["soc/sm8150/gpu-core"]
+host_tests = [
+  "drivers/soc/sm8150/gpu-core/tests/test_gpu_core.c",
+  "tests/test_gpu_core_module.py",
+]
+device_smoke = []
+boot_args = []
+evidence = []
+next_action = "T-M3-PRE-04 collect real-device Adreno 640 revision and ADRENO_PREEMPTION evidence; follow-up GPU tasks add memory/residency/space/SMMU core and GMU/HFI/zap/CP glue behind the debug profile"
+limits = [
+  "Portable host-tested C11 single-ring job scheduler/timeline/ABI core only (drivers/soc/sm8150/gpu-core): no GMU/HFI/zap/CP or SMMU MMIO, no firmware loading, no page tables, no hardware register access and no real-device or L5 validation",
+  "Scheduling is single hardware ring plus job-boundary priority (Desktop/render-server first, least-served program, queue served_seq round-robin, arrival order) with injectable progress-probe hang detection; multi-ring preemption is not modeled until ADRENO_PREEMPTION capability is proven by T-M3-PRE-04",
+  "Capacity limits, hang_ticks, work_units bounds and ABI/core version are caller-supplied contract values rather than Adreno 640 hardware facts; the module defines zero external symbols and is enabled only in the debug profile (not daily or recovery)",
+]
