@@ -1,7 +1,9 @@
 # T-FW-08 — tools/device 受控队列执行器 queue-run（夜间无人值守 RAM 实验执行底座，严格白名单）
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：T-FW-03（已完成：设备全局文件锁 `/tmp/raphael-device.lock` 与 `tools/lib/file_lock.py`）
+- **证据**：功能提交 `edd615c`（完整 sha 见 merge commit 第二父 `git rev-parse` 记录）经主控 `--no-ff` 合入 `main`（严格 3 文件：A `tools/lib/device_queue.py`、A `tests/test_device_queue.py`、M `tools/device` 仅加 loader/`cmd_queue_run`/`_device_needs_lock` False 分支/parser/dispatch）。主控独立复跑 worktree 73 项 device 相关测试 OK 与 `./tools/check`（961 tests/75 modules，rc=0）；主控对抗抽查直接调用 `run_queue` 投喂 3 个恶意任务（额外参数键、`artifacts/` 外 symlink 镜像、错误 sha256）全部 `rejected` 且零子进程调用，合法任务以干净 argv（`shell=False`、无 `--config`/`--device-lock`）执行一次。合并后 `main` `./tools/check` 全绿（965 tests/76 modules）。证据归档 `调试记录/2026-12-31-device-queue-runner/`。
+- **未测/遗留**：尚未在宿主机真实 USB/手机链路上以宿主机终端运行 `queue-run`（WorkBuddy 内无 `/dev/bus/usb`），真机 L5 队列执行需用户在宿主机终端启动后验证；仅支持 `state` 与 `ram-boot` 两类任务，不支持也不允许任何 flash/erase/reboot/SSH/overlay 入队；夜间自动回 fastboot 依赖后续 `T-M1-37` 镜像与 L5 验证。
 - **目标**：给 `tools/device` 增加 `queue-run` 子命令与 `tools/lib/device_queue.py` 实现：**由用户在宿主机普通终端启动一次**（WorkBuddy 沙箱因 `/dev/bus/usb` 不可见无法直接跑 fastboot），执行器轮询共享队列目录中的原子 JSON 任务单，**只执行白名单内的只读 `state` 和固定校验的 RAM-only `ram-boot`**（绝不执行任何 flash/erase/format/oem lock/fetch/reboot/任意命令），每次设备子命令都通过标准 `tools/device` CLI 子进程调用（由其各自获取全局设备锁，避免空闲时长时间占锁及嵌套锁死锁），把结构化结果原子写入 `outbox/`，支持任务上限、空闲超时和 `STOP` 文件优雅退出，供主控在夜间通过共享文件系统投递单变量实验任务并读取结果。
 - **范围**：只允许新建 `tools/lib/device_queue.py` 与 `tests/test_device_queue.py`（`A`），仅修改 `tools/device` 指定位置（`M`）；不改任何测试既有文件、不改任务卡状态/`docs/TASKS.md`/`docs/STATUS.md`。
 - **非目标**：不实现任意 shell 执行、不支持 `flash`/`erase`/`reboot`/`overlay`/`ssh` 入队、不自动重试失败任务（一次执行一次记录，绝不盲刷）、不碰真机测试（本卡全部测试用假 runner 或临时假脚本，严禁访问 USB/fastboot/UDP 5140）、不自动推送 git。
