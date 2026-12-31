@@ -1,6 +1,6 @@
 # T-M3-PRE-03 — B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块
 
-- **状态**：todo
+- **状态**：doing
 - **依赖**：T-FW-06（外部模块 CI 与 `kernel/manifest.py` 按单一 profile 构建/校验已落地，使候选模块只进 `debug` 而不污染 `daily`；ADR-0004 B1 与 `pins/gpu-userland.toml [turnipmetal]` 已由主控落 `main`）
 - **目标**：按 ADR-0004 B1 建立首个 GPU 内核外部模块 `drivers/soc/sm8150/gpu-core/`（纯 C11 可移植核心，实现版本化 GPU ABI、时间线事件与**单硬件环 + job 边界优先级**调度核心），建立 `kernel/subsystems/gpu/manifest.toml`（子系统 manifest 数 7→8 的精确同步），并**只把该模块加入 `boards/raphael/modules.toml` 的 `debug` profile**（绝不加入 `daily`/`recovery`），用 `T-FW-06` 的 profile 隔离在 macOS `kernel.yml` CI 上验证 debug 链接通过且 daily 对象集合不含它。
 - **本次不派发说明**：本卡当前 `todo`，须等 `T-FW-06` 验收合入 `main` 后由主控派发；主机侧预研/实现，不接触真机、不声明任何 M3 Gate 通过。
@@ -28,7 +28,9 @@
 - 修改 `tests/test_tasks_board.py`：**只允许把 `self.assertEqual(len(manifests), 7)` 中的 `7` 改为 `8` 这一处数字**（若该文件其它行因主控并发更新任务卡状态与你冲突，不要改任何任务卡/状态断言，其余行保持原样，冲突留主控合并处理）。
 - 修改 `tests/test_module_contract.py`：**只允许在 `test_repository_modules_valid_and_enabled` 的期望模块路径列表中按依赖顺序加入 `soc/sm8150/gpu-core` 及同步该测试内直接相关的精确计数期望**；不得改其它断言或放宽为子集/不等式。
 - 修改 `boards/raphael/modules.toml`：**只允许在 `[profiles].debug` 数组中增加 `"soc/sm8150/gpu-core"`**（及若本模块 `module.json` 声明了当前不在 `debug` 列表的新增模块 `depends`，但该情况下优先选 `depends` 为已在 `debug` 内模块或 `depends = []` 避免跨 profile 改动）；**`daily` 和 `recovery` 数组必须保持与基线逐字节一致**，文件其它行不动。
+- 新建 `tests/test_gpu_core_module.py`（允许新建的模块主机测试 Python 入口，用于运行/核验模块 C host tests 与模块源码 mutation 测试，会被 `./tools/check` 的 `tests/test_*.py` 自动发现；除它以外不得在 `tests/` 新建其它文件）。
 - 不修改 `tests/gpu_pre/`（保留 `T-M3-PRE-01` 预研基线原样，正式模块代码放在 `drivers/soc/sm8150/gpu-core/` 自包含实现，不跨目录 include `tests/`）。
+- `module.json` 具体格式提示（已核对 `drivers/protocol/power-policy/module.json` 与 `module_contract.py`）：`name` 须匹配 `^[a-z][a-z0-9_]*$`（如 `"sm8150_gpu_core"`）；`tests` 是对象列表 `[{"name": "...", "sources": ["tests/xxx.c", "src/xxx.c"]}]`；`link_check.symbol` 填源码中真实定义的**非 static 全局函数符号名**，`link_check.marker` 填源码里以 `const char <数组名>[] = "...";` 形式真实定义的字符串字面量（`ci_modules.py` 与 `kernel/manifest.py` 会在编译产出的 `.o` 字节里检查 symbol 和 marker 存在）；模块源码若 include `<stdint.h>`/`<stddef.h>` 等 freestanding 头安全，不要依赖 XNU 内核专有头导致 Linux host gcc 编不过（保持 portable 纯 C11，无 MMIO/锁/分配器外部依赖）。
 
 ## 模块核心最小契约（纯 C11，确定性、无硬件寄存器访问）
 
