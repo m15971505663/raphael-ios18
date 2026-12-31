@@ -263,4 +263,4 @@ TurnipMetal 源码原型（`compiler/plugin.cpp`，sha256 见上）：
 
 - 临时提取：`7z x -y -o<tmp> artifacts/rootfs/0.1.0/rootfs-base-0.1.0.img 'raphael/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld/*' 'raphael/System/Library/Frameworks/Metal.framework/*' ...`；`.symbols` 等大文件提取后逐一核对 size 与 sha256（7z 可能报 HFS Data Error rc=2，仅当 size+sha256 完全匹配才采用）。解析全部用 Python `mmap(ACCESS_READ)` + 只读字节切片；反汇编使用 `llvm-objdump-18 -d --arch=arm64` 的 4096 B 对齐 Mach-O 包装切片（只读临时文件，不 `exec`/`dlopen` 任何 Apple 二进制）。
 - 关键脚本与日志副本归档在 `调试记录/2026-12-31-gpu-metal-spi/`（`scripts/`、`logs/`、`README.md`、`结论.md`、`commands.txt`），不入 git。临时 GB 级提取目录（`/tmp/opencode/tm3pre02`）在任务完成前删除，已确认无残留。
-- 主机验证：`python3 -m unittest -v tests.test_gpu_ios18_spi_contract`（含 9 个篡改变异负例，详见证据日志）；`./tools/check` 全绿（在合并 `main` 基线后执行）；`python3 tools/tasks validate` 通过。
+- 主机验证：`python3 -m unittest -v tests.test_gpu_ios18_spi_contract`（12 个测试：语义/报告校验 + 10 个篡改变异/子进程负例 + 报告白名单负例，详见证据日志）；`./tools/check` 全绿（在合并 `main` 基线后执行）；`python3 tools/tasks validate` 通过。
