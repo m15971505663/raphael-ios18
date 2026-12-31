@@ -1,7 +1,9 @@
 # T-FW-06 — 外部驱动模块 CI 与 kernel-manifest 按单一启动 profile 构建（消除跨 profile 并集链接）
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无
+- **证据**：执行提交 `fc64319b60837c0a8d217a286c1198d0b6f2d1fa`，经主控 `--no-ff` 合并入 `main`（合并时 `main` 已含基线 `TASKS.md` 修复 `3705d1d`）；L3 macOS CI `kernel.yml` run `52932592804` **success**（URL `https://github.com/m15971505663/raphael-ios18/actions/runs/52932592804`，debug 链接、daily 非链接独立编译校验、XNU 链接 hook 与 `manifest.py validate --profile debug` 全部通过）；合并后 `main` 与 `fc64319` 的差异**仅为** `docs/TASKS.md` 4 行基线修复，CI/内核代码树完全一致；合并后干净 `main` 上 `./tools/check` 全绿（837 tests across 66 modules）、`python3 tools/evidence --check` 与 `python3 tools/tasks validate --check-board` 通过；`test_ci_modules`/`test_kernel_manifest` 的 profile 忽略源码 mutation 负例均验证可击杀。证据归档 `调试记录/2026-12-31-ci-modules-profile/`。
+- **未测/遗留**：未接触真机、无 L5 RAM 冒烟；当前 `boards/raphael/modules.toml` 三个 profile 模块列表仍相同，隔离效果已由 CI 非链接步骤与单测（不同集合 fixture）保证，后续首个只进 `debug` 的候选模块（如 `T-M3-PRE-03`）将实际检验分叉场景；`ci_modules.py` 与 `manifest.py` 的 `--profile` 默认值均为 `debug`，未来若持久 release 链接需用 `daily` 时须由调用方显式传 `--profile daily`。远端 `origin/feat/T-FW-06` 分支保留在 `fc64319`（本地分支已随验收清理，远端分支未删除）。
 - **目标**：修复 `kernel/ci_modules.py` 与 `kernel/manifest.py` 忽略 profile、把 `boards/raphael/modules.toml` 中 `daily`/`debug`/`recovery` 三列表取并集链接进同一个 `kernel.macho` 的根因问题。一个启动内核只对应一个 boot profile（`daily`/`debug`/`recovery`），链接对象集合、`kernel-manifest.json` 的 `modules` 清单与校验必须三者同源一致，使后续候选模块（如 GPU）可以只启用进 `debug` 做 CI 编译/链接与 RAM 验证，而**不进入 `daily`**。
 - **非目标/边界一句话**：只打通“按单一既有 profile 选择模块并保证 manifest 一致”，不改 `module_contract.py`、不改 `modules.toml` 中任何模块列表、不新增 profile/环境变量/boot-arg、不启用任何 GPU 模块。
 
@@ -63,11 +65,11 @@
 
 ## 验收
 
-- [ ] `git diff --name-only main...HEAD` 严格只含白名单 5 个文件（`kernel/ci_modules.py`、`kernel/manifest.py`、`.github/workflows/kernel.yml`、`tests/test_ci_modules.py`、`tests/test_kernel_manifest.py`）；所有任务卡、`docs/`、`module_contract.py`、`modules.toml` 零改动。
-- [ ] `tests/test_ci_modules.py` 与 `tests/test_kernel_manifest.py` 单独运行全过，mutation 负例确实使非变异测试进程非零退出；默认无参 `build_objects` 在当前仓库（三 profile 相同）生成的对象相对路径列表与 `main` 基线完全一致。
-- [ ] 新改动提交后 `./tools/check` 全绿，`python3 tools/tasks validate` 通过，`python3 tools/evidence --check` 通过（注意 worktree 下默认证据目录可能 absent skip，属正常；也可从主仓路径加 `--evidence-dir` 校验证据目录）。
-- [ ] **L3 macOS CI 实证（本卡改 CI 链接与 manifest 逻辑，合并前必须过 L3）**：按下方授权把特性分支 push 到 `origin` 触发 `kernel.yml`，`kernel.yml` 全流程 success（含新增 daily 非链接检查步、`Build XNU with external module link hook`、`Collect kernel and manifest` 的 `manifest.py validate --profile debug`），报告中给出 run ID、URL、head commit sha 与各步骤结果；不得拿 Linux mock 测试冒充 L3 通过。
-- [ ] 证据归档到工作区 `调试记录/<YYYY-MM-DD>-ci-modules-profile/`（`README.md`/`结论.md`、脱敏 `commands.txt`、`logs/`（本地测试与 mutation 输出、CI 步骤日志摘录或 `gh run view --log` 脱敏保存）、`evidence.json`）。证据文件在仓库外，不入 git，不含 token/家目录私密路径（仓库外日志也尽量用 `<repo>` 脱敏）。
+- [x] `git diff --name-only main...HEAD` 严格只含白名单 5 个文件（`kernel/ci_modules.py`、`kernel/manifest.py`、`.github/workflows/kernel.yml`、`tests/test_ci_modules.py`、`tests/test_kernel_manifest.py`）；所有任务卡、`docs/`、`module_contract.py`、`modules.toml` 零改动。
+- [x] `tests/test_ci_modules.py` 与 `tests/test_kernel_manifest.py` 单独运行全过，mutation 负例确实使非变异测试进程非零退出；默认无参 `build_objects` 在当前仓库（三 profile 相同）生成的对象相对路径列表与 `main` 基线完全一致。
+- [x] 新改动提交后 `./tools/check` 全绿，`python3 tools/tasks validate` 通过，`python3 tools/evidence --check` 通过（注意 worktree 下默认证据目录可能 absent skip，属正常；也可从主仓路径加 `--evidence-dir` 校验证据目录）。
+- [x] **L3 macOS CI 实证（本卡改 CI 链接与 manifest 逻辑，合并前必须过 L3）**：按下方授权把特性分支 push 到 `origin` 触发 `kernel.yml`，`kernel.yml` 全流程 success（含新增 daily 非链接检查步、`Build XNU with external module link hook`、`Collect kernel and manifest` 的 `manifest.py validate --profile debug`），报告中给出 run ID、URL、head commit sha 与各步骤结果；不得拿 Linux mock 测试冒充 L3 通过。
+- [x] 证据归档到工作区 `调试记录/<YYYY-MM-DD>-ci-modules-profile/`（`README.md`/`结论.md`、脱敏 `commands.txt`、`logs/`（本地测试与 mutation 输出、CI 步骤日志摘录或 `gh run view --log` 脱敏保存）、`evidence.json`）。证据文件在仓库外，不入 git，不含 token/家目录私密路径（仓库外日志也尽量用 `<repo>` 脱敏）。
 
 ## 派发授权与执行纪律（主控给定）
 
