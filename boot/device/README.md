@@ -505,33 +505,45 @@ test scans the ELF executable sections and a mutation removing
   rose-to-blue is the finest source-controlled coverage. The T-M1-34
   `raphael_start.s`/`_raphael_start` linker entry override is removed. No
   new boot-arg/switch exists.
-- Known retry-9 limitation (host-side source analysis, no device test yet):
-  the D22AP-derived private ADT has only six CPU nodes and cpu0
-  `timebase-frequency`/`bus-frequency`/`clock-frequency` = 0. After the
-  `arm_init` entry blue marker, `PE_init_platform(FALSE)`/
-  `pe_identify_machine` selects the timebase from the ADT value, and
-  `rtclock_early_init()` reaches `timebase_callback` panic
-  (`invalid constant 0 / 1`) before `arm_vm_init()`/`raphael_kernel_bringup`
-  and the remaining bringup colors. T-M1-35 does not change the ADT or
-  `boot_args` contract; fix/fallback (e.g. `CNTFRQ_EL0` or ADT update) is a
-  follow-up before expecting bringup/UFS/USB colors.
+- ADT CPU facts fix (`2ba34b7`): the D22AP-derived private ADT had six CPU
+  nodes with zero `timebase-frequency`/`clock-frequency`. `boot/adt` now
+  applies sourced `[cpu]` facts (timebase 19200000 from pinned mainline
+  `sm8150.dtsi:4385-4391`, cpu0 max 1785600000 from `:408-409`), extends to
+  eight CPU nodes with board MPIDs, sets only cpu0 running, and validates
+  zero/wrong timebase or MPIDR. This removes the expected `rtclock_early_init`
+  panic before bringup.
+- retry-9 result and bootstrap layout fix (`1d515c6`): with the T-M1-35
+  bare-metal kernel the device reached rose `XNU_START_ENTRY` at boot+6.83 s
+  but never reached the `arm_init` blue marker. Open-source
+  `osfmk/arm64/start.s` `create_l2_block_entries` maps 16 KiB-granule 32 MiB
+  L2 blocks using only the block-aligned physical base, so `kernel_base` and
+  `kernel_text_vmaddr` must share the same 32 MiB block offset. The old
+  `kernel_base=0x80090000` and `kernel_text_vmaddr=0xfffffe0007004000`
+  differed (0x90000 vs 0x1004000), so after MMU-on the `ret` to `arm_init`
+  landed at the wrong physical address. `plan_layout` now adds page-aligned
+  zero padding before the flattened kernel until the congruence holds
+  (`kernel_base=0x81004000`, padding `0xF84000`,
+  `xnu_virt_base=0xfffffe0006000000`, `top=0x81d5c000`) and
+  `boot/integrate.py` validates it. retry-10 is ready pending user recovery
+  of the rose-halted device to fastboot.
 
 Observation: after `fastboot boot`, a solid screen color, a color + red top
 stripe, a failure-reason color + red top stripe, or the black/white 12x20
 fault page identifies the last completed checkpoint/failure class or the
-exact exception context. Expected T-M1-35 progression after light-green
+exact exception context. Expected progression after light-green
 `BOOT_STAGE1_PREPARED` is rose `XNU_START_ENTRY` (open-source `start.s`
 entry marker reached; persists through `start_first_cpu` low-vector spin)
-then blue `XNU_BOOT_ARGS` (`arm_init` reached; with the current ADT a panic
-at `rtclock_early_init` is then expected before bringup colors). Staying
-light green means the XNU entry marker was not reached; rose with no blue
-localizes the stall between `_start` and `arm_init` inside open-source
-`start.s` startup (or its `LowExceptionVectorBase` spin); the 12x20 fault
-page before rose means an exception before `start.s` overwrites
-`VBAR_EL1`. Read the screen with a high-frame-rate capture and decode any
-fault page. Seeing no color means either ABL did not hand off to
-`raphael_device_entry` or the continuous-splash display pipeline is not
-scanning out this region.
+then blue `XNU_BOOT_ARGS` (`arm_init` reached; the ADT CPU timebase fix
+removes the old `rtclock_early_init` panic) and bringup colors
+magenta/orange/purple/teal. Staying light green means the XNU entry marker
+was not reached; rose with no blue localizes the stall between `_start`
+and `arm_init` inside open-source `start.s` startup (or its
+`LowExceptionVectorBase` spin; retry-9 identified and fixed the 32 MiB L2
+block-offset mismatch); the 12x20 fault page before rose means an exception
+before `start.s` overwrites `VBAR_EL1`. Read the screen with a
+high-frame-rate capture and decode any fault page. Seeing no color means
+either ABL did not hand off to `raphael_device_entry` or the
+continuous-splash display pipeline is not scanning out this region.
 
 ## Build and integration
 
