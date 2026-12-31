@@ -57,7 +57,6 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
-| T-M2-PRE-01 | PRE-MORTEM D2 UFS >4G DMA 与 CAP_64AS 主机取证证明与补丁提案（不改驱动源码） | doing | [卡片](tasks/M2/T-M2-PRE-01.md) | — |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 | T-M3-PRE-07 | B1 gpu-core 自研 IOVA 区间分配器与 ArmSmmu4KPaged 纯 C 桥接核心（debug-only） | doing | [卡片](tasks/M3/T-M3-PRE-07.md) | T-M3-PRE-03, T-M3-PRE-05 |
 
@@ -73,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：76）
+## 4. 已验收任务汇总（done：77）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -141,6 +140,7 @@
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | [卡片](tasks/M2/T-M2-17.md) |
 | T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | [卡片](tasks/M2/T-M2-18.md) |
 | T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | [卡片](tasks/M2/T-M2-19.md) |
+| T-M2-PRE-01 | PRE-MORTEM D2 UFS >4G DMA 与 CAP_64AS 主机取证证明与补丁提案（不改驱动源码） | [卡片](tasks/M2/T-M2-PRE-01.md) |
 | T-FW-01 | 测试门禁并行化与 Schema 校验去重 | [卡片](tasks/engineering/T-FW-01.md) |
 | T-FW-02 | 设备全局文件锁、worktree 私有输入共享与缓存并发锁 | [卡片](tasks/engineering/T-FW-02.md) |
 | T-FW-03 | ram-boot 早期真机观测正式收编（--observe） | [卡片](tasks/engineering/T-FW-03.md) |

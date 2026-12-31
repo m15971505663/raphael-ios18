@@ -1,7 +1,9 @@
 # T-M2-PRE-01 — PRE-MORTEM D2 UFS >4G DMA 与 CAP_64AS 主机取证证明与补丁提案（不改驱动源码）
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码取证 + 确定性数学/地址边界模型；在 M1 `T-M1-16` retry-10 真机运行期间并行预研，不修改 UFS 驱动源码、`board.toml`、`daily`/`recovery` 或任何 XNU 补丁）
+- **证据**：实现提交 `1fac530369aedcac49d8efbc85798fd0d0c66a4c`经主控 `--no-ff` 合并入 `main`（恰好 2 个新文件 `docs/ufs-dma-above4g-analysis.md` 与 `tests/test_ufs_dma_boundary_model.py`，驱动及既有文件零改动）。主控独立复核：三点 diff 白名单与 `git status` 干净、无 `/home/` 敏感串；亲自核对 pinned XNU `iokit/Kernel/IOLib.cpp:869-878` `physicalMask = (0xFFFFFFFF ^ alignMask)` 与 `IOBufferMemoryDescriptor::inTaskWithPhysicalMask` 实现以及 `iokit/IOKit/IOLib.h:248,254-262` `physicalAddress` deprecated 说明与 `IOFreeContiguous(void *, vm_size_t)` 签名；独立复跑 `tests.test_ufs_dma_boundary_model` 16 项全过（双实现互验 + 6 个变异负例）与 `evidence --check`（无新增 warning）；worktree（921 tests）与合并后 `main`（935 tests / 73 modules）`./tools/check` 均全绿。证据归档 `调试记录/2026-12-31-ufs-dma-above4g/`。
+- **未测/遗留**：`CAP_64AS` 即 Linux `MASK_64_ADDRESSING_SUPPORT`（bit24，`0x01000000`）；`CAP_64AS=0` 时各描述符/基地址安全上限均为 32 位 `0xffffffff`。当前驱动未读取/门控 `CAP_64AS`、未显式校验块末字节 `<4G`、UTRL 高低 32 位回读但 UTMRLBA 无回读，且 `dma_alloc` 后失败路径与 backend 均无 `dma_free` 释放回调（`xnu_dma_alloc` 不对齐分支也未 `IOFreeContiguous` 泄漏）；现状仅靠 `IOMallocContiguous` 内部 `physicalMask` 实现细节隐式限制低 32 位（非驱动显式契约，且其参数已标 deprecated）。推荐后续实施卡补“backend `CAP_64AS` 门控块末字节 `<4G` 校验 + `dma_free` 回调（`IOFreeContiguous` 匹配尺寸）”，本卡未改 `daily`/`recovery`/`debug` 共用的 UFS 驱动代码以保护 retry-10 单变量基线；须在 retry-10 结果后、M1 UFS 根挂载验证前另立卡实施并过主机测试与 L3 CI。未接触真机。
 - **目标**：针对 `docs/PRE-MORTEM.md` D2（UFS `CAP_64AS` 64 位寻址支持与 DMA 物理地址 ≥4 GiB 风险），对当前 UFS 驱动代码里**所有硬件可见 DMA 地址/描述符字段**逐一核对 UFSHCI 字段宽度与 Linux pinned `ufshcd` 在 `CAP_64AS` 0/1 下的处理，给出哪些路径在 `CAP_64AS=0` 且 DMA 物理地址 ≥4 GiB 时会出错的严格判决、最小防护/分配约束方案对比与可直接落卡的补丁提案文本（**只写提案，不改驱动文件**），并用双实现互验的主机模型测试证明边界条件与溢出安全。
 - **范围**：**只允许新建 2 个文件**（`A`）：`docs/ufs-dma-above4g-analysis.md` 与 `tests/test_ufs_dma_boundary_model.py`；**既有文件零修改**。
 - **非目标**：不改 `drivers/soc/sm8150/ufs/**`、不改 `boards/raphael/board.toml`、不改 XNU 补丁或 `kernel/subsystems/`、不做真机 UFS 挂载测试、不进入任何 `daily`/`recovery` 代码路径。
