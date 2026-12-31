@@ -56,8 +56,12 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
+| T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | doing | [卡片](tasks/M1/T-M1-PRE-02.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
+| T-FW-07 | tools/fetch-inputs 支持 [turnipmetal] pin 归档拉取与哈希/大小校验 | doing | [卡片](tasks/engineering/T-FW-07.md) | — |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
+| T-M3-PRE-05 | B1 选择性引入 ArmSmmu4K 纯 C 4K 页表核心（MIT，进 gpu-core 且保持 debug-only） | doing | [卡片](tasks/M3/T-M3-PRE-05.md) | T-M3-PRE-03 |
+| T-M3-PRE-06 | iOS 18.7.8 驱动/编译插件 C ABI 头与 Metal .bundle 确定性打包契约（主机侧） | doing | [卡片](tasks/M3/T-M3-PRE-06.md) | — |
 
 ---
 
