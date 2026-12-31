@@ -1,7 +1,9 @@
 # T-M3-PRE-02 — iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读静态取证，可在独立 worktree 并行；前置背景见 `docs/gpu-pre-research.md` §5 与 ADR-0004 B1）
+- **证据**：功能提交 `d31cbc8`（分支 HEAD `9a60ae5`），经主控 `--no-ff` 合并入 `main`（合并提交后 `docs/gpu-metal-ios18-spi-forensics.md`、`tests/gpu_ios18_spi_contract.json`、`tests/test_gpu_ios18_spi_contract.py` 3 个白名单新文件入库）；合并后干净 `main` 上 `./tools/check` 全绿（849 tests across 67 modules）、`python3 tools/evidence --check` 与 `python3 tools/tasks validate --check-board` 通过；主控直接从原始 rootfs 只读抽取独立复核了子缓存映射（83 条全对）、`LC_ID_DYLIB` 归属、CFString/selector 指针解码、`initWithAcceleratorPort:` 调用点、`IOGPUMetalDevice` thunk、`SerializedBitcode` 与 `ReleaseReply` 反汇编和 `MTLCompilerService` dlopen 块，全部逐字一致；临时 GB 级提取物已清理。证据归档 `调试记录/2026-12-31-gpu-metal-spi/`。
+- **未测/遗留**：纯静态证据，未接触真机/未做运行时加载或 AMFI/entitlement 验证。已确认关键修正：`MTLCompiler.framework` `Versions/{32023,32024}` 各导出 4 个 `_MTLCodeGenService*` 而不导出 `_MTLCompiler*`；6 个 `_MTLCompiler*` 由 Apple `AGXCompilerCore` 与 `AGXCompilerCore-S2A8` 导出并经 `MTLCompilerPluginInterface::init` 按路径前缀/后缀白名单 `dlopen`+`dlsym` 解析；驱动加载读取 `IOAcceleratorES` 服务 IOKit 属性 `MetalPluginName`/`MetalPluginClassName` 拼 `/System/Library/Extensions/<MetalPluginName>.bundle`，要求 `_MTLDevice` 子类并以单参 `initWithAcceleratorPort:` 实例化；`MTLCompilerReleaseReply` 为 1 参 `x0` 不读 `x1`，`BuildRequestWithSerializedBitcode` 13 槽无 `x8` sret。open items 与最小真机探针建议见报告末尾及 §问题①/③。
 - **目标**：在 `T-M3-PRE-01` 静态符号/字符串存在性结论之上，用**受控反汇编与调用点/数据结构分析**把 iOS 18.7.8 的两个 B1 用户态 ABI 黑盒尽量推进到“有指令地址与交叉引用证据支撑”的程度：
   1. `Metal.framework` / `IOGPU.framework` 驱动插件加载链：读什么 IOKit 属性、拼什么 bundle 路径/后缀、通过哪个类与哪个精确 selector 实例化驱动设备对象（`initWithAcceleratorPort:` 还是 `initWithAcceleratorPort:options:`，分别属于哪个类）、自研 `driver` 的基类与 `Info.plist` 最小键、路径/entitlement 约束线索；
   2. `MTLCompilerService.xpc` 与 `MTLCompiler` 编译插件 ABI：`Versions/32023` 与 `Versions/32024` 两份框架在共享缓存与磁盘上的真实存在/加载关系、选择 dlopen 哪个版本目录的条件、全部 `_MTLCompiler*` 导出名及其所属 dylib/VA，以及 `MTLCompilerCreate` / `MTLCompilerDelete` / `MTLCompilerBuildRequestWithSerializedBitcode`（含另两个 `BuildRequest` 变体）/ `MTLCompilerReleaseReply` 在 iOS 18.7.8 的实参寄存器/结构大小/返回值使用证据（尽可能对照系统侧 caller 或缓存内自带插件实现，与 TurnipMetal macOS 4 入口逐项对比哪些相同、哪些不同）；
@@ -84,11 +86,11 @@
 
 ## 验收
 
-- [ ] `git status --porcelain` 干净且所有改动已本地提交；`git diff --name-only main...HEAD` **恰好只含 3 个新文件**：`docs/gpu-metal-ios18-spi-forensics.md`、`tests/gpu_ios18_spi_contract.json`、`tests/test_gpu_ios18_spi_contract.py`。
-- [ ] 报告逐项回答问题①②③（含 `getMetalPluginClassForService` 调用链、属性读取、bundle 路径拼接、初始化 selector 归属、`MTLCompiler` `32023` vs `32024` 两份 dylib 是否在缓存及各自导出表、服务侧 dlopen 选择逻辑、4+2 个 `_MTLCompiler*` 入口参数/`x8` sret/`MTLCompilerReleaseReply` 实参个数与 TurnipMetal `plugin.cpp` 的逐项对照表——每项注明 `confirmed-static` 或 `open-item` 与证据地址/出处；TurnipMetal `plugin.cpp` 原型须引用真实源码行号）。临时提取目录已清理（报告中记录清理确认）。
-- [ ] `python3 -m unittest -v tests.test_gpu_ios18_spi_contract` 通过，≥4 个变异负例均确认被校验函数拒绝（报告中列出每个负例改了哪个字段、期望错误类型/断言）。
-- [ ] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate` 通过；未修改任何既有文件（`git diff --stat main...HEAD` 中无 `M` 状态行）。
-- [ ] 证据归档到工作区 `调试记录/<YYYY-MM-DD>-gpu-metal-spi/`（`README.md`、`结论.md`、脱敏 `commands.txt`、本地脚本副本、关键函数/调用点反汇编证据日志、JSON 测试日志；`evidence.json` 可选但写了就必须通过 evidence check）。不自行 push（除非主控派发指令另述，本卡未授权 push），不合并 `main`。
+- [x] `git status --porcelain` 干净且所有改动已本地提交；`git diff --name-only main...HEAD` **恰好只含 3 个新文件**：`docs/gpu-metal-ios18-spi-forensics.md`、`tests/gpu_ios18_spi_contract.json`、`tests/test_gpu_ios18_spi_contract.py`。
+- [x] 报告逐项回答问题①②③（含 `getMetalPluginClassForService` 调用链、属性读取、bundle 路径拼接、初始化 selector 归属、`MTLCompiler` `32023` vs `32024` 两份 dylib 是否在缓存及各自导出表、服务侧 dlopen 选择逻辑、4+2 个 `_MTLCompiler*` 入口参数/`x8` sret/`MTLCompilerReleaseReply` 实参个数与 TurnipMetal `plugin.cpp` 的逐项对照表——每项注明 `confirmed-static` 或 `open-item` 与证据地址/出处；TurnipMetal `plugin.cpp` 原型须引用真实源码行号）。临时提取目录已清理（报告中记录清理确认）。
+- [x] `python3 -m unittest -v tests.test_gpu_ios18_spi_contract` 通过，≥4 个变异负例均确认被校验函数拒绝（报告中列出每个负例改了哪个字段、期望错误类型/断言）。
+- [x] 新文件 `git add` 后 `./tools/check` 全绿；`python3 tools/tasks validate` 通过；未修改任何既有文件（`git diff --stat main...HEAD` 中无 `M` 状态行）。
+- [x] 证据归档到工作区 `调试记录/<YYYY-MM-DD>-gpu-metal-spi/`（`README.md`、`结论.md`、脱敏 `commands.txt`、本地脚本副本、关键函数/调用点反汇编证据日志、JSON 测试日志；`evidence.json` 可选但写了就必须通过 evidence check）。不自行 push（除非主控派发指令另述，本卡未授权 push），不合并 `main`。
 
 ## 固定返回报告格式
 
