@@ -147,3 +147,64 @@ libc calls; the module object references zero undefined external symbols.
   firmware policy, and has no real-device/L5 validation; the ARM LPAE 4K-granule
   format is an architecture specification fact while IOVA windows and TLB
   timing constraints still need later hardware evidence.
+
+## Self-written IOVA allocator and ArmSmmu4KPaged bridge
+
+- `T-M3-PRE-07` adds `include/sm8150_gpu_iova.h`, `src/sm8150_gpu_iova.c`,
+  `tests/test_gpu_iova.c` and `tests/test_gpu_iova_bridge.py` (BSD-2-Clause-Patent,
+  self-written, not vendored; `ORIGIN.toml` is unchanged). The module stays
+  `debug`-only and is absent from `daily` and `recovery`.
+- `struct sm8150_gpu_iova_alloc` is a deterministic first-fit interval
+  allocator over a caller-supplied window `[window_start, window_end)` with
+  caller-supplied free-region and exact allocated-record arrays (no dynamic
+  allocation). Free regions stay sorted by address; `alloc_range` aligns the
+  region start up to `align`, rejects `bytes` that are zero/unaligned or larger
+  than the window, rejects `aligned + bytes` overflow, and returns
+  `ArmSmmu4KCapacity` without mutating any state when a split would exceed
+  `capacity` (free slots or allocated-record slots). `free_range` requires an
+  exact match against a live allocation record (partial, duplicate, unknown
+  and out-of-window releases are rejected without change) and immediately
+  merges adjacent free regions on both sides. `allocated_bytes`, `free_bytes`,
+  `free_regions` and `owns_range` expose read-only invariants.
+- `struct sm8150_gpu_iova_bridge` binds an initialized `ArmSmmu4KPagedSpace`
+  to that allocator; `bridge_init` rejects a window outside the space's
+  `iova_start..iova_end` (or `[0, 1 << input_bits)` when both are zero). All
+  window bounds, alignment, capacity and attribute values are caller-supplied
+  contract parameters, not SM8150 hardware constants.
+- `sm8150_gpu_iova_map(bytes, runs, attrs, reservation, out_iova, plan)`:
+  validates arguments and requires a zero-initialized caller reservation;
+  allocates IOVA first-fit; calls `ArmSmmu4KPagedNeed` (failure frees IOVA);
+  reserves the needed table pages (failure cancels and frees IOVA); calls
+  `ArmSmmu4KPagedMap`; on any failure frees the IOVA and cancels leftover
+  reservation pages, and on success also cancels leftover reservation pages so
+  the reservation is empty on every return path (no table-page leak).
+- `sm8150_gpu_iova_unmap(iova, bytes, expect, retired, capacity, plan)`
+  forwards to `ArmSmmu4KPagedUnmap` and returns the exact IOVA range to the
+  allocator only when the unmap succeeded; failures including
+  `StateMismatch` leave the IOVA owned. The bridge never calls
+  `ArmSmmu4KPagedRelease`. Real hardware ordering is: `Unmap` -> caller TLBI
+  per `plan.kind` (`Pages`/`Asid`, including `walk`/`rolled_back`) -> caller
+  `TLBSYNC` -> `ArmSmmu4KPagedRelease`. Like the vendored core, the bridge adds
+  no lock; the caller serializes access to the space.
+- Tests: `test_gpu_iova.c` covers init rejection, first-fit/alignment,
+  exact-match free and adjacent merge, Capacity state preservation, window
+  bounds and `aligned + bytes` overflow, bridge init/roundtrip/Lookup,
+  map failures (Need/Reserve/malformed and partial runs) with IOVA and page
+  rollback, unmap attribute-mismatch and external-mapping paths, and
+  simulated TLBSYNC + `ArmSmmu4KPagedRelease`/`Teardown` with zero live mock
+  pages. `test_gpu_iova_bridge.py` compiles with the kernel-style flags
+  (`-fno-builtin -fno-stack-protector -Wall -Wextra -Werror`), enforces the
+  `nm -u` whitelist (`ArmSmmu4KPagedNeed/Reserve/Cancel/Map/Unmap` only) and
+  empty `nm -u` after `ld -r` with `ArmSmmu4KPaged.o`, and runs eight source
+  mutations:
+  - `alloc_align_round_up_removed` -> `alloc_aligns_up_within_region`
+  - `alloc_window_end_boundary_off_by_one` -> `alloc_exact_window_fill_allowed`
+  - `free_merge_adjacent_removed` -> `free_merges_adjacent_regions`
+  - `alloc_capacity_failure_mutates_state` -> `alloc_capacity_failure_preserves_state`
+  - `bridge_map_failure_iova_leak` -> `bridge_map_malformed_run_returns_iova`
+  - `bridge_map_failure_cancel_removed` -> `bridge_map_malformed_run_returns_reserved_pages`
+  - `bridge_unmap_releases_iova_on_failure` -> `bridge_unmap_mismatch_keeps_iova`
+  - `alloc_overflow_check_removed` -> `alloc_rejects_aligned_end_overflow`
+- Limits: no SM8150 SMMU MMIO, no hardware TLBI/TLBSYNC timing, no GPU memory
+  residency/space/page lifetime policy, no real-device or L5 validation; IOVA
+  windows and alignment are contract parameters awaiting hardware evidence.

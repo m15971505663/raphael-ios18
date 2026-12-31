@@ -5,7 +5,8 @@
   "description": "Portable SM8150/Adreno 640 single-ring GPU scheduler/timeline and versioned GPU ABI core for ADR-0004 B1 (pure C11, no MMIO, GMU, SMMU, locks, allocation or libc).",
   "sources": [
     "src/sm8150_gpu_core.c",
-    "src/arm_smmu4k/ArmSmmu4KPaged.c"
+    "src/arm_smmu4k/ArmSmmu4KPaged.c",
+    "src/sm8150_gpu_iova.c"
   ],
   "include_dirs": [
     "include"

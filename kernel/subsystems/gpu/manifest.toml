@@ -7,16 +7,19 @@ modules = ["soc/sm8150/gpu-core"]
 host_tests = [
   "drivers/soc/sm8150/gpu-core/tests/test_gpu_core.c",
   "drivers/soc/sm8150/gpu-core/tests/test_arm_smmu4k_paged.c",
+  "drivers/soc/sm8150/gpu-core/tests/test_gpu_iova.c",
   "tests/test_gpu_core_module.py",
   "tests/test_gpu_smmu4k_import.py",
+  "tests/test_gpu_iova_bridge.py",
 ]
 device_smoke = []
 boot_args = []
 evidence = []
-next_action = "T-M3-PRE-04 collect real-device Adreno 640 revision and ADRENO_PREEMPTION evidence; follow-up GPU tasks wire an SM8150 SMMU hardware backend (MMIO/TLB sequence) behind the debug profile against the vendored MIT ArmSmmu4KPaged core and add memory/residency/space/GMU/HFI/zap/CP glue"
+next_action = "T-M3-PRE-04 collect real-device Adreno 640 revision and ADRENO_PREEMPTION evidence; follow-up GPU tasks add an SM8150 SMMU hardware backend (MMIO/TLBI/TLBSYNC sequence) behind the debug profile that drives the ArmSmmu4KPaged bridge and add memory/residency/space/GMU/HFI/zap/CP glue"
 limits = [
-  "Portable host-tested C11 single-ring job scheduler/timeline/ABI core and vendored MIT ArmSmmu4KPaged page-table core only (drivers/soc/sm8150/gpu-core): no GMU/HFI/zap/CP or SMMU MMIO, no SM8150 SMMU hardware backend, no firmware loading, no hardware register access and no real-device or L5 validation",
+  "Portable host-tested C11 single-ring job scheduler/timeline/ABI core, vendored MIT ArmSmmu4KPaged page-table core and self-written debug-only IOVA interval allocator plus thin ArmSmmu4KPaged bridge (drivers/soc/sm8150/gpu-core): no GMU/HFI/zap/CP or SMMU MMIO, no SM8150 SMMU hardware backend, no firmware loading, no hardware register access and no real-device or L5 validation",
   "The vendored ArmSmmu4KPaged core builds ARM LPAE 4K-granule stage-1 tables through injected allocation/publish hooks (no libc, zero undefined symbols); the LPAE 4K granule format is the ARM architecture specification fact, while the SM8150 IOVA windows, TLB invalidation timing/sequencing constraints and shared-subtree policy still require later hardware evidence",
+  "The self-written sm8150_gpu_iova allocator/bridge adds first-fit IOVA interval allocation, exact-match release and map/unmap rollback around ArmSmmu4KPaged; its IOVA window bounds, alignment and capacity are caller-supplied contract parameters rather than SM8150 hardware facts, and it performs no hardware TLBI/TLBSYNC or ArmSmmu4KPagedRelease (the caller must run TLBI/TLBSYNC before Release)",
   "Scheduling is single hardware ring plus job-boundary priority (Desktop/render-server first, least-served program, queue served_seq round-robin, arrival order) with injectable progress-probe hang detection; multi-ring preemption is not modeled until ADRENO_PREEMPTION capability is proven by T-M3-PRE-04",
   "Capacity limits, hang_ticks, work_units bounds and ABI/core version are caller-supplied contract values rather than Adreno 640 hardware facts; the module references zero undefined external symbols and is enabled only in the debug profile (not daily or recovery)",
 ]
