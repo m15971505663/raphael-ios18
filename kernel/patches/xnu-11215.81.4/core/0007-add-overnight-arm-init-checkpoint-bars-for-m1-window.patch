@@ -3,27 +3,35 @@ From: overnight <overnight@local>
 Date: Fri, 1 Jan 2027 01:32:16 +0800
 Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 
+Iteration 2 (dual-band) pure instrumentation. Band 0 (y=250..800): bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init (ml_io_map); bar6 after kprintf initialized; bar7 before raphael_kernel_bringup. Band 1 (y=850..1400): PE_init_platform(FALSE) subbars via raphael_arm_init_subbar: 0 entry, 1 after PE_state/video init, 2 after SecureDTInit, 3 after pe_identify_machine, 4 before pe_init_debug, 5 after pe_init_debug. Never clears screen; low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5d2191767f5bc32e84e9d96bbb8d180a1f36c81e 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..06b8768b3ea33cdd383293fb74337affe0fce8d8 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -217,6 +217,49 @@ extern int raphael_kernel_bringup(boot_args *args);
+@@ -217,6 +217,60 @@ extern int raphael_kernel_bringup(boot_args *args);
   */
  extern void raphael_early_stage_mark_xnu_entry(void);
  
 +/*
-+ * raphael-ios18 overnight checkpoint bars (iteration 1): paint one white
-+ * vertical band per arm_init checkpoint. Never clears the screen. Low
-+ * identity VA before arm_vm_init; ml_io_map (non-cached) after it.
++ * raphael-ios18 overnight checkpoint bars (iteration 2, dual-band): paint
++ * white vertical bands per checkpoint without clearing the screen. Band 0
++ * (y=250..800) marks arm_init checkpoints 0..7; band 1 (y=850..1400) marks
++ * PE_init_platform(FALSE) sub-checkpoints 0..5. Low identity VA before
++ * arm_vm_init; ml_io_map (non-cached) after it.
 + */
 +extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 +
-+static void __attribute__((unused)) raphael_arm_init_bar_impl(int idx, int use_io_map)
++static void __attribute__((unused)) raphael_arm_init_bar_impl(int band, int idx, int use_io_map)
 +{
 +	volatile uint32_t *base;
-+	uint32_t x, y, x0;
++	uint32_t x, y, x0, ystart, yend;
 +	if (idx < 0 || idx > 7) return;
++	if (band == 0) {
++		ystart = 250u; yend = 800u;
++	} else {
++		ystart = 850u; yend = 1400u;
++	}
 +	if (use_io_map) {
 +		vm_offset_t va = ml_io_map(0x9c000000u, 0x9a4000u);
 +		if (va == 0) return;
@@ -32,7 +40,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5d2191767f5bc32e84e9d96bbb8d180a
 +		base = (volatile uint32_t *)(uintptr_t)0x9c000000u;
 +	}
 +	x0 = (uint32_t)idx * 135u;
-+	for (y = 300; y < 900; y++) {
++	for (y = ystart; y < yend; y++) {
 +		volatile uint32_t *row = base + y * 1080u;
 +		for (x = x0; x < x0 + 110u; x++) {
 +			row[x] = 0xffffffffu;
@@ -52,63 +60,62 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5d2191767f5bc32e84e9d96bbb8d180a
 +	}
 +	__asm__ volatile("dsb sy" ::: "memory");
 +}
-+#define raphael_arm_init_bar_low(idx) raphael_arm_init_bar_impl((idx), 0)
-+#define raphael_arm_init_bar_io(idx) raphael_arm_init_bar_impl((idx), 1)
++void raphael_arm_init_subbar(int idx)
++{
++	raphael_arm_init_bar_impl(1, idx, 0);
++}
++#define raphael_arm_init_bar_low(idx) raphael_arm_init_bar_impl(0, (idx), 0)
++#define raphael_arm_init_bar_io(idx) raphael_arm_init_bar_impl(0, (idx), 1)
 +
  
  /*
   * JOP rebasing
-@@ -386,6 +429,7 @@ arm_init(
+@@ -386,8 +440,10 @@ arm_init(
  	 * Best-effort: a framebuffer write failure is ignored.
  	 */
  	raphael_early_stage_mark_xnu_entry();
 +	raphael_arm_init_bar_low(0);
  
  	arm_slide_rebase_and_sign_image();
++	raphael_arm_init_bar_low(1);
  
-@@ -405,6 +449,7 @@ arm_init(
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
+ 	const_boot_args = *args;
+@@ -398,6 +454,7 @@ arm_init(
+ #endif /* APPLEVIRTUALPLATFORM */
+ 
+ 	cpu_data_init(&BootCpuData);
++	raphael_arm_init_bar_low(2);
+ #if defined(HAS_APPLE_PAC)
+ 	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
+ 	BootCpuData.rop_key = ml_default_rop_pid();
+@@ -405,6 +462,7 @@ arm_init(
  #endif /* defined(HAS_APPLE_PAC) */
  
  	PE_init_platform(FALSE, args); /* Get platform expert set up */
-+	raphael_arm_init_bar_low(1);
++	raphael_arm_init_bar_low(3);
  
  #if __arm64__
  	configure_timer_apple_regs();
-@@ -595,7 +640,9 @@ arm_init(
+@@ -595,7 +653,9 @@ arm_init(
  	}
  
  
-+	raphael_arm_init_bar_low(2);
++	raphael_arm_init_bar_low(4);
  	arm_vm_init(xmaxmem, args);
-+	raphael_arm_init_bar_io(3);
++	raphael_arm_init_bar_io(5);
  
  	if (debug_boot_arg) {
  		patch_low_glo();
-@@ -611,6 +658,7 @@ arm_init(
+@@ -611,6 +671,7 @@ arm_init(
  	const unsigned int serial_exists = serial_init();
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
  	kprintf("kprintf initialized\n");
-+	raphael_arm_init_bar_io(4);
++	raphael_arm_init_bar_io(6);
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
-@@ -661,6 +709,7 @@ arm_init(
- #endif
- #endif
- 
-+	raphael_arm_init_bar_io(5);
- 	cpu_machine_idle_init(TRUE);
- 
- 	PE_init_platform(TRUE, &BootCpuData);
-@@ -679,6 +728,7 @@ arm_init(
- 
- #endif
- 
-+	raphael_arm_init_bar_io(6);
- 	cpu_timebase_init(TRUE);
- 
- #if KPERF
-@@ -712,6 +762,7 @@ arm_init(
+@@ -712,6 +773,7 @@ arm_init(
  	 * timebase and console setup are available and before kernel_bootstrap().
  	 * A failure is fatal and never silently ignored.
  	 */
@@ -116,3 +123,52 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..5d2191767f5bc32e84e9d96bbb8d180a
  	int bringup_status = raphael_kernel_bringup(args);
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 6a3fce5aa2c496481915ec2511379b0d6935a413..6168d857f5131e96f3c4e00f9a17e5dd578ddf8a 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -408,6 +408,8 @@ PE_slide_devicetree(vm_offset_t slide)
+ 	SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);
+ }
+ 
++extern void raphael_arm_init_subbar(int idx);
++
+ void
+ PE_init_platform(boolean_t vm_initialized, void *args)
+ {
+@@ -416,6 +418,7 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+ 	void * const    *prop;
+ 	boot_args      *boot_args_ptr = (boot_args *) args;
+ 
++	raphael_arm_init_subbar(0);
+ 	if (PE_state.initialized == FALSE) {
+ 		page_protection_type = ml_page_protection_type();
+ 		PE_state.initialized = TRUE;
+@@ -435,6 +438,7 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+ 		PE_state.video.v_display = boot_args_ptr->Video.v_display;
+ 		strlcpy(PE_state.video.v_pixelFormat, "BBBBBBBBGGGGGGGGRRRRRRRR", sizeof(PE_state.video.v_pixelFormat));
+ 	}
++	raphael_arm_init_subbar(1);
+ 	if (!vm_initialized) {
+ 		/*
+ 		 * Setup the Device Tree routines
+@@ -442,7 +446,9 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+ 		 * can be used..
+ 		 */
+ 		SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);
++		raphael_arm_init_subbar(2);
+ 		pe_identify_machine(boot_args_ptr);
++		raphael_arm_init_subbar(3);
+ 	} else {
+ 		pe_arm_init_interrupts(args);
+ 		pe_arm_init_debug(args);
+@@ -529,7 +535,9 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+ 			}
+ 		}
+ #endif /* not XNU_TARGET_OS_XR */
++		raphael_arm_init_subbar(4);
+ 		pe_init_debug();
++		raphael_arm_init_subbar(5);
+ 	}
+ }
+ 
