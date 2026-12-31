@@ -2,13 +2,15 @@
 /*
  * Host tests for boot/device real-device stage1 planning (T-M1-23).
  *
- * Exercises the real freestanding stage0 parser + stage1 planner:
+ * Exercises the real freestanding stage0 parser + stage1 direct planner:
  *   - device image header validation (magic/version/size, payload bounds and
  *     alignment, XNU window containment, runtime load-base match);
- *   - stage0 payload -> handoff -> UEFI runtime memory map -> menu selection
- *     -> DarwinLoader XNU boot_args -> jump (daily/debug/NONE requests);
- *   - failure matrix (bad header/handoff/menu/darwin/memory map) returns the
- *     expected error, leaves caller output untouched and never invokes jump.
+ *   - stage0 payload -> handoff -> fixed one-shot PROFILE request ->
+ *     DarwinLoader XNU boot_args -> jump (daily/debug requests; NONE/unknown
+ *     fail closed, no UEFI runtime or boot/menu selection);
+ *   - failure matrix (bad header/handoff/profile/darwin/memory map) returns
+ *     the expected error, leaves caller output untouched and never invokes
+ *     jump.
  *
  * Each check prints the defect it catches.
  */
@@ -85,25 +87,6 @@ static int pattern_intact(const void *buffer, size_t size, unsigned char value)
         }
     }
     return 1;
-}
-
-static raphael_boot_menu_config_t make_menu(void)
-{
-    raphael_boot_menu_config_t menu;
-
-    memset(&menu, 0, sizeof menu);
-    menu.version = RAPHAEL_BOOT_CONTRACT_VERSION;
-    menu.entry_count = 3u;
-    set_text(menu.entries[0].name, RAPHAEL_BOOT_PROFILE_NAME_MAX, "daily");
-    menu.entries[0].bootargs_count = 2u;
-    set_text(menu.entries[1].name, RAPHAEL_BOOT_PROFILE_NAME_MAX, "debug");
-    menu.entries[1].bootargs_count = 2u;
-    set_text(menu.entries[2].name, RAPHAEL_BOOT_PROFILE_NAME_MAX, "recovery");
-    menu.entries[2].bootargs_count = 0u;
-    set_text(menu.default_profile, RAPHAEL_BOOT_PROFILE_NAME_MAX, "daily");
-    menu.fallback_count = 1u;
-    set_text(menu.fallback_order[0], RAPHAEL_BOOT_PROFILE_NAME_MAX, "recovery");
-    return menu;
 }
 
 static raphael_boot_profile_t g_profiles[3] = {
@@ -253,7 +236,6 @@ static void expect_header_invalid(const raphael_device_image_header_t *header,
     memset(&g_state, 0xA5, sizeof g_state);
     check(raphael_device_stage1_prepare(header, &g_context.handoff,
                                         &g_context.request,
-                                        &(raphael_boot_menu_config_t){0},
                                         &(raphael_boot_config_t){0},
                                         &g_state) != RAPHAEL_BOOT_OK,
           defect);
@@ -467,7 +449,6 @@ static void test_header_validation(void)
 static void test_stage1_prepare_success(void)
 {
     raphael_device_image_header_t header;
-    raphael_boot_menu_config_t menu = make_menu();
     raphael_boot_config_t config = make_boot_config();
     raphael_boot_result_t status;
     raphael_boot_profile_t saved_profiles[3];
@@ -481,8 +462,9 @@ static void test_stage1_prepare_success(void)
           "handoff storage must resolve to image_base + xnu_handoff_offset");
     check(offsetof(raphael_device_stage1_state_t, xnu_prepared) == 0u &&
               (uintptr_t)&g_state.xnu_prepared.boot_args ==
-                  (uintptr_t)&g_state,
-          "boot_args must start at offset 0 of post-kernel handoff storage");
+                  (uintptr_t)&g_state &&
+              sizeof(raphael_device_stage1_state_t) == 2192u,
+          "stage1 state must keep boot_args at offset 0 without UEFI/menu state");
     storage = (raphael_device_stage1_state_t *)(uintptr_t)0x1234u;
     check(raphael_device_handoff_storage(NULL, &storage) ==
               RAPHAEL_BOOT_ERR_INVALID_ARGUMENT &&
@@ -507,16 +489,10 @@ static void test_stage1_prepare_success(void)
 
     memset(&g_state, 0xA5, sizeof g_state);
     status = raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                           &g_context.request, &menu,
-                                           &config, &g_state);
+                                           &g_context.request, &config,
+                                           &g_state);
     check(status == RAPHAEL_BOOT_OK,
           "valid daily stage1 preparation must succeed");
-    check(g_state.runtime.magic == UEFI_RUNTIME_MAGIC,
-          "stage1 must initialize the UEFI runtime memory map");
-    check(g_state.runtime.memory_map.region_count == TEST_PAYLOAD_REGIONS,
-          "stage1 must copy all stage0 memory-map regions into UEFI runtime");
-    check(g_state.selection.primary_index == 0u,
-          "daily one-shot profile request must select daily");
     check(g_state.xnu_prepared.kernel_entry == TEST_KERNEL_ENTRY,
           "prepared boot_args must carry the kernel entry");
     check(g_state.xnu_prepared.boot_args.Revision ==
@@ -551,41 +527,40 @@ static void test_stage1_prepare_success(void)
           "debug stage0 payload/context must parse");
     memset(&g_state, 0xA5, sizeof g_state);
     status = raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                           &g_context.request, &menu,
-                                           &config, &g_state);
+                                           &g_context.request, &config,
+                                           &g_state);
     check(status == RAPHAEL_BOOT_OK,
           "valid debug stage1 preparation must succeed");
-    check(g_state.selection.primary_index == 1u,
-          "debug one-shot profile request must select debug");
     check(strcmp(g_state.bootargs_buffer, TEST_DEBUG_BOOTARGS) == 0,
           "debug request must emit debug bootargs");
     check(strcmp(g_state.xnu_prepared.boot_args.CommandLine,
                  TEST_DEBUG_BOOTARGS) == 0,
           "debug request must emit debug XNU CommandLine");
 
+    /* Direct chain has no menu/default: NONE fails closed. */
     check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_NONE, NULL,
                        &g_context),
           "NONE stage0 payload/context must parse");
     memset(&g_state, 0xA5, sizeof g_state);
     status = raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                           &g_context.request, &menu,
-                                           &config, &g_state);
-    check(status == RAPHAEL_BOOT_OK,
-          "NONE request must select the default profile");
-    check(g_state.selection.primary_index == 0u &&
-              strcmp(g_state.bootargs_buffer, TEST_DAILY_BOOTARGS) == 0,
-          "NONE request must select daily default and bootargs");
+                                           &g_context.request, &config,
+                                           &g_state);
+    check(status == RAPHAEL_BOOT_ERR_EMPTY_CONFIG,
+          "NONE request must fail closed without menu default");
+    check(pattern_intact(&g_state, sizeof g_state, 0xA5),
+          "NONE request failure must leave out_state untouched");
 
+    memcpy(g_profiles, saved_profiles, sizeof g_profiles);
     g_profiles[0].name[0] = 'D';
-    check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_NONE, NULL,
+    check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
                        &g_context),
-          "NONE stage0 payload/context must parse (bad config fixture)");
+          "profile-mismatch stage0 payload/context must parse");
     memset(&g_state, 0xA5, sizeof g_state);
     status = raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                           &g_context.request, &menu,
-                                           &config, &g_state);
-    check(status != RAPHAEL_BOOT_OK,
-          "boot_config profile mismatch must fail stage1 preparation");
+                                           &g_context.request, &config,
+                                           &g_state);
+    check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
+          "unmatched boot_config profile must fail stage1 preparation");
     memcpy(g_profiles, saved_profiles, sizeof g_profiles);
     check(pattern_intact(&g_state, sizeof g_state, 0xA5),
           "boot_config failure must leave out_state untouched");
@@ -594,7 +569,6 @@ static void test_stage1_prepare_success(void)
 static void test_stage1_enter_jump_and_failures(void)
 {
     raphael_device_image_header_t header;
-    raphael_boot_menu_config_t menu = make_menu();
     raphael_boot_config_t config = make_boot_config();
     raphael_boot_result_t status;
 
@@ -607,7 +581,7 @@ static void test_stage1_enter_jump_and_failures(void)
     jump_entry = 0u;
     jump_boot_args = NULL;
     status = raphael_device_stage1_enter(&header, &g_context.handoff,
-                                         &g_context.request, &menu, &config,
+                                         &g_context.request, &config,
                                          &g_prepared, recording_jump);
     check(status == RAPHAEL_BOOT_OK, "valid stage1_enter must succeed");
     check(jump_count == 1, "stage1_enter must invoke jump exactly once");
@@ -618,8 +592,7 @@ static void test_stage1_enter_jump_and_failures(void)
     check(jump_boot_args != NULL &&
               strcmp(jump_boot_args->CommandLine, TEST_DAILY_BOOTARGS) == 0,
           "stage1_enter jump boot_args must carry the selected bootargs");
-    check(g_prepared.runtime.magic == UEFI_RUNTIME_MAGIC &&
-              g_prepared.selection.primary_index == 0u,
+    check(strcmp(g_prepared.bootargs_buffer, TEST_DAILY_BOOTARGS) == 0,
           "stage1_enter must copy full prepared state before jumping");
 
     /* Unknown one-shot profile must fail before jump and keep storage. */
@@ -629,7 +602,7 @@ static void test_stage1_enter_jump_and_failures(void)
     memset(&g_prepared, 0xA5, sizeof g_prepared);
     jump_count = 0;
     status = raphael_device_stage1_enter(&header, &g_context.handoff,
-                                         &g_context.request, &menu, &config,
+                                         &g_context.request, &config,
                                          &g_prepared, recording_jump);
     check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
           "unknown one-shot profile must return UNKNOWN_PROFILE");
@@ -647,7 +620,7 @@ static void test_stage1_enter_jump_and_failures(void)
     memset(&g_prepared, 0xA5, sizeof g_prepared);
     jump_count = 0;
     status = raphael_device_stage1_enter(&header, &g_context.handoff,
-                                         &g_context.request, &menu, &config,
+                                         &g_context.request, &config,
                                          &g_prepared, recording_jump);
     check(status == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
           "misaligned kernel entry must fail with BAD_ALIGNMENT");
@@ -657,20 +630,19 @@ static void test_stage1_enter_jump_and_failures(void)
 
     make_header(&header);
     check(raphael_device_stage1_enter(NULL, &g_context.handoff,
-                                      &g_context.request, &menu, &config,
+                                      &g_context.request, &config,
                                       &g_prepared, recording_jump) ==
               RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
           "NULL header must return INVALID_ARGUMENT");
     check(raphael_device_stage1_enter(&header, &g_context.handoff,
-                                      &g_context.request, &menu, &config,
+                                      &g_context.request, &config,
                                       &g_prepared, NULL) ==
               RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
           "NULL jump must return INVALID_ARGUMENT");
     {
         uint8_t unaligned_storage[sizeof g_prepared + 1u];
         check(raphael_device_stage1_enter(
-                  &header, &g_context.handoff, &g_context.request, &menu,
-                  &config,
+                  &header, &g_context.handoff, &g_context.request, &config,
                   (raphael_device_stage1_state_t *)(void *)(unaligned_storage +
                                                              1u),
                   recording_jump) == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
@@ -681,7 +653,6 @@ static void test_stage1_enter_jump_and_failures(void)
 static void test_stage1_prepare_failures(void)
 {
     raphael_device_image_header_t header;
-    raphael_boot_menu_config_t menu = make_menu();
     raphael_boot_config_t config = make_boot_config();
     raphael_boot_handoff_t bad_handoff;
     raphael_boot_request_t bad_request;
@@ -694,30 +665,24 @@ static void test_stage1_prepare_failures(void)
 
     memset(&g_state, 0xA5, sizeof g_state);
     check(raphael_device_stage1_prepare(NULL, &g_context.handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
           "NULL header must return INVALID_ARGUMENT");
     check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                        &g_context.request, NULL, &config,
-                                        &g_state) ==
-              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
-          "NULL menu config must return INVALID_ARGUMENT");
-    check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                        &g_context.request, &menu, NULL,
+                                        &g_context.request, NULL,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
           "NULL boot config must return INVALID_ARGUMENT");
     check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         NULL) ==
               RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
           "NULL out_state must return INVALID_ARGUMENT");
     {
         uint8_t unaligned_state[sizeof g_state + 1u];
         check(raphael_device_stage1_prepare(
-                  &header, &g_context.handoff, &g_context.request, &menu,
-                  &config,
+                  &header, &g_context.handoff, &g_context.request, &config,
                   (raphael_device_stage1_state_t *)(void *)(unaligned_state +
                                                              1u)) ==
                   RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
@@ -730,35 +695,35 @@ static void test_stage1_prepare_failures(void)
     bad_handoff.version = RAPHAEL_BOOT_CONTRACT_VERSION + 1u;
     memset(&g_state, 0xA5, sizeof g_state);
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_BAD_VERSION,
           "bad handoff version must return BAD_VERSION");
     bad_handoff = g_context.handoff;
     bad_handoff.struct_size = 8u;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_BAD_VERSION,
           "bad handoff struct_size must return BAD_VERSION");
     bad_handoff = g_context.handoff;
     bad_handoff.memory_map.version = 2u;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_BAD_VERSION,
           "bad memory map version must return BAD_VERSION");
     bad_request = g_context.request;
     bad_request.version = RAPHAEL_BOOT_CONTRACT_VERSION + 1u;
     check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                        &bad_request, &menu, &config,
+                                        &bad_request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_BAD_VERSION,
           "bad request version must return BAD_VERSION");
     bad_handoff = g_context.handoff;
     bad_handoff.memory_map.region_count = 0u;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "zero memory-map region count must fail");
@@ -766,56 +731,58 @@ static void test_stage1_prepare_failures(void)
     bad_handoff.memory_map.region_count =
         RAPHAEL_BOOT_MAX_MEMORY_REGIONS + 1u;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "too many memory-map regions must fail");
     bad_handoff = g_context.handoff;
     bad_handoff.memory_map.regions = NULL;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "NULL memory-map regions must fail");
     bad_handoff = g_context.handoff;
     bad_handoff.adt.base = NULL;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "NULL ADT base must fail");
     bad_handoff = g_context.handoff;
     bad_handoff.adt.size = 0u;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "zero ADT size must fail");
     bad_request = g_context.request;
     bad_request.kind = 2u;
     check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                        &bad_request, &menu, &config,
+                                        &bad_request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
           "invalid request kind must return INVALID_ARGUMENT");
     check(pattern_intact(&g_state, sizeof g_state, 0xA5),
           "handoff validation failures must leave out_state untouched");
 
-    /* UEFI runtime maps alignment/overlap failures. */
+    /* Direct memory-map validation (alignment locally, overlap in darwin). */
     memcpy(overlap_regions, payload_regions(g_payload),
            sizeof overlap_regions);
     overlap_regions[1].base = overlap_regions[0].base + 0x1000u;
     bad_handoff = g_context.handoff;
     bad_handoff.memory_map.regions = overlap_regions;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) == RAPHAEL_BOOT_ERR_OVERLAP,
           "overlapping memory-map regions must return OVERLAP");
     memcpy(overlap_regions, payload_regions(g_payload),
            sizeof overlap_regions);
     overlap_regions[0].size = 0x1001u;
+    bad_handoff = g_context.handoff;
+    bad_handoff.memory_map.regions = overlap_regions;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
           "misaligned memory-map region must return BAD_ALIGNMENT");
@@ -829,7 +796,7 @@ static void test_stage1_prepare_failures(void)
     bad_handoff = g_context.handoff;
     bad_handoff.memory_map.regions = overlap_regions;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "memory map without RESERVED boot_args region must be rejected");
@@ -841,7 +808,7 @@ static void test_stage1_prepare_failures(void)
     bad_handoff = g_context.handoff;
     bad_handoff.memory_map.regions = overlap_regions;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "memory map without KERNEL region must be rejected");
@@ -859,79 +826,82 @@ static void test_stage1_prepare_failures(void)
     bad_handoff.adt.base = (const void *)(uintptr_t)0x80082000u;
     bad_handoff.adt.size = TEST_ADT_SIZE;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "ADT below kernel_end must be rejected by layout mapping checks");
     check(pattern_intact(&g_state, sizeof g_state, 0xA5),
           "ADT-below-kernel failure must leave out_state untouched");
 
-    /* Menu and DarwinLoader failures propagate with untouched output. */
-    {
-        raphael_boot_menu_config_t bad_menu = menu;
-        bad_menu.version = 2u;
-        check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                            &g_context.request, &bad_menu,
-                                            &config, &g_state) ==
-                  RAPHAEL_BOOT_ERR_BAD_VERSION,
-              "bad menu version must return BAD_VERSION");
-        bad_menu = menu;
-        set_text(bad_menu.default_profile, RAPHAEL_BOOT_PROFILE_NAME_MAX,
-                 "missing");
-        check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                            &g_context.request, &bad_menu,
-                                            &config, &g_state) ==
-                  RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
-              "unknown menu default must return UNKNOWN_PROFILE");
-    }
+    /* Fixed-profile DarwinLoader failures propagate with untouched output. */
     {
         raphael_boot_config_t bad_config = config;
         raphael_boot_profile_t bad_profiles[3];
 
+        check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_NONE, NULL,
+                           &g_context),
+              "NONE fixture must parse");
+        memset(&g_state, 0xA5, sizeof g_state);
+        check(raphael_device_stage1_prepare(&header, &g_context.handoff,
+                                            &g_context.request, &config,
+                                            &g_state) ==
+                  RAPHAEL_BOOT_ERR_EMPTY_CONFIG,
+              "NONE request must return EMPTY_CONFIG");
+        check(pattern_intact(&g_state, sizeof g_state, 0xA5),
+              "NONE request failure must leave out_state untouched");
+        check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
+                           &g_context),
+              "daily fixture must parse again");
+
+        bad_config.version = RAPHAEL_BOOT_CONTRACT_VERSION + 1u;
+        check(raphael_device_stage1_prepare(&header, &g_context.handoff,
+                                            &g_context.request, &bad_config,
+                                            &g_state) ==
+                  RAPHAEL_BOOT_ERR_BAD_VERSION,
+              "bad boot_config version must return BAD_VERSION");
         memcpy(bad_profiles, g_profiles, sizeof bad_profiles);
         set_text(bad_profiles[0].name, RAPHAEL_BOOT_PROFILE_NAME_MAX,
                  "other");
+        bad_config = config;
         bad_config.profiles = bad_profiles;
         check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                            &g_context.request, &menu,
-                                            &bad_config, &g_state) !=
-                  RAPHAEL_BOOT_OK,
-              "unmatched boot_config profile must fail");
+                                            &g_context.request, &bad_config,
+                                            &g_state) ==
+                  RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
+              "unmatched boot_config profile must return UNKNOWN_PROFILE");
     }
     bad_handoff = g_context.handoff;
     bad_handoff.adt.base = (const void *)(uintptr_t)(TEST_ADT_BASE + 1u);
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
           "misaligned ADT base must return BAD_ALIGNMENT");
     bad_handoff = g_context.handoff;
     bad_handoff.adt.size = TEST_ADT_SIZE + 1u;
     check(raphael_device_stage1_prepare(&header, &bad_handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "ADT larger than its memory-map region must fail");
     make_header(&header);
     header.kernel_entry = TEST_PHYS_BASE - 4u;
     check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) != RAPHAEL_BOOT_OK,
           "kernel entry below physical window must fail");
     make_header(&header);
     header.kernel_entry = TEST_KERNEL_ENTRY + 2u;
     check(raphael_device_stage1_prepare(&header, &g_context.handoff,
-                                        &g_context.request, &menu, &config,
+                                        &g_context.request, &config,
                                         &g_state) == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
           "misaligned kernel entry must return BAD_ALIGNMENT");
     check(pattern_intact(&g_state, sizeof g_state, 0xA5),
-          "menu/darwin failures must leave out_state untouched");
+          "darwin failures must leave out_state untouched");
 }
-
 
 static void test_stage1_observed_callback(void)
 {
     raphael_device_image_header_t header;
-    raphael_boot_menu_config_t menu = make_menu();
     raphael_boot_config_t config = make_boot_config();
     raphael_boot_result_t status;
 
@@ -944,7 +914,7 @@ static void test_stage1_observed_callback(void)
     prepared_count = 0;
     prepared_before_jump = 0;
     status = raphael_device_stage1_enter_observed(
-        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &header, &g_context.handoff, &g_context.request, &config,
         &g_prepared, recording_jump, recording_prepared, NULL);
     check(status == RAPHAEL_BOOT_OK,
           "observed stage1_enter must succeed");
@@ -964,7 +934,7 @@ static void test_stage1_observed_callback(void)
     prepared_count = 0;
     prepared_before_jump = 0;
     status = raphael_device_stage1_enter_observed(
-        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &header, &g_context.handoff, &g_context.request, &config,
         &g_prepared, recording_jump, recording_prepared, NULL);
     check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE,
           "observed failure must return UNKNOWN_PROFILE");
@@ -976,7 +946,6 @@ static void test_stage1_observed_callback(void)
 static void test_stage1_failed_step_reporting(void)
 {
     raphael_device_image_header_t header;
-    raphael_boot_menu_config_t menu = make_menu();
     raphael_boot_config_t config = make_boot_config();
     raphael_boot_handoff_t bad_handoff;
     raphael_boot_memory_region_t regions[5];
@@ -991,7 +960,7 @@ static void test_stage1_failed_step_reporting(void)
     memset(&g_state, 0xA5, sizeof g_state);
     failed = (enum raphael_device_stage1_step)99;
     status = raphael_device_stage1_prepare_observed(
-        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &header, &g_context.handoff, &g_context.request, &config,
         &g_state, &failed);
     check(status == RAPHAEL_BOOT_OK,
           "observed valid stage1 preparation must succeed");
@@ -1003,7 +972,7 @@ static void test_stage1_failed_step_reporting(void)
     header.kernel_text_vmaddr ^= 0x1000u;
     failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
     status = raphael_device_stage1_prepare_observed(
-        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &header, &g_context.handoff, &g_context.request, &config,
         &g_state, &failed);
     check(status != RAPHAEL_BOOT_OK &&
               failed == RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
@@ -1015,36 +984,53 @@ static void test_stage1_failed_step_reporting(void)
     bad_handoff.version = RAPHAEL_BOOT_CONTRACT_VERSION + 1u;
     failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
     status = raphael_device_stage1_prepare_observed(
-        &header, &bad_handoff, &g_context.request, &menu, &config,
+        &header, &bad_handoff, &g_context.request, &config,
         &g_state, &failed);
     check(status == RAPHAEL_BOOT_ERR_BAD_VERSION &&
               failed == RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
           "handoff validation failure must report VALIDATE step");
 
-    /* UEFI runtime memory-map failure -> RUNTIME. */
+    /* Direct memory-map alignment failure -> DARWIN. */
+    memcpy(regions, payload_regions(g_payload), sizeof regions);
+    regions[0].size = 0x1001u;
+    bad_handoff = g_context.handoff;
+    bad_handoff.memory_map.regions = regions;
+    failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
+    status = raphael_device_stage1_prepare_observed(
+        &header, &bad_handoff, &g_context.request, &config,
+        &g_state, &failed);
+    check(status == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT &&
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
+          "memory-map alignment failure must report DARWIN step");
+
+    /* Overlapping memory-map failure (darwin validator) -> DARWIN. */
     memcpy(regions, payload_regions(g_payload), sizeof regions);
     regions[1].base = regions[0].base + 0x1000u;
     bad_handoff = g_context.handoff;
     bad_handoff.memory_map.regions = regions;
     failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
     status = raphael_device_stage1_prepare_observed(
-        &header, &bad_handoff, &g_context.request, &menu, &config,
+        &header, &bad_handoff, &g_context.request, &config,
         &g_state, &failed);
     check(status == RAPHAEL_BOOT_ERR_OVERLAP &&
-              failed == RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME,
-          "memory-map overlap failure must report RUNTIME step");
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
+          "memory-map overlap failure must report DARWIN step");
 
-    /* Menu selection failure -> MENU. */
+    /* Missing-profile failure -> DARWIN. */
     {
-        raphael_boot_menu_config_t bad_menu = menu;
-        bad_menu.version = 2u;
+        check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_NONE, NULL,
+                           &g_context),
+              "failed-step NONE fixture must parse");
         failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
         status = raphael_device_stage1_prepare_observed(
-            &header, &g_context.handoff, &g_context.request, &bad_menu,
-            &config, &g_state, &failed);
-        check(status == RAPHAEL_BOOT_ERR_BAD_VERSION &&
-                  failed == RAPHAEL_DEVICE_STAGE1_STEP_MENU,
-              "menu failure must report MENU step");
+            &header, &g_context.handoff, &g_context.request, &config,
+            &g_state, &failed);
+        check(status == RAPHAEL_BOOT_ERR_EMPTY_CONFIG &&
+                  failed == RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
+              "NONE fixed-profile request must report DARWIN step");
+        check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "daily",
+                           &g_context),
+              "failed-step daily fixture must parse again");
     }
 
     /* Darwin boot_args prepare failure -> DARWIN. */
@@ -1052,7 +1038,7 @@ static void test_stage1_failed_step_reporting(void)
     header.kernel_entry = TEST_KERNEL_ENTRY + 2u;
     failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
     status = raphael_device_stage1_prepare_observed(
-        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &header, &g_context.handoff, &g_context.request, &config,
         &g_state, &failed);
     check(status == RAPHAEL_BOOT_ERR_BAD_ALIGNMENT &&
               failed == RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
@@ -1066,13 +1052,13 @@ static void test_stage1_failed_step_reporting(void)
     bad_handoff.memory_map.regions = regions;
     failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
     status = raphael_device_stage1_prepare_observed(
-        &header, &bad_handoff, &g_context.request, &menu, &config,
+        &header, &bad_handoff, &g_context.request, &config,
         &g_state, &failed);
     check(status == RAPHAEL_BOOT_ERR_INVALID_CONFIG &&
               failed == RAPHAEL_DEVICE_STAGE1_STEP_MAPPING,
           "missing RESERVED region must report MAPPING step");
 
-    /* Observed-steps enter: failure reports MENU and does not callback/jump. */
+    /* Observed-steps enter: unknown profile reports DARWIN; no callback/jump. */
     check(make_context(g_payload, RAPHAEL_BOOT_REQUEST_PROFILE, "ghost",
                        &g_context),
           "observed-steps ghost payload must parse");
@@ -1081,11 +1067,11 @@ static void test_stage1_failed_step_reporting(void)
     prepared_count = 0;
     failed = RAPHAEL_DEVICE_STAGE1_STEP_COUNT;
     status = raphael_device_stage1_enter_observed_steps(
-        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &header, &g_context.handoff, &g_context.request, &config,
         &g_prepared, recording_jump, recording_prepared, NULL, &failed);
     check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE &&
-              failed == RAPHAEL_DEVICE_STAGE1_STEP_MENU,
-          "unknown profile must report MENU step through enter_observed_steps");
+              failed == RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
+          "unknown profile must report DARWIN step through enter_observed_steps");
     check(jump_count == 0 && prepared_count == 0 &&
               pattern_intact(&g_prepared, sizeof g_prepared, 0xA5),
           "failed observed-steps enter must not callback/jump/mutate storage");
@@ -1100,7 +1086,7 @@ static void test_stage1_failed_step_reporting(void)
     prepared_before_jump = 0;
     failed = (enum raphael_device_stage1_step)99;
     status = raphael_device_stage1_enter_observed_steps(
-        &header, &g_context.handoff, &g_context.request, &menu, &config,
+        &header, &g_context.handoff, &g_context.request, &config,
         &g_prepared, recording_jump, recording_prepared, NULL, &failed);
     check(status == RAPHAEL_BOOT_OK && failed ==
               (enum raphael_device_stage1_step)99,

@@ -37,10 +37,12 @@
  *
  * Memory-map handoff: stage0 validates the embedded payload (real DRAM map,
  * ADT/next_entry/one-shot PROFILE request) and jumps to raphael_device_stage1
- * with x0 = handoff, x1 = request.  Stage1 initializes the minimal UEFI
- * runtime memory map from the handoff, runs boot/menu selection, maps the
- * handoff into XNU arm64 boot_args via boot/darwin and transfers control
- * through the XNU entry ABI (x0 = boot_args).
+ * with x0 = handoff, x1 = request.  The M1 direct chain is
+ * boot/device -> boot/darwin -> XNU: stage1 resolves the embedded one-shot
+ * PROFILE request directly against the generated boot config (no UEFI
+ * runtime, no boot/menu selection/fallback), maps the handoff into XNU arm64
+ * boot_args via boot/darwin and transfers control through the XNU entry ABI
+ * (x0 = boot_args).
  *
  * This header mirrors only the POD ABI/layout; no board addresses, timing
  * constants or hardware access live here.  Image load base and XNU window
@@ -52,9 +54,7 @@
 
 #include <stdint.h>
 
-#include "boot_menu.h"
 #include "raphael_boot_contract.h"
-#include "uefi_runtime.h"
 #include "xnu_boot_args.h"
 
 #ifdef __cplusplus
@@ -69,7 +69,7 @@ extern "C" {
 #define RAPHAEL_DEVICE_ARM64_IMAGE_MAGIC 0x644d5241u /* "ARM\x64" LE */
 /*
  * Page-aligned post-kernel stage1/boot_args storage reservation (two 4 KiB
- * pages; holds the 6544-byte stage1 state with boot_args at offset 0).
+ * pages; holds the 2192-byte stage1 state with boot_args at offset 0).
  * Python mirror: DEVICE_HANDOFF_REGION_SIZE in boot/device/layout.py.
  */
 #define RAPHAEL_DEVICE_HANDOFF_REGION_SIZE 8192u
@@ -135,8 +135,6 @@ RAPHAEL_BOOT_STATIC_ASSERT(
 typedef struct raphael_device_stage1_state {
     raphael_darwin_xnu_prepared_t xnu_prepared;
     char bootargs_buffer[RAPHAEL_XNU_BOOT_LINE_LENGTH];
-    uefi_runtime_t runtime;
-    raphael_boot_menu_selection_t selection;
 } raphael_device_stage1_state_t;
 
 RAPHAEL_BOOT_STATIC_ASSERT(
@@ -197,37 +195,34 @@ raphael_device_handoff_storage(const raphael_device_image_header_t *header,
  */
 enum raphael_device_stage1_step {
     RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE = 0,
-    RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME = 1,
-    RAPHAEL_DEVICE_STAGE1_STEP_MENU = 2,
-    RAPHAEL_DEVICE_STAGE1_STEP_DARWIN = 3,
-    RAPHAEL_DEVICE_STAGE1_STEP_MAPPING = 4,
-    RAPHAEL_DEVICE_STAGE1_STEP_COUNT = 5
+    RAPHAEL_DEVICE_STAGE1_STEP_DARWIN = 1,
+    RAPHAEL_DEVICE_STAGE1_STEP_MAPPING = 2,
+    RAPHAEL_DEVICE_STAGE1_STEP_COUNT = 3
 };
 
 /*
- * Stage1 preparation: validate the stage0 handoff/request, initialize the
- * UEFI runtime memory map from the handoff, run boot/menu selection,
- * validate the memory map/ADT/kernel entry through boot/darwin and fill the
- * XNU arm64 boot_args mapping.  On any failure *out_state is left untouched
- * and, when out_failed_step is non-NULL, it receives the failing step; on
- * success out_failed_step is left untouched.
+ * Stage1 preparation (direct M1 chain): validate the stage0 handoff/request,
+ * validate page alignment of the memory map, resolve the embedded one-shot
+ * PROFILE request through boot/darwin without boot/menu, validate the
+ * memory map/ADT/kernel entry and fill the XNU arm64 boot_args mapping.  On
+ * any failure *out_state is left untouched and, when out_failed_step is
+ * non-NULL, it receives the failing step; on success out_failed_step is left
+ * untouched.
  */
 raphael_boot_result_t
 raphael_device_stage1_prepare_observed(
     const raphael_device_image_header_t *header,
     const raphael_boot_handoff_t *handoff,
     const raphael_boot_request_t *request,
-    const raphael_boot_menu_config_t *menu_config,
     const raphael_boot_config_t *boot_config,
     raphael_device_stage1_state_t *out_state,
     enum raphael_device_stage1_step *out_failed_step);
 
-/* Wrapper that does not request the failing step (T-M1-23 API, unchanged). */
+/* Wrapper that does not request the failing step (T-M1-23 API). */
 raphael_boot_result_t
 raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
                               const raphael_boot_handoff_t *handoff,
                               const raphael_boot_request_t *request,
-                              const raphael_boot_menu_config_t *menu_config,
                               const raphael_boot_config_t *boot_config,
                               raphael_device_stage1_state_t *out_state);
 
@@ -249,7 +244,6 @@ raphael_device_stage1_enter_observed_steps(
     const raphael_device_image_header_t *header,
     const raphael_boot_handoff_t *handoff,
     const raphael_boot_request_t *request,
-    const raphael_boot_menu_config_t *menu_config,
     const raphael_boot_config_t *boot_config,
     raphael_device_stage1_state_t *prepared_storage,
     raphael_darwin_xnu_jump_fn jump,
@@ -265,7 +259,6 @@ raphael_device_stage1_enter_observed(
     const raphael_device_image_header_t *header,
     const raphael_boot_handoff_t *handoff,
     const raphael_boot_request_t *request,
-    const raphael_boot_menu_config_t *menu_config,
     const raphael_boot_config_t *boot_config,
     raphael_device_stage1_state_t *prepared_storage,
     raphael_darwin_xnu_jump_fn jump,
@@ -279,7 +272,6 @@ raphael_boot_result_t
 raphael_device_stage1_enter(const raphael_device_image_header_t *header,
                             const raphael_boot_handoff_t *handoff,
                             const raphael_boot_request_t *request,
-                            const raphael_boot_menu_config_t *menu_config,
                             const raphael_boot_config_t *boot_config,
                             raphael_device_stage1_state_t *prepared_storage,
                             raphael_darwin_xnu_jump_fn jump);

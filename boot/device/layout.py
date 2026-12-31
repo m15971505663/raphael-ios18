@@ -43,7 +43,7 @@ ARM64_NOP = 0xD503201F
 # Must stay in sync with RAPHAEL_DEVICE_HANDOFF_REGION_SIZE in
 # boot/device/include/raphael_device_image.h: post-kernel page-aligned
 # storage for raphael_device_stage1_state_t (xnu_prepared/boot_args at
-# offset 0).  Two 4 KiB pages hold the 6544-byte state with page alignment.
+# offset 0).  Two 4 KiB pages hold the 2192-byte state with page alignment.
 DEVICE_HANDOFF_REGION_SIZE = 8192
 # XNU open-source osfmk/arm64/start.s create_l2_block_entries maps 32 MiB
 # L2 block entries for the 16 KiB kernel page size (proc_reg.h:1340

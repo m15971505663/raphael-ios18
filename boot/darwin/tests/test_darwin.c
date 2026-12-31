@@ -341,6 +341,7 @@ static void recording_jump(uint64_t entry,
 static void test_contract_layout(void)
 {
     raphael_darwin_request_t request;
+    raphael_darwin_fixed_request_t fixed_request;
     raphael_darwin_prepared_t prepared;
 
     check(RAPHAEL_BOOT_CONTRACT_VERSION == 1u,
@@ -349,13 +350,23 @@ static void test_contract_layout(void)
               offsetof(raphael_darwin_request_t, adt) == 32u &&
               offsetof(raphael_darwin_request_t, kernel_entry) == 48u,
           "darwin request ABI layout mismatch");
+    check(sizeof(raphael_darwin_fixed_request_t) == 64u &&
+              offsetof(raphael_darwin_fixed_request_t, boot_config) == 0u &&
+              offsetof(raphael_darwin_fixed_request_t, request) == 8u &&
+              offsetof(raphael_darwin_fixed_request_t, memory_map) == 16u &&
+              offsetof(raphael_darwin_fixed_request_t, adt) == 24u &&
+              offsetof(raphael_darwin_fixed_request_t, kernel_entry) == 40u &&
+              offsetof(raphael_darwin_fixed_request_t, bootargs_buffer) == 48u &&
+              offsetof(raphael_darwin_fixed_request_t, bootargs_capacity) == 56u,
+          "darwin fixed-profile request ABI layout mismatch");
     check(sizeof(raphael_darwin_prepared_t) == 104u &&
               offsetof(raphael_darwin_prepared_t, handoff) == 0u &&
               offsetof(raphael_darwin_prepared_t, bootargs) == 72u &&
               offsetof(raphael_darwin_prepared_t, kernel_entry) == 88u &&
               offsetof(raphael_darwin_prepared_t, bootargs_count) == 96u,
           "darwin prepared ABI layout mismatch");
-    check(sizeof(request) == 72u && sizeof(prepared) == 104u,
+    check(sizeof(request) == 72u && sizeof(fixed_request) == 64u &&
+              sizeof(prepared) == 104u,
           "darwin struct sizes changed");
 }
 
@@ -2085,10 +2096,186 @@ static void test_xnu_window_and_bad_input_failures(void)
     }
 }
 
+static void test_fixed_profile_prepare_and_xnu(void)
+{
+    valid_context_t context;
+    raphael_darwin_fixed_request_t fixed;
+    raphael_darwin_prepared_t prepared;
+    raphael_darwin_prepared_t prepared_snapshot;
+    raphael_boot_request_t profile;
+    char buffer_snapshot[128];
+    raphael_boot_result_t status;
+
+    valid_context_init(&context);
+    memset(&fixed, 0, sizeof fixed);
+    memset(&profile, 0, sizeof profile);
+    profile.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    profile.kind = RAPHAEL_BOOT_REQUEST_PROFILE;
+    set_text(profile.profile, sizeof profile.profile, "debug");
+    fixed.boot_config = &context.boot.config;
+    fixed.request = &profile;
+    fixed.memory_map = &context.map.map;
+    fixed.adt = context.map.adt;
+    fixed.kernel_entry = context.map.kernel_entry;
+    fixed.bootargs_buffer = context.bootargs_buffer;
+    fixed.bootargs_capacity = sizeof context.bootargs_buffer;
+
+    memset(&prepared, 0, sizeof prepared);
+    memset(context.bootargs_buffer, 0, sizeof context.bootargs_buffer);
+    status = raphael_darwin_prepare_fixed(&fixed, &prepared);
+    check(status == RAPHAEL_BOOT_OK,
+          "fixed-profile debug prepare must succeed without boot/menu");
+    check(strcmp(prepared.handoff.selected_profile, "debug") == 0 &&
+              strcmp(context.bootargs_buffer, "wifi_loud=1 label=x") == 0 &&
+              prepared.bootargs_count == 2u &&
+              prepared.kernel_entry == context.map.kernel_entry &&
+              prepared.handoff.config == &context.boot.config &&
+              prepared.handoff.adt.base == context.map.adt.base &&
+              prepared.handoff.adt.size == context.map.adt.size,
+          "fixed-profile debug handoff fields/bootargs mismatch");
+
+    set_text(profile.profile, sizeof profile.profile, "daily");
+    memset(&prepared, 0, sizeof prepared);
+    memset(context.bootargs_buffer, 0, sizeof context.bootargs_buffer);
+    status = raphael_darwin_prepare_fixed(&fixed, &prepared);
+    check(status == RAPHAEL_BOOT_OK &&
+              strcmp(prepared.handoff.selected_profile, "daily") == 0 &&
+              strcmp(context.bootargs_buffer,
+                     "z=1 flag label=\"a b\\\"c\\\\d\"") == 0,
+          "fixed-profile daily prepare must use embedded request profile");
+
+    /* Failure must leave prepared/buffer untouched. */
+    profile.kind = RAPHAEL_BOOT_REQUEST_NONE;
+    profile.profile[0] = '\0';
+    memset(&prepared, 0xA5, sizeof prepared);
+    prepared_snapshot = prepared;
+    memset(buffer_snapshot, 0x5A, sizeof buffer_snapshot);
+    memcpy(context.bootargs_buffer, buffer_snapshot,
+           sizeof buffer_snapshot);
+    status = raphael_darwin_prepare_fixed(&fixed, &prepared);
+    check(status == RAPHAEL_BOOT_ERR_EMPTY_CONFIG,
+          "fixed-profile NONE request must fail closed as EMPTY_CONFIG");
+    check(memcmp(&prepared, &prepared_snapshot, sizeof prepared) == 0 &&
+              memcmp(context.bootargs_buffer, buffer_snapshot,
+                     sizeof buffer_snapshot) == 0,
+          "failed fixed-profile NONE prepare must not mutate outputs");
+
+    profile.kind = RAPHAEL_BOOT_REQUEST_PROFILE;
+    set_text(profile.profile, sizeof profile.profile, "ghost");
+    status = raphael_darwin_prepare_fixed(&fixed, &prepared);
+    check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE &&
+              memcmp(&prepared, &prepared_snapshot, sizeof prepared) == 0 &&
+              memcmp(context.bootargs_buffer, buffer_snapshot,
+                     sizeof buffer_snapshot) == 0,
+          "fixed-profile unknown request must fail as UNKNOWN_PROFILE");
+
+    profile.version = RAPHAEL_BOOT_CONTRACT_VERSION + 1u;
+    check(raphael_darwin_prepare_fixed(&fixed, &prepared) ==
+              RAPHAEL_BOOT_ERR_BAD_VERSION,
+          "fixed-profile bad request version must fail as BAD_VERSION");
+    profile.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    profile.kind = 7u;
+    check(raphael_darwin_prepare_fixed(&fixed, &prepared) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "fixed-profile bad request kind must fail as INVALID_ARGUMENT");
+    profile.kind = RAPHAEL_BOOT_REQUEST_PROFILE;
+    profile.profile[0] = '\0';
+    check(raphael_darwin_prepare_fixed(&fixed, &prepared) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "fixed-profile empty request profile must fail as INVALID_ARGUMENT");
+
+    fixed.boot_config = NULL;
+    check(raphael_darwin_prepare_fixed(&fixed, &prepared) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "fixed-profile NULL boot config must fail as INVALID_ARGUMENT");
+    fixed.boot_config = &context.boot.config;
+    fixed.request = NULL;
+    check(raphael_darwin_prepare_fixed(&fixed, &prepared) ==
+              RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+          "fixed-profile NULL request must fail as INVALID_ARGUMENT");
+    fixed.request = &profile;
+    {
+        uint8_t misaligned[sizeof prepared + 1u];
+        check(raphael_darwin_prepare_fixed(
+                  &fixed,
+                  (raphael_darwin_prepared_t *)(void *)(misaligned + 1u)) ==
+                  RAPHAEL_BOOT_ERR_BAD_ALIGNMENT,
+              "fixed-profile misaligned output must fail as BAD_ALIGNMENT");
+    }
+
+    /* Fixed-profile XNU mapping with synthetic window facts. */
+    {
+        xnu_context_t xnu_context;
+        raphael_xnu_boot_params_t params;
+        raphael_darwin_fixed_request_t xnu_fixed;
+        _Alignas(8) raphael_darwin_xnu_prepared_t xnu_prepared;
+        _Alignas(8) raphael_darwin_xnu_prepared_t xnu_snapshot;
+        char xnu_buffer_snapshot[128];
+        raphael_boot_request_t xnu_profile;
+
+        xnu_context_init(&xnu_context);
+        params = xnu_context.params;
+        memset(&xnu_profile, 0, sizeof xnu_profile);
+        xnu_profile.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+        xnu_profile.kind = RAPHAEL_BOOT_REQUEST_PROFILE;
+        set_text(xnu_profile.profile, sizeof xnu_profile.profile, "daily");
+        xnu_fixed.boot_config = &xnu_context.boot.config;
+        xnu_fixed.request = &xnu_profile;
+        xnu_fixed.memory_map = &xnu_context.map;
+        xnu_fixed.adt = xnu_context.adt;
+        xnu_fixed.kernel_entry = xnu_context.request.kernel_entry;
+        xnu_fixed.bootargs_buffer = xnu_context.bootargs_buffer;
+        xnu_fixed.bootargs_capacity = sizeof xnu_context.bootargs_buffer;
+
+        memset(&xnu_prepared, 0xA5, sizeof xnu_prepared);
+        memcpy(xnu_buffer_snapshot, xnu_context.bootargs_buffer,
+               sizeof xnu_buffer_snapshot);
+        status = raphael_darwin_xnu_prepare_fixed(&xnu_fixed, &params,
+                                                  &xnu_prepared);
+        check(status == RAPHAEL_BOOT_OK &&
+                  xnu_prepared.boot_args.Revision ==
+                      RAPHAEL_XNU_BOOT_ARGS_USE_REVISION &&
+                  xnu_prepared.boot_args.Version ==
+                      RAPHAEL_XNU_BOOT_ARGS_USE_VERSION &&
+                  xnu_prepared.boot_args.deviceTreeP ==
+                      xnu_expected_device_tree_p() &&
+                  xnu_prepared.boot_args.deviceTreeLength ==
+                      (uint32_t)xnu_context.adt.size &&
+                  xnu_prepared.boot_args.virtBase ==
+                      XNU_TEST_VIRT_BASE &&
+                  xnu_prepared.kernel_entry ==
+                      XNU_TEST_KERNEL_ENTRY &&
+                  strcmp(xnu_prepared.boot_args.CommandLine,
+                         "z=1 flag label=\"a b\\\"c\\\\d\"") == 0 &&
+                  strcmp(xnu_context.bootargs_buffer,
+                         "z=1 flag label=\"a b\\\"c\\\\d\"") == 0,
+              "fixed-profile XNU prepare mapping/CommandLine mismatch");
+
+        set_text(xnu_profile.profile, sizeof xnu_profile.profile, "ghost");
+        memset(&xnu_prepared, 0xA5, sizeof xnu_prepared);
+        xnu_snapshot = xnu_prepared;
+        memcpy(xnu_buffer_snapshot, xnu_context.bootargs_buffer,
+               sizeof xnu_buffer_snapshot);
+        status = raphael_darwin_xnu_prepare_fixed(&xnu_fixed, &params,
+                                                  &xnu_prepared);
+        check(status == RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE &&
+                  memcmp(&xnu_prepared, &xnu_snapshot,
+                         sizeof xnu_prepared) == 0 &&
+                  memcmp(xnu_context.bootargs_buffer, xnu_buffer_snapshot,
+                         sizeof xnu_buffer_snapshot) == 0,
+              "failed fixed-profile XNU prepare must not mutate outputs");
+        check(raphael_darwin_xnu_prepare_fixed(NULL, &params,
+                                               &xnu_prepared) ==
+                  RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
+              "fixed-profile XNU NULL request must fail");
+    }
+}
+
 int main(void)
 {
     test_contract_layout();
     test_default_and_one_shot_selection();
+    test_fixed_profile_prepare_and_xnu();
     test_bootargs_format_and_capacity();
     test_bootargs_failure_paths();
     test_memory_map_adt_entry_failures();

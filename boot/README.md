@@ -15,24 +15,27 @@ ABL (stock boot image is Android boot v0; boot/pack supports v0/v2.  The
         stage0/arch/aarch64/entry.S and shared jump.S)
         - ABL entry, payload bounds, one-shot boot request parsing
         - builds initial handoff block (raphael_boot_handoff_t)
-        └─▶ boot/uefi (minimal runtime/memory map/block/FAT/console/keys)
-              └─▶ boot/menu
-                    - validates generated/host-provided menu config
-                    - selects profile: one-shot request > default profile
-                      > ordered fallback candidates (recovery first when
-                      configured); unknown profile fails explicitly
-                    └─▶ boot/darwin (DarwinLoader/DarwinBoot)
-                          - assembles registered bootargs for the selected
-                            profile, populates memory-map/ADT/bootargs fields
-                            of the handoff block, transfers control to XNU
-                            └─▶ XNU kernel + kernel.adt + bootargs
+        └─▶ boot/device (M1 direct chain, fixed embedded PROFILE request)
+              └─▶ boot/darwin (fixed-profile API, no boot/menu selection)
+                    - validates memory map/ADT/entry and the embedded
+                      one-shot PROFILE request; unknown/NONE fails closed
+                    - assembles registered bootargs for that profile,
+                      fills XNU boot_args, transfers control to XNU
+                    └─▶ XNU kernel + kernel.adt + bootargs
 ```
 
+`boot/uefi/` (minimal runtime/memory map/block/FAT/console/keys) and
+`boot/menu/` (one-shot request > default > fallback selection, with
+`boot/menu/config.py` generated menu config) remain independent modules with
+their own host tests, but **the M1 device chain does not compile or link them
+and does not generate/read `menu_config.h` or `boot/menu/menu.toml`**. The
+host target (`tools/build boot`, default `--target host`, T-M1-09) retains
+the UEFI/menu/darwin packaged layout for host E2E compatibility.
+
 On a real device (`--target device`, T-M1-23) `boot/device/` links the real
-stage0 parser, minimal UEFI runtime memory map, `boot/menu`, `boot/darwin`
-XNU `boot_args` mapper and device glue into one arm64 `Image`; see
-`boot/device/README.md` for the flat image layout, ABL entry contract and
-required explicit memory-window parameters.
+stage0 parser, `boot/darwin` fixed-profile XNU `boot_args` mapper and device
+glue into one arm64 `Image`; see `boot/device/README.md` for the flat image
+layout, ABL entry contract and required explicit memory-window parameters.
 
 `boot/adt` (Python host tool) generates `kernel.adt` from `board.toml` plus
 the local private D22AP template; `boot/pack` (Python host tool) packs and
@@ -68,14 +71,17 @@ T-M1-16). Neither runs on device.
   integration tasks and are not fabricated here.
 - `boot/menu/` owns menu configuration validation and profile/candidate
   selection only (T-M1-05); it performs no hardware access, no bootargs
-  assembly and no silent fallback.
+  assembly and no silent fallback. It is not compiled/linked into the M1
+  device chain.
 - `boot/darwin/` owns deterministic bootargs assembly, memory handoff, ADT
   transfer, the XNU arm64 `boot_args` mapping and the XNU entry jump
   (T-M1-08/T-M1-18). With the linked real-device chain (`boot/device`,
-  T-M1-23), the generated `menu_config.h`/`darwin_config.h` are compiled
-  directly into the arm64 `Image` and consumed by
-  `raphael_device_stage1_prepare` after the stage0 payload has been
-  validated.
+  T-M1-23), only the generated `darwin_config.h` is compiled into the arm64
+  `Image` and consumed by `raphael_device_stage1_prepare` through
+  `raphael_darwin_prepare_fixed`/`raphael_darwin_xnu_prepare_fixed`; the
+  embedded one-shot `PROFILE` request is resolved directly with no menu
+  configuration/fallback. The legacy menu-based request API remains for the
+  host/E2E tests.
 - `boot/adt/` and `boot/pack/` own host-side ADT generation and Android boot
   v0/v2 packaging/validation (T-M0-09/T-M0-10/T-M1-20).
 - `boot/recovery/` owns the T-M2-01 recovery diagnostic payload contract
@@ -92,9 +98,11 @@ T-M1-16). Neither runs on device.
   image layout/ABI, arm64 Image/device header/gzip codecs, strict kernel
   Mach-O parser/VM-offset flattener (`macho.py`, T-M1-27) and stage1 planner
   (`boot/device/README.md`); it embeds the stage0 payload, flattened XNU
-  kernel, ADT and post-kernel `boot_args` storage, validates the XNU
-  bootstrap KVA mapping invariants and jumps to XNU `x0 = boot_args` through
-  `boot/darwin` only after full validation. T-M1-31/T-M1-32/T-M1-33 add the
+  kernel, ADT and post-kernel `boot_args` storage, validates page alignment
+  of the handoff memory map, resolves the embedded one-shot PROFILE request
+  through the fixed-profile `boot/darwin` API (no UEFI runtime/FAT/menu),
+  validates the XNU bootstrap KVA mapping invariants and jumps to XNU
+  `x0 = boot_args` only after full validation. T-M1-31/T-M1-32/T-M1-33 add the
   early stage updates on the sourced ABL continuous-splash framebuffer
   (`BOOT_ENTRY`/`BOOT_HEADER_OK`/`BOOT_PAYLOAD_OK`/`BOOT_STAGE1_READY` at
   stage1 entry/`BOOT_STAGE1_PREPARED` before XNU jump) in the empirically

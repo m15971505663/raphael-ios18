@@ -313,6 +313,40 @@ darwin_resolve_profile(const raphael_boot_menu_config_t *menu_config,
     return RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE;
 }
 
+/*
+ * Resolve the one-shot PROFILE request directly against boot_config without
+ * boot/menu selection or fallback. NONE means no profile was embedded, which
+ * is invalid for the fixed-profile device chain.
+ */
+static raphael_boot_result_t
+darwin_resolve_fixed_profile(const raphael_boot_request_t *request,
+                             const raphael_boot_config_t *config,
+                             uint32_t *out_index)
+{
+    uint32_t index;
+
+    if (request->version != RAPHAEL_BOOT_CONTRACT_VERSION) {
+        return RAPHAEL_BOOT_ERR_BAD_VERSION;
+    }
+    if (request->kind == RAPHAEL_BOOT_REQUEST_NONE) {
+        return RAPHAEL_BOOT_ERR_EMPTY_CONFIG;
+    }
+    if (request->kind != RAPHAEL_BOOT_REQUEST_PROFILE) {
+        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
+    }
+    if (!darwin_profile_name_valid(request->profile)) {
+        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
+    }
+    for (index = 0; index < config->profile_count; index++) {
+        if (darwin_name_equal(config->profiles[index].name,
+                              request->profile)) {
+            *out_index = index;
+            return RAPHAEL_BOOT_OK;
+        }
+    }
+    return RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE;
+}
+
 static int darwin_token_needs_quotes(const darwin_token_t *token)
 {
     uint32_t index;
@@ -650,16 +684,72 @@ static void darwin_prepared_copy(raphael_darwin_prepared_t *destination,
     destination->reserved = source->reserved;
 }
 
+static raphael_boot_result_t
+darwin_build_prepared(const raphael_boot_config_t *boot_config,
+                      uint32_t profile_index,
+                      const raphael_boot_memory_map_t *memory_map,
+                      raphael_boot_adt_region_t adt,
+                      uint64_t kernel_entry,
+                      char *bootargs_buffer,
+                      uint64_t bootargs_capacity,
+                      raphael_darwin_prepared_t *out_prepared)
+{
+    raphael_boot_result_t status;
+    raphael_boot_bootargs_t bootargs;
+    uint32_t bootargs_count = 0u;
+    uint32_t index;
+    raphael_darwin_prepared_t local;
+
+    status = darwin_validate_memory_map(memory_map);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+    status = darwin_validate_adt(memory_map, &adt);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+    status = darwin_validate_entry(memory_map, kernel_entry);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+    status = darwin_assemble_checked(boot_config, profile_index,
+                                     bootargs_buffer, bootargs_capacity,
+                                     &bootargs, &bootargs_count);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+
+    local.handoff.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    local.handoff.struct_size = (uint32_t)sizeof(raphael_boot_handoff_t);
+    local.handoff.memory_map.version = RAPHAEL_BOOT_CONTRACT_VERSION;
+    local.handoff.memory_map.region_count = memory_map->region_count;
+    local.handoff.memory_map.regions = memory_map->regions;
+    local.handoff.adt.base = adt.base;
+    local.handoff.adt.size = adt.size;
+    local.handoff.config = boot_config;
+    for (index = 0; index < RAPHAEL_BOOT_PROFILE_NAME_MAX; index++) {
+        local.handoff.selected_profile[index] =
+            boot_config->profiles[profile_index].name[index];
+    }
+    local.handoff.reserved[0] = 0u;
+    local.handoff.reserved[1] = 0u;
+    local.bootargs.data = bootargs.data;
+    local.bootargs.size = bootargs.size;
+    local.bootargs.reserved = 0u;
+    local.kernel_entry = kernel_entry;
+    local.bootargs_count = bootargs_count;
+    local.reserved = 0u;
+
+    darwin_prepared_copy(out_prepared, &local);
+    return RAPHAEL_BOOT_OK;
+}
+
 raphael_boot_result_t
 raphael_darwin_prepare(const raphael_darwin_request_t *request,
                        raphael_darwin_prepared_t *out_prepared)
 {
     raphael_boot_result_t status;
-    raphael_boot_bootargs_t bootargs;
-    uint32_t bootargs_count = 0u;
     uint32_t profile_index = 0u;
-    uint32_t index;
-    raphael_darwin_prepared_t local;
 
     if (request == NULL || out_prepared == NULL) {
         return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
@@ -681,50 +771,42 @@ raphael_darwin_prepare(const raphael_darwin_request_t *request,
     if (status != RAPHAEL_BOOT_OK) {
         return status;
     }
-    status = darwin_validate_memory_map(request->memory_map);
-    if (status != RAPHAEL_BOOT_OK) {
-        return status;
-    }
-    status = darwin_validate_adt(request->memory_map, &request->adt);
-    if (status != RAPHAEL_BOOT_OK) {
-        return status;
-    }
-    status = darwin_validate_entry(request->memory_map, request->kernel_entry);
-    if (status != RAPHAEL_BOOT_OK) {
-        return status;
-    }
-    status = darwin_assemble_checked(request->boot_config, profile_index,
-                                     request->bootargs_buffer,
-                                     request->bootargs_capacity, &bootargs,
-                                     &bootargs_count);
-    if (status != RAPHAEL_BOOT_OK) {
-        return status;
-    }
+    return darwin_build_prepared(
+        request->boot_config, profile_index, request->memory_map,
+        request->adt, request->kernel_entry, request->bootargs_buffer,
+        request->bootargs_capacity, out_prepared);
+}
 
-    local.handoff.version = RAPHAEL_BOOT_CONTRACT_VERSION;
-    local.handoff.struct_size = (uint32_t)sizeof(raphael_boot_handoff_t);
-    local.handoff.memory_map.version = RAPHAEL_BOOT_CONTRACT_VERSION;
-    local.handoff.memory_map.region_count =
-        request->memory_map->region_count;
-    local.handoff.memory_map.regions = request->memory_map->regions;
-    local.handoff.adt.base = request->adt.base;
-    local.handoff.adt.size = request->adt.size;
-    local.handoff.config = request->boot_config;
-    for (index = 0; index < RAPHAEL_BOOT_PROFILE_NAME_MAX; index++) {
-        local.handoff.selected_profile[index] =
-            request->boot_config->profiles[profile_index].name[index];
-    }
-    local.handoff.reserved[0] = 0u;
-    local.handoff.reserved[1] = 0u;
-    local.bootargs.data = bootargs.data;
-    local.bootargs.size = bootargs.size;
-    local.bootargs.reserved = 0u;
-    local.kernel_entry = request->kernel_entry;
-    local.bootargs_count = bootargs_count;
-    local.reserved = 0u;
+raphael_boot_result_t
+raphael_darwin_prepare_fixed(const raphael_darwin_fixed_request_t *request,
+                             raphael_darwin_prepared_t *out_prepared)
+{
+    raphael_boot_result_t status;
+    uint32_t profile_index = 0u;
 
-    darwin_prepared_copy(out_prepared, &local);
-    return RAPHAEL_BOOT_OK;
+    if (request == NULL || out_prepared == NULL) {
+        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
+    }
+    if ((((uintptr_t)out_prepared) & DARWIN_ALIGN_MASK) != 0u) {
+        return RAPHAEL_BOOT_ERR_BAD_ALIGNMENT;
+    }
+    if (request->boot_config == NULL || request->request == NULL ||
+        request->memory_map == NULL || request->bootargs_buffer == NULL) {
+        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
+    }
+    status = darwin_validate_boot_config(request->boot_config);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+    status = darwin_resolve_fixed_profile(request->request, request->boot_config,
+                                          &profile_index);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+    return darwin_build_prepared(
+        request->boot_config, profile_index, request->memory_map,
+        request->adt, request->kernel_entry, request->bootargs_buffer,
+        request->bootargs_capacity, out_prepared);
 }
 
 raphael_boot_result_t

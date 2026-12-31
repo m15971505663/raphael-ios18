@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Build the linked real-device boot-chain executable (T-M1-23).
 
-Compiles the shared freestanding stages (stage0 payload parser + jump ABI,
-minimal UEFI runtime memory map, boot/menu selector, boot/darwin XNU
-boot_args mapper, archive jump, and boot/device runtime glue) with generated
-menu/darwin configuration headers into one aarch64-none-elf flat image linked
-at an explicit arm64 Image load base.
+Compiles the direct M1 boot/device -> XNU stages (stage0 payload parser +
+jump ABI, boot/darwin fixed-profile XNU boot_args mapper, archive jump, and
+boot/device runtime glue) with the generated fixed-profile darwin config
+header into one aarch64-none-elf flat image linked at an explicit arm64
+Image load base. UEFI runtime, FAT and boot/menu are not compiled or linked
+into the device chain.
 
 Outputs (deterministic):
   raphael_device_chain.bin   arm64 Image header + linked code/rodata/data
@@ -53,9 +54,6 @@ def _load_module(name: str, path: Path):
 LAYOUT = _load_module("raphael_device_layout_build", DEVICE_DIR / "layout.py")
 ELF2BIN = _load_module(
     "raphael_device_elf2bin", ROOT / "boot" / "stage0" / "elf2bin.py"
-)
-MENU_CONFIG = _load_module(
-    "raphael_device_menu_config", ROOT / "boot" / "menu" / "config.py"
 )
 DARWIN_CONFIG = _load_module(
     "raphael_device_darwin_config", ROOT / "boot" / "darwin" / "config.py"
@@ -170,15 +168,9 @@ def _sources(root: Path) -> list[tuple[Path, bool]]:
         (root / "boot" / "device" / "arch" / "aarch64" / "header.S", False),
         (root / "boot" / "stage0" / "src" / "stage0.c", True),
         (root / "boot" / "stage0" / "arch" / "aarch64" / "jump.S", False),
-        (root / "boot" / "menu" / "src" / "boot_menu.c", True),
         (root / "boot" / "darwin" / "src" / "darwin.c", True),
         (root / "boot" / "darwin" / "src" / "darwin_xnu.c", True),
         (root / "boot" / "darwin" / "arch" / "aarch64" / "jump.S", False),
-        (root / "boot" / "uefi" / "src" / "uefi_mem.c", True),
-        (root / "boot" / "uefi" / "src" / "uefi_memory.c", True),
-        (root / "boot" / "uefi" / "src" / "uefi_device_path.c", True),
-        (root / "boot" / "uefi" / "src" / "uefi_handle.c", True),
-        (root / "boot" / "uefi" / "src" / "uefi_runtime.c", True),
     ]
 
 
@@ -208,12 +200,10 @@ def build_chain(
     image_base = LAYOUT.validate_image_base(facts, image_base)
 
     profiles_dir = config_root / "boards" / "profiles"
-    menu_policy = config_root / "boot" / "menu" / "menu.toml"
     manifests_dir = config_root / "kernel" / "subsystems"
     try:
-        menu_header = MENU_CONFIG.generate(profiles_dir, menu_policy)
         darwin_header = DARWIN_CONFIG.generate(profiles_dir, manifests_dir)
-    except (MENU_CONFIG.ConfigError, DARWIN_CONFIG.ConfigError) as exc:
+    except DARWIN_CONFIG.ConfigError as exc:
         raise DeviceBuildError(f"config generation failed: {exc}") from exc
 
     cc = _compiler()
@@ -222,7 +212,6 @@ def build_chain(
         work = Path(tmp)
         gen_dir = work / "gen"
         gen_dir.mkdir()
-        (gen_dir / "menu_config.h").write_text(menu_header, encoding="utf-8")
         (gen_dir / "darwin_config.h").write_text(darwin_header, encoding="utf-8")
         include_dirs = [
             gen_dir,
@@ -230,9 +219,10 @@ def build_chain(
             root / "drivers" / "common" / "early-stage" / "include",
             root / "boot" / "device" / "include",
             root / "boot" / "stage0" / "include",
+            # boot/darwin retains the legacy boot/menu-based host/E2E staging
+            # API in its header; no boot/menu source is compiled or linked.
             root / "boot" / "menu" / "include",
             root / "boot" / "darwin" / "include",
-            root / "boot" / "uefi" / "include",
         ]
         c_flags = [
             "--target=aarch64-none-elf",
@@ -362,7 +352,6 @@ def build_chain(
             "image_size_placeholder": f"0x{span_placeholder:x}",
         },
         "config": {
-            "menu_config_sha256": _sha256(menu_header.encode("utf-8")),
             "darwin_config_sha256": _sha256(darwin_header.encode("utf-8")),
         },
         "symbols": {

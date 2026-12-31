@@ -9,8 +9,10 @@ validated, packed into a deterministic boot-chain tar payload and an Android
 boot v2 image through boot/pack, with boot-manifest.json next to the image.
 
 Device target (T-M1-23/T-M1-27/T-M1-28/T-M1-29, ``--target device``): a
-linked arm64 Image boot-chain binary (boot/device/build.py) plus a strictly
-parsed and VM-offset-flattened XNU kernel Mach-O, ADT and post-kernel
+linked arm64 Image boot-chain binary (boot/device/build.py, direct
+boot/device -> XNU chain with no UEFI runtime/FAT/menu and a fixed embedded
+one-shot PROFILE request) plus a strictly parsed and VM-offset-flattened XNU
+kernel Mach-O, ADT and post-kernel
 stage1/boot_args storage are laid out in the sourced physical memory map and
 packed as an Android boot v0 image (gzip arm64 Image followed by one
 validated flattened FDT in the kernel section) with a device
@@ -82,7 +84,7 @@ DEFAULT_INPUTS: dict[str, str] = {
     "boot_chain": "artifacts/boot-device/raphael_device_chain.bin",
     "boot_chain_meta": "artifacts/boot-device/raphael_device_chain.json",
 }
-DEVICE_COMPONENTS = ("boot_chain", "menu_config", "darwin_config")
+DEVICE_COMPONENTS = ("boot_chain", "darwin_config")
 DEVICE_RAMDISK = (
     b"raphael-ios18 device boot image; boot chain payload is embedded in the "
     b"kernel Image section\n"
@@ -353,9 +355,9 @@ def inject_boot_metadata(adt_bytes: bytes, version: str, kernel_sha256: str) -> 
         raise BootBuildError(f"boot metadata injection failed: {exc}") from exc
 
 
-def _resolve_profile_config(
+def _resolve_profile_bootargs_config(
     root: Path, profile: str
-) -> tuple[list[str], bytes, bytes]:
+) -> tuple[list[str], bytes]:
     if not PROFILE_NAME_RE.fullmatch(profile):
         raise BootBuildError(f"unknown profile {profile!r}")
     profiles_dir = root / "boards" / "profiles"
@@ -363,13 +365,6 @@ def _resolve_profile_config(
     if not profile_path.is_file():
         raise BootBuildError(f"unknown profile {profile!r}: missing {profile_path}")
     manifests_dir = root / "kernel" / "subsystems"
-    policy_path = root / "boot" / "menu" / "menu.toml"
-    try:
-        menu_header = MENU_CONFIG.generate(profiles_dir, policy_path)
-    except MENU_CONFIG.ConfigError as exc:
-        raise BootBuildError(
-            "profile/menu configuration invalid: " + "; ".join(exc.errors)
-        ) from exc
     try:
         darwin_header = DARWIN_CONFIG.generate(profiles_dir, manifests_dir)
         raw_tokens = DARWIN_CONFIG.profile_bootargs(profiles_dir, manifests_dir, profile)
@@ -380,7 +375,22 @@ def _resolve_profile_config(
     canonical: list[str] = []
     for token in raw_tokens:
         canonical.append(_canonical_bootarg_token(token))
-    return canonical, menu_header.encode("utf-8"), darwin_header.encode("utf-8")
+    return canonical, darwin_header.encode("utf-8")
+
+
+def _resolve_profile_config(
+    root: Path, profile: str
+) -> tuple[list[str], bytes, bytes]:
+    canonical, darwin_header = _resolve_profile_bootargs_config(root, profile)
+    profiles_dir = root / "boards" / "profiles"
+    policy_path = root / "boot" / "menu" / "menu.toml"
+    try:
+        menu_header = MENU_CONFIG.generate(profiles_dir, policy_path)
+    except MENU_CONFIG.ConfigError as exc:
+        raise BootBuildError(
+            "profile/menu configuration invalid: " + "; ".join(exc.errors)
+        ) from exc
+    return canonical, menu_header.encode("utf-8"), darwin_header
 
 
 def _canonical_bootarg_token(token: str) -> str:
@@ -1501,25 +1511,26 @@ def _validate_device_boot_manifest(
             config = layout.get("config")
             if not isinstance(config, dict):
                 errors.append("device_image.layout.config must be an object")
+            elif set(config) != {"darwin_config_sha256"}:
+                errors.append(
+                    "device_image.layout.config must contain exactly "
+                    "darwin_config_sha256 (direct chain has no menu_config)"
+                )
             else:
-                for key, role in (
-                    ("menu_config_sha256", "menu_config"),
-                    ("darwin_config_sha256", "darwin_config"),
+                value = config.get("darwin_config_sha256")
+                if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+                    errors.append(
+                        "device_image.layout.config.darwin_config_sha256 must be a "
+                        "64-char lowercase sha256"
+                    )
+                elif isinstance(components, dict) and isinstance(
+                    components.get("darwin_config"), dict
                 ):
-                    value = config.get(key)
-                    if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+                    if components["darwin_config"].get("sha256") != value:
                         errors.append(
-                            f"device_image.layout.config.{key} must be a "
-                            "64-char lowercase sha256"
+                            "components.darwin_config.sha256 must equal "
+                            "device_image.layout.config.darwin_config_sha256"
                         )
-                    elif isinstance(components, dict) and isinstance(
-                        components.get(role), dict
-                    ):
-                        if components[role].get("sha256") != value:
-                            errors.append(
-                                f"components.{role}.sha256 must equal "
-                                f"device_image.layout.config.{key}"
-                            )
             if isinstance(components, dict) and isinstance(
                 components.get("boot_chain"), dict
             ):
@@ -3212,7 +3223,7 @@ def _build_device_boot(
     kernel_flat = kernel_image.flattened
     _validate_adt_input(adt_bytes, board)
     adt_bytes = inject_boot_metadata(adt_bytes, version, _sha256(kernel_bytes))
-    bootargs, menu_header, darwin_header = _resolve_profile_config(root, profile)
+    bootargs, darwin_header = _resolve_profile_bootargs_config(root, profile)
     enabled_modules, enabled_modules_sha256 = _load_enabled_modules(root, profile)
 
     if meta.get("schema_version") != 1 or meta.get("target") != "device":
@@ -3317,13 +3328,11 @@ def _build_device_boot(
     if any(header_slot):
         raise BootBuildError("boot chain device header slot must be zero placeholder")
     meta_config = meta.get("config")
-    if not isinstance(meta_config, dict):
+    if not isinstance(meta_config, dict) or set(meta_config) != {
+        "darwin_config_sha256"
+    }:
         raise BootBuildError("boot chain metadata missing config")
-    if meta_config.get("menu_config_sha256") != _sha256(
-        menu_header
-    ) or meta_config.get("darwin_config_sha256") != _sha256(
-        darwin_header
-    ):
+    if meta_config.get("darwin_config_sha256") != _sha256(darwin_header):
         raise BootBuildError("boot chain metadata config hashes do not match repo config")
 
     # The stage0 payload size depends on the memory-region count, which in
@@ -3488,7 +3497,6 @@ def _build_device_boot(
         "static_span_end_offset": hex(span_end_offset),
         "image_size_placeholder": hex(meta_placeholder),
         "config": {
-            "menu_config_sha256": _sha256(menu_header),
             "darwin_config_sha256": _sha256(darwin_header),
         },
         "payload": {
@@ -3584,10 +3592,6 @@ def _build_device_boot(
             "boot_chain": {
                 "size": len(chain_bytes),
                 "sha256": _sha256(chain_bytes),
-            },
-            "menu_config": {
-                "size": len(menu_header),
-                "sha256": _sha256(menu_header),
             },
             "darwin_config": {
                 "size": len(darwin_header),

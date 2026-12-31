@@ -171,16 +171,14 @@ static void test_stage_colors_and_names(void)
 static void test_failure_reasons(void)
 {
     static const uint32_t expected_rgb[RAPHAEL_EARLY_FAILURE_COUNT] = {
-        0x00ff00u, 0xa06080u, 0x608000u,
-        0x400080u, 0x80a0ffu, 0xffc080u,
+        0x00ff00u, 0xa06080u, 0x80a0ffu, 0xffc080u,
     };
     static const uint32_t expected_word[RAPHAEL_EARLY_FAILURE_COUNT] = {
-        0xff00ff00u, 0xffa06080u, 0xff608000u,
-        0xff400080u, 0xff80a0ffu, 0xffffc080u,
+        0xff00ff00u, 0xffa06080u, 0xff80a0ffu, 0xffffc080u,
     };
     static const char *const names[RAPHAEL_EARLY_FAILURE_COUNT] = {
-        "stage1-handoff", "stage1-validate", "stage1-runtime",
-        "stage1-menu", "stage1-darwin", "stage1-mapping",
+        "stage1-handoff", "stage1-validate", "stage1-darwin",
+        "stage1-mapping",
     };
     unsigned int i;
     unsigned int j;

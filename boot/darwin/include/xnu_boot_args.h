@@ -60,9 +60,12 @@
  *       Revision >= kBootArgsRevision2.
  *
  * Inputs to the mapping:
- *   - raphael_darwin_request_t (shared handoff/config/ADT/memory map/entry);
- *     raphael_darwin_prepare() validates the shared contract and emits the
- *     canonical NUL-terminated bootargs string.
+ *   - raphael_darwin_request_t (shared handoff/config/ADT/memory map/entry)
+ *     with boot/menu selection for host/E2E, or
+ *     raphael_darwin_fixed_request_t with the embedded one-shot PROFILE
+ *     request for the M1 direct boot/device -> XNU chain;
+ *     raphael_darwin_prepare()/raphael_darwin_prepare_fixed() validate the
+ *     shared contract and emit the canonical NUL-terminated bootargs string.
  *   - raphael_xnu_boot_params_t supplies the XNU kernel-managed physical and
  *     virtual windows plus bootFlags. These are not derivable from the
  *     current shared boot contract / board.toml (xnu_owned_size is a
@@ -254,6 +257,17 @@ raphael_boot_result_t
 raphael_darwin_xnu_prepare(const raphael_darwin_request_t *request,
                            const raphael_xnu_boot_params_t *boot_params,
                            raphael_darwin_xnu_prepared_t *out_prepared);
+
+/*
+ * Fixed-profile XNU boot_args mapping used by the M1 boot/device -> XNU
+ * chain. Same validation/output semantics as raphael_darwin_xnu_prepare(),
+ * but resolves the profile directly from request->request without boot/menu.
+ */
+raphael_boot_result_t
+raphael_darwin_xnu_prepare_fixed(
+    const raphael_darwin_fixed_request_t *request,
+    const raphael_xnu_boot_params_t *boot_params,
+    raphael_darwin_xnu_prepared_t *out_prepared);
 
 /*
  * Prepare and invoke jump(entry, &prepared_storage->boot_args) exactly once

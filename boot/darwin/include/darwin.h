@@ -121,6 +121,22 @@ typedef struct raphael_darwin_request {
 } raphael_darwin_request_t;
 
 /*
+ * Direct/fixed-profile inputs for the M1 boot/device -> XNU chain. The
+ * one-shot stage0 request names the single profile embedded in the image at
+ * build time; there is no menu configuration or fallback selection. The
+ * request must be kind PROFILE and its name must exist in boot_config.
+ */
+typedef struct raphael_darwin_fixed_request {
+    const raphael_boot_config_t *boot_config;
+    const raphael_boot_request_t *request;
+    const raphael_boot_memory_map_t *memory_map;
+    raphael_boot_adt_region_t adt;
+    uint64_t kernel_entry;
+    char *bootargs_buffer;
+    uint64_t bootargs_capacity;
+} raphael_darwin_fixed_request_t;
+
+/*
  * Prepared handoff passed to the XNU entry jump.
  *   - handoff is the shared raphael_boot_handoff_t contract block;
  *   - bootargs points into the caller bootargs buffer (NUL-terminated, size
@@ -163,6 +179,18 @@ RAPHAEL_BOOT_STATIC_ASSERT(
         offsetof(raphael_darwin_request_t, bootargs_buffer) == 56u &&
         offsetof(raphael_darwin_request_t, bootargs_capacity) == 64u,
     "raphael_darwin_request_t field offsets changed");
+RAPHAEL_BOOT_STATIC_ASSERT(sizeof(raphael_darwin_fixed_request_t) == 64u &&
+                               RAPHAEL_BOOT_ALIGNOF(raphael_darwin_fixed_request_t) == 8u,
+                           "raphael_darwin_fixed_request_t ABI layout changed");
+RAPHAEL_BOOT_STATIC_ASSERT(
+    offsetof(raphael_darwin_fixed_request_t, boot_config) == 0u &&
+        offsetof(raphael_darwin_fixed_request_t, request) == 8u &&
+        offsetof(raphael_darwin_fixed_request_t, memory_map) == 16u &&
+        offsetof(raphael_darwin_fixed_request_t, adt) == 24u &&
+        offsetof(raphael_darwin_fixed_request_t, kernel_entry) == 40u &&
+        offsetof(raphael_darwin_fixed_request_t, bootargs_buffer) == 48u &&
+        offsetof(raphael_darwin_fixed_request_t, bootargs_capacity) == 56u,
+    "raphael_darwin_fixed_request_t field offsets changed");
 RAPHAEL_BOOT_STATIC_ASSERT(sizeof(raphael_darwin_prepared_t) == 104u &&
                                RAPHAEL_BOOT_ALIGNOF(raphael_darwin_prepared_t) ==
                                    RAPHAEL_BOOT_HANDOFF_ALIGN,
@@ -197,6 +225,17 @@ raphael_darwin_assemble_bootargs(const raphael_boot_menu_config_t *menu_config,
 raphael_boot_result_t
 raphael_darwin_prepare(const raphael_darwin_request_t *request,
                        raphael_darwin_prepared_t *out_prepared);
+
+/*
+ * Validate all fixed_profile inputs and build the complete handoff in
+ * *out_prepared without boot/menu. The one-shot request must be kind PROFILE
+ * and name one of boot_config->profiles[]; NONE fails with EMPTY_CONFIG and
+ * an unknown name fails with UNKNOWN_PROFILE. Does not jump. On failure
+ * *out_prepared and the bootargs buffer are untouched.
+ */
+raphael_boot_result_t
+raphael_darwin_prepare_fixed(const raphael_darwin_fixed_request_t *request,
+                             raphael_darwin_prepared_t *out_prepared);
 
 /*
  * Prepare and jump to the XNU entry exactly once on success. On any failure

@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 # Standalone C11 host test entry for boot/device stage1 planning (T-M1-23):
-# stage0 parser -> UEFI runtime memory map -> boot/menu -> boot/darwin XNU
-# boot_args -> mock XNU jump.
+# stage0 parser -> boot/darwin fixed-profile XNU boot_args -> mock XNU jump
+# (direct boot/device -> XNU chain; no UEFI runtime or boot/menu selection).
 set -eu
 
 case "$0" in
@@ -32,18 +32,11 @@ exe="$out_dir/device_host"
     -I"$root/boot/stage0/include" \
     -I"$root/boot/menu/include" \
     -I"$root/boot/darwin/include" \
-    -I"$root/boot/uefi/include" \
     -I"$root/boot/device/include" \
     "$root/boot/device/src/device_plan.c" \
     "$root/boot/stage0/src/stage0.c" \
-    "$root/boot/menu/src/boot_menu.c" \
     "$root/boot/darwin/src/darwin.c" \
     "$root/boot/darwin/src/darwin_xnu.c" \
-    "$root/boot/uefi/src/uefi_mem.c" \
-    "$root/boot/uefi/src/uefi_memory.c" \
-    "$root/boot/uefi/src/uefi_device_path.c" \
-    "$root/boot/uefi/src/uefi_handle.c" \
-    "$root/boot/uefi/src/uefi_runtime.c" \
     "$root/boot/device/tests/test_device.c" \
     -o "$exe"
 "$exe"

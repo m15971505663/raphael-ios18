@@ -80,14 +80,16 @@ code, private Apple/kernel inputs or device flash operations are used.
     kernel/ADT/handoff slices, XNU window boundaries, bootstrap mapping KVA
     values and the non-overlapping memory map.
 - `build.py` / `build.sh`: repeatable `aarch64-none-elf` linked boot-chain
-  build. Compiles `boot/device`, `boot/stage0` (payload parser + shared
-  `jump.S`), `boot/menu`, `boot/darwin` (XNU `boot_args` mapper + jump),
-  `boot/uefi` minimal runtime/memory/device-path/handle code and the
-  generated `menu_config.h`/`darwin_config.h`, links them at an explicit
-  `--image-base`, prepends the arm64 `Image` header and emits
+  build for the M1 direct chain. Compiles `boot/device`, `boot/stage0`
+  (payload parser + shared `jump.S`), `boot/darwin` (fixed-profile XNU
+  `boot_args` mapper + jump) and the generated `darwin_config.h`, links them
+  at an explicit `--image-base`, prepends the arm64 `Image` header and emits
   `raphael_device_chain.{bin,elf,json}` (deterministic; outputs are never
-  committed). `--config-root` allows a synthetic configuration fixture while
-  compiling the repository sources.
+  committed). It does not compile/link `boot/menu` (`boot_menu_select`),
+  `boot/uefi` (`uefi_runtime_init`) or generate `menu_config.h`; the
+  `boot/menu/include` path is retained only for the legacy host/E2E
+  declarations in `darwin.h`. `--config-root` allows a synthetic
+  configuration fixture while compiling the repository sources.
 - `include/raphael_device_image.h`: freestanding C11 POD ABI
   (`raphael_device_image_header_t` version 2 / 136 B with kernel base/size/
   text vmaddr and post-kernel handoff offset/size; compile-time layout
@@ -108,18 +110,19 @@ code, private Apple/kernel inputs or device flash operations are used.
 - `src/device_mem.c`: freestanding `memcpy`/`memset`/`memmove` byte-loop
   implementations needed because `-mstrict-align` makes clang emit calls for
   large struct copies; all accesses are naturally aligned (T-M1-33).
-- `src/device_plan.c`: pure freestanding stage1 planner
+- `src/device_plan.c`: pure freestanding stage1 direct-chain planner
   (`raphael_device_validate_header`, `raphael_device_handoff_storage`,
   `raphael_device_stage1_prepare/enter`): validates header/handoff/request,
-  hands the stage0 memory map to `uefi_runtime_init`, runs `boot_menu_select`,
-  maps window/ADT/kernel entry through `raphael_darwin_xnu_prepare`, checks
-  the post-kernel layout/mapping/memory-map invariants and jumps to XNU with
-  `x0 = boot_args` only on success. T-M1-32 adds
+  checks page alignment of the stage0 memory map, resolves the embedded
+  one-shot PROFILE request through `raphael_darwin_xnu_prepare_fixed` with no
+  UEFI runtime or boot/menu selection, checks the post-kernel
+  layout/mapping/memory-map invariants and jumps to XNU with `x0 = boot_args`
+  only on success. T-M1-32 adds
   `raphael_device_stage1_prepare_observed()` /
   `raphael_device_stage1_enter_observed_steps()` which report the failing
-  stage1 step (`VALIDATE`/`RUNTIME`/`MENU`/`DARWIN`/`MAPPING`) through an
-  optional out pointer (old entry points remain wrappers with unchanged
-  behavior).
+  stage1 step (`VALIDATE`/`DARWIN`/`MAPPING`; direct-chain contraction
+  removed the former `RUNTIME`/`MENU` steps) through an optional out pointer
+  (old entry points remain wrappers).
 - `arch/aarch64/{entry.S,header.S,linker.ld}`: ABL entry (masks DAIF,
   selects SP_ELx, sets static stack, clears `.bss` from
   `__bss_start..__bss_end`, publishes runtime image base into
@@ -322,9 +325,12 @@ ABL (arm64 Image boot, x0=FDT, MMU off, DAIF masked, non-secure EL2 or EL1)
                           - raphael_device_handoff_storage(header) ->
                             runtime_base + xnu_handoff_offset (post-kernel
                             storage; boot_args at offset 0)
-                          - uefi_runtime_init(handoff memory map)
-                          - boot_menu_select(menu_config, request)
-                          - raphael_darwin_xnu_prepare:
+                          - page-align check of handoff memory map
+                            (direct chain has no UEFI runtime)
+                          - raphael_darwin_xnu_prepare_fixed:
+                              embedded one-shot PROFILE request -> exact
+                              boot_config profile (NONE/unknown fails
+                              closed, no boot/menu selection/fallback),
                               memory map + ADT + kernel_entry validation,
                               canonical bootargs, XNU arm64 boot_args subset
                           - layout/memory-map mapping cross-check
@@ -349,11 +355,13 @@ failure-reason base color + stripe, and exceptions paint the T-M1-33
 machine-readable fault page (white background + 12x20 black/white cell grid
 encoding vector/stage/EL/ESR/ELR offset/FAR/SPSR/CRC) before halting forever
 in `wfe`; the assembly entry also halts in `wfe` if `raphael_device_main`
-returns. No timing, retry or diagnostic boot-arg paths exist. The minimal UEFI runtime backend
-required for this chain is only the memory-map handoff
-(`uefi_runtime_init`); no block/FAT/display/key/timer hardware backend is
-needed because menu/DarwinLoader configuration is generated at build time and
-the payload/ADT/kernel are embedded.
+returns. No timing, retry or diagnostic boot-arg paths exist. The M1 direct
+chain needs no UEFI runtime, block/FAT/display/key/timer backend and no
+boot/menu selector: its one-shot PROFILE request is embedded in the stage0
+payload at build time, `boot/device` resolves it through the fixed-profile
+`boot/darwin` API, and the payload/ADT/kernel are embedded in the image.
+`boot/uefi` and `boot/menu` remain independent modules with host tests but
+are not linked into this device image.
 
 
 ## Early stage display (T-M1-31)
@@ -806,4 +814,8 @@ repository files.  Tests use only synthetic FDT fixtures.
   this minimal direct-entry chain and none were fabricated; XNU kernel
   execution/glue is T-M1-24+ (early log exit before root mount remains a
   separate evaluation item from T-M1-16).
-- No display/touch/menu UI; menu selection uses generated profile config only.
+- No display/touch/menu UI; the device image embeds one fixed PROFILE request
+  per build (no menu/default/fallback selection in the critical path).
+- Direct-chain unit/source checks assert the linked chain ELF has no
+  `boot_menu_select`/`uefi_runtime_init`/`uefi_memory_map_build` symbols and
+  that device build/integrate metadata no longer records `menu_config`.

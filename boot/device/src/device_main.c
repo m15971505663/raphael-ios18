@@ -3,8 +3,9 @@
  * Device boot-chain entry glue (T-M1-23, T-M1-32, T-M1-33).
  *
  * Called by arch/aarch64/entry.S after ABL enters the arm64 Image header.
- * Uses the embedded stage0 payload and generated profile truth headers;
- * validation lives in device_plan.c and shared boot stages.
+ * Uses the embedded stage0 payload and the generated fixed-profile boot
+ * config header; validation lives in device_plan.c and boot/darwin.
+ * The direct chain compiles/links no UEFI runtime and no boot/menu selector.
  */
 #include "raphael_device_image.h"
 #include "raphael_early_stage.h"
@@ -12,11 +13,8 @@
 #include "stage0_arch.h"
 #include "darwin_arch.h"
 
-#include "menu_config.h"
 #include "darwin_config.h"
 
-static const raphael_boot_menu_config_t device_menu_config =
-    RAPHAEL_BOOT_MENU_GENERATED_CONFIG_INITIALIZER;
 static const raphael_boot_config_t device_boot_config =
     RAPHAEL_BOOT_DARWIN_GENERATED_CONFIG_INITIALIZER;
 
@@ -124,10 +122,6 @@ device_stage1_failure_reason(enum raphael_device_stage1_step step)
     switch (step) {
     case RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE:
         return RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE;
-    case RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME:
-        return RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME;
-    case RAPHAEL_DEVICE_STAGE1_STEP_MENU:
-        return RAPHAEL_EARLY_FAILURE_STAGE1_MENU;
     case RAPHAEL_DEVICE_STAGE1_STEP_DARWIN:
         return RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN;
     case RAPHAEL_DEVICE_STAGE1_STEP_MAPPING:
@@ -175,9 +169,8 @@ void raphael_device_stage1(const raphael_boot_handoff_t *handoff,
     }
     device_current_stage = RAPHAEL_DEVICE_FAULT_STAGE_STAGE1_PREPARE;
     status = raphael_device_stage1_enter_observed_steps(
-        device_header, handoff, request, &device_menu_config,
-        &device_boot_config, storage, raphael_darwin_arch_jump_xnu,
-        device_stage1_prepared, NULL, &failed_step);
+        device_header, handoff, request, &device_boot_config, storage,
+        raphael_darwin_arch_jump_xnu, device_stage1_prepared, NULL, &failed_step);
     if (status != RAPHAEL_BOOT_OK) {
         device_stage_fail_reason(device_stage1_failure_reason(failed_step));
         device_stage1_status = (int64_t)status;

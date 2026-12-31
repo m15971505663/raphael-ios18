@@ -98,15 +98,15 @@ while still seeing the uniform failure band:
 | --- | --- | --- | --- |
 | `RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF` | green `#00ff00` (same as stage1 ready) | `0xff00ff00` | `raphael_device_handoff_storage` failed |
 | `RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE` | mauve `#a06080` | `0xffa06080` | argument/alignment/header/handoff validation |
-| `RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME` | olive `#608000` | `0xff608000` | minimal UEFI runtime memory-map init |
-| `RAPHAEL_EARLY_FAILURE_STAGE1_MENU` | indigo `#400080` | `0xff400080` | `boot_menu_select` |
-| `RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN` | periwinkle `#80a0ff` | `0xff80a0ff` | `raphael_darwin_xnu_prepare` (boot_args/ADT/entry) |
+| `RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN` | periwinkle `#80a0ff` | `0xff80a0ff` | memory-map alignment or fixed-profile `raphael_darwin_xnu_prepare_fixed` (boot_args/ADT/entry) |
 | `RAPHAEL_EARLY_FAILURE_STAGE1_MAPPING` | peach `#ffc080` | `0xffffc080` | final header/ADT/handoff mapping cross-check |
 
-The five non-handoff colors are distinct from every solid stage color and
+The three non-handoff colors are distinct from every solid stage color and
 from each other; the handoff reason intentionally reuses green (semantics:
 reached stage1, then storage lookup failed). `FAILURE` red remains reserved
-for the top band.
+for the top band. The former UEFI RUNTIME and MENU reason codes were removed
+when the M1 device chain contracted to boot/device -> XNU (no UEFI runtime,
+no boot/menu selection).
 
 ### Machine-readable fault page (`T-M1-33`)
 

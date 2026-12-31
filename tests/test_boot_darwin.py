@@ -9,8 +9,8 @@ These tests catch:
     symbols in the cross-compiled object;
   - source mutations that disable escaping, duplicate rejection, overlap
     rejection, capacity checks, ADT containment, entry kind checks, handoff
-    version, menu selection use, or failure no-jump behavior must make the C
-    host tests fail;
+    version, menu selection/fixed-profile resolution use, or failure no-jump
+    behavior must make the C host tests fail;
   - host boot/darwin/config.py generation drift from profiles/manifests,
     unknown/diagnostic boot-args accepted in profiles, malformed inputs
     accepted, or non-deterministic output;
@@ -348,7 +348,7 @@ class BootDarwinCTest(unittest.TestCase):
             xnu_undefined = _undefined_symbols(nm_tool, work / "darwin_xnu.o")
             self.assertEqual(
                 xnu_undefined,
-                {"raphael_darwin_prepare"},
+                {"raphael_darwin_prepare", "raphael_darwin_prepare_fixed"},
                 msg=f"darwin_xnu.c unexpected undefined symbols: {xnu_undefined}",
             )
             self.assertNotIn("memset", xnu_undefined)
@@ -498,6 +498,25 @@ class BootDarwinCTest(unittest.TestCase):
                 "menu selection primary profile is ignored",
             ),
             (
+                "    if (request->kind == RAPHAEL_BOOT_REQUEST_NONE) {\n"
+                "        return RAPHAEL_BOOT_ERR_EMPTY_CONFIG;\n"
+                "    }\n",
+                "    if (request->kind == RAPHAEL_BOOT_REQUEST_NONE) {\n"
+                "        return RAPHAEL_BOOT_ERR_UNKNOWN_PROFILE;\n"
+                "    }\n",
+                "fixed-profile NONE request error code is not EMPTY_CONFIG",
+            ),
+            (
+                "        if (darwin_name_equal(config->profiles[index].name,\n"
+                "                              request->profile)) {\n"
+                "            *out_index = index;\n",
+                "        if (index == 0u &&\n"
+                "            darwin_name_equal(config->profiles[index].name,\n"
+                "                              request->profile)) {\n"
+                "            *out_index = index;\n",
+                "fixed-profile request only matches first boot_config profile",
+            ),
+            (
                 "    local.handoff.version = RAPHAEL_BOOT_CONTRACT_VERSION;\n",
                 "    local.handoff.version = 0u;\n",
                 "handoff contract version is not populated",
@@ -578,11 +597,12 @@ class BootDarwinCTest(unittest.TestCase):
                 "ADT range crossing top_of_kernel_data is accepted",
             ),
             (
-                "    if (request->kernel_entry < params->phys_base ||\n"
-                "        request->kernel_entry >= params->top_of_kernel_data) {\n"
+                "    if (kernel_entry < params->phys_base ||\n"
+                "        kernel_entry >= params->top_of_kernel_data) {\n"
                 "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
                 "    }\n",
-                "    if (0) {\n"
+                "    if (0 && (kernel_entry < params->phys_base ||\n"
+                "        kernel_entry >= params->top_of_kernel_data)) {\n"
                 "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
                 "    }\n",
                 "kernel_entry outside the kernel-managed window is accepted",
@@ -614,7 +634,7 @@ class BootDarwinCTest(unittest.TestCase):
                 "prepared output is not deterministically zeroed before field fill",
             ),
             (
-                "    if (staging.bootargs.size > RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE ||\n",
+                "    if (staging->bootargs.size > RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE ||\n",
                 "    if (0u ||\n",
                 "CommandLine length limit of 1023 characters is not enforced",
             ),
@@ -645,6 +665,17 @@ class BootDarwinCTest(unittest.TestCase):
                 "        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;\n"
                 "    }\n",
                 "failed xnu_prepare clears caller output storage",
+            ),
+            (
+                "    status = raphael_darwin_prepare_fixed(&local_request, &staging);\n"
+                "    if (status != RAPHAEL_BOOT_OK) {\n"
+                "        return status;\n"
+                "    }\n",
+                "    status = raphael_darwin_prepare_fixed(request, &staging);\n"
+                "    if (status != RAPHAEL_BOOT_OK) {\n"
+                "        return status;\n"
+                "    }\n",
+                "fixed-profile XNU prepare bypasses canonical staging buffer",
             ),
         ]
         for target, replacement, defect in cases:
@@ -1245,8 +1276,10 @@ class BootDarwinCrossCompileTest(unittest.TestCase):
             for symbol in (
                 "raphael_darwin_assemble_bootargs",
                 "raphael_darwin_prepare",
+                "raphael_darwin_prepare_fixed",
                 "raphael_darwin_enter",
                 "raphael_darwin_xnu_prepare",
+                "raphael_darwin_xnu_prepare_fixed",
                 "raphael_darwin_xnu_enter",
                 "raphael_darwin_boot",
                 "raphael_darwin_arch_jump_xnu",

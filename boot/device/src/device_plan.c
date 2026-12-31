@@ -3,11 +3,12 @@
  * Pure freestanding device boot chain planning (T-M1-23, layout/mapping
  * T-M1-27).
  *
- * Validates the embedded device header/handoff, hands the stage0 memory map
- * to the minimal UEFI runtime, runs boot/menu selection, maps the handoff to
- * XNU arm64 boot_args through boot/darwin and invokes the XNU entry jump on
- * success.  No libc, allocation, MMIO, timing, retries or board constants.
- * All failures leave caller storage untouched and never invoke the jump.
+ * Validates the embedded device header/handoff, resolves the embedded
+ * one-shot PROFILE request directly through boot/darwin (no UEFI runtime,
+ * no boot/menu selection/fallback), maps the handoff to XNU arm64 boot_args
+ * and invokes the XNU entry jump on success.  No libc, allocation, MMIO,
+ * timing, retries or board constants.  All failures leave caller storage
+ * untouched and never invoke the jump.
  *
  * Layout invariants (pinned XNU xnu-11215.81.4):
  *   - osfmk/arm64/start.s:560-583 adjusts virtBase/physBase by
@@ -221,19 +222,26 @@ raphael_device_handoff_storage(const raphael_device_image_header_t *header,
     return RAPHAEL_BOOT_OK;
 }
 
+/*
+ * The direct device chain keeps the former UEFI runtime memory-map
+ * alignment contract (page-aligned region bases and sizes) without
+ * compiling or calling boot/uefi. Structural/overlap validation stays in
+ * boot/darwin's memory-map validator.
+ */
 static raphael_boot_result_t
-device_map_uefi_status(uefi_status_t status)
+device_validate_memory_map_alignment(const raphael_boot_memory_map_t *map)
 {
-    if (status == UEFI_OK) {
-        return RAPHAEL_BOOT_OK;
+    uint32_t index;
+
+    for (index = 0u; index < map->region_count; index++) {
+        const raphael_boot_memory_region_t *region = &map->regions[index];
+
+        if ((region->base & (DEVICE_XNU_PAGE_SIZE - 1u)) != 0u ||
+            (region->size & (DEVICE_XNU_PAGE_SIZE - 1u)) != 0u) {
+            return RAPHAEL_BOOT_ERR_BAD_ALIGNMENT;
+        }
     }
-    if (status == UEFI_ERR_ALIGNMENT) {
-        return RAPHAEL_BOOT_ERR_BAD_ALIGNMENT;
-    }
-    if (status == UEFI_ERR_OVERLAP) {
-        return RAPHAEL_BOOT_ERR_OVERLAP;
-    }
-    return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
+    return RAPHAEL_BOOT_OK;
 }
 
 static raphael_boot_result_t
@@ -341,19 +349,16 @@ raphael_device_stage1_prepare_observed(
     const raphael_device_image_header_t *header,
     const raphael_boot_handoff_t *handoff,
     const raphael_boot_request_t *request,
-    const raphael_boot_menu_config_t *menu_config,
     const raphael_boot_config_t *boot_config,
     raphael_device_stage1_state_t *out_state,
     enum raphael_device_stage1_step *out_failed_step)
 {
     raphael_device_stage1_state_t local;
     raphael_boot_result_t status;
-    uefi_runtime_config_t runtime_config;
-    raphael_darwin_request_t darwin_request;
+    raphael_darwin_fixed_request_t darwin_request;
     raphael_xnu_boot_params_t boot_params;
 
-    if (out_state == NULL || menu_config == NULL || boot_config == NULL ||
-        header == NULL) {
+    if (out_state == NULL || boot_config == NULL || header == NULL) {
         return device_stage1_fail(RAPHAEL_BOOT_ERR_INVALID_ARGUMENT,
                                   RAPHAEL_DEVICE_STAGE1_STEP_VALIDATE,
                                   out_failed_step);
@@ -377,27 +382,16 @@ raphael_device_stage1_prepare_observed(
     }
     device_zero(&local, (uint64_t)sizeof local);
 
-    /* Minimal UEFI runtime backend: hand the stage0 map to uefi_memory. */
-    runtime_config.regions = handoff->memory_map.regions;
-    runtime_config.region_count = handoff->memory_map.region_count;
-    status = device_map_uefi_status(
-        uefi_runtime_init(&local.runtime, &runtime_config));
+    status = device_validate_memory_map_alignment(&handoff->memory_map);
     if (status != RAPHAEL_BOOT_OK) {
         return device_stage1_fail(status,
-                                  RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME,
-                                  out_failed_step);
-    }
-
-    status = boot_menu_select(menu_config, request, &local.selection);
-    if (status != RAPHAEL_BOOT_OK) {
-        return device_stage1_fail(status, RAPHAEL_DEVICE_STAGE1_STEP_MENU,
+                                  RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
                                   out_failed_step);
     }
 
     device_zero(&darwin_request, (uint64_t)sizeof darwin_request);
-    darwin_request.menu_config = menu_config;
-    darwin_request.selection = &local.selection;
     darwin_request.boot_config = boot_config;
+    darwin_request.request = request;
     darwin_request.memory_map = &handoff->memory_map;
     darwin_request.adt = handoff->adt;
     darwin_request.kernel_entry = header->kernel_entry;
@@ -411,8 +405,8 @@ raphael_device_stage1_prepare_observed(
     boot_params.mem_size_actual = header->xnu_mem_size_actual;
     boot_params.top_of_kernel_data = header->xnu_top_of_kernel_data;
     boot_params.boot_flags = header->xnu_boot_flags;
-    status = raphael_darwin_xnu_prepare(&darwin_request, &boot_params,
-                                        &local.xnu_prepared);
+    status = raphael_darwin_xnu_prepare_fixed(&darwin_request, &boot_params,
+                                              &local.xnu_prepared);
     if (status != RAPHAEL_BOOT_OK) {
         return device_stage1_fail(status, RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,
                                   out_failed_step);
@@ -432,12 +426,11 @@ raphael_boot_result_t
 raphael_device_stage1_prepare(const raphael_device_image_header_t *header,
                               const raphael_boot_handoff_t *handoff,
                               const raphael_boot_request_t *request,
-                              const raphael_boot_menu_config_t *menu_config,
                               const raphael_boot_config_t *boot_config,
                               raphael_device_stage1_state_t *out_state)
 {
     return raphael_device_stage1_prepare_observed(
-        header, handoff, request, menu_config, boot_config, out_state, NULL);
+        header, handoff, request, boot_config, out_state, NULL);
 }
 
 raphael_boot_result_t
@@ -445,7 +438,6 @@ raphael_device_stage1_enter_observed_steps(
     const raphael_device_image_header_t *header,
     const raphael_boot_handoff_t *handoff,
     const raphael_boot_request_t *request,
-    const raphael_boot_menu_config_t *menu_config,
     const raphael_boot_config_t *boot_config,
     raphael_device_stage1_state_t *prepared_storage,
     raphael_darwin_xnu_jump_fn jump,
@@ -466,8 +458,7 @@ raphael_device_stage1_enter_observed_steps(
                                   out_failed_step);
     }
     status = raphael_device_stage1_prepare_observed(
-        header, handoff, request, menu_config, boot_config, &local,
-        out_failed_step);
+        header, handoff, request, boot_config, &local, out_failed_step);
     if (status != RAPHAEL_BOOT_OK) {
         return status;
     }
@@ -485,27 +476,25 @@ raphael_device_stage1_enter_observed(
     const raphael_device_image_header_t *header,
     const raphael_boot_handoff_t *handoff,
     const raphael_boot_request_t *request,
-    const raphael_boot_menu_config_t *menu_config,
     const raphael_boot_config_t *boot_config,
     raphael_device_stage1_state_t *prepared_storage,
     raphael_darwin_xnu_jump_fn jump,
     raphael_device_stage1_prepared_fn on_prepared, void *on_prepared_ctx)
 {
     return raphael_device_stage1_enter_observed_steps(
-        header, handoff, request, menu_config, boot_config, prepared_storage,
-        jump, on_prepared, on_prepared_ctx, NULL);
+        header, handoff, request, boot_config, prepared_storage, jump,
+        on_prepared, on_prepared_ctx, NULL);
 }
 
 raphael_boot_result_t
 raphael_device_stage1_enter(const raphael_device_image_header_t *header,
                             const raphael_boot_handoff_t *handoff,
                             const raphael_boot_request_t *request,
-                            const raphael_boot_menu_config_t *menu_config,
                             const raphael_boot_config_t *boot_config,
                             raphael_device_stage1_state_t *prepared_storage,
                             raphael_darwin_xnu_jump_fn jump)
 {
     return raphael_device_stage1_enter_observed(
-        header, handoff, request, menu_config, boot_config, prepared_storage,
-        jump, NULL, NULL);
+        header, handoff, request, boot_config, prepared_storage, jump, NULL,
+        NULL);
 }

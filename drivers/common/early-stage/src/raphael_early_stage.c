@@ -55,16 +55,14 @@ static const char *const raphael_stage_names[RAPHAEL_EARLY_STAGE_COUNT] = {
 };
 
 /*
- * Failure-reason logical RGB colors (T-M1-32). HANDOFF intentionally reuses
- * the stage1-ready green so "reached stage1 then storage lookup failed"
- * remains green + failure band; the other five sub-steps use colors
- * separated from all stage colors and from each other.
+ * Failure-reason logical RGB colors (T-M1-32, direct-chain contraction).
+ * HANDOFF intentionally reuses the stage1-ready green so "reached stage1
+ * then storage lookup failed" remains green + failure band; the other
+ * sub-steps use colors separated from all stage colors and from each other.
  */
 static const uint32_t raphael_failure_rgb[RAPHAEL_EARLY_FAILURE_COUNT] = {
     [RAPHAEL_EARLY_FAILURE_STAGE1_HANDOFF] = 0x00ff00u,  /* green */
     [RAPHAEL_EARLY_FAILURE_STAGE1_VALIDATE] = 0xa06080u, /* mauve */
-    [RAPHAEL_EARLY_FAILURE_STAGE1_RUNTIME] = 0x608000u,  /* olive */
-    [RAPHAEL_EARLY_FAILURE_STAGE1_MENU] = 0x400080u,     /* indigo */
     [RAPHAEL_EARLY_FAILURE_STAGE1_DARWIN] = 0x80a0ffu,   /* periwinkle */
     [RAPHAEL_EARLY_FAILURE_STAGE1_MAPPING] = 0xffc080u,  /* peach */
 };
@@ -72,8 +70,6 @@ static const uint32_t raphael_failure_rgb[RAPHAEL_EARLY_FAILURE_COUNT] = {
 static const char *const raphael_failure_names[RAPHAEL_EARLY_FAILURE_COUNT] = {
     "stage1-handoff",
     "stage1-validate",
-    "stage1-runtime",
-    "stage1-menu",
     "stage1-darwin",
     "stage1-mapping",
 };

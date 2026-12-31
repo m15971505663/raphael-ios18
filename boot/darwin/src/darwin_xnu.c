@@ -5,10 +5,10 @@
  * No libc calls, allocation, hardware access, timing, retries or diagnostic
  * switches. The mapping validates the shared DarwinLoader request and the
  * XNU kernel-managed window parameters, assembles the canonical bootargs
- * through the existing raphael_darwin_prepare() contract into a bounded
- * local buffer, and only then writes the caller buffer/output structure.
- * Any failure leaves caller storage and bootargs buffer untouched and never
- * invokes the jump callback.
+ * through the existing raphael_darwin_prepare[_fixed]() contract into a
+ * bounded local buffer, and only then writes the caller buffer/output
+ * structure. Any failure leaves caller storage and bootargs buffer untouched
+ * and never invokes the jump callback.
  */
 #include "xnu_boot_args.h"
 
@@ -52,7 +52,8 @@ static void darwin_xnu_copy(void *destination, const void *source,
  *   - pexpert/arm/pe_init.c:412-424 (deviceTreeP/Length consumed directly)
  */
 static raphael_boot_result_t
-darwin_xnu_validate_window(const raphael_darwin_request_t *request,
+darwin_xnu_validate_window(const raphael_boot_adt_region_t *adt,
+                           uint64_t kernel_entry,
                            const raphael_xnu_boot_params_t *params,
                            uint64_t *out_device_tree_p)
 {
@@ -81,19 +82,18 @@ darwin_xnu_validate_window(const raphael_darwin_request_t *request,
         params->mem_size_actual < params->mem_size) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
-    if (request->adt.base == NULL) {
+    if (adt->base == NULL) {
         return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
     }
-    if (request->adt.size == 0u ||
-        request->adt.size > 0xffffffffull) {
+    if (adt->size == 0u || adt->size > 0xffffffffull) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
-    adt_phys = (uint64_t)(uintptr_t)request->adt.base;
+    adt_phys = (uint64_t)(uintptr_t)adt->base;
     if (adt_phys < params->phys_base ||
-        request->adt.size > 0xffffffffffffffffull - adt_phys) {
+        adt->size > 0xffffffffffffffffull - adt_phys) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
-    adt_end = adt_phys + request->adt.size;
+    adt_end = adt_phys + adt->size;
     if (adt_end > params->top_of_kernel_data || adt_end > phys_end) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
@@ -101,8 +101,8 @@ darwin_xnu_validate_window(const raphael_darwin_request_t *request,
      * The entry must lie in the kernel-managed physical window; alignment
      * and KERNEL-region containment are validated by raphael_darwin_prepare.
      */
-    if (request->kernel_entry < params->phys_base ||
-        request->kernel_entry >= params->top_of_kernel_data) {
+    if (kernel_entry < params->phys_base ||
+        kernel_entry >= params->top_of_kernel_data) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
     offset = adt_phys - params->phys_base;
@@ -111,10 +111,54 @@ darwin_xnu_validate_window(const raphael_darwin_request_t *request,
     }
     adt_kva = params->virt_base + offset;
     if (adt_kva < params->virt_base ||
-        request->adt.size > 0xffffffffffffffffull - adt_kva) {
+        adt->size > 0xffffffffffffffffull - adt_kva) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
     *out_device_tree_p = adt_kva;
+    return RAPHAEL_BOOT_OK;
+}
+
+static raphael_boot_result_t
+darwin_xnu_commit(const raphael_darwin_prepared_t *staging,
+                  const char *canonical,
+                  uint64_t kernel_entry,
+                  uint32_t device_tree_length,
+                  uint64_t device_tree_p,
+                  const raphael_xnu_boot_params_t *params,
+                  char *caller_buffer,
+                  uint64_t caller_capacity,
+                  raphael_darwin_xnu_prepared_t *out_prepared)
+{
+    uint64_t copy_bytes;
+
+    if (staging->bootargs.size > RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE ||
+        staging->bootargs.reserved != 0u ||
+        staging->bootargs.data != canonical) {
+        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
+    }
+    copy_bytes = (uint64_t)staging->bootargs.size + 1u;
+    if (copy_bytes > caller_capacity) {
+        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
+    }
+
+    /* All validation passed: populate outputs deterministically. */
+    darwin_xnu_zero(out_prepared, (uint64_t)sizeof *out_prepared);
+    out_prepared->boot_args.Revision = RAPHAEL_XNU_BOOT_ARGS_USE_REVISION;
+    out_prepared->boot_args.Version = RAPHAEL_XNU_BOOT_ARGS_USE_VERSION;
+    out_prepared->boot_args.virtBase = params->virt_base;
+    out_prepared->boot_args.physBase = params->phys_base;
+    out_prepared->boot_args.memSize = params->mem_size;
+    out_prepared->boot_args.topOfKernelData = params->top_of_kernel_data;
+    out_prepared->boot_args.deviceTreeP = device_tree_p;
+    out_prepared->boot_args.deviceTreeLength = device_tree_length;
+    darwin_xnu_copy(out_prepared->boot_args.CommandLine, canonical,
+                    copy_bytes);
+    out_prepared->boot_args.bootFlags = params->boot_flags;
+    out_prepared->boot_args.memSizeActual = params->mem_size_actual;
+    out_prepared->kernel_entry = kernel_entry;
+    out_prepared->bootargs_length = staging->bootargs.size;
+    out_prepared->reserved = 0u;
+    darwin_xnu_copy(caller_buffer, canonical, copy_bytes);
     return RAPHAEL_BOOT_OK;
 }
 
@@ -134,7 +178,6 @@ raphael_darwin_xnu_prepare(const raphael_darwin_request_t *request,
      * check below rejects it before any caller output is touched.
      */
     char canonical[RAPHAEL_XNU_BOOT_LINE_LENGTH + 64u];
-    uint64_t copy_bytes;
 
     if (request == NULL || boot_params == NULL || out_prepared == NULL) {
         return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
@@ -148,7 +191,8 @@ raphael_darwin_xnu_prepare(const raphael_darwin_request_t *request,
         return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
     }
     params = *boot_params;
-    status = darwin_xnu_validate_window(request, &params, &device_tree_p);
+    status = darwin_xnu_validate_window(&request->adt, request->kernel_entry,
+                                        &params, &device_tree_p);
     if (status != RAPHAEL_BOOT_OK) {
         return status;
     }
@@ -165,36 +209,53 @@ raphael_darwin_xnu_prepare(const raphael_darwin_request_t *request,
     if (status != RAPHAEL_BOOT_OK) {
         return status;
     }
-    if (staging.bootargs.size > RAPHAEL_XNU_BOOT_ARGS_MAX_COMMAND_LINE ||
-        staging.bootargs.reserved != 0u ||
-        staging.bootargs.data != canonical) {
-        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
+    return darwin_xnu_commit(&staging, canonical, request->kernel_entry,
+                             (uint32_t)request->adt.size, device_tree_p,
+                             &params, request->bootargs_buffer,
+                             request->bootargs_capacity, out_prepared);
+}
+
+raphael_boot_result_t
+raphael_darwin_xnu_prepare_fixed(
+    const raphael_darwin_fixed_request_t *request,
+    const raphael_xnu_boot_params_t *boot_params,
+    raphael_darwin_xnu_prepared_t *out_prepared)
+{
+    raphael_boot_result_t status;
+    raphael_darwin_fixed_request_t local_request;
+    raphael_darwin_prepared_t staging;
+    raphael_xnu_boot_params_t params;
+    uint64_t device_tree_p = 0u;
+    char canonical[RAPHAEL_XNU_BOOT_LINE_LENGTH + 64u];
+
+    if (request == NULL || boot_params == NULL || out_prepared == NULL) {
+        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
     }
-    copy_bytes = (uint64_t)staging.bootargs.size + 1u;
-    if (copy_bytes > request->bootargs_capacity) {
-        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
+    if ((((uintptr_t)out_prepared) & DARWIN_XNU_ALIGN_MASK) != 0u) {
+        return RAPHAEL_BOOT_ERR_BAD_ALIGNMENT;
+    }
+    if (request->boot_config == NULL || request->request == NULL ||
+        request->memory_map == NULL || request->bootargs_buffer == NULL) {
+        return RAPHAEL_BOOT_ERR_INVALID_ARGUMENT;
+    }
+    params = *boot_params;
+    status = darwin_xnu_validate_window(&request->adt, request->kernel_entry,
+                                        &params, &device_tree_p);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
     }
 
-    /* All validation passed: populate outputs deterministically. */
-    darwin_xnu_zero(out_prepared, (uint64_t)sizeof *out_prepared);
-    out_prepared->boot_args.Revision = RAPHAEL_XNU_BOOT_ARGS_USE_REVISION;
-    out_prepared->boot_args.Version = RAPHAEL_XNU_BOOT_ARGS_USE_VERSION;
-    out_prepared->boot_args.virtBase = params.virt_base;
-    out_prepared->boot_args.physBase = params.phys_base;
-    out_prepared->boot_args.memSize = params.mem_size;
-    out_prepared->boot_args.topOfKernelData = params.top_of_kernel_data;
-    out_prepared->boot_args.deviceTreeP = device_tree_p;
-    out_prepared->boot_args.deviceTreeLength =
-        (uint32_t)request->adt.size;
-    darwin_xnu_copy(out_prepared->boot_args.CommandLine, canonical,
-                    copy_bytes);
-    out_prepared->boot_args.bootFlags = params.boot_flags;
-    out_prepared->boot_args.memSizeActual = params.mem_size_actual;
-    out_prepared->kernel_entry = request->kernel_entry;
-    out_prepared->bootargs_length = staging.bootargs.size;
-    out_prepared->reserved = 0u;
-    darwin_xnu_copy(request->bootargs_buffer, canonical, copy_bytes);
-    return RAPHAEL_BOOT_OK;
+    local_request = *request;
+    local_request.bootargs_buffer = canonical;
+    local_request.bootargs_capacity = (uint64_t)sizeof canonical;
+    status = raphael_darwin_prepare_fixed(&local_request, &staging);
+    if (status != RAPHAEL_BOOT_OK) {
+        return status;
+    }
+    return darwin_xnu_commit(&staging, canonical, request->kernel_entry,
+                             (uint32_t)request->adt.size, device_tree_p,
+                             &params, request->bootargs_buffer,
+                             request->bootargs_capacity, out_prepared);
 }
 
 raphael_boot_result_t

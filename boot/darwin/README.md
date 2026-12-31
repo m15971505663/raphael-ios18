@@ -18,7 +18,8 @@ source file is copied into this repository.
 
 - `include/darwin.h`: freestanding C11 request/prepared structures, bootargs
   encoding contract, error semantics and compile-time layout assertions for
-  the shared T-M1-08 staging handoff.
+  the shared T-M1-08 staging handoff plus the fixed-profile direct request
+  (`raphael_darwin_fixed_request_t`).
 - `include/xnu_boot_args.h`: T-M1-18 arm64 XNU `boot_args` ABI-layout mirror,
   kernel-window parameter struct, XNU prepared state/jump callback contract,
   source citations and compile-time layout assertions.
@@ -26,11 +27,13 @@ source file is copied into this repository.
   ABI) and `raphael_darwin_boot` device glue declarations.
 - `src/darwin.c`: pure logic (`raphael_darwin_assemble_bootargs`,
   `raphael_darwin_prepare`, `raphael_darwin_enter`) for the shared staging
-  handoff contract.
+  handoff contract and the direct-chain fixed-profile
+  `raphael_darwin_prepare_fixed` (one-shot PROFILE request -> exact profile,
+  no boot/menu selection/fallback).
 - `src/darwin_xnu.c`: pure logic (`raphael_darwin_xnu_prepare`,
-  `raphael_darwin_xnu_enter`) validating the XNU kernel-managed window /
-  ADT / kernel entry / CommandLine bounds and deterministically filling the
-  `raphael_xnu_boot_args_t` subset.
+  `raphael_darwin_xnu_enter`, `raphael_darwin_xnu_prepare_fixed`) validating
+  the XNU kernel-managed window / ADT / kernel entry / CommandLine bounds
+  and deterministically filling the `raphael_xnu_boot_args_t` subset.
 - `src/darwin_arch_glue.c`: `raphael_darwin_boot` device glue connecting
   `raphael_darwin_xnu_enter` to the aarch64 asm jump.
 - `arch/aarch64/jump.S`: `raphael_darwin_arch_jump_xnu` C-to-XNU entry ABI
@@ -48,11 +51,23 @@ source file is copied into this repository.
 
 ## Data flow and selection
 
-`boot/menu` (`boot_menu_select`) resolves the one-shot request / default /
-fallback order and produces `raphael_boot_menu_selection_t`. `boot/darwin`
-only consumes that selection result and the originating `menu_config` (for the
-selected profile name): it never re-selects, never silently falls back, and
-contains no diagnostic switches or timing loops. The selected profile name
+**M1 device direct chain** (`raphael_darwin_prepare_fixed`/
+`raphael_darwin_xnu_prepare_fixed`): the embedded stage0 one-shot `PROFILE`
+request names the single profile for this image; `boot/darwin` resolves it
+directly against `raphael_boot_config_t.profiles[]` by exact name. There is no
+`menu_config`, default or fallback: request kind `NONE` fails with
+`EMPTY_CONFIG`, unknown profiles fail with `UNKNOWN_PROFILE`, bad
+version/kind/profile fail explicitly, and outputs/bootargs buffer stay
+untouched on failure. `boot/device` compiles/links this path without
+`boot/menu` or `boot/uefi`.
+
+**Host/E2E legacy API** (`raphael_darwin_assemble_bootargs`,
+`raphael_darwin_prepare`, `raphael_darwin_enter`): `boot/menu`
+(`boot_menu_select`) resolves the one-shot request / default / fallback order
+and produces `raphael_boot_menu_selection_t`. `boot/darwin` only consumes
+that selection result and the originating `menu_config` (for the selected
+profile name): it never re-selects, never silently falls back, and contains
+no diagnostic switches or timing loops. The selected profile name
 (`menu_config->entries[selection->primary_index].name`) must exist in the
 `raphael_boot_config_t` profile list; otherwise the handoff fails with
 `UNKNOWN_PROFILE`.
@@ -166,9 +181,10 @@ Mapping rules (`raphael_darwin_xnu_prepare`):
   `mem_size`, no `phys_base + mem_size` or `virt_base + mem_size` overflow,
   `top_of_kernel_data` inside `[phys_base, phys_base + mem_size]`, and
   non-zero `mem_size_actual >= mem_size` (zero is XNU's fallback sentinel).
-- Validates the shared request through `raphael_darwin_prepare` using a
-  bounded local canonical buffer so over-long bootargs / small caller capacity
-  cannot touch caller outputs; requires `CommandLine` length <= 1023
+- Validates the shared request through `raphael_darwin_prepare` (or
+  `raphael_darwin_prepare_fixed` for the direct chain) using a bounded local
+  canonical buffer so over-long bootargs / small caller capacity cannot touch
+  caller outputs; requires `CommandLine` length <= 1023
   characters (1024-byte array including NUL), `deviceTreeLength` <= UINT32_MAX,
   ADT physical range inside `[phys_base, top_of_kernel_data]`, and
   `kernel_entry` inside `[phys_base, top_of_kernel_data)` (plus the shared
@@ -210,9 +226,12 @@ All failures return a negative `raphael_boot_result_t` and leave
 caller bootargs buffer untouched (see `include/darwin.h` and
 `include/xnu_boot_args.h` for the complete mapping):
 
-- `INVALID_ARGUMENT`: NULL required pointer/fields, NULL ADT base.
-- `BAD_VERSION`: menu config/selection/boot config/memory map version != 1.
-- `EMPTY_CONFIG`: empty boot config profile list/menu entries.
+- `INVALID_ARGUMENT`: NULL required pointer/fields, NULL ADT base, invalid
+  request kind or malformed/empty fixed-profile request profile.
+- `BAD_VERSION`: menu config/selection/boot config/memory map/request version
+  != 1.
+- `EMPTY_CONFIG`: empty boot config profile list, empty menu entries, or a
+  fixed-profile `NONE` request (no profile embedded).
 - `DUPLICATE_ENTRY`: duplicate profile names or duplicate boot-arg names in a
   profile.
 - `UNKNOWN_PROFILE`: selected menu profile absent from boot config.

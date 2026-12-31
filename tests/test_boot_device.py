@@ -2465,12 +2465,6 @@ class DeviceFixture(unittest.TestCase):
                 f"bootargs = [{rendered}]\n",
             )
         self._write(
-            "boot/menu/menu.toml",
-            "schema_version = 1\n"
-            'default_profile = "daily"\n'
-            'fallback_order = ["recovery"]\n',
-        )
-        self._write(
             "kernel/subsystems/core-kernel/manifest.toml", SUBSYSTEM_MANIFEST
         )
         self._write(
@@ -2673,20 +2667,14 @@ class BootDeviceChainBuildTest(DeviceFixture):
         )
         self.assertEqual(meta["chain"]["size"], len(chain))
         self.assertEqual(meta["chain"]["sha256"], _sha256(chain))
-        menu_header = integrate.MENU_CONFIG.generate(
-            self.root / "boards/profiles", self.root / "boot/menu/menu.toml"
-        )
         darwin_header = integrate.DARWIN_CONFIG.generate(
             self.root / "boards/profiles", self.root / "kernel/subsystems"
         )
         self.assertEqual(
-            meta["config"]["menu_config_sha256"],
-            _sha256(menu_header.encode("utf-8")),
+            meta["config"],
+            {"darwin_config_sha256": _sha256(darwin_header.encode("utf-8"))},
         )
-        self.assertEqual(
-            meta["config"]["darwin_config_sha256"],
-            _sha256(darwin_header.encode("utf-8")),
-        )
+        self.assertNotIn("menu_config_sha256", meta["config"])
         self.assertEqual(meta["symbols"]["device_header_offset"], "0x40")
         entry_offset = int(meta["symbols"]["entry_offset"], 16)
         stage1_offset = int(meta["symbols"]["stage1_offset"], 16)
@@ -2745,6 +2733,8 @@ class BootDeviceChainBuildTest(DeviceFixture):
             "memmove",
             "raphael_device_validate_header",
             "raphael_device_handoff_storage",
+            "raphael_darwin_prepare_fixed",
+            "raphael_darwin_xnu_prepare_fixed",
             "raphael_stage0_arch_jump",
             "raphael_darwin_arch_jump_xnu",
             "raphael_device_image_header_blob",
@@ -2753,6 +2743,16 @@ class BootDeviceChainBuildTest(DeviceFixture):
             "__image_span_end",
         ):
             self.assertIn(symbol, symbols, msg=f"missing symbol {symbol}")
+        for removed in (
+            "boot_menu_select",
+            "uefi_runtime_init",
+            "uefi_memory_map_build",
+        ):
+            self.assertNotIn(
+                removed,
+                symbols,
+                msg=f"direct device chain must not link {removed}",
+            )
         self.assertEqual(
             symbols["raphael_device_entry"], IMAGE_BASE + entry_offset
         )
@@ -2832,6 +2832,13 @@ class BootDeviceChainBuildTest(DeviceFixture):
         build_py = (ROOT / "boot" / "device" / "build.py").read_text(encoding="utf-8")
         self.assertIn('"-mstrict-align"', build_py)
         self.assertIn('"src" / "device_mem.c"', build_py)
+        for forbidden in (
+            "boot_menu.c",
+            "uefi_runtime.c",
+            "menu_config.h",
+            "MENU_CONFIG",
+        ):
+            self.assertNotIn(forbidden, build_py)
         self.assertEqual(
             _undefined_symbols(nm_tool, first / "raphael_device_chain.elf"),
             set(),
@@ -2949,14 +2956,12 @@ class BootDeviceChainBuildTest(DeviceFixture):
             (
                 "failed stage1 still jumps",
                 "    status = raphael_device_stage1_prepare_observed(\n"
-                "        header, handoff, request, menu_config, boot_config, &local,\n"
-                "        out_failed_step);\n"
+                "        header, handoff, request, boot_config, &local, out_failed_step);\n"
                 "    if (status != RAPHAEL_BOOT_OK) {\n"
                 "        return status;\n"
                 "    }\n",
                 "    status = raphael_device_stage1_prepare_observed(\n"
-                "        header, handoff, request, menu_config, boot_config, &local,\n"
-                "        out_failed_step);\n"
+                "        header, handoff, request, boot_config, &local, out_failed_step);\n"
                 "    if (status != RAPHAEL_BOOT_OK) {\n"
                 "        jump(0u, NULL);\n"
                 "        return status;\n"
@@ -2973,22 +2978,32 @@ class BootDeviceChainBuildTest(DeviceFixture):
                 "    }\n",
             ),
             (
-                "UEFI runtime failure reported as MENU step",
+                "memory-map alignment failure reported as MAPPING step",
+                "    status = device_validate_memory_map_alignment(&handoff->memory_map);\n"
+                "    if (status != RAPHAEL_BOOT_OK) {\n"
                 "        return device_stage1_fail(status,\n"
-                "                                  RAPHAEL_DEVICE_STAGE1_STEP_RUNTIME,\n"
-                "                                  out_failed_step);",
+                "                                  RAPHAEL_DEVICE_STAGE1_STEP_DARWIN,\n"
+                "                                  out_failed_step);\n"
+                "    }\n",
+                "    status = device_validate_memory_map_alignment(&handoff->memory_map);\n"
+                "    if (status != RAPHAEL_BOOT_OK) {\n"
                 "        return device_stage1_fail(status,\n"
-                "                                  RAPHAEL_DEVICE_STAGE1_STEP_MENU,\n"
-                "                                  out_failed_step);",
+                "                                  RAPHAEL_DEVICE_STAGE1_STEP_MAPPING,\n"
+                "                                  out_failed_step);\n"
+                "    }\n",
+            ),
+            (
+                "direct memory-map alignment check disabled",
+                "    status = device_validate_memory_map_alignment(&handoff->memory_map);\n",
+                "    (void)device_validate_memory_map_alignment(&handoff->memory_map);\n"
+                "    status = RAPHAEL_BOOT_OK;\n",
             ),
             (
                 "enter_observed_steps drops failure step",
                 "    status = raphael_device_stage1_prepare_observed(\n"
-                "        header, handoff, request, menu_config, boot_config, &local,\n"
-                "        out_failed_step);\n",
+                "        header, handoff, request, boot_config, &local, out_failed_step);\n",
                 "    status = raphael_device_stage1_prepare_observed(\n"
-                "        header, handoff, request, menu_config, boot_config, &local,\n"
-                "        NULL);\n",
+                "        header, handoff, request, boot_config, &local, NULL);\n",
             ),
             (
                 "kernel entry outside flattened kernel accepted",
@@ -3059,21 +3074,16 @@ class BootDeviceChainBuildTest(DeviceFixture):
         include_flags = [
             f"-I{ROOT / 'boot/common/include'}",
             f"-I{ROOT / 'boot/stage0/include'}",
+            # boot/darwin.h still declares the host/E2E menu-based staging
+            # API; no boot/menu source is compiled or linked here.
             f"-I{ROOT / 'boot/menu/include'}",
             f"-I{ROOT / 'boot/darwin/include'}",
-            f"-I{ROOT / 'boot/uefi/include'}",
             f"-I{ROOT / 'boot/device/include'}",
         ]
         common_sources = [
             str(ROOT / "boot/stage0/src/stage0.c"),
-            str(ROOT / "boot/menu/src/boot_menu.c"),
             str(ROOT / "boot/darwin/src/darwin.c"),
             str(ROOT / "boot/darwin/src/darwin_xnu.c"),
-            str(ROOT / "boot/uefi/src/uefi_mem.c"),
-            str(ROOT / "boot/uefi/src/uefi_memory.c"),
-            str(ROOT / "boot/uefi/src/uefi_device_path.c"),
-            str(ROOT / "boot/uefi/src/uefi_handle.c"),
-            str(ROOT / "boot/uefi/src/uefi_runtime.c"),
             str(DEVICE_TEST_C),
         ]
         for label, old, new in mutations:
@@ -3761,8 +3771,8 @@ class BootDeviceIntegrateTest(DeviceFixture):
                 "0x1000",
             ),
             (
-                "layout config menu",
-                ("device_image", "layout", "config", "menu_config_sha256"),
+                "layout config darwin",
+                ("device_image", "layout", "config", "darwin_config_sha256"),
                 "0" * 64,
             ),
             (
@@ -4912,7 +4922,7 @@ class BootDeviceIntegrateTest(DeviceFixture):
             (
                 "config hash",
                 lambda m: m["config"].__setitem__(
-                    "menu_config_sha256", "0" * 64
+                    "darwin_config_sha256", "0" * 64
                 ),
                 "config hashes do not match",
             ),
