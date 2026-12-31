@@ -214,7 +214,7 @@ class RealRepositoryMigrationTest(unittest.TestCase):
     def expected_ids(self) -> set[str]:
         return (
             {f"T-M0-{i:02d}" for i in range(1, 11)}
-            | {f"T-M1-{i:02d}" for i in range(1, 37)}
+            | {f"T-M1-{i:02d}" for i in range(1, 38)}
             | {"T-M1-PRE-01", "T-M1-PRE-02", "T-M1-PRE-03"}
             | {f"T-M2-{i:02d}" for i in range(1, 20)}
             | {"T-M2-PRE-01"}
@@ -222,12 +222,13 @@ class RealRepositoryMigrationTest(unittest.TestCase):
             | {"T-M3-PRE-01", "T-M3-PRE-02", "T-M3-PRE-03", "T-M3-PRE-04", "T-M3-PRE-05", "T-M3-PRE-06", "T-M3-PRE-07"}
         )
 
-    def test_exact_84_cards_and_status_and_original_evidence(self) -> None:
+    def test_exact_85_cards_and_status_and_original_evidence(self) -> None:
         cards, load_errors = tb.load_cards(ROOT)
         self.assertEqual(load_errors, [])
         self.assertEqual({c.id for c in cards}, self.expected_ids())
-        self.assertEqual(len(cards), 84)
+        self.assertEqual(len(cards), 85)
         by_id = {c.id: c for c in cards}
+        self.assertEqual(by_id["T-M1-37"].status, "doing")
         self.assertEqual(by_id["T-FW-08"].status, "done")
         self.assertEqual(by_id["T-M1-36"].status, "done")
         self.assertEqual(by_id["T-M3-PRE-07"].status, "done")
