@@ -217,15 +217,23 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ff2b4a66a309468bea3c629c933dc7f1
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
 diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
-index 65144c74239c3673649f9496a717be6fc6a316cd..93b393973379a8691db65e3c598f6203dfe5563c 100644
+index 65144c74239c3673649f9496a717be6fc6a316cd..d58c742b5bdafebe0d86122820605be3e684337d 100644
 --- a/pexpert/arm/pe_kprintf.c
 +++ b/pexpert/arm/pe_kprintf.c
-@@ -102,6 +102,10 @@ kprintf(const char *fmt, ...)
+@@ -12,6 +12,7 @@
+ #include <kern/simple_lock.h>
+ #include <os/log_private.h>
+ #include <libkern/section_keywords.h>
++#include <kern/startup.h>
+ 
+ /* Globals */
+ typedef void (*PE_kputc_t)(char);
+@@ -102,6 +103,10 @@ kprintf(const char *fmt, ...)
  	boolean_t       state;
  	void           *caller = __builtin_return_address(0);
  
 +	/* experiment: skip pre-PE_init_kprintf kprintf while PE_kputc is NULL */
-+	if (PE_kputc == NULL) {
++	if (startup_phase < STARTUP_SUB_OSLOG) {
 +		return;
 +	}
  	if (!disable_serial_output && !disable_kprintf_output) {
