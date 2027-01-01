@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-46 | 实验分支验证提前 `kprintf`（`PE_kputc==NULL`）假设与 24 格前后段联测 | doing | [卡片](tasks/M1/T-M1-46.md) | — |
+| T-M1-47 | 验证 OSLog 就绪前跳过 `kprintf` 能否跨过 `bar_io(6)` 并推进控制台初始化 | doing | [卡片](tasks/M1/T-M1-47.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：96）
+## 4. 已验收任务汇总（done：97）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -129,6 +129,7 @@
 | T-M1-43 | `arm_vm_init` 返回后至 `PE_init_printf` 窗口语句与 `kprintf` 色带插桩 | [卡片](tasks/M1/T-M1-43.md) |
 | T-M1-44 | `bar_low(3)`→`bar_low(4)` 前段窗口 16 格低 VA 插桩定位确定性回归 | [卡片](tasks/M1/T-M1-44.md) |
 | T-M1-45 | 保留前段低 VA 保护锚点，细拆 `kprintf`/`os_log_with_args` 窗口 | [卡片](tasks/M1/T-M1-45.md) |
+| T-M1-46 | 实验分支验证提前 `kprintf`（`PE_kputc==NULL`）假设与 24 格前后段联测 | [卡片](tasks/M1/T-M1-46.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
