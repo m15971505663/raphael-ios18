@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-52 | 16 格细分 scale_setup 与 vm_mem_bootstrap 内部窗口（exp19-vm） | doing | [卡片](tasks/M1/T-M1-52.md) | T-M1-51 |
+| T-M1-53 | 覆盖式 POST code 白条计数器定位 kernel_bootstrap/vm_mem_bootstrap 卡点（exp20-postcode） | doing | [卡片](tasks/M1/T-M1-53.md) | T-M1-52 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：102）
+## 4. 已验收任务汇总（done：103）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -135,6 +135,7 @@
 | T-M1-49 | 集成正式 core/0008 kprintf 缓存回放与实验分支看门狗保留推进 bootstrap | [卡片](tasks/M1/T-M1-49.md) |
 | T-M1-50 | exp17-bootstrap 插桩细分 bringup 返回后至 bsd_init net_init_run 窗口 | [卡片](tasks/M1/T-M1-50.md) |
 | T-M1-51 | 单变量验证 vprintf 在 OSLOG 前直接调 os_log 卡点（exp18-printf） | [卡片](tasks/M1/T-M1-51.md) |
+| T-M1-52 | 16 格细分 scale_setup 与 vm_mem_bootstrap 内部窗口（exp19-vm） | [卡片](tasks/M1/T-M1-52.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
