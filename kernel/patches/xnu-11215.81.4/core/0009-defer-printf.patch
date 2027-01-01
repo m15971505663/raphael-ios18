@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Fri, 1 Jan 2027 21:57:04 +0800
+Subject: [PATCH] core: defer early printf until oslog subsystem is ready
+
+
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+index aeac9d3a4a0ec15ce18c14d5629a745b98cb4336..fbdce91c18ed9aa18c095b9bb1c3b37d585b147b 100644
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -170,6 +170,7 @@
+ #endif
+ #include <console/serial_protos.h>
+ #include <os/log_private.h>
++#include <kern/startup.h>
+ 
+ #ifdef __x86_64__
+ #include <i386/cpu_data.h>
+@@ -868,10 +869,73 @@ cons_putc_locked(char c)
+ 	console_write_char(c);
+ }
+ 
++#define PRINTF_EARLY_CAP (16384u)
++#define PRINTF_EARLY_FMT_CAP (512u)
++static char printf_early_buf[PRINTF_EARLY_CAP];
++static char printf_early_fmt_buf[PRINTF_EARLY_FMT_CAP];
++static unsigned int printf_early_fmt_len;
++static unsigned int printf_early_used;
++static unsigned int printf_early_dropped;
++static unsigned int printf_early_done;
++
++static void
++printf_early_fmt_putc(char c)
++{
++	if (printf_early_fmt_len < PRINTF_EARLY_FMT_CAP - 1u) {
++		printf_early_fmt_buf[printf_early_fmt_len] = c;
++		printf_early_fmt_len++;
++	}
++}
++
+ __printflike(1, 0)
+ static int
+ vprintf_internal(const char *fmt, va_list ap_in, void *caller)
+ {
++	if (printf_early_done == 0 && startup_phase >= STARTUP_SUB_OSLOG) {
++		unsigned int pos = 0;
++		printf_early_done = 1u;
++		while (pos < printf_early_used) {
++			unsigned int start = pos;
++			unsigned int i;
++			while (pos < printf_early_used && printf_early_buf[pos] != '\0') {
++				pos++;
++			}
++			if (pos == start) {
++				pos++;
++				continue;
++			}
++			for (i = start; i < pos; i++) {
++				console_write_unbuffered(printf_early_buf[i]);
++			}
++			if (printf_early_buf[pos - 1] != '\n') {
++				console_write_unbuffered('\n');
++			}
++			pos++;
++		}
++	}
++
++	if (startup_phase < STARTUP_SUB_OSLOG && fmt != NULL) {
++		unsigned int len;
++		unsigned int remain = PRINTF_EARLY_CAP - printf_early_used;
++		va_list early_ap;
++		printf_early_fmt_len = 0u;
++		va_copy(early_ap, ap_in);
++		_doprnt_log(fmt, &early_ap, printf_early_fmt_putc, 16);
++		va_end(early_ap);
++		len = printf_early_fmt_len;
++		printf_early_fmt_buf[len] = '\0';
++		if (len + 1u <= remain) {
++			unsigned int i;
++			for (i = 0; i <= len; i++) {
++				printf_early_buf[printf_early_used + i] = printf_early_fmt_buf[i];
++			}
++			printf_early_used += len + 1u;
++		} else {
++			printf_early_dropped++;
++		}
++		return 0;
++	}
++
+ 	if (fmt) {
+ 		struct console_printbuf_state info_data;
+ 
