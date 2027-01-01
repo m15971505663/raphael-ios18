@@ -377,6 +377,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 "core/0006-expose-boot-metadata-from-chosen-for-health-marker.patch",
                 "core/0007-add-overnight-arm-init-checkpoint-bars-for-m1-window.patch",
                 "core/0008-defer-kprintf.patch",
+                "core/0009-gate-pre-oslog-vprintf-on-guard-experiment-branch.patch",
             ],
         )
         self.assertTrue(CORE_PATCH.is_file())

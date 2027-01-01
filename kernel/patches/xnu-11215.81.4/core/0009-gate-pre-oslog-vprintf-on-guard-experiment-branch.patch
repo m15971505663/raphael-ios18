@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Fri, 1 Jan 2027 17:51:20 +0800
+Subject: [PATCH] core: gate pre-OSLOG vprintf on guard experiment branch
+
+
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+index aeac9d3a4a0ec15ce18c14d5629a745b98cb4336..f951fe345072a76b3215fff9f3868757fd6136e5 100644
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -170,6 +170,7 @@
+ #endif
+ #include <console/serial_protos.h>
+ #include <os/log_private.h>
++#include <kern/startup.h>
+ 
+ #ifdef __x86_64__
+ #include <i386/cpu_data.h>
+@@ -872,6 +873,9 @@ __printflike(1, 0)
+ static int
+ vprintf_internal(const char *fmt, va_list ap_in, void *caller)
+ {
++	if (startup_phase < STARTUP_SUB_OSLOG) {
++		return 0;
++	}
+ 	if (fmt) {
+ 		struct console_printbuf_state info_data;
+ 
