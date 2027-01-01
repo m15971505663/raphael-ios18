@@ -743,5 +743,163 @@ class BootIntegrateBuildTest(BootIntegrateFixture):
         self.assertEqual(integrate.validate_boot_manifest(manifest, image_bytes), [])
 
 
+class BootMetadataRandomSeedTest(unittest.TestCase):
+    """T-M1-42: /chosen/random-seed injection for XNU early_random seed."""
+
+    VERSION = "0.1.0"
+    SHA_A = "4a12de34be8cea4e46bb2e6c604fd38db255da2689b2fd01c70841fe83f37f7f"
+    SHA_B = "b" * 64
+
+    def _expected_seed(self, version: str, kernel_sha256: str) -> bytes:
+        return hashlib.sha512(
+            b"raphael-xnu-random-seed-v1\x00"
+            + version.encode("ascii")
+            + bytes.fromhex(kernel_sha256)
+        ).digest()
+
+    def test_random_seed_present_64b_nonzero_flag_clear_and_strings_preserved(self) -> None:
+        raw = synthetic_adt()
+        injected = integrate.inject_boot_metadata(raw, self.VERSION, self.SHA_A)
+        chosen = integrate.ADTLIB.parse_adt(injected).require_child("chosen", "/")
+        seed_prop = chosen.get("random-seed")
+        self.assertIsNotNone(seed_prop, "missing /chosen/random-seed")
+        assert seed_prop is not None
+        self.assertEqual(len(seed_prop.value), 64)
+        self.assertNotEqual(seed_prop.value, b"\0" * 64)
+        self.assertEqual(seed_prop.flag, 0)
+        self.assertEqual(seed_prop.value, self._expected_seed(self.VERSION, self.SHA_A))
+        key_offset = injected.index(b"random-seed".ljust(32, b"\0"))
+        raw_length = struct.unpack_from("<I", injected, key_offset + 32)[0]
+        self.assertEqual(raw_length & 0x80000000, 0)
+        self.assertEqual(raw_length, 64)
+        self.assertEqual(
+            chosen.require("raphael-boot-version", "/chosen").value,
+            self.VERSION.encode("ascii") + b"\0",
+        )
+        self.assertEqual(
+            chosen.require("raphael-kernel-sha256", "/chosen").value,
+            self.SHA_A.encode("ascii") + b"\0",
+        )
+        board = tomllib.loads(BOARD_TEMPLATE)
+        integrate.ADTLIB.validate_adt(injected, board)
+        integrate.ADTLIB.validate_adt(injected)
+
+    def test_random_seed_deterministic_and_varies_with_inputs(self) -> None:
+        raw = synthetic_adt()
+        a1 = integrate.inject_boot_metadata(raw, self.VERSION, self.SHA_A)
+        a2 = integrate.inject_boot_metadata(raw, self.VERSION, self.SHA_A)
+        self.assertEqual(a1, a2)
+        other_version = integrate.inject_boot_metadata(raw, "0.1.0+exp10", self.SHA_A)
+        other_sha = integrate.inject_boot_metadata(raw, self.VERSION, self.SHA_B)
+        seed_a = integrate.ADTLIB.parse_adt(a1).require_child("chosen", "/").require("random-seed", "/chosen").value
+        seed_v = integrate.ADTLIB.parse_adt(other_version).require_child("chosen", "/").require("random-seed", "/chosen").value
+        seed_s = integrate.ADTLIB.parse_adt(other_sha).require_child("chosen", "/").require("random-seed", "/chosen").value
+        self.assertNotEqual(seed_a, seed_v)
+        self.assertNotEqual(seed_a, seed_s)
+        self.assertNotEqual(seed_v, seed_s)
+
+    def test_random_seed_idempotent_single_property_entry(self) -> None:
+        raw = synthetic_adt()
+        once = integrate.inject_boot_metadata(raw, self.VERSION, self.SHA_A)
+        twice_from_raw = integrate.inject_boot_metadata(raw, self.VERSION, self.SHA_A)
+        reinjected = integrate.inject_boot_metadata(once, self.VERSION, self.SHA_A)
+        self.assertEqual(once, twice_from_raw)
+        self.assertEqual(once, reinjected)
+        chosen = integrate.ADTLIB.parse_adt(reinjected).require_child("chosen", "/")
+        seeds = [p for p in chosen.properties if p.key == "random-seed"]
+        self.assertEqual(len(seeds), 1)
+        self.assertEqual(len(seeds[0].value), 64)
+
+
+class BootMetadataRandomSeedMutationTest(unittest.TestCase):
+    """Non-recursive source mutations of boot/integrate.py (subprocess unittest)."""
+
+    def _run_mutation(self, label: str, old: str, new: str, target_test: str) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory(prefix="t-m1-42-mut-") as tmp:
+            tmp_root = Path(tmp)
+            shutil.copytree(
+                ROOT / "boot",
+                tmp_root / "boot",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+            (tmp_root / "kernel").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(
+                ROOT / "kernel" / "module_contract.py",
+                tmp_root / "kernel" / "module_contract.py",
+            )
+            (tmp_root / "tests").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(
+                ROOT / "tests" / "test_boot_integrate.py",
+                tmp_root / "tests" / "test_boot_integrate.py",
+            )
+            integrate_path = tmp_root / "boot" / "integrate.py"
+            text = integrate_path.read_text(encoding="utf-8")
+            self.assertEqual(text.count(old), 1, f"{label}: anchor count != 1")
+            mutated = text.replace(old, new, 1)
+            self.assertNotEqual(mutated, text)
+            # Must compile cleanly before running the targeted non-mutation test.
+            compile(mutated, str(integrate_path), "exec")
+            integrate_path.write_text(mutated, encoding="utf-8")
+
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(tmp_root)
+            cp = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    f"tests.test_boot_integrate.BootMetadataRandomSeedTest.{target_test}",
+                ],
+                cwd=str(tmp_root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            combined = cp.stdout + cp.stderr
+            print(
+                f"[mutation {label}] compile=ok rc={cp.returncode}\n{combined.strip()}",
+                flush=True,
+            )
+            self.assertNotEqual(cp.returncode, 0, f"{label}: mutant survived")
+            self.assertIn("AssertionError", combined, f"{label}: no AssertionError")
+            self.assertIn("FAIL", combined, f"{label}: unittest did not report FAIL")
+        self.assertFalse(Path(tmp).exists(), f"{label}: temp dir not cleaned")
+
+
+    def test_mutation_skips_random_seed_injection(self) -> None:
+        old = (
+            "        return ADTLIB.set_chosen_binary_properties(\n"
+            "            stamped, {RANDOM_SEED_PROPERTY: seed}\n"
+            "        )"
+        )
+        self._run_mutation(
+            "skip-random-seed",
+            old,
+            "        return stamped",
+            "test_random_seed_present_64b_nonzero_flag_clear_and_strings_preserved",
+        )
+
+    def test_mutation_truncates_random_seed_to_32_bytes(self) -> None:
+        old = "{RANDOM_SEED_PROPERTY: seed}"
+        self._run_mutation(
+            "truncate-random-seed-32",
+            old,
+            "{RANDOM_SEED_PROPERTY: seed[:32]}",
+            "test_random_seed_present_64b_nonzero_flag_clear_and_strings_preserved",
+        )
+
+    def test_mutation_replaces_random_seed_with_all_zero_bytes(self) -> None:
+        old = "{RANDOM_SEED_PROPERTY: seed}"
+        self._run_mutation(
+            "all-zero-random-seed",
+            old,
+            '{RANDOM_SEED_PROPERTY: b"\\0" * 64}',
+            "test_random_seed_present_64b_nonzero_flag_clear_and_strings_preserved",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

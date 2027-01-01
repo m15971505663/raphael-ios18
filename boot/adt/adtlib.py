@@ -546,6 +546,49 @@ def set_chosen_properties(data: bytes, properties: dict[str, str]) -> bytes:
     return output
 
 
+def set_chosen_binary_properties(data: bytes, properties: dict[str, bytes]) -> bytes:
+    """Deterministically set raw binary properties under /chosen.
+
+    Unlike set_chosen_properties (NUL-terminated strings), values here are
+    raw byte strings that may contain embedded NUL bytes (e.g. the 64-byte
+    random-seed consumed by XNU PE_get_random_seed). Placeholder length bit 31
+    is cleared on every property because XNU SecureDT reads the 32-bit length
+    word verbatim.
+    """
+    if not isinstance(data, (bytes, bytearray)):
+        raise AdtError("ADT input must be bytes")
+    if not isinstance(properties, dict) or not properties:
+        raise AdtError("/chosen binary properties must be a non-empty mapping")
+    root = parse_adt(bytes(data))
+    _product, chosen = validate_required_structure(root)
+    for key in properties:
+        if (
+            not isinstance(key, str)
+            or not key
+            or "\0" in key
+            or len(key.encode("utf-8")) >= KEY_SIZE
+        ):
+            raise AdtError(f"invalid /chosen binary property key: {key!r}")
+    for key in sorted(properties):
+        value = properties[key]
+        if (
+            not isinstance(value, (bytes, bytearray))
+            or len(value) < 1
+            or len(value) > 4096
+        ):
+            raise AdtError(f"invalid /chosen binary property value for {key!r}")
+        _set_or_add_prop(chosen, key, bytes(value))
+    _clear_placeholder_flags(root)
+    output = serialize_adt(root)
+    reparsed = parse_adt(output)
+    _r_product, reparsed_chosen = validate_required_structure(reparsed)
+    for key, value in properties.items():
+        prop = reparsed_chosen.get(key)
+        if prop is None or prop.value != bytes(value):
+            raise AdtError(f"/chosen binary property {key!r} round-trip mismatch")
+    return output
+
+
 def _validate_runtime_mac(value: bytes, label: str) -> bytes:
     if not isinstance(value, (bytes, bytearray)) or len(value) != 6:
         raise AdtError(f"{label} must be exactly 6 bytes")

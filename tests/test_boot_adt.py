@@ -501,5 +501,123 @@ class AdtCliTest(unittest.TestCase):
         self.assertIn("adt validate: FAIL:", cp.stderr)
 
 
+class AdtChosenBinaryPropertiesTest(unittest.TestCase):
+    """T-M1-42: raw binary /chosen properties for XNU random-seed."""
+
+    def test_binary_values_roundtrip_exact_flag_cleared_and_input_untouched(self) -> None:
+        template = synthetic_template()
+        original = bytes(template)
+        seed = b"\x00\xffraphael-seed\x00\x00" + bytes(range(256))
+        extra = bytearray(b"\x00\x01\xfe\xff\x00")
+
+        out = adtlib.set_chosen_binary_properties(
+            template, {"random-seed": seed, "extra-bin": extra}
+        )
+        self.assertEqual(template, original)
+        image = adtlib.parse_adt(out)
+        chosen = image.child("chosen")
+        self.assertIsNotNone(chosen)
+        assert chosen is not None
+        self.assertEqual(chosen.require("random-seed", "/chosen").value, seed)
+        self.assertEqual(chosen.require("extra-bin", "/chosen").value, bytes(extra))
+        self.assertEqual(chosen.require("random-seed", "/chosen").flag, 0)
+        self.assertEqual(image.require("ref-prop", "/").flag, 0)
+        self.assertEqual(
+            chosen.require("crypto-hash-method", "/chosen").value, _s("sha2-384")
+        )
+        # Raw serialized 32-bit length word for random-seed must have bit 31 clear.
+        key_offset = out.index(b"random-seed".ljust(32, b"\0"))
+        raw_length = struct.unpack_from("<I", out, key_offset + 32)[0]
+        self.assertEqual(raw_length & 0x80000000, 0)
+        self.assertEqual(raw_length, len(seed))
+
+        # bytearray input also accepted and not mutated.
+        buf = bytearray(template)
+        buf_copy = bytearray(buf)
+        out2 = adtlib.set_chosen_binary_properties(buf, {"random-seed": seed})
+        self.assertEqual(buf, buf_copy)
+        self.assertEqual(
+            adtlib.parse_adt(out2).require_child("chosen", "/").require("random-seed", "/chosen").value,
+            seed,
+        )
+        self.assertEqual(
+            adtlib.set_chosen_binary_properties(out, {"random-seed": seed}), out
+        )
+
+        # Re-setting the same key overwrites without stacking duplicate entries.
+        replaced = adtlib.set_chosen_binary_properties(
+            out, {"random-seed": b"\x01\x00\xff"}
+        )
+        r_chosen = adtlib.parse_adt(replaced).require_child("chosen", "/")
+        matches = [p for p in r_chosen.properties if p.key == "random-seed"]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].value, b"\x01\x00\xff")
+        # Other binary properties already on /chosen are preserved.
+        self.assertEqual(
+            r_chosen.require("extra-bin", "/chosen").value, bytes(extra)
+        )
+
+    def test_binary_properties_reject_invalid_inputs(self) -> None:
+        template = synthetic_template()
+        bad_cases = [
+            (template, {}),
+            (template, []),
+            (template, None),
+            (template, {"random-seed": b""}),
+            (template, {"random-seed": b"a" * 4097}),
+            (template, {"random-seed": "not-bytes"}),
+            (template, {"random-seed": None}),
+            (template, {"random-seed": [1, 2, 3]}),
+            (template, {"": b"x"}),
+            (template, {"bad\0key": b"x"}),
+            (template, {"k" * 32: b"x"}),
+            (template, {1: b"x", "ok": b"y"}),
+            ("not-bytes", {"random-seed": b"x"}),
+            (1234, {"random-seed": b"x"}),
+        ]
+        for data, props in bad_cases:
+            with self.subTest(props=props):
+                with self.assertRaises(adtlib.AdtError):
+                    adtlib.set_chosen_binary_properties(data, props)
+
+        # 31-byte key and max 4096-byte value are accepted boundaries.
+        ok = adtlib.set_chosen_binary_properties(
+            template, {"k" * 31: b"\x00" * 4096}
+        )
+        self.assertEqual(
+            adtlib.parse_adt(ok).require_child("chosen", "/").require("k" * 31, "/chosen").value,
+            b"\x00" * 4096,
+        )
+
+        # Missing /chosen (or missing required structure) raises AdtError.
+        root = adtlib.parse_adt(template)
+        root.children = [c for c in root.children if c.name != "chosen"]
+        no_chosen = adtlib.serialize_adt(root)
+        with self.assertRaises(adtlib.AdtError):
+            adtlib.set_chosen_binary_properties(no_chosen, {"random-seed": b"\x01" * 64})
+
+    def test_binary_and_string_injection_coexist_without_overwrite(self) -> None:
+        template = synthetic_template()
+        seed = b"\x00\xff\x00seed-with-nul"
+        step1 = adtlib.set_chosen_properties(
+            template, {"raphael-boot-version": "0.1.0"}
+        )
+        step2 = adtlib.set_chosen_binary_properties(step1, {"random-seed": seed})
+        step3 = adtlib.set_chosen_properties(
+            step2, {"raphael-kernel-sha256": "ab" * 32}
+        )
+        for blob in (step2, step3):
+            chosen = adtlib.parse_adt(blob).require_child("chosen", "/")
+            self.assertEqual(chosen.require("random-seed", "/chosen").value, seed)
+            self.assertEqual(
+                chosen.require("raphael-boot-version", "/chosen").value, _s("0.1.0")
+            )
+        final_chosen = adtlib.parse_adt(step3).require_child("chosen", "/")
+        self.assertEqual(
+            final_chosen.require("raphael-kernel-sha256", "/chosen").value,
+            _s("ab" * 32),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
