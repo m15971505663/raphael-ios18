@@ -30,6 +30,7 @@ HARNESS_PREFIX = r'''#include <stdarg.h>
 #include <string.h>
 
 #define EARLY_KLOG_CAP (16384u)
+#define EARLY_FMT_CAP (512u)
 /* osfmk/kern/startup.h: STARTUP_SUB_NONE = 0, OSLOG is the 12th subsystem */
 #define STARTUP_SUB_NONE 0u
 #define STARTUP_SUB_KPRINTF 4u
@@ -43,9 +44,34 @@ static struct {
 } early_klog_storage;
 #define early_klog_buf (early_klog_storage.buf)
 
+static char early_fmt_buf[EARLY_FMT_CAP];
+static unsigned int early_fmt_len;
 static unsigned int early_klog_used;
 static unsigned int early_klog_dropped;
 static unsigned int early_klog_done;
+
+static void
+early_fmt_putc(char c)
+{
+	if (early_fmt_len < EARLY_FMT_CAP - 1u) {
+		early_fmt_buf[early_fmt_len] = c;
+		early_fmt_len++;
+	}
+}
+
+static void
+_doprnt_log(const char *fmt, va_list *argp, void (*putc)(char), int radix)
+{
+	char line[1024];
+	unsigned int i;
+	(void)radix;
+	if (vsnprintf(line, sizeof(line), fmt, *argp) < 0) {
+		return;
+	}
+	for (i = 0; line[i] != '\0'; i++) {
+		putc(line[i]);
+	}
+}
 
 static char console_out[65536];
 static unsigned int console_len;
@@ -175,9 +201,22 @@ def _added_lines(patch_text: str) -> list[str]:
 
 
 def _logic_lines_from_patch() -> list[str]:
-    logic = [line for line in _added_lines(_patch_text()) if line.startswith("\t")]
+    patch_lines = _patch_text().splitlines()
+    start_marker = (
+        "+\tif (early_klog_done == 0 && startup_phase >= STARTUP_SUB_OSLOG) {"
+    )
+    starts = [i for i, line in enumerate(patch_lines) if line == start_marker]
+    if len(starts) != 1:
+        raise AssertionError(f"expected 1 replay start anchor, got {len(starts)}")
+    logic: list[str] = []
+    for line in patch_lines[starts[0] :]:
+        if not line.startswith("+") or line.startswith("+++"):
+            break
+        logic.append(line[1:])
+    while logic and logic[-1] == "":
+        logic.pop()
     if not logic:
-        raise AssertionError("patch adds no indented kprintf body lines")
+        raise AssertionError("patch adds no kprintf body logic lines")
     return logic
 
 
@@ -229,27 +268,43 @@ class XnuKprintfGateTests(unittest.TestCase):
             "early_klog_done = 1;",
             "EARLY_KLOG_CAP",
             "console_write_unbuffered",
-            "vsnprintf(",
+            "_doprnt_log(",
+            "early_fmt_putc",
         ):
             self.assertIn(needle, added_text)
         self.assertNotIn("os_log", added_text)
+        # libkern/libkern.h declares int printf(...) conflicting with pexpert protos.h.
+        self.assertNotIn("libkern/libkern.h", added_text)
 
     def test_model_logic_matches_patch(self) -> None:
         logic = _logic_lines_from_patch()
         joined = "\n".join(logic)
-        # Every non-blank logic line must be verbatim in the exported patch diff.
+        # Every logic line must be verbatim in the exported patch diff.
         for line in logic:
-            self.assertIn("+" + line, _patch_text().splitlines())
+            self.assertIn("+" + line if line else "+", _patch_text().splitlines())
         for needle in (
             "if (early_klog_done == 0 && startup_phase >= STARTUP_SUB_OSLOG) {",
             "\t\tearly_klog_done = 1;",
             "if (startup_phase < STARTUP_SUB_OSLOG) {",
-            "\t\tn = vsnprintf(tmp, sizeof(tmp), fmt, listp);",
+            "\t\t_doprnt_log(fmt, &listp, early_fmt_putc, 16);",
             "\t\tif (len + 1u <= remain) {",
             "\t\t\tearly_klog_dropped++;",
         ):
             self.assertIn(needle, joined)
-        self.assertIn("#define EARLY_KLOG_CAP (16384u)", _added_lines(_patch_text()))
+        added = _added_lines(_patch_text())
+        self.assertIn("#define EARLY_KLOG_CAP (16384u)", added)
+        # Staging putc helper in model must also match patch verbatim.
+        for needle in (
+            "static void",
+            "early_fmt_putc(char c)",
+            "{",
+            "\tif (early_fmt_len < EARLY_FMT_CAP - 1u) {",
+            "\t\tearly_fmt_buf[early_fmt_len] = c;",
+            "\t\tearly_fmt_len++;",
+            "\t}",
+            "}",
+        ):
+            self.assertIn(needle, added)
 
     def test_c_model_behavior(self) -> None:
         """Compile and run model; honors KPRINTF_MODEL_SRC for child mutation runs."""

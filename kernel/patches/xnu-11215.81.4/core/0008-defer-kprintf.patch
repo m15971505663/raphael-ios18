@@ -5,32 +5,43 @@ Subject: [PATCH] core: defer early kprintf until oslog subsystem is ready
 
 
 diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
-index 65144c74239c3673649f9496a717be6fc6a316cd..38368dc16c0efe21ddd0092a023fdc7926cec24c 100644
+index 65144c74239c3673649f9496a717be6fc6a316cd..218545d8a923db6b351d5d42743a1d7db1c20bcc 100644
 --- a/pexpert/arm/pe_kprintf.c
 +++ b/pexpert/arm/pe_kprintf.c
-@@ -12,6 +12,8 @@
+@@ -12,6 +12,7 @@
  #include <kern/simple_lock.h>
  #include <os/log_private.h>
  #include <libkern/section_keywords.h>
 +#include <kern/startup.h>
-+#include <libkern/libkern.h>
  
  /* Globals */
  typedef void (*PE_kputc_t)(char);
-@@ -93,6 +95,12 @@ _kprintf(const char *format, ...)
+@@ -93,6 +94,24 @@ _kprintf(const char *format, ...)
  
  static int      cpu_last_locked = 0;
  
 +#define EARLY_KLOG_CAP (16384u)
++#define EARLY_FMT_CAP (512u)
 +static char early_klog_buf[EARLY_KLOG_CAP];
++static char early_fmt_buf[EARLY_FMT_CAP];
++static unsigned int early_fmt_len;
 +static unsigned int early_klog_used;
 +static unsigned int early_klog_dropped;
 +static unsigned int early_klog_done;
 +
++static void
++early_fmt_putc(char c)
++{
++	if (early_fmt_len < EARLY_FMT_CAP - 1u) {
++		early_fmt_buf[early_fmt_len] = c;
++		early_fmt_len++;
++	}
++}
++
  __attribute__((noinline, not_tail_called))
  void
  kprintf(const char *fmt, ...)
-@@ -102,6 +110,57 @@ kprintf(const char *fmt, ...)
+@@ -102,6 +121,50 @@ kprintf(const char *fmt, ...)
  	boolean_t       state;
  	void           *caller = __builtin_return_address(0);
  
@@ -58,25 +69,18 @@ index 65144c74239c3673649f9496a717be6fc6a316cd..38368dc16c0efe21ddd0092a023fdc79
 +	}
 +
 +	if (startup_phase < STARTUP_SUB_OSLOG) {
-+		char tmp[512];
-+		int n;
 +		unsigned int len;
 +		unsigned int remain = EARLY_KLOG_CAP - early_klog_used;
++		early_fmt_len = 0u;
 +		va_start(listp, fmt);
-+		n = vsnprintf(tmp, sizeof(tmp), fmt, listp);
++		_doprnt_log(fmt, &listp, early_fmt_putc, 16);
 +		va_end(listp);
-+		if (n < 0) {
-+			return;
-+		}
-+		len = (unsigned int)n;
-+		if (len >= sizeof(tmp)) {
-+			len = (unsigned int)sizeof(tmp) - 1u;
-+			tmp[len] = '\0';
-+		}
++		len = early_fmt_len;
++		early_fmt_buf[len] = '\0';
 +		if (len + 1u <= remain) {
 +			unsigned int i;
 +			for (i = 0; i <= len; i++) {
-+				early_klog_buf[early_klog_used + i] = tmp[i];
++				early_klog_buf[early_klog_used + i] = early_fmt_buf[i];
 +			}
 +			early_klog_used += len + 1u;
 +		} else {
