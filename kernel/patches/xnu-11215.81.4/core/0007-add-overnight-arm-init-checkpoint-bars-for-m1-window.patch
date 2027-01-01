@@ -6,10 +6,10 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54ec248cf3c 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388be0122944 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -217,6 +217,76 @@ extern int raphael_kernel_bringup(boot_args *args);
+@@ -217,6 +217,75 @@ extern int raphael_kernel_bringup(boot_args *args);
   */
  extern void raphael_early_stage_mark_xnu_entry(void);
  
@@ -18,11 +18,10 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
 + * vertical bands per checkpoint without clearing the screen. Band 0
 + * (y=250..800) keeps arm_init checkpoints 0..7; band 1 idx 0..1 keep phase
 + * bars after configure_misc_apple_regs(true) and after ml_parse_cpu_topology()
-+ * (band 1 idx 2 is repurposed inside ml_parse_cpu_topology after
-+ * ml_cluster_power_override, band 1 idx 3..7 are loop-body stages); band 2
-+ * (y=1450..2000) marks ml_parse_cpu_topology() trunk milestones 0..7 via
-+ * raphael_arm_topo_bar. pe_identify_machine sub-bars are released. Low
-+ * identity VA before arm_vm_init; ml_io_map (non-cached) after it.
++ * (band 1 idx 3..4 bracket the statement window in ml_parse_cpu_topology());
++ * band 2 (y=1450..2000) marks iteration 7 ml_parse_cpu_topology statement-level
++ * bars 0..7 between loop_bar(3) and loop_bar(4). pe_identify_machine sub-bars
++ * are released. Low identity VA before arm_vm_init; ml_io_map (non-cached) after it.
 + */
 +extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 +
@@ -86,7 +85,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  
  /*
   * JOP rebasing
-@@ -386,8 +456,10 @@ arm_init(
+@@ -386,8 +455,10 @@ arm_init(
  	 * Best-effort: a framebuffer write failure is ignored.
  	 */
  	raphael_early_stage_mark_xnu_entry();
@@ -97,7 +96,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  
  	/* If kernel integrity is supported, use a constant copy of the boot args. */
  	const_boot_args = *args;
-@@ -398,6 +470,7 @@ arm_init(
+@@ -398,6 +469,7 @@ arm_init(
  #endif /* APPLEVIRTUALPLATFORM */
  
  	cpu_data_init(&BootCpuData);
@@ -105,7 +104,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  #if defined(HAS_APPLE_PAC)
  	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
  	BootCpuData.rop_key = ml_default_rop_pid();
-@@ -405,6 +478,7 @@ arm_init(
+@@ -405,6 +477,7 @@ arm_init(
  #endif /* defined(HAS_APPLE_PAC) */
  
  	PE_init_platform(FALSE, args); /* Get platform expert set up */
@@ -113,7 +112,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  
  #if __arm64__
  	configure_timer_apple_regs();
-@@ -413,6 +487,7 @@ arm_init(
+@@ -413,6 +486,7 @@ arm_init(
  
  	configure_misc_apple_boot_args();
  	configure_misc_apple_regs(true);
@@ -121,7 +120,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  
  #if (DEVELOPMENT || DEBUG)
  	unsigned long const *platform_stall_ptr = NULL;
-@@ -472,6 +547,7 @@ arm_init(
+@@ -472,6 +546,7 @@ arm_init(
  #endif
  
  	ml_parse_cpu_topology();
@@ -129,7 +128,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  
  
  	master_cpu = ml_get_boot_cpu_number();
-@@ -595,7 +671,9 @@ arm_init(
+@@ -595,7 +670,9 @@ arm_init(
  	}
  
  
@@ -139,7 +138,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  
  	if (debug_boot_arg) {
  		patch_low_glo();
-@@ -611,6 +689,7 @@ arm_init(
+@@ -611,6 +688,7 @@ arm_init(
  	const unsigned int serial_exists = serial_init();
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
  	kprintf("kprintf initialized\n");
@@ -147,7 +146,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
-@@ -712,6 +791,7 @@ arm_init(
+@@ -712,6 +790,7 @@ arm_init(
  	 * timebase and console setup are available and before kernel_bootstrap().
  	 * A failure is fatal and never silently ignored.
  	 */
@@ -156,51 +155,19 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..bbb03dfb96c701959f93f2d9ab1dc54e
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index 451c6c354bc9d96267444d2da02218f16d09e2d7..dbbf4ab7c736737410786d560642759a0522a6bc 100644
+index 451c6c354bc9d96267444d2da02218f16d09e2d7..df69f5b453a40e72e7e075091d4b0aaca55b0de2 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -1120,6 +1120,9 @@ ml_read_chip_revision(unsigned int *rev __unused)
+@@ -1120,6 +1120,8 @@ ml_read_chip_revision(unsigned int *rev __unused)
  void
  ml_parse_cpu_topology(void)
  {
 +	extern void raphael_arm_topo_bar(int idx);
 +	extern void raphael_arm_loop_bar(int idx);
-+	unsigned int topo_loop_passes = 0;
  	DTEntry entry, child __unused;
  	OpaqueDTEntryIterator iter;
  	uint32_t cpu_boot_arg = MAX_CPUS;
-@@ -1128,8 +1131,10 @@ ml_parse_cpu_topology(void)
- 
- 	int64_t cluster_phys_to_logical[MAX_CPU_CLUSTER_PHY_ID + 1];
- 	int64_t cluster_max_cpu_phys_id[MAX_CPU_CLUSTER_PHY_ID + 1];
-+	raphael_arm_topo_bar(0);
- 	const boolean_t cpus_boot_arg_present = PE_parse_boot_argn("cpus", &cpu_boot_arg, sizeof(cpu_boot_arg));
- 	const boolean_t cpumask_boot_arg_present = PE_parse_boot_argn("cpumask", &cpumask_boot_arg, sizeof(cpumask_boot_arg));
-+	raphael_arm_topo_bar(1);
- 
- 	// The cpus=N and cpumask=N boot args cannot be used simultaneously. Flag this
- 	// so that we trigger a panic later in the boot process, once serial is enabled.
-@@ -1138,9 +1143,11 @@ ml_parse_cpu_topology(void)
- 	}
- 
- 	err = SecureDTLookupEntry(NULL, "/cpus", &entry);
-+	raphael_arm_topo_bar(2);
- 	assert(err == kSuccess);
- 
- 	err = SecureDTInitEntryIterator(entry, &iter);
-+	raphael_arm_topo_bar(3);
- 	assert(err == kSuccess);
- 
- 	for (int i = 0; i <= MAX_CPU_CLUSTER_PHY_ID; i++) {
-@@ -1148,6 +1155,7 @@ ml_parse_cpu_topology(void)
- 		cluster_phys_to_logical[i] = -1;
- 		cluster_max_cpu_phys_id[i] = 0;
- 	}
-+	raphael_arm_topo_bar(4);
- 
- 	while (kSuccess == SecureDTIterateEntries(&iter, &child)) {
- 		boolean_t is_boot_cpu = ml_is_boot_cpu(child);
-@@ -1179,6 +1187,7 @@ ml_parse_cpu_topology(void)
+@@ -1179,21 +1181,31 @@ ml_parse_cpu_topology(void)
  		}
  
  		ml_topology_cpu_t *cpu = &topology_info.cpus[topology_info.num_cpus];
@@ -208,57 +175,27 @@ index 451c6c354bc9d96267444d2da02218f16d09e2d7..dbbf4ab7c736737410786d560642759a
  
  		cpu->cpu_id = topology_info.num_cpus++;
  		assert(cpu->cpu_id < MAX_CPUS);
-@@ -1194,6 +1203,7 @@ ml_parse_cpu_topology(void)
+ 		topology_info.max_cpu_id = MAX(topology_info.max_cpu_id, cpu->cpu_id);
++		raphael_arm_topo_bar(0);
+ 
+ 		cpu->die_id = (int)ml_readprop(child, "die-id", 0);
+ 		topology_info.max_die_id = MAX(topology_info.max_die_id, cpu->die_id);
++		raphael_arm_topo_bar(1);
+ 
+ 		cpu->phys_id = (uint32_t)ml_readprop(child, "reg", ML_READPROP_MANDATORY);
++		raphael_arm_topo_bar(2);
+ 
+ 		cpu->l2_access_penalty = (uint32_t)ml_readprop(child, "l2-access-penalty", 0);
++		raphael_arm_topo_bar(3);
+ 		cpu->l2_cache_size = (uint32_t)ml_readprop(child, "l2-cache-size", 0);
++		raphael_arm_topo_bar(4);
  		cpu->l2_cache_id = (uint32_t)ml_readprop(child, "l2-cache-id", 0);
++		raphael_arm_topo_bar(5);
  		cpu->l3_cache_size = (uint32_t)ml_readprop(child, "l3-cache-size", 0);
++		raphael_arm_topo_bar(6);
  		cpu->l3_cache_id = (uint32_t)ml_readprop(child, "l3-cache-id", 0);
++		raphael_arm_topo_bar(7);
 +		raphael_arm_loop_bar(4);
  
  		ml_read_reg_range(child, "cpu-uttdbg-reg", &cpu->cpu_UTTDBG_pa, &cpu->cpu_UTTDBG_len);
  		ml_read_reg_range(child, "cpu-impl-reg", &cpu->cpu_IMPL_pa, &cpu->cpu_IMPL_len);
-@@ -1212,6 +1222,7 @@ ml_parse_cpu_topology(void)
- 		}
- 
- 		topology_info.cluster_type_num_cpus[cpu->cluster_type]++;
-+		raphael_arm_loop_bar(5);
- 
- 		/*
- 		 * Since we want to keep a linear cluster ID space, we cannot just rely
-@@ -1252,6 +1263,7 @@ ml_parse_cpu_topology(void)
- 			ml_read_reg_range(child, "acc-impl-reg", &cluster->acc_IMPL_pa, &cluster->acc_IMPL_len);
- 			ml_read_reg_range(child, "cpm-impl-reg", &cluster->cpm_IMPL_pa, &cluster->cpm_IMPL_len);
- 		}
-+		raphael_arm_loop_bar(6);
- 
- #if HAS_CLUSTER
- 		if (MPIDR_CPU_ID(cpu->phys_id) > cluster_max_cpu_phys_id[phys_cluster_id]) {
-@@ -1276,7 +1288,13 @@ ml_parse_cpu_topology(void)
- #if CONFIG_SPTM
- 		sptm_register_cpu(cpu->phys_id);
- #endif
-+		raphael_arm_loop_bar(7);
-+		if (topo_loop_passes == 0) {
-+			raphael_arm_topo_bar(5);
-+		}
-+		topo_loop_passes++;
- 	}
-+	raphael_arm_topo_bar(6);
- 
- #if HAS_CLUSTER
- 	/*
-@@ -1304,6 +1322,7 @@ ml_parse_cpu_topology(void)
- 	assert(topology_info.boot_cpu != NULL);
- 	ml_read_chip_revision(&topology_info.chip_revision);
- 	ml_cluster_power_override(&topology_info.cluster_power_down);
-+	raphael_arm_loop_bar(2);
- 
- 	/*
- 	 * Set TPIDR_EL0 to indicate the correct cpu number & cluster id,
-@@ -1320,6 +1339,7 @@ ml_parse_cpu_topology(void)
- 	__builtin_arm_wsr64("TPIDR_EL0", tpidr_el0);
- 
- 	__builtin_arm_wsr64("TPIDRRO_EL0", 0);
-+	raphael_arm_topo_bar(7);
- }
- 
- const ml_topology_info_t *
