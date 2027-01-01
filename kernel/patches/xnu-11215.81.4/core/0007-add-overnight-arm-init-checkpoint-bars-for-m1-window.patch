@@ -258,7 +258,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..cbae0ba8cab4f331791d75b0fbab70c8
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 3532d158441221e151309c931d653f6194db3d27..594f94d4f8806d55df0c23b2433e0c0a06e6f3ee 100644
+index 3532d158441221e151309c931d653f6194db3d27..2c86469bb383080e618676725f3efad758a75279 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
 @@ -420,6 +420,8 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
@@ -270,25 +270,22 @@ index 3532d158441221e151309c931d653f6194db3d27..594f94d4f8806d55df0c23b2433e0c0a
  void
  kernel_bootstrap(void)
  {
-@@ -429,12 +431,17 @@ kernel_bootstrap(void)
+@@ -429,12 +431,14 @@ kernel_bootstrap(void)
  
  	code_signing_config_t cs_config;
  
 +	raphael_post_code(1);
  	printf("%s\n", version); /* log kernel version */
-+	raphael_post_code(2);
  
  	scale_setup();
-+	raphael_post_code(3);
  
  	kernel_bootstrap_log("vm_mem_bootstrap");
-+	raphael_post_code(4);
  	vm_mem_bootstrap();
 +	raphael_post_code(15);
  
  	machine_info.memory_size = (uint32_t)mem_size;
  #if XNU_TARGET_OS_OSX
-@@ -451,6 +458,7 @@ kernel_bootstrap(void)
+@@ -451,6 +455,7 @@ kernel_bootstrap(void)
  	atm_init();
  #endif
  	kernel_startup_initialize_upto(STARTUP_SUB_OSLOG);
@@ -296,63 +293,112 @@ index 3532d158441221e151309c931d653f6194db3d27..594f94d4f8806d55df0c23b2433e0c0a
  
  #if CONFIG_UBSAN_MINIMAL
  	kernel_bootstrap_log("UBSan minimal runtime init");
-diff --git a/osfmk/vm/vm_init.c b/osfmk/vm/vm_init.c
-index 486896f17aabfab06d82b8037f76291411a5d97b..a647d3fd8d649822b0bbb35d08feb6502c001d02 100644
---- a/osfmk/vm/vm_init.c
-+++ b/osfmk/vm/vm_init.c
-@@ -81,6 +81,8 @@
- 
- #include <vm/vm_protos.h>
- 
+diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
+index a25ae0051250df6c46b335b074e57489a84954f3..a3854a07a687f1e918bca4e60c6a5d312f920563 100644
+--- a/osfmk/vm/vm_resident.c
++++ b/osfmk/vm/vm_resident.c
+@@ -922,6 +922,8 @@ vm_init_before_launchd()
+  *	Each page cell is initialized and placed on the free list.
+  *	Returns the range of available kernel virtual memory.
+  */
 +extern void raphael_post_code(int code);
 +
- const vm_offset_t vm_min_kernel_address = VM_MIN_KERNEL_AND_KEXT_ADDRESS;
- const vm_offset_t vm_max_kernel_address = VM_MAX_KERNEL_ADDRESS;
+ __startup_func
+ void
+ vm_page_bootstrap(
+@@ -933,6 +935,8 @@ vm_page_bootstrap(
+ 	unsigned int            log2;
+ 	unsigned int            size;
  
-@@ -111,6 +113,7 @@ vm_mem_bootstrap(void)
++	raphael_post_code(2);
++
+ 	/*
+ 	 *	Initialize the page queues.
  	 */
- 	vm_mem_bootstrap_log("vm_page_bootstrap");
- 	vm_page_bootstrap(&start, &end);
+@@ -1023,6 +1027,7 @@ vm_page_bootstrap(
+ 	vm_page_donate_target_low = VM_PAGE_DONATE_TARGET_LOWWATER;
+ 	vm_page_donate_target = vm_page_donate_target_high;
+ 	vm_page_donate_count = 0;
++	raphael_post_code(3);
+ 
+ 	vm_page_free_wanted = 0;
+ 	vm_page_free_wanted_privileged = 0;
+@@ -1036,6 +1041,7 @@ vm_page_bootstrap(
+ #endif
+ 
+ 	vm_page_set_colors();
++	raphael_post_code(4);
+ 
+ 	bzero(vm_page_inactive_states, sizeof(vm_page_inactive_states));
+ 	vm_page_inactive_states[VM_PAGE_ON_INACTIVE_INTERNAL_Q] = 1;
+@@ -1085,6 +1091,7 @@ vm_page_bootstrap(
+ 	 *	Steal memory for the map and zone subsystems.
+ 	 */
+ 	kernel_startup_initialize_upto(STARTUP_SUB_PMAP_STEAL);
 +	raphael_post_code(5);
  
  	/*
- 	 *	Initialize other VM packages
-@@ -118,29 +121,38 @@ vm_mem_bootstrap(void)
+ 	 *	Allocate (and initialize) the virtual-to-physical
+@@ -1107,6 +1114,7 @@ vm_page_bootstrap(
+ 	vm_page_bucket_lock_count = (vm_page_bucket_count + BUCKETS_PER_LOCK - 1) / BUCKETS_PER_LOCK;
  
- 	vm_mem_bootstrap_log("zone_bootstrap");
- 	zone_bootstrap();
+ 	vm_page_hash_mask = vm_page_bucket_count - 1;
 +	raphael_post_code(6);
  
- 	vm_mem_bootstrap_log("vm_object_bootstrap");
- 	vm_object_bootstrap();
+ 	/*
+ 	 *	Calculate object shift value for hashing algorithm:
+@@ -1132,6 +1140,7 @@ vm_page_bootstrap(
+ 	if (vm_page_hash_mask & vm_page_bucket_count) {
+ 		printf("vm_page_bootstrap: WARNING -- strange page hash\n");
+ 	}
 +	raphael_post_code(7);
  
- 	vm_retire_boot_pages();
+ #if VM_PAGE_BUCKETS_CHECK
+ #if VM_PAGE_FAKE_BUCKETS
+@@ -1161,11 +1170,13 @@ vm_page_bootstrap(
+ 	vm_page_buckets = (vm_page_bucket_t *)
+ 	    pmap_steal_memory(vm_page_bucket_count *
+ 	    sizeof(vm_page_bucket_t), 0);
 +	raphael_post_code(8);
  
- 
- 	vm_mem_bootstrap_log("vm_map_init");
- 	vm_map_init();
+ 	kernel_debug_string_early("vm_page_bucket_locks");
+ 	vm_page_bucket_locks = (lck_spin_t *)
+ 	    pmap_steal_memory(vm_page_bucket_lock_count *
+ 	    sizeof(lck_spin_t), 0);
 +	raphael_post_code(9);
  
- 	vm_mem_bootstrap_log("kmem_init");
- 	kmem_init(start, end);
+ 	for (i = 0; i < vm_page_bucket_count; i++) {
+ 		vm_page_bucket_t *bucket = &vm_page_buckets[i];
+@@ -1180,8 +1191,10 @@ vm_page_bootstrap(
+ 	for (i = 0; i < vm_page_bucket_lock_count; i++) {
+ 		lck_spin_init(&vm_page_bucket_locks[i], &vm_page_lck_grp_bucket, &vm_page_lck_attr);
+ 	}
 +	raphael_post_code(10);
  
- 	kernel_startup_initialize_upto(STARTUP_SUB_KMEM);
+ 	vm_tag_init();
 +	raphael_post_code(11);
  
- 	vm_mem_bootstrap_log("vm_fault_init");
- 	vm_fault_init();
-+	raphael_post_code(12);
+ #if VM_PAGE_BUCKETS_CHECK
+ 	vm_page_buckets_check_ready = TRUE;
+@@ -1197,6 +1210,7 @@ vm_page_bootstrap(
  
- 	kernel_startup_initialize_upto(STARTUP_SUB_ZALLOC);
+ 	kernel_debug_string_early("pmap_startup");
+ 	pmap_startup(&virtual_space_start, &virtual_space_end);
++	raphael_post_code(12);
+ 	virtual_space_start = round_page(virtual_space_start);
+ 	virtual_space_end = trunc_page(virtual_space_end);
+ 
+@@ -1220,11 +1234,13 @@ vm_page_bootstrap(
+ 
+ 	/* capture this for later use */
+ 	booter_size = ml_get_booter_memory_size();
 +	raphael_post_code(13);
  
- 	if (iokit_iomd_setownership_enabled) {
- 		kprintf("IOKit IOMD setownership ENABLED\n");
- 	} else {
- 		kprintf("IOKit IOMD setownership DISABLED\n");
- 	}
+ 	printf("vm_page_bootstrap: %d free pages, %d wired pages, (up to %d of which are delayed free)\n",
+ 	    vm_page_free_count, vm_page_wire_count, vm_delayed_count);
+ 
+ 	kernel_debug_string_early("vm_page_bootstrap complete");
 +	raphael_post_code(14);
  }
+ 
+ #ifndef MACHINE_PAGES
