@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Fri, 1 Jan 2027 16:35:55 +0800
+Subject: [PATCH] core: defer early kprintf until oslog subsystem is ready
+
+
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+index 65144c74239c3673649f9496a717be6fc6a316cd..218545d8a923db6b351d5d42743a1d7db1c20bcc 100644
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -12,6 +12,7 @@
+ #include <kern/simple_lock.h>
+ #include <os/log_private.h>
+ #include <libkern/section_keywords.h>
++#include <kern/startup.h>
+ 
+ /* Globals */
+ typedef void (*PE_kputc_t)(char);
+@@ -93,6 +94,24 @@ _kprintf(const char *format, ...)
+ 
+ static int      cpu_last_locked = 0;
+ 
++#define EARLY_KLOG_CAP (16384u)
++#define EARLY_FMT_CAP (512u)
++static char early_klog_buf[EARLY_KLOG_CAP];
++static char early_fmt_buf[EARLY_FMT_CAP];
++static unsigned int early_fmt_len;
++static unsigned int early_klog_used;
++static unsigned int early_klog_dropped;
++static unsigned int early_klog_done;
++
++static void
++early_fmt_putc(char c)
++{
++	if (early_fmt_len < EARLY_FMT_CAP - 1u) {
++		early_fmt_buf[early_fmt_len] = c;
++		early_fmt_len++;
++	}
++}
++
+ __attribute__((noinline, not_tail_called))
+ void
+ kprintf(const char *fmt, ...)
+@@ -102,6 +121,50 @@ kprintf(const char *fmt, ...)
+ 	boolean_t       state;
+ 	void           *caller = __builtin_return_address(0);
+ 
++	if (early_klog_done == 0 && startup_phase >= STARTUP_SUB_OSLOG) {
++		unsigned int pos = 0;
++		early_klog_done = 1;
++		while (pos < early_klog_used) {
++			unsigned int start = pos;
++			unsigned int i;
++			while (pos < early_klog_used && early_klog_buf[pos] != '\0') {
++				pos++;
++			}
++			if (pos == start) {
++				pos++;
++				continue;
++			}
++			for (i = start; i < pos; i++) {
++				console_write_unbuffered(early_klog_buf[i]);
++			}
++			if (early_klog_buf[pos - 1] != '\n') {
++				console_write_unbuffered('\n');
++			}
++			pos++;
++		}
++	}
++
++	if (startup_phase < STARTUP_SUB_OSLOG) {
++		unsigned int len;
++		unsigned int remain = EARLY_KLOG_CAP - early_klog_used;
++		early_fmt_len = 0u;
++		va_start(listp, fmt);
++		_doprnt_log(fmt, &listp, early_fmt_putc, 16);
++		va_end(listp);
++		len = early_fmt_len;
++		early_fmt_buf[len] = '\0';
++		if (len + 1u <= remain) {
++			unsigned int i;
++			for (i = 0; i <= len; i++) {
++				early_klog_buf[early_klog_used + i] = early_fmt_buf[i];
++			}
++			early_klog_used += len + 1u;
++		} else {
++			early_klog_dropped++;
++		}
++		return;
++	}
++
+ 	if (!disable_serial_output && !disable_kprintf_output) {
+ 		va_start(listp, fmt);
+ 		va_copy(listp2, listp);

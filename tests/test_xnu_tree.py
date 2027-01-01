@@ -587,6 +587,7 @@ class XnuTreeTest(unittest.TestCase):
             "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
             "core/0006-expose-boot-metadata-from-chosen-for-health-marker.patch",
             "core/0007-add-overnight-arm-init-checkpoint-bars-for-m1-window.patch",
+            "core/0008-defer-kprintf.patch",
         ]
         self.assertEqual(
             (patches / "series").read_text(encoding="utf-8"),

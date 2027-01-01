@@ -329,10 +329,9 @@ enum raphael_bringup_status raphael_bringup_init(
         (volatile uint8_t *)(uintptr_t)wdt_regs +
         SM8150_RAM_GUARD_WDT_EN_OFFSET);
     if ((*wdt_en & SM8150_RAM_GUARD_WDT_ENABLE) != 0u) {
-        *wdt_en = SM8150_RAM_GUARD_WDT_DISABLE;
         (void)raphael_kernel_log_emit(
             RAPHAEL_KERNEL_LOG_INFO,
-            "bringup: ram guard watchdog disarmed");
+            "bringup: ram guard watchdog kept armed");
     }
     bringup_state.ready = 1u;
     (void)raphael_kernel_log_emit(RAPHAEL_KERNEL_LOG_INFO,

@@ -464,9 +464,9 @@ static void test_success_path(void)
               env.maps[8].phys == SM8150_RAM_GUARD_WDT_BASE &&
               env.maps[8].size == SM8150_RAM_GUARD_WDT_WINDOW_SIZE,
           "map order/addresses/sizes drifted from board facts");
-    check(*w(env.wdt, SM8150_RAM_GUARD_WDT_EN_OFFSET) ==
-              SM8150_RAM_GUARD_WDT_DISABLE,
-          "bring-up must disarm an enabled RAM guard watchdog");
+    check((*w(env.wdt, SM8150_RAM_GUARD_WDT_EN_OFFSET) &
+               SM8150_RAM_GUARD_WDT_ENABLE) != 0u,
+          "experiment branch must keep RAM guard watchdog armed");
     check(fb_all_color(&env, stage_color(RAPHAEL_EARLY_STAGE_XNU_READY)),
           "successful bring-up must leave the XNU ready stage color");
     check(env.psci_calls == 1 &&
@@ -505,7 +505,7 @@ static void test_success_path(void)
               strcmp(record.text, "bringup: cpu init ok") == 0,
           "fourth bring-up log record wrong");
     check(raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
-              strcmp(record.text, "bringup: ram guard watchdog disarmed") == 0,
+              strcmp(record.text, "bringup: ram guard watchdog kept armed") == 0,
           "fifth bring-up log record wrong");
     check(raphael_kernel_log_pop(&record) == RAPHAEL_KERNEL_LOG_OK &&
               strcmp(record.text, "bringup: ready") == 0,

@@ -6,7 +6,7 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ff2b4a66a309468bea3c629c933dc7f1b4911db3 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..dd3b148ad113a91dd319ba5407327df2ebe0072a 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
 @@ -217,6 +217,79 @@ extern int raphael_kernel_bringup(boot_args *args);
@@ -24,8 +24,8 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ff2b4a66a309468bea3c629c933dc7f1
 + * b1(7) and bar_low(4) covering timer_call_init, cpu_init,
 + * processor_bootstrap and the maxmem/dram block, plus ml_io_map
 + * b2io(4..7) (use_io_map=1) after bar_io(5) covering STARTUP_SUB_KPRINTF,
-+ * kprintf initialized, PE_create_console and PE_init_printf. Behavioral
-+ * experiment lives solely in pe_kprintf.c (PE_kputc == NULL guard).
++ * kprintf initialized, PE_create_console and PE_init_printf. Observation
++ * only; no behavioral change.
 + */
 +extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 +
@@ -216,26 +216,3 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ff2b4a66a309468bea3c629c933dc7f1
  	int bringup_status = raphael_kernel_bringup(args);
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
-diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
-index 65144c74239c3673649f9496a717be6fc6a316cd..d58c742b5bdafebe0d86122820605be3e684337d 100644
---- a/pexpert/arm/pe_kprintf.c
-+++ b/pexpert/arm/pe_kprintf.c
-@@ -12,6 +12,7 @@
- #include <kern/simple_lock.h>
- #include <os/log_private.h>
- #include <libkern/section_keywords.h>
-+#include <kern/startup.h>
- 
- /* Globals */
- typedef void (*PE_kputc_t)(char);
-@@ -102,6 +103,10 @@ kprintf(const char *fmt, ...)
- 	boolean_t       state;
- 	void           *caller = __builtin_return_address(0);
- 
-+	/* experiment: skip pre-PE_init_kprintf kprintf while PE_kputc is NULL */
-+	if (startup_phase < STARTUP_SUB_OSLOG) {
-+		return;
-+	}
- 	if (!disable_serial_output && !disable_kprintf_output) {
- 		va_start(listp, fmt);
- 		va_copy(listp2, listp);
