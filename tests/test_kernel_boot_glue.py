@@ -376,6 +376,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 "core/0005-enable-read-write-hfs-root-with-flush-durability.patch",
                 "core/0006-expose-boot-metadata-from-chosen-for-health-marker.patch",
                 "core/0007-reserve-physmap-twig-alignment-padding-in-l1-range.patch",
+                "core/0008-defer-kprintf.patch",
             ],
         )
         self.assertTrue(CORE_PATCH.is_file())

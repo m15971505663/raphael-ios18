@@ -1163,7 +1163,7 @@ class PhysmapPatchLandingTest(unittest.TestCase):
             if l.strip() and not l.lstrip().startswith("#")
         ]
         self.assertEqual(series_lines.count(_CORE0007_SLUG), 1)
-        self.assertEqual(len(series_lines), 8)
+        self.assertEqual(len(series_lines), 9)
         lic = (pd / (_CORE0007_SLUG + ".license")).read_text(encoding="utf-8")
         self.assertIn("SPDX-License-Identifier: APSL-2.0", lic)
         text = _read_core0007_patch_text()
