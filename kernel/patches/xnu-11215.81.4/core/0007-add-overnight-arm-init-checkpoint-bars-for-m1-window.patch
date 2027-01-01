@@ -316,7 +316,7 @@ index 3532d158441221e151309c931d653f6194db3d27..9c06d05450aaae1bd4da71d93932746f
  #if CONFIG_UBSAN_MINIMAL
  	kernel_bootstrap_log("UBSan minimal runtime init");
 diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
-index a25ae0051250df6c46b335b074e57489a84954f3..fa891724115a3163cd2aa436049300cf30804197 100644
+index a25ae0051250df6c46b335b074e57489a84954f3..5a776b12d37397d2bb819c78826c3c32bd0a666e 100644
 --- a/osfmk/vm/vm_resident.c
 +++ b/osfmk/vm/vm_resident.c
 @@ -922,6 +922,8 @@ vm_init_before_launchd()
@@ -336,7 +336,81 @@ index a25ae0051250df6c46b335b074e57489a84954f3..fa891724115a3163cd2aa436049300cf
  
  	printf("vm_page_bootstrap: %d free pages, %d wired pages, (up to %d of which are delayed free)\n",
  	    vm_page_free_count, vm_page_wire_count, vm_delayed_count);
-@@ -1418,6 +1421,8 @@ pmap_startup(
+@@ -1246,6 +1249,11 @@ pmap_steal_memory_internal(
+ 	vm_offset_t map_addr;
+ 	ppnum_t phys_page;
+ 	unsigned int pmap_flags;
++	unsigned int iter = 0;
++
++	if (might_free) {
++		raphael_post_step(4, (unsigned int)((size >> 20) & 0xffu));
++	}
+ 
+ 	/*
+ 	 * Size needs to be aligned to word size.
+@@ -1302,7 +1310,13 @@ pmap_steal_memory_internal(
+ 	 * Allocate and map physical pages to back the new virtual space.
+ 	 */
+ 	map_addr = round_page(addr);
++	if (might_free) {
++		raphael_post_step(5, (unsigned int)((addr >> PAGE_SHIFT) & 0xffu));
++	}
+ 	while (map_addr < addr + size) {
++		if (might_free && (iter & 0x1fu) == 0u) {
++			raphael_post_step(6, (unsigned int)(iter & 0xffu));
++		}
+ #if defined(__x86_64__)
+ 		/*
+ 		 * Back with a large page if properly aligned on x86
+@@ -1328,9 +1342,16 @@ pmap_steal_memory_internal(
+ #endif
+ 
+ 		if (!pmap_next_page_hi(&phys_page, might_free)) {
++			if (might_free) {
++				raphael_post_step(9, (unsigned int)(iter & 0xffu));
++			}
+ 			panic("pmap_steal_memory() size: 0x%llx", (uint64_t)size);
+ 		}
+ 
++		if (might_free && (iter & 0x1fu) == 0u) {
++			raphael_post_step(7, (unsigned int)((phys_page >> 8) & 0xffu));
++		}
++
+ #if defined(__x86_64__)
+ 		pmap_pre_expand(kernel_pmap, map_addr);
+ #endif
+@@ -1340,11 +1361,19 @@ pmap_steal_memory_internal(
+ 		    VM_PROT_READ | VM_PROT_WRITE, VM_PROT_NONE,
+ 		    pmap_flags, FALSE, mapping_type);
+ 
++		if (might_free && (iter & 0x1fu) == 0u) {
++			raphael_post_step(8, (unsigned int)((unsigned int)kr & 0xffu));
++		}
++
+ 		if (kr != KERN_SUCCESS) {
++			if (might_free) {
++				raphael_post_step(10, (unsigned int)((unsigned int)kr & 0xffu));
++			}
+ 			panic("pmap_steal_memory() pmap_enter failed, map_addr=%#lx, phys_page=%u",
+ 			    (unsigned long)map_addr, phys_page);
+ 		}
+ 		map_addr += PAGE_SIZE;
++		iter++;
+ 
+ 		/*
+ 		 * Account for newly stolen memory
+@@ -1353,6 +1382,10 @@ pmap_steal_memory_internal(
+ 		vm_page_stolen_count++;
+ 	}
+ 
++	if (might_free) {
++		raphael_post_step(11, (unsigned int)(iter & 0xffu));
++	}
++
+ #if defined(__x86_64__)
+ 	/*
+ 	 * The call with might_free is currently the last use of pmap_steal_memory*().
+@@ -1418,6 +1451,8 @@ pmap_startup(
  	uint64_t        now_ns;
  	uint_t          low_page_count = 0;
  
@@ -345,7 +419,7 @@ index a25ae0051250df6c46b335b074e57489a84954f3..fa891724115a3163cd2aa436049300cf
  #if    defined(__LP64__)
  	/*
  	 * make sure we are aligned on a 64 byte boundary
-@@ -1448,9 +1453,11 @@ pmap_startup(
+@@ -1448,9 +1483,11 @@ pmap_startup(
  #endif /* defined(__arm64__) */
  	mem_sz += round_page(virtual_space_start) - virtual_space_start;        /* Account for any slop */
  	npages = (uint_t)(mem_sz / (PAGE_SIZE + sizeof(*vm_pages)));    /* scaled to include the vm_page_ts */
@@ -353,74 +427,15 @@ index a25ae0051250df6c46b335b074e57489a84954f3..fa891724115a3163cd2aa436049300cf
  
  
  	vm_pages = (vm_page_t) pmap_steal_freeable_memory(npages * sizeof *vm_pages);
-+	raphael_post_step(4, 0);
- 
- 	/*
- 	 * Check if we want to initialize pages to a known value
-@@ -1472,6 +1479,8 @@ pmap_startup(
- 		kprintf("Filling vm_pages with pattern: 0x%x\n", fillval);
- 	}
- 
-+	raphael_post_step(5, 0);
-+
- #if CONFIG_SECLUDED_MEMORY
- 	/*
- 	 * Figure out how much secluded memory to have before we start
-@@ -1546,9 +1555,13 @@ pmap_startup(
- 	vm_delayed_count = 0;
- 
- 	absolutetime_to_nanoseconds(mach_absolute_time(), &start_ns);
-+	raphael_post_step(6, 0);
- 	vm_pages_count = 0;
- 	for (i = 0; i < npages; i++) {
- 		/* Did we run out of pages? */
-+		if ((i & 0xffffu) == 0u) {
-+			raphael_post_step(7, (unsigned int)((i >> 16) & 0xffu));
-+		}
- 		if (!pmap_next_page(&phys_page)) {
- 			break;
- 		}
-@@ -1585,8 +1598,12 @@ pmap_startup(
- 		if (vm_himemory_mode) {
- 			vm_page_release_startup(&vm_pages[i]);
- 		}
-+		if ((i & 0xffffu) == 0u) {
-+			raphael_post_step(8, (unsigned int)((phys_page >> 16) & 0xffu));
-+		}
- 	}
- 	vm_page_pages = vm_pages_count; /* used to report to user space */
-+	raphael_post_step(9, (unsigned int)((vm_pages_count >> 13) & 0xffu));
- 
- 	if (!vm_himemory_mode) {
- 		do {
-@@ -1596,10 +1613,14 @@ pmap_startup(
- 		} while (i != 0);
- 	}
- 
-+	raphael_post_step(10, 0);
-+
- 	absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
- 	printf("pmap_startup() init/release time: %lld microsec\n", (now_ns - start_ns) / NSEC_PER_USEC);
- 	printf("pmap_startup() delayed init/release of %d pages\n", vm_delayed_count);
- 
-+	raphael_post_step(11, 0);
-+
- #if defined(__LP64__)
- 	if ((vm_page_t)(VM_PAGE_UNPACK_PTR(VM_PAGE_PACK_PTR(&vm_pages[0]))) != &vm_pages[0]) {
- 		panic("VM_PAGE_PACK_PTR failed on &vm_pages[0] - %p", (void *)&vm_pages[0]);
-@@ -1611,6 +1632,7 @@ pmap_startup(
- #endif
- 
- 	VM_CHECK_MEMORYSTATUS;
 +	raphael_post_step(12, 0);
  
  	/*
- 	 * We have to re-align virtual_space_start,
-@@ -1619,6 +1641,7 @@ pmap_startup(
- 	virtual_space_start = round_page(virtual_space_start);
- 	*startp = virtual_space_start;
- 	*endp = virtual_space_end;
-+	raphael_post_step(13, 0);
- }
- #endif  /* MACHINE_PAGES */
+ 	 * Check if we want to initialize pages to a known value
+@@ -1587,6 +1624,7 @@ pmap_startup(
+ 		}
+ 	}
+ 	vm_page_pages = vm_pages_count; /* used to report to user space */
++	raphael_post_step(13, (unsigned int)((vm_pages_count >> 13) & 0xffu));
  
+ 	if (!vm_himemory_mode) {
+ 		do {
