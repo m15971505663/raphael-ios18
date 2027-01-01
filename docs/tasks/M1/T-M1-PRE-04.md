@@ -1,7 +1,9 @@
 # T-M1-PRE-04 — GICv3 与 ARM 架构定时器路由主机取证及最小接线方案
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码取证 + 数学/地址模型；服务 `T-M1-16` 跨过 `ml_parse_cpu_topology` 进入 `arm_vm_init`/定时器阶段的后续接线准备）
+- **证据**：实现提交 `d2b88a2ebe6660138ff2903b637ea498fe0c8e7f`（分支 `feat/T-M1-PRE-04`，kimi-k3.2-flash 子 Agent 本地提交未 push），经主控 `--no-ff` 合并入本地 `main`（merge commit `35cdc85da0d5379c3e71878b6dd1888effc6d41a`）。严格 2 个新增文件（`docs/gic-timer-route-analysis.md`、`tests/test_gic_timer_route_model.py`），既有文件零改动。主控独立复核：白名单精确、在 worktree 独立重跑 `./tools/check` 全绿、模型测试 17 个全过（含双实现互验与 4 个变异负例），合并后干净 `main` 上 `./tools/check` 全绿。证据归档 `调试记录/2027-01-01-gic-timer-route-analysis/`（`evidence` 基线 2 条历史 warning 无新增）。关键结论：SM8150 GICD `0x17a00000`、GICR `0x17a60000`（8 个红分发器，步长 `0x20000`）；高通定时器 `GIC_PPI` 基数为 16（virtual timer INTID 19），非 Apple 基数 32/PPI 27；D22AP ADT 缺 GIC 节点会致 `gPicBase` 误映射；提出平台层自足 GICv3 Group0 PPI 驱动加 `pe_init_fiq`/`sleh_fiq` 胶水文本方案。
+- **未测/遗留**：纯主机预研卡，提案文本未落驱动代码/补丁/`board.toml`/manifest，未做真机 EL/FIQ 投递与 `SCR_EL3.FIQ` 验证；后续实施卡需在 M1 主线窗口允许时接入（B5 同时是从核 IPI/SGI 前提）；未 push `main`。
 - **目标**：针对 `PRE-MORTEM.md` B5 高优先风险（`RAPHAEL.h` 未定义 `HAS_GIC_V3` 使 `pe_init_fiq()` 为空、`pe_identify_machine` 的 `gPicBase`/`gTimerBase` 映射依赖 Apple ADT `interrupt-controller`/`timer` 节点而 D22AP ADT 只有 `/arm-io/aic`），用 pinned XNU 与本仓源码 + pinned Linux `sm8150.dtsi` 做严格主机只读取证，给出 SM8150 GICv3 + ARM 架构定时器（`ARM_ARCH_TIMER`）最小接线机制、精确文件/符号边界与实施提案文本，并用双实现模型验证地址窗口与中断路由映射。**本卡不改任何现有代码/补丁/配置。**
 
 ## 一句话边界（硬约束）
