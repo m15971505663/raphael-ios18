@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2027-01-01（基线含 2026-12-31）
-> 阶段：**M0 已验收；M1 Gate 未通过（已跨过 bringup 进入 `pmap_startup` 偷取 `vm_pages` 数组（`pmap_steal_freeable_memory`）处卡住，`T-M1-56` exp23 内部取证中）；M2 主机侧任务完成但 M2 Gate 未通过**。
+> 阶段：**M0 已验收；M1 Gate 未通过（已跨过 bringup 卡在偷取 `vm_pages` 数组循环内后续 `pmap_enter` 不返回，`T-M1-57` exp24 异常路径探针定位中）；M2 主机侧任务完成但 M2 Gate 未通过**。
 
 本页只保留一屏当前状态与行动入口。任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（由 `tools/tasks generate` 生成，卡片在 `docs/tasks/`）；完整历史状态与变更记录原样归档在 [`docs/archive/status-2026-12.md`](archive/status-2026-12.md)。
 
@@ -15,7 +15,7 @@
    - 自动回 fastboot 调试镜像 L5 已验证（仅自动回 fastboot 项通过，M1 Gate 仍未通过）：`artifacts/m1-guard-debug/boot-debug-guard-run1/boot-raphael-debug-device-0.1.0.img`（5,730,304 B，sha256 `ae230e6c91e4538aefb93580f3014d16966cffb3d4fc7761db523fbcf55b8fc2`）。跳 XNU 前武装 PON `bootloader` spare 与 30s 硬件看门狗，`daily` 默认链 sha256 不变；2027-01-01 经 `queue-run` 实测蓝屏卡死后约 `t=61.6s` 自动回 fastboot（无需按键，`调试记录/2027-01-01-guard-l5-fastboot-return/`），内核仍停在 `arm_init` 蓝标后（0 UDP）。
    - 未用参考/回退镜像 `m1-ram-align`：`artifacts/m1-ram-align/boot-daily-run1/`（5,718,016 B，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`）。
 3. **蓝标后卡点已定位并修复根因（2027-01-01 夜间自动 5 轮）**：`boot/adt` 从 D22AP 模板生成的 kernel.adt 保留 90 个 Apple placeholder 属性（32 位 length 的 bit31 标志；根属性 `regulatory-model-number` 长度 `0x80000011`），XNU `SecureDT`（`pexpert/gen/device_tree.c`）按原始 length 做边界检查越出 `DTEnd` 在 console 前 panic（屏幕保持蓝屏到看门狗复位）。修复 `ad7c515`（cherry-pick 自 `15c9e33`，`boot/adt/adtlib.py` 清 bit31 保留值与长度 + 回归测试），真机验证 `pe_identify_machine()` 与 `PE_init_platform(FALSE)` 全流程通过；新卡点收敛到 `configure_misc_apple_regs(true)` 之后 → `ml_parse_cpu_topology()` 返回之前，下一步细分该函数。
-4. **卡在偷取 `vm_pages` 数组（`pmap_steal_freeable_memory`）内部（`T-M1-56` doing）**：正式 `core/0008` 已跑通 bringup，实验看门狗保留使卡死后自动回 `fastboot`（零按键）。`exp22-pmapstart`（`T-M1-55`）双排显示读到 `code=3`、`val8=23`（`npages>>13=23` 约 19 万页，对应 `xnu_owned_size` 切片），卡在随后的 `pmap_steal_freeable_memory(npages*48)`（约 8.8 MiB、约 570 次映射）内部——或在 `pmap_next_page_hi`/`pmap_enter` 打转，或进 `panic`（pre-OSLOG 无屏显）。`T-M1-56` 对该函数按 `might_free` 门控插桩并捕获 panic 分支与 `kr` 码，打包 `exp23-steal`。M1 Gate 未通过。
+4. **卡在偷取 `vm_pages` 循环内后续 `pmap_enter` 不返回（`T-M1-57` doing）**：正式 `core/0008` 已跑通 bringup，实验看门狗保留使卡死后自动回 `fastboot`（零按键）。`exp23-steal`（`T-M1-56`）在 `pmap_steal_memory_internal` 内插节流探针（`might_free` 门控），真机双黑框读到 **`code=8`、`val8=0`**（上次节流点 `pmap_enter` 返回 `KERN_SUCCESS`，未进 `code=9` 页耗尽 panic、无 `code=10` `pmap_enter` 失败 panic、未到循环结束 `code=11`）——后续某次 `pmap_enter` 内部陷入不返回的循环/自旋（高嫌疑：`pv_alloc` PV 池耗尽触发 `KERN_RESOURCE_SHORTAGE` 无上限重试，或 `pmap_expand` 页表页分配 `VM_PAGE_WAIT`）。`T-M1-57` 在 `pmap.c` 异常路径放仅对本次 steal 生效的事件探针并报告精确 `iter` 块号，打包 `exp24-pvtrace`。M1 Gate 未通过。
 5. **预研卡全部收口**：`T-M1-PRE-04`（GICv3/timer）、`PRE-05`（PSCI/SMP）、`PRE-06`（UFS 上电）、`PRE-07`（`arm_vm_init` MMU 几何）、`PRE-08`（USB/UDP 日志）、`PRE-09`（`arm_vm_init` 后启动序列与 `cpus` 阶梯）均已验收合并入本地 `main` 并标 `done`。
 6. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
 
