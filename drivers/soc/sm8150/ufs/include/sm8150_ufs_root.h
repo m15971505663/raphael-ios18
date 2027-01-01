@@ -28,6 +28,7 @@ struct sm8150_ufs_root_ops {
     int (*delay_us)(void *ctx, uint32_t microseconds);
     int (*reset_core)(void *ctx, bool assert_reset);
     int (*dma_alloc)(void *ctx, size_t size, void **va, uint64_t *pa);
+    void (*dma_free)(void *ctx, void *va, size_t size);
     int (*dma_flush)(void *ctx, uint64_t pa, size_t size);
     int (*dma_invalidate)(void *ctx, uint64_t pa, size_t size);
     int (*ctrl_read)(void *ctx, uint32_t offset, uint32_t *value);

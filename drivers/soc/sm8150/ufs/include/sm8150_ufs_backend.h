@@ -113,6 +113,8 @@ extern "C" {
 #define SM8150_UFS_UIC_RESULT_MASK 0xffu
 #define SM8150_UFS_MASK_TRANSFER_REQ_SLOTS 0x1fu
 #define SM8150_UFS_MASK_TASK_MGMT_SLOTS 0x7u
+/* include/ufs/ufshci.h:77 MASK_64_ADDRESSING_SUPPORT (bit 24). */
+#define SM8150_UFS_CAP_64_ADDRESSING 0x01000000u
 #define SM8150_UFS_MAX_TRANSFER_REQ_SLOTS 32u
 #define SM8150_UFS_MAX_TASK_MGMT_SLOTS 8u
 #define SM8150_UFS_OCS_SUCCESS 0x0u
@@ -288,6 +290,7 @@ struct sm8150_ufs_backend_hw {
     int (*reset_core)(void *ctx, bool assert_reset);
     int (*power_on)(void *ctx, bool on);
     int (*dma_alloc)(void *ctx, size_t size, void **va, uint64_t *pa);
+    void (*dma_free)(void *ctx, void *va, size_t size);
     int (*dma_flush)(void *ctx, uint64_t pa, size_t size);
     int (*dma_invalidate)(void *ctx, uint64_t pa, size_t size);
     int (*ctrl_read)(void *ctx, uint32_t offset, uint32_t *value);
@@ -317,9 +320,14 @@ struct sm8150_ufs_backend_state {
 /*
  * Allocate DMA memory through hw->dma_alloc, run the sourced reset/QMP
  * PHY/UFSHCI HCE/DME link startup/make-operational sequence once, and leave
- * the controller ready for polled sector transfers. On failure the state is
- * reset to uninitialized and the first failing step's status is returned.
- * Writes remain locked until sm8150_ufs_backend_set_writable(true).
+ * the controller ready for polled sector transfers. hw->dma_free is required:
+ * any init failure after a successful dma_alloc releases the exact allocation
+ * (va, size) via hw->dma_free before returning, and CAP_64AS=0 additionally
+ * requires the whole block's last byte to be <= UINT32_MAX (ufshcd.c:10310-10316).
+ * On failure the state is left uninitialized and the first failing step's
+ * status is returned. Normal deinit keeps its existing lifecycle and only
+ * clears state (no DMA release). Writes remain locked until
+ * sm8150_ufs_backend_set_writable(true).
  */
 enum sm8150_ufs_backend_status sm8150_ufs_backend_init(
     struct sm8150_ufs_backend_state *state,

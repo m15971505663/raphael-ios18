@@ -30,7 +30,6 @@
 static uint32_t mock_controller[SM8150_UFS_CONTROLLER_SIZE / 4u];
 static uint32_t mock_phy[SM8150_UFS_PHY_SIZE / 4u];
 static uint8_t mock_dma[SM8150_UFS_DMA_SIZE] __attribute__((aligned(4096)));
-static const uint64_t mock_dma_pa = 0x20000000ull;
 static uint8_t mock_cmd_db[256];
 
 struct mock {
@@ -39,8 +38,12 @@ struct mock {
     int delay_calls;
     int reset_calls;
     int reset_fail;
+    uint64_t dma_pa;
     int dma_alloc_calls;
     int dma_alloc_fail;
+    int dma_free_calls;
+    size_t dma_free_size;
+    void *dma_free_last_va;
     int flush_calls;
     int invalidate_calls;
     int ctrl_write_fail;
@@ -223,8 +226,16 @@ static int ops_dma_alloc(void *ctx, size_t size, void **va, uint64_t *pa)
         return 1;
     }
     *va = mock_dma;
-    *pa = mock_dma_pa;
+    *pa = mock.dma_pa;
     return 0;
+}
+
+static void ops_dma_free(void *ctx, void *va, size_t size)
+{
+    (void)ctx;
+    mock.dma_free_calls++;
+    mock.dma_free_size = size;
+    mock.dma_free_last_va = va;
 }
 
 static int ops_dma_flush(void *ctx, uint64_t pa, size_t size)
@@ -386,6 +397,7 @@ static void setup_mock(void)
     memset(mock_controller, 0, sizeof(mock_controller));
     memset(mock_phy, 0, sizeof(mock_phy));
     memset(mock_dma, 0, sizeof(mock_dma));
+    mock.dma_pa = 0x20000000ull;
     mock_controller[SM8150_UFS_REG_CAPABILITIES / 4u] = (7u << 16) | 0x1fu;
     mock_controller[SM8150_UFS_REG_VERSION / 4u] = 0x00000300u;
     mock_controller[SM8150_UFS_REG_VENDOR_HW_VERSION / 4u] = 0x30000000u;
@@ -401,6 +413,7 @@ static void fill_ops(struct sm8150_ufs_root_ops *ops)
     ops->delay_us = ops_delay;
     ops->reset_core = ops_reset;
     ops->dma_alloc = ops_dma_alloc;
+    ops->dma_free = ops_dma_free;
     ops->dma_flush = ops_dma_flush;
     ops->dma_invalidate = ops_dma_invalidate;
     ops->ctrl_read = ops_ctrl_read;
@@ -465,15 +478,48 @@ static void test_mount_failure_paths(void)
     setup_mock();
     check(setup_glue(), "clock mock init must succeed");
     mock.dma_alloc_fail = 1;
-    check(sm8150_ufs_root_mount(&ops) == 3,
-          "DMA allocation failure must return status 3");
+    check(sm8150_ufs_root_mount(&ops) == 3 &&
+              mock.dma_free_calls == 0,
+          "DMA allocation failure must return status 3 without dma_free");
 
     fill_ops(&ops);
     setup_mock();
     check(setup_glue(), "clock mock init must succeed");
     mock.hcs_missing = 1;
-    check(sm8150_ufs_root_mount(&ops) == 3,
-          "missing UIC ready status must return status 3");
+    check(sm8150_ufs_root_mount(&ops) == 3 &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE &&
+              mock.dma_free_last_va == (void *)mock_dma,
+          "missing UIC ready status must return status 3 and free DMA via forwarded ops.dma_free once");
+
+    fill_ops(&ops);
+    setup_mock();
+    check(setup_glue(), "clock mock init must succeed");
+    mock.dma_pa = 0x100000000ull;
+    check(sm8150_ufs_root_mount(&ops) == 3 &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE &&
+              mock.dma_free_last_va == (void *)mock_dma,
+          "CAP_64AS=0 high DMA base must fail through root and free once via ops.dma_free");
+    check(sm8150_ufs_root_mount_read_write(&ops) == 3 &&
+              mock.dma_free_calls == 2 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "rw root mount must also forward CAP_64AS=0 failure release via ops.dma_free");
+    ops.dma_free(ops.ctx, mock_dma, SM8150_UFS_DMA_SIZE);
+    check(mock.dma_free_calls == 3 &&
+              mock.dma_free_last_va == (void *)mock_dma,
+          "root ops.dma_free callback must be callable with matching size");
+
+    fill_ops(&ops);
+    setup_mock();
+    check(setup_glue(), "clock mock init must succeed");
+    ops.dma_free = NULL;
+    check(sm8150_ufs_root_mount(&ops) == 1 &&
+              mock.dma_alloc_calls == 0 && mock.dma_free_calls == 0,
+          "NULL root ops.dma_free must be rejected before DMA allocation");
+    check(sm8150_ufs_root_mount_read_write(&ops) == 1 &&
+              mock.dma_alloc_calls == 0 && mock.dma_free_calls == 0,
+          "NULL root ops.dma_free must also be rejected on read-write mount");
 
     fill_ops(&ops);
     setup_mock();
