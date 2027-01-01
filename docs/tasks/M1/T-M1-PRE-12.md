@@ -1,9 +1,12 @@
 # T-M1-PRE-12 — 信任缓存 img4/AMFI 接口根因接入方案预研
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：T-M1-PRE-11
-- **证据**：待子 Agent 交付并经主控验收合并 `main` 后填写（证据归档 `调试记录/2027-01-02-pre12-amfi-img4/`；纯主机预研，不触机）。
-- **未测/遗留**：纯主机源码/二进制取证与模型测试；正式实现补丁与真机 L5 验证留后续主线卡。M1 Gate 未通过。
+- **证据**：实现 commit `729e4bd328a4c551851c5b686bdb2ad599f8dbde`（分支 `feat/T-M1-PRE-12`），主控核对严格 2 新文件白名单（`docs/img4-amfi-trustcache-interface-analysis.md`、`tests/test_img4_amfi_trustcache_model.py`）、`host` CI run `53170888781` 与 `kernel` CI run `53170888758` 均 `completed/success` 且 `head_sha` 精确匹配，以 `--no-ff`（merge commit `2e916f0`）合入本地 `main`；证据归档 `调试记录/2027-01-02-pre12-amfi-img4/`。核心结论：
+  1. M1 到 `net_init_run()` 对 `amfi`/`img4` **解引用的函数回调数为 0**，只读 4 个数据对象/字段（`img4if`、`amfi`、`amfi->TrustCache.version`、`img4if->i4if_v7.runtime_default`）；`trustCacheInitializeRuntime`（`EXTERNAL_HEADERS/TrustCache/API.h` `static inline`）只 `memset` 与存指针不调回调，但其第 6 参数 `IMG4_RUNTIME_DEFAULT` 宏会读 `img4if->i4if_v7.runtime_default`。`load_static_trust_cache` 在无 `/chosen/memory-map` `TrustCache` ADT 属性时直接返回，0 回调、不 panic。
+  2. `img4if`/`amfi` 均为 `SECURITY_READ_ONLY_LATE`（链接并入 `__DATA_CONST`），运行期由 `machine_lockdown()`（`startup.c:794`）→ `arm_vm_prot_finalize` → `arm_vm_init.c:1750` 收紧为只读；故注册必须早于 `trust_cache_runtime_init`（`startup.c:769`）且早于 `machine_lockdown`。
+  3. 推荐方案 A：新增内建 `libkern/amfi/raphael_trust_runtime.c` 并经 `libkern/conf/files` 加 1 行接入 XNU 原生 Makefile 构建（CI `build.sh` 走 `make install TARGET_CONFIGS="RELEASE ARM64 RAPHAEL"`），用 `STARTUP(CODESIGNING, STARTUP_RANK_SECOND, ...)`（子系统 11 rank 1，在 OSLOG 子系统 12 之前）注册，`img4if.i4if_version=20`、`amfi.TrustCache.version=3`、`OSEntitlements.version=1`；`loadModule`/`query` 等维护真实运行时链表，`load`（无密码学验签能力）/`extractModule` 诚实返回 `kTCReturnUnsupported`（`0x21`），entitlements 全部 fail-closed 返回拒绝，原生三道 NULL/版本 `panic` 原样保留。未来正式落地在 `main` 追加 `core` 提交导出为 `core/0010`（或顺延）并同步 3 处 series 列表测试。
+- **未测/遗留**：纯主机预研，正式 C 实现补丁未写未编译未真机验证；方案 A 不等同于 M2 用户态完整 AMFI 代码签名与 entitlement 强制（M2 前须另立安全卡闭合）；RTC/GIC 定时器根因处理优先级高于 trust cache 后续扩展。M1 Gate 未通过。
 - **目标**：`PRE-11` 已实锤 XNU 在 `kernel_bootstrap_thread` 的 `startup.c:769` `trust_cache_runtime_init()` 中，因全树无任何代码调用 `img4_interface_register()` / `amfi_interface_register()`，`img4if == NULL` 必 `panic("image4 interface not available")`（其后还检查 `amfi != NULL` 与 `amfi->TrustCache.version >= 2`）。在主线跨过 OSLOG/firehose 之前，提前把**符合仓库“不挂空桩、不做绕过 panic 的症状掩盖、不伪造签名校验成功”原则的正式根因接入方案**取证与设计清楚，产出 `docs/img4-amfi-trustcache-interface-analysis.md` 与纯标准库离线模型测试 `tests/test_img4_amfi_trustcache_model.py`（**只新建这 2 个文件**），供后续正式补丁卡直接按图施工。
 
 ## 必须覆盖的取证与设计内容（全部给出 pinned 文件路径 + 行号与 RAPHAEL 宏/构建依据）

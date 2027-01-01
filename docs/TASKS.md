@@ -57,7 +57,6 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-64 | 抓取 firehose 未定义指令异常 PC 现场（exp30-fh-pc） | doing | [卡片](tasks/M1/T-M1-64.md) | T-M1-63 |
-| T-M1-PRE-12 | 信任缓存 img4/AMFI 接口根因接入方案预研 | doing | [卡片](tasks/M1/T-M1-PRE-12.md) | T-M1-PRE-11 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -73,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：116）
+## 4. 已验收任务汇总（done：117）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -159,6 +158,7 @@
 | T-M1-PRE-09 | `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研 | [卡片](tasks/M1/T-M1-PRE-09.md) |
 | T-M1-PRE-10 | 早期页表空闲池 tt_entry_free 几何、VM_PAGE_WAIT 与可抢占性根因取证 | [卡片](tasks/M1/T-M1-PRE-10.md) |
 | T-M1-PRE-11 | 跨过 pmap_startup 后至 bsd_init net_init_run 启动序列与卡点预研 | [卡片](tasks/M1/T-M1-PRE-11.md) |
+| T-M1-PRE-12 | 信任缓存 img4/AMFI 接口根因接入方案预研 | [卡片](tasks/M1/T-M1-PRE-12.md) |
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | [卡片](tasks/M2/T-M2-01.md) |
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | [卡片](tasks/M2/T-M2-02.md) |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | [卡片](tasks/M2/T-M2-03.md) |

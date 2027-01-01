@@ -16,7 +16,7 @@
    - 未用参考/回退镜像 `m1-ram-align`：`artifacts/m1-ram-align/boot-daily-run1/`（5,718,016 B，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`）。
 3. **蓝标后卡点已定位并修复根因（2027-01-01 夜间自动 5 轮）**：`boot/adt` 从 D22AP 模板生成的 kernel.adt 保留 90 个 Apple placeholder 属性（32 位 length 的 bit31 标志；根属性 `regulatory-model-number` 长度 `0x80000011`），XNU `SecureDT`（`pexpert/gen/device_tree.c`）按原始 length 做边界检查越出 `DTEnd` 在 console 前 panic（屏幕保持蓝屏到看门狗复位）。修复 `ad7c515`（cherry-pick 自 `15c9e33`，`boot/adt/adtlib.py` 清 bit31 保留值与长度 + 回归测试），真机验证 `pe_identify_machine()` 与 `PE_init_platform(FALSE)` 全流程通过；新卡点收敛到 `configure_misc_apple_regs(true)` 之后 → `ml_parse_cpu_topology()` 返回之前，下一步细分该函数。
 4. **已过 VM 与页写测试，卡在 firehose 内未定义指令异常（`T-M1-64` doing）**：`core/0010` 跨过 `pmap_startup`/`vm_mem_bootstrap`；`exp28` 卡在 `oslog_init_firehose` 的 `__firehose_buffer_create`（`code=29,val8=0x9e`）。`exp29` 加两页写读预测试与 `sleh`/`panic` 首行挂钩：首页 `+0x108` 与末块页 `+0xF000` 写读回均成功（推进至 `code=31`），随后 create 内发生同步 `EC=0` 未定义指令异常（非数据中止，连续 21 帧停于 `code=3,val8=0`）。`T-M1-64` 在异常挂钩加画完整 64-bit PC 与 ESR ISS 五组十六位码并打包 `exp30-fh-pc` 定址。M1 Gate 未通过。
-5. **预研卡全部收口**：`T-M1-PRE-04`（GICv3/timer）、`PRE-05`（PSCI/SMP）、`PRE-06`（UFS 上电）、`PRE-07`（`arm_vm_init` MMU 几何）、`PRE-08`（USB/UDP 日志）、`PRE-09`（`arm_vm_init` 后启动序列与 `cpus` 阶梯）均已验收合并入本地 `main` 并标 `done`。
+5. **预研卡全部收口**：`T-M1-PRE-04`（GICv3/timer）至 `PRE-09`（启动序列/cpus 阶梯）、`PRE-10`（pmap 偷内存 L3 窗口模型）、`PRE-11`（pmap 后启动序列与排雷）、`PRE-12`（信任缓存 `img4`/`AMFI` 接口根因接入方案：内建真实 TrustCache 链表实现 + `STARTUP(CODESIGNING, RANK_SECOND)` 注册 + `libkern/conf/files` 编译）均已验收合并入本地 `main` 并标 `done`。
 6. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
 
 ## 当前验证基线与已知限制
