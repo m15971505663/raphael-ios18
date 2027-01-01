@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-62 | 切入 oslog_init_firehose 捕获 kmem_alloc 返回码与缓冲创建边界（exp28-firehose） | doing | [卡片](tasks/M1/T-M1-62.md) | T-M1-61 |
+| T-M1-63 | firehose 页写预测试与数据中止/panic 首行挂钩定位 exp29 卡点（exp29-fh-fault） | doing | [卡片](tasks/M1/T-M1-63.md) | T-M1-62 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：114）
+## 4. 已验收任务汇总（done：115）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -145,6 +145,7 @@
 | T-M1-59 | 单变量验证 arm_vm_init 预建 L3 窗口 +32 MiB（方案 B）真机推进（exp25-l3window） | [卡片](tasks/M1/T-M1-59.md) |
 | T-M1-60 | 细分 atm_init 与 STARTUP_SUB_OSLOG 64 个回调并推进至 PE_init_iokit（exp26-oslog） | [卡片](tasks/M1/T-M1-60.md) |
 | T-M1-61 | 保留 exp25 前半段探针布局不动、扩展新码观测 OSLOG 至 PE_init_iokit（exp27-postvm） | [卡片](tasks/M1/T-M1-61.md) |
+| T-M1-62 | 切入 oslog_init_firehose 捕获 kmem_alloc 返回码与缓冲创建边界（exp28-firehose） | [卡片](tasks/M1/T-M1-62.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
