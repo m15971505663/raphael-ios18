@@ -21,6 +21,15 @@ bounds but not placed in the flattened image; __CTF is not referenced by the
 XNU arm64 VM bootstrap (XNU arm_vm_init.c:2029-2058 segment list has no
 __CTF).  Unknown or unsupported load commands are rejected rather than
 silently ignored.
+
+Zero-import LC_DYLD_CHAINED_FIXUPS rebase chains (pointer_format 7,
+DYLD_CHAINED_PTR_ARM64E_KERNEL) are applied to the flattened image during
+loading.  Pinned XNU arm_init.c:226-305 (arm_slide_rebase_and_sign_image)
+only rebases __thread_starts for non-MH_FILESET kernels; iBoot normally
+applies the ordinary data chained rebases before XNU runs.  Without this
+step __DATA_CONST pointers (e.g. topology_info.cpus) keep their raw chain
+encoding and cause early-boot writes to wild addresses.  Format bitfields
+and offsets follow pinned XNU EXTERNAL_HEADERS/mach-o/fixup-chains.h.
 """
 from __future__ import annotations
 
@@ -51,8 +60,10 @@ LC_DYLD_INFO_ONLY = 0x22 | LC_REQ_DYLD
 LC_DYLD_EXPORTS_TRIE = 0x33 | LC_REQ_DYLD
 LC_DYLD_CHAINED_FIXUPS = 0x34 | LC_REQ_DYLD
 
-# Non-loading metadata commands accepted as validation-only.  Commands that
-# would require linking/rebasing/dylib resolution are deliberately absent.
+# Non-loading metadata commands accepted as validation-only, plus
+# LC_DYLD_CHAINED_FIXUPS whose zero-import ARM64E_KERNEL (7) rebase chains are
+# applied in-place to the flattened image by _apply_chained_rebases (bound/
+# imported fixups remain unsupported).  Other linking/dylib commands stay absent.
 ALLOWED_METADATA_COMMANDS: dict[int, int] = {
     LC_SYMTAB: 24,
     LC_DYSYMTAB: 80,
@@ -85,6 +96,11 @@ HEADER_FORMAT = "<IIIIIIII"
 LOAD_COMMAND_FORMAT = "<II"
 SEGMENT_COMMAND_FORMAT = "<II16sQQQQIIII"
 SECTION_FORMAT = "<16s16sQQIIIIIIII"
+CHAINED_FIXUPS_HEADER_FORMAT = "<7I"
+CHAINED_SEGMENT_HEADER_FORMAT = "<IHHQIH"
+DYLD_CHAINED_PTR_ARM64E_KERNEL = 7
+DYLD_CHAINED_PTR_START_NONE = 0xFFFF
+DYLD_CHAINED_PTR_START_MULTI = 0x8000
 
 
 class MachOError(ValueError):
@@ -162,6 +178,153 @@ def _name(raw: bytes, what: str) -> str:
     return text.decode("ascii")
 
 
+def _apply_chained_rebases(
+    flattened: bytearray,
+    payload: bytes,
+    text_vmaddr: int,
+    segments: list[KernelSegment],
+) -> None:
+    """Apply zero-import ARM64E_KERNEL (7) chained rebases to flattened."""
+    _need(payload, 0, 28, "dyld_chained_fixups_header")
+    (
+        fixups_version,
+        starts_offset,
+        _imports_offset,
+        _symbols_offset,
+        imports_count,
+        _imports_format,
+        _symbols_format,
+    ) = struct.unpack_from(CHAINED_FIXUPS_HEADER_FORMAT, payload, 0)
+    if fixups_version != 0:
+        raise MachOError(f"unsupported chained fixups_version {fixups_version}")
+    if imports_count != 0:
+        raise MachOError(
+            f"chained fixups imports_count {imports_count} != 0 (bind unsupported)"
+        )
+
+    _need(payload, starts_offset, 4, "dyld_chained_starts_in_image")
+    seg_count = struct.unpack_from("<I", payload, starts_offset)[0]
+    if seg_count > len(segments):
+        raise MachOError(
+            f"chained fixups seg_count {seg_count} exceeds segment count {len(segments)}"
+        )
+    _need(
+        payload,
+        starts_offset,
+        4 + 4 * seg_count,
+        "dyld_chained_starts_in_image seg_info_offset",
+    )
+    mapped_ranges = tuple(
+        (seg.vmaddr, seg.vmaddr + seg.vmsize)
+        for seg in segments
+        if seg.mapped and seg.vmsize
+    )
+
+    for seg_index in range(seg_count):
+        seg_info_offset = struct.unpack_from(
+            "<I", payload, starts_offset + 4 + 4 * seg_index
+        )[0]
+        if seg_info_offset == 0:
+            continue
+        segment = segments[seg_index]
+        if not segment.mapped or not segment.vmsize:
+            raise MachOError(
+                f"chained fixups for unmapped segment index {seg_index} ({segment.name})"
+            )
+        # seg_info_offset is relative to dyld_chained_starts_in_image start.
+        p = starts_offset + seg_info_offset
+        _need(payload, p, 22, "dyld_chained_starts_in_segment")
+        (
+            size,
+            page_size,
+            pointer_format,
+            segment_offset,
+            _max_valid_pointer,
+            page_count,
+        ) = struct.unpack_from(CHAINED_SEGMENT_HEADER_FORMAT, payload, p)
+        min_size = 22 + 2 * page_count
+        if size < min_size:
+            raise MachOError(
+                f"chained segment {segment.name} size {size} < {min_size}"
+            )
+        _need(payload, p, size, "dyld_chained_starts_in_segment")
+        if page_size == 0 or (page_size & 3):
+            raise MachOError(
+                f"chained segment {segment.name} invalid page_size {page_size}"
+            )
+        if pointer_format != DYLD_CHAINED_PTR_ARM64E_KERNEL:
+            raise MachOError(
+                f"chained segment {segment.name} unsupported pointer_format "
+                f"{pointer_format} (expected {DYLD_CHAINED_PTR_ARM64E_KERNEL})"
+            )
+        seg_vm = text_vmaddr + segment_offset
+        if seg_vm != segment.vmaddr:
+            raise MachOError(
+                f"chained segment {segment.name} segment_offset 0x{segment_offset:x} "
+                f"does not match vmaddr 0x{segment.vmaddr:x}"
+            )
+        seg_end = seg_vm + segment.vmsize
+        page_starts = struct.unpack_from(
+            f"<{page_count}H", payload, p + 22
+        )
+        max_steps = page_size // 4
+        for page_index, page_start in enumerate(page_starts):
+            if page_start == DYLD_CHAINED_PTR_START_NONE:
+                continue
+            if page_start & DYLD_CHAINED_PTR_START_MULTI:
+                raise MachOError(
+                    f"chained segment {segment.name} page {page_index} uses "
+                    f"unsupported multi-start 0x{page_start:x}"
+                )
+            page_base = seg_vm + page_index * page_size
+            entry_vm = page_base + page_start
+            steps = 0
+            while True:
+                steps += 1
+                if steps > max_steps:
+                    raise MachOError(
+                        f"chained segment {segment.name} page {page_index} exceeds "
+                        f"step limit {max_steps}"
+                    )
+                off = entry_vm - text_vmaddr
+                if (
+                    entry_vm < seg_vm
+                    or entry_vm < page_base
+                    or entry_vm + 8 > page_base + page_size
+                    or entry_vm + 8 > seg_end
+                    or (entry_vm & 3)
+                    or off < 0
+                    or off + 8 > len(flattened)
+                ):
+                    raise MachOError(
+                        f"chained rebase slot 0x{entry_vm:x} in {segment.name} "
+                        f"page {page_index} is out of page/segment bounds, "
+                        "flattened bounds, or 4-byte alignment"
+                    )
+                val = struct.unpack_from("<Q", flattened, off)[0]
+                bind = (val >> 62) & 1
+                auth = (val >> 63) & 1
+                next_step = (val >> 51) & 0x7FF
+                if bind:
+                    raise MachOError(
+                        f"chained rebase slot 0x{entry_vm:x} has bind=1 (unsupported)"
+                    )
+                # fixup-chains.h:108-116 (rebase target:43) and :127-136
+                # (auth_rebase target:32).  For auth=1, -fno-ptrauth-* kernels
+                # consume the pointer without autia, so store the raw target.
+                target = (val & 0xFFFFFFFF) if auth else (val & ((1 << 43) - 1))
+                target_va = text_vmaddr + target
+                if not any(lo <= target_va < hi for lo, hi in mapped_ranges):
+                    raise MachOError(
+                        f"chained rebase target 0x{target_va:x} at 0x{entry_vm:x} "
+                        "lies outside all mapped segments"
+                    )
+                struct.pack_into("<Q", flattened, off, target_va)
+                if next_step == 0:
+                    break
+                entry_vm += next_step * 4
+
+
 def parse_kernel_image(data: bytes | bytearray | memoryview) -> KernelImage:
     """Validate and flatten a 64-bit little-endian AArch64 kernel Mach-O."""
     if not isinstance(data, (bytes, bytearray, memoryview)):
@@ -214,6 +377,7 @@ def parse_kernel_image(data: bytes | bytearray | memoryview) -> KernelImage:
     text_fileoff: int | None = None
     text_filesize: int | None = None
     text_vmsize: int | None = None
+    chained_fixups: tuple[int, int] | None = None  # (dataoff, datasize)
 
     for index in range(ncmds):
         if offset + LOAD_COMMAND_SIZE > commands_end:
@@ -323,6 +487,17 @@ def parse_kernel_image(data: bytes | bytearray | memoryview) -> KernelImage:
                 raise MachOError(f"LC_MAIN cmdsize {cmdsize} != 24")
             entryoff, _stacksize = struct.unpack_from("<QQ", raw, offset + 8)
             entry_commands.append(("lc_main", entryoff, offset))
+        elif cmd == LC_DYLD_CHAINED_FIXUPS:
+            minimum = ALLOWED_METADATA_COMMANDS[cmd]
+            if cmdsize < minimum:
+                raise MachOError(
+                    f"load command 0x{cmd:x} cmdsize {cmdsize} < {minimum}"
+                )
+            if chained_fixups is not None:
+                raise MachOError("duplicate LC_DYLD_CHAINED_FIXUPS command")
+            fx_dataoff, fx_datasize = struct.unpack_from("<II", raw, offset + 8)
+            _need(raw, fx_dataoff, fx_datasize, "LC_DYLD_CHAINED_FIXUPS payload")
+            chained_fixups = (fx_dataoff, fx_datasize)
         elif cmd in ALLOWED_METADATA_COMMANDS:
             minimum = ALLOWED_METADATA_COMMANDS[cmd]
             if cmdsize < minimum:
@@ -403,6 +578,15 @@ def parse_kernel_image(data: bytes | bytearray | memoryview) -> KernelImage:
             flattened[
                 segment.vm_offset:segment.vm_offset + segment.filesize
             ] = raw[segment.fileoff:segment.fileoff + segment.filesize]
+
+    if chained_fixups is not None:
+        fx_dataoff, fx_datasize = chained_fixups
+        _apply_chained_rebases(
+            flattened,
+            raw[fx_dataoff:fx_dataoff + fx_datasize],
+            text_vmaddr,
+            segments,
+        )
 
     if len(entry_commands) != 1:
         raise MachOError(
