@@ -619,6 +619,7 @@ enum sm8150_ufs_backend_status sm8150_ufs_backend_init(
         hw->controller_size < SM8150_UFS_CONTROLLER_SIZE ||
         hw->phy_size < SM8150_UFS_PHY_SIZE || hw->delay_us == NULL ||
         hw->reset_core == NULL || hw->dma_alloc == NULL ||
+        hw->dma_free == NULL ||
         hw->dma_flush == NULL || hw->dma_invalidate == NULL ||
         hw->ctrl_read == NULL || hw->ctrl_write == NULL ||
         hw->phy_read == NULL || hw->phy_write == NULL) {
@@ -671,6 +672,13 @@ enum sm8150_ufs_backend_status sm8150_ufs_backend_init(
     if (((uintptr_t)dma_va & (SM8150_UFS_UTRL_ALIGN - 1u)) != 0u ||
         (dma_pa & (SM8150_UFS_UTRL_ALIGN - 1u)) != 0u ||
         dma_pa > UINT64_MAX - (uint64_t)state->dma_size) {
+        state->hw.dma_free(state->hw.ctx, dma_va, state->dma_size);
+        return SM8150_UFS_BACKEND_ERR_DMA;
+    }
+    /* CAP_64AS=0: entire block must end below 4 GiB; overflow rejected above. */
+    if ((state->capabilities & SM8150_UFS_CAP_64_ADDRESSING) == 0u &&
+        dma_pa + (uint64_t)state->dma_size - 1u > UINT32_MAX) {
+        state->hw.dma_free(state->hw.ctx, dma_va, state->dma_size);
         return SM8150_UFS_BACKEND_ERR_DMA;
     }
     state->dma_va = dma_va;
@@ -679,19 +687,31 @@ enum sm8150_ufs_backend_status sm8150_ufs_backend_init(
     UFS_COMPILER_BARRIER();
     if (state->hw.dma_flush(state->hw.ctx, state->dma_pa,
                             state->dma_size) != 0) {
+        state->hw.dma_free(state->hw.ctx, dma_va, state->dma_size);
+        state->dma_va = NULL;
+        state->dma_pa = 0u;
         return SM8150_UFS_BACKEND_ERR_DMA;
     }
 
     status = ufs_hce_enable(state);
     if (status != SM8150_UFS_BACKEND_OK) {
+        state->hw.dma_free(state->hw.ctx, dma_va, state->dma_size);
+        state->dma_va = NULL;
+        state->dma_pa = 0u;
         return status;
     }
     status = ufs_uic_link_startup(state);
     if (status != SM8150_UFS_BACKEND_OK) {
+        state->hw.dma_free(state->hw.ctx, dma_va, state->dma_size);
+        state->dma_va = NULL;
+        state->dma_pa = 0u;
         return status;
     }
     status = ufs_make_operational(state);
     if (status != SM8150_UFS_BACKEND_OK) {
+        state->hw.dma_free(state->hw.ctx, dma_va, state->dma_size);
+        state->dma_va = NULL;
+        state->dma_pa = 0u;
         return status;
     }
     state->initialized = 1u;

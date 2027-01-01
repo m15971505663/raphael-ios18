@@ -51,9 +51,38 @@ volume. It has three layers:
      bitfield, table entry and timing bound is mirrored from `board.toml
      [ufs]` and cited below.
    - One contiguous DMA allocation (`dma_alloc`; XNU glue supplies
-     `IOMallocContiguous`, `flush_dcache64`): UTRL at 0x0, UTMRL at 0x400,
-     UCD slot 0 at 0x1000 (512 B command UPIU + 512 B response UPIU + one
-     16 B PRDT entry), 256 KiB bounce buffer at 0x2000 (`DMA_SIZE=0x42000`).
+     `IOMallocContiguous`, `IOFreeContiguous`, `flush_dcache64`): UTRL at 0x0,
+     UTMRL at 0x400, UCD slot 0 at 0x1000 (512 B command UPIU + 512 B response
+     UPIU + one 16 B PRDT entry), 256 KiB bounce buffer at 0x2000
+     (`DMA_SIZE=0x42000`).
+   - **DMA allocation / `dma_free` contract and `CAP_64AS` `<4 GiB` guard**
+     (T-M2-20): `hw->dma_free(ctx, va, size)` is a required callback alongside
+     `dma_alloc` (root ops `dma_free` is required and forwarded to `hw`). After
+     a successful `dma_alloc` with non-NULL `va` and non-zero `pa`, any init
+     failure (alignment/`UINT64_MAX` overflow check, `CAP_64AS` check, initial
+     `dma_flush`, HCE enable, UIC link startup or make-operational) calls
+     `dma_free` exactly once with the exact `va` and `size` passed to
+     `dma_alloc` before returning and leaves `initialized == 0` and
+     `dma_va == NULL`. If `dma_alloc` itself fails or returns NULL/zero `pa`,
+     `dma_free` is not called (no owned allocation).
+   - `CAP_64AS` (`SM8150_UFS_CAP_64_ADDRESSING = 0x01000000`, bit 24, pinned
+     Linux `include/ufs/ufshci.h:77` `MASK_64_ADDRESSING_SUPPORT`) gates the
+     32-bit DMA bound: pinned Linux `drivers/ufs/core/ufshcd.c:10310-10316`
+     (`ufshcd_set_dma_mask`, called before host DMA allocation at
+     `ufshcd.c:10411-10424`) selects 64-bit DMA mask only when `CAP_64AS` is
+     set and otherwise falls back to `DMA_BIT_MASK(32)`. Accordingly, when
+     `!(capabilities & SM8150_UFS_CAP_64_ADDRESSING)` the backend requires
+     `dma_pa + dma_size - 1 <= UINT32_MAX` (after the non-wrapping overflow
+     check `dma_pa <= UINT64_MAX - dma_size`), rejecting cross-4-GiB and
+     above-4-GiB blocks with `SM8150_UFS_BACKEND_ERR_DMA` after `dma_free`.
+     The last byte `0xFFFFFFFF` is accepted; `0x100000000` is rejected. This
+     check runs before UTRL/UTMRL base register programming in
+     `ufs_make_operational` and before descriptor/PRDT address writes, so no
+     truncated DMA address is ever handed to the controller. When `CAP_64AS=1`
+     high addresses pass (subject to alignment and overflow checks). Normal
+     `sm8150_ufs_backend_deinit` / `sm8150_ufs_root_deinit` lifecycle is
+     unchanged (state cleared, no DMA release); descriptor high-32-bit field
+     writes are unchanged.
    - Polled single-slot SCSI READ(10) (opcode 0x28) in up to 64-sector /
      256 KiB chunks (`PRDT_MAX_BYTES=0x40000`), explicit DMA flush before the
      doorbell, invalidate after completion, descriptor/UPIU response/OCS/
@@ -99,10 +128,17 @@ volume. It has three layers:
      durability flush (`ERR_FLUSH` propagation) and is rejected on read-only
      mounts.
    - `src/sm8150_ufs_xnu_glue.c` binds to pinned XNU symbols `ml_io_map`,
-     `delay`, `IOMallocContiguous` and `flush_dcache64` and exposes
-     `raphael_kernel_mount_root()` (read-write mount path),
+     `delay`, `IOMallocContiguous`, `IOFreeContiguous` and `flush_dcache64` and
+     exposes `raphael_kernel_mount_root()` (read-write mount path),
      `raphael_ufs_kernel_read_bytes()`, `raphael_ufs_kernel_write_bytes()` and
-     `raphael_ufs_kernel_flush()`.
+     `raphael_ufs_kernel_flush()`. Its `xnu_dma_alloc` releases via
+     `IOFreeContiguous(address, (uint64_t)size)` on every post-allocation
+     failure path and re-checks the `<4 GiB` last-byte bound explicitly even
+     though pinned XNU `IOMallocContiguous(..., &physical)` already computes
+     `physicalMask = 0xFFFFFFFF ^ (alignment - 1)`
+     (`iokit/Kernel/IOLib.cpp:873-877`); `xnu_dma_free` calls `IOFreeContiguous`
+     with the exact allocation `size` (pinned `iokit/IOKit/IOLib.h:254-260`,
+     `iokit/Kernel/IOLib.cpp:903-935`, `assert(size)` at `IOLib.cpp:915`).
    - Tree patches (managed by `tools/xnu-tree`, source staged by
      `kernel/setup/10-stage-hfs-source.py` from pinned `pins/xnu.toml [hfs]`
      `hfs-677.81.4`, never copied into this repository):
@@ -326,6 +362,12 @@ path+line citation (raw HTTP 200 verified at the pinned commit):
   root mount failure paths, window mapping, clock failure, init/mount errors,
   root byte reads/writes/sector cache/RMW/alignment/flush/bounds/transport
   errors and read-only/write mount rollback.
+- `tests/test_ufs_dma_cleanup.py` (T-M2-20): glue `IOFreeContiguous`/`dma_free`
+  source contract assertions and C source mutation compile+run checks
+  (`CAP_64AS` guard removal, `> UINT32_MAX` off-by-one, missing `dma_free` on
+  the alignment/overflow failure branch), each requiring clean compilation
+  under `-std=c11 -Wall -Wextra -Werror -O2` and non-zero C test exit with
+  `FAIL:` output.
 - `tests/test_xnu_tree.py`: setup hook execution/order/failure/non-executable
   checks plus sync/export/verify determinism.
 - macOS kernel CI (`kernel.yml`) compiles all module sources with `-mkernel`,
@@ -334,7 +376,8 @@ path+line citation (raw HTTP 200 verified at the pinned commit):
 - Architecture references: `osfmk/arm64/machine_routines.c:1788-1794`
   (`ml_io_map`), `osfmk/kern/clock.c:1632-1636` (`delay`),
   `iokit/IOKit/IOLib.h:243-252` / `iokit/Kernel/IOLib.cpp:851-902`
-  (`IOMallocContiguous`), `osfmk/arm/caches_internal.h:43` /
+  (`IOMallocContiguous`), `iokit/IOKit/IOLib.h:254-260` /
+  `iokit/Kernel/IOLib.cpp:903-935` (`IOFreeContiguous`), `osfmk/arm/caches_internal.h:43` /
   `osfmk/arm64/caches_asm.s:440-447` (`flush_dcache64`),
   `bsd/kern/bsd_init.c` root mount/root-auth path, `bsd/vfs/vfs_subr.c`
   `vfs_mountroot()` and `bsd/sys/mount.h` `vfs_fsadd()` ABI.

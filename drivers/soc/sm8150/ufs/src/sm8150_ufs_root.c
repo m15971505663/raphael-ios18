@@ -152,6 +152,7 @@ static int root_mount_internal(const struct sm8150_ufs_root_ops *ops,
     root_reset_state();
     if (ops == NULL || ops->map_mmio == NULL || ops->delay_us == NULL ||
         ops->reset_core == NULL || ops->dma_alloc == NULL ||
+        ops->dma_free == NULL ||
         ops->dma_flush == NULL || ops->dma_invalidate == NULL ||
         ops->ctrl_read == NULL || ops->ctrl_write == NULL ||
         ops->phy_read == NULL || ops->phy_write == NULL ||
@@ -179,6 +180,7 @@ static int root_mount_internal(const struct sm8150_ufs_root_ops *ops,
     root_state.hw.reset_core = ops->reset_core;
     root_state.hw.power_on = NULL;
     root_state.hw.dma_alloc = ops->dma_alloc;
+    root_state.hw.dma_free = ops->dma_free;
     root_state.hw.dma_flush = ops->dma_flush;
     root_state.hw.dma_invalidate = ops->dma_invalidate;
     root_state.hw.ctrl_read = ops->ctrl_read;

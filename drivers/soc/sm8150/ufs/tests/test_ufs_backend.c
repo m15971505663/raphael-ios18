@@ -25,9 +25,9 @@
 static uint32_t mock_controller[SM8150_UFS_CONTROLLER_SIZE / 4u];
 static uint32_t mock_phy[SM8150_UFS_PHY_SIZE / 4u];
 static uint8_t mock_dma[SM8150_UFS_DMA_SIZE] __attribute__((aligned(4096)));
-static const uint64_t mock_dma_pa = 0x10000000ull;
 
 struct mock_state {
+    uint64_t dma_pa;
     int reset_asserts;
     int reset_deasserts;
     int reset_fail;
@@ -38,7 +38,12 @@ struct mock_state {
     int power_result;
     int dma_alloc_calls;
     int dma_alloc_fail;
+    int dma_null_va;
     int dma_misalign;
+    size_t dma_alloc_size;
+    int dma_free_calls;
+    size_t dma_free_size;
+    void *dma_free_last_va;
     int dma_flush_calls;
     int dma_invalidate_calls;
     int dma_flush_fail;
@@ -128,12 +133,24 @@ static int mock_dma_alloc(void *ctx, size_t size, void **va, uint64_t *pa)
     struct mock_state *m = (struct mock_state *)ctx;
 
     m->dma_alloc_calls++;
+    m->dma_alloc_size = size;
     if (m->dma_alloc_fail || size > sizeof(mock_dma)) {
         return 1;
     }
-    *va = m->dma_misalign ? (void *)(mock_dma + 1) : (void *)mock_dma;
-    *pa = m->dma_misalign ? (mock_dma_pa + 1u) : mock_dma_pa;
+    *va = m->dma_null_va ? NULL :
+          (m->dma_misalign ? (void *)(mock_dma + 1) : (void *)mock_dma);
+    *pa = m->dma_misalign ? (m->dma_pa + 1u) : m->dma_pa;
     return 0;
+}
+
+static void mock_dma_free(void *ctx, void *va, size_t size)
+{
+    struct mock_state *m = (struct mock_state *)ctx;
+
+    m->dma_free_calls++;
+    m->dma_free_size = size;
+    m->dma_free_last_va = va;
+    /* mock_dma is a static array: record only, never call free(). */
 }
 
 static int mock_dma_flush(void *ctx, uint64_t pa, size_t size)
@@ -141,9 +158,9 @@ static int mock_dma_flush(void *ctx, uint64_t pa, size_t size)
     struct mock_state *m = (struct mock_state *)ctx;
 
     m->dma_flush_calls++;
-    if (m->dma_flush_fail || pa < mock_dma_pa ||
-        pa - mock_dma_pa > sizeof(mock_dma) ||
-        size > sizeof(mock_dma) - (size_t)(pa - mock_dma_pa)) {
+    if (m->dma_flush_fail || pa < m->dma_pa ||
+        pa - m->dma_pa > sizeof(mock_dma) ||
+        size > sizeof(mock_dma) - (size_t)(pa - m->dma_pa)) {
         return 1;
     }
     return 0;
@@ -154,9 +171,9 @@ static int mock_dma_invalidate(void *ctx, uint64_t pa, size_t size)
     struct mock_state *m = (struct mock_state *)ctx;
 
     m->dma_invalidate_calls++;
-    if (m->dma_invalidate_fail || pa < mock_dma_pa ||
-        pa - mock_dma_pa > sizeof(mock_dma) ||
-        size > sizeof(mock_dma) - (size_t)(pa - mock_dma_pa)) {
+    if (m->dma_invalidate_fail || pa < m->dma_pa ||
+        pa - m->dma_pa > sizeof(mock_dma) ||
+        size > sizeof(mock_dma) - (size_t)(pa - m->dma_pa)) {
         return 1;
     }
     return 0;
@@ -345,6 +362,7 @@ static void setup_mock(void)
     memset(mock_controller, 0, sizeof(mock_controller));
     memset(mock_phy, 0, sizeof(mock_phy));
     memset(mock_dma, 0, sizeof(mock_dma));
+    mock.dma_pa = 0x10000000ull;
     mock.hcs_value = SM8150_UFS_BIT_DEVICE_PRESENT |
                      SM8150_UFS_BIT_UTRL_READY |
                      SM8150_UFS_BIT_UTMRL_READY |
@@ -370,6 +388,7 @@ static void setup_hw(struct sm8150_ufs_backend_hw *hw)
     hw->reset_core = mock_reset;
     hw->power_on = NULL;
     hw->dma_alloc = mock_dma_alloc;
+    hw->dma_free = mock_dma_free;
     hw->dma_flush = mock_dma_flush;
     hw->dma_invalidate = mock_dma_invalidate;
     hw->ctrl_read = mock_ctrl_read;
@@ -506,10 +525,10 @@ static void test_init_sequence_and_registers(void)
     check(mock_controller[SM8150_UFS_REG_IE / 4u] == 0u,
           "polled path must disable interrupt enable");
     check(mock_controller[SM8150_UFS_REG_UTRLBA / 4u] ==
-                  (uint32_t)(mock_dma_pa & 0xffffffffu) &&
+                  (uint32_t)(mock.dma_pa & 0xffffffffu) &&
               mock_controller[SM8150_UFS_REG_UTRLBA_H / 4u] == 0u &&
               mock_controller[SM8150_UFS_REG_UTMRLBA / 4u] ==
-                  (uint32_t)((mock_dma_pa + SM8150_UFS_DMA_UTMRL_OFFSET) &
+                  (uint32_t)((mock.dma_pa + SM8150_UFS_DMA_UTMRL_OFFSET) &
                              0xffffffffu) &&
               mock_controller[SM8150_UFS_REG_UTMRLRSR / 4u] == 1u &&
               mock_controller[SM8150_UFS_REG_UTRLRSR / 4u] == 1u,
@@ -560,6 +579,12 @@ static void test_init_failures(void)
               SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT,
           "missing dma_alloc must be rejected");
     bad = hw;
+    bad.dma_free = NULL;
+    check(sm8150_ufs_backend_init(&state, &bad) ==
+              SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT &&
+              mock.dma_alloc_calls == 0 && mock.dma_free_calls == 0,
+          "missing dma_free must be rejected before any DMA allocation");
+    bad = hw;
     bad.controller_size = SM8150_UFS_CONTROLLER_SIZE - 4u;
     check(sm8150_ufs_backend_init(&state, &bad) ==
               SM8150_UFS_BACKEND_ERR_INVALID_ARGUMENT,
@@ -583,13 +608,22 @@ static void test_init_failures(void)
     setup_mock();
     mock.dma_alloc_fail = 1;
     check(sm8150_ufs_backend_init(&state, &hw) ==
-              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u,
-          "DMA allocation failure must propagate as DMA");
+              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u &&
+              mock.dma_free_calls == 0,
+          "DMA allocation failure must propagate as DMA without dma_free");
+    setup_mock();
+    mock.dma_null_va = 1;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u &&
+              mock.dma_free_calls == 0,
+          "NULL DMA va from dma_alloc must be rejected without dma_free");
     setup_mock();
     mock.dma_misalign = 1;
     check(sm8150_ufs_backend_init(&state, &hw) ==
-              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u,
-          "misaligned DMA allocation must be rejected");
+              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "misaligned DMA allocation must be rejected and freed once");
     setup_mock();
     mock.phy_write_fail = 1;
     check(sm8150_ufs_backend_init(&state, &hw) ==
@@ -1099,11 +1133,165 @@ static void test_write_paths_and_mutations(void)
           "deinit must clear initialized/writable state");
 }
 
+static void test_dma_guard_and_free_cleanup(void)
+{
+    struct sm8150_ufs_backend_state state;
+    struct sm8150_ufs_backend_hw hw;
+    uint8_t sector[SM8150_UFS_SECTOR_SIZE];
+    uint8_t *utrd = mock_dma + SM8150_UFS_DMA_UTRL_OFFSET;
+    uint8_t *prdt = mock_dma + SM8150_UFS_DMA_UCD_OFFSET +
+                    SM8150_UFS_UCD_PRDT_OFFSET;
+    const uint32_t caps = (7u << 16) | 0x1fu;
+
+    /* CAP_64AS=0: entire allocation above 4 GiB rejected before DMA base
+     * registers are programmed or DMA flushed, and freed exactly once. */
+    setup_mock();
+    setup_hw(&hw);
+    mock.dma_pa = 0x100000000ull;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA &&
+              state.initialized == 0u && state.dma_va == NULL &&
+              state.dma_pa == 0u &&
+              mock.dma_alloc_calls == 1 &&
+              mock.dma_alloc_size == SM8150_UFS_DMA_SIZE &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE &&
+              mock.dma_free_last_va == (void *)mock_dma &&
+              mock.dma_flush_calls == 0 &&
+              mock_controller[SM8150_UFS_REG_UTRLBA / 4u] == 0u &&
+              mock_controller[SM8150_UFS_REG_UTRLBA_H / 4u] == 0u &&
+              mock_controller[SM8150_UFS_REG_UTMRLBA / 4u] == 0u &&
+              mock_controller[SM8150_UFS_REG_UTMRLBA_H / 4u] == 0u,
+          "CAP_64AS=0 high address >=4GiB must fail ERR_DMA, free once with alloc size, and not program UTRL/UTMRL base registers");
+
+    /* Exact last byte 0xFFFFFFFF (0xFFFBE000 + 0x42000 - 1) is safe. */
+    setup_mock();
+    setup_hw(&hw);
+    mock.dma_pa = 0x100000000ull - (uint64_t)SM8150_UFS_DMA_SIZE;
+    check(sm8150_ufs_backend_init(&state, &hw) == SM8150_UFS_BACKEND_OK &&
+              state.initialized == 1u && mock.dma_free_calls == 0 &&
+              state.dma_pa == 0xfffbe000ull &&
+              mock_controller[SM8150_UFS_REG_UTRLBA / 4u] == 0xfffbe000u &&
+              mock_controller[SM8150_UFS_REG_UTRLBA_H / 4u] == 0u &&
+              mock_controller[SM8150_UFS_REG_UTMRLBA_H / 4u] == 0u,
+          "CAP_64AS=0 block ending exactly at 0xFFFFFFFF must succeed without free");
+    sm8150_ufs_backend_deinit(&state);
+    check(mock.dma_free_calls == 0 && state.initialized == 0u,
+          "normal deinit must not call dma_free or re-free a successful DMA block");
+
+    /* First byte still <4G but last byte 0x100000000 (crosses 4G). */
+    setup_mock();
+    setup_hw(&hw);
+    mock.dma_pa = 0x100000000ull - (uint64_t)SM8150_UFS_DMA_SIZE + 1u;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "CAP_64AS=0 block crossing 4G at last byte 0x100000000 must fail and free once");
+
+    /* Aligned cross-4G bases where UCD/bounce aliases into low 4G. */
+    setup_mock();
+    setup_hw(&hw);
+    mock.dma_pa = 0x100000000ull - (uint64_t)SM8150_UFS_DMA_SIZE + 0x400u;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "CAP_64AS=0 aligned block ending at 0x1000003FF must fail and free once");
+    setup_mock();
+    setup_hw(&hw);
+    mock.dma_pa = 0xfffff000ull;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "CAP_64AS=0 block at 0xFFFFF000 crossing 4G in UCD/bounce must fail and free once");
+
+    /* uint64_t addition overflow neighborhood must not wrap into low 4G. */
+    setup_mock();
+    setup_hw(&hw);
+    mock.dma_pa = UINT64_MAX - (uint64_t)SM8150_UFS_DMA_SIZE + 1u;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE &&
+              mock.dma_free_last_va == (void *)mock_dma,
+          "CAP_64AS=0 UINT64_MAX overflow neighborhood must fail ERR_DMA and free once without wrapping");
+    setup_mock();
+    mock_controller[SM8150_UFS_REG_CAPABILITIES / 4u] =
+        caps | SM8150_UFS_CAP_64_ADDRESSING;
+    setup_hw(&hw);
+    mock.dma_pa = UINT64_MAX - (uint64_t)SM8150_UFS_DMA_SIZE + 1u;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "CAP_64AS=1 uint64_t overflow must still fail ERR_DMA and free once");
+
+    /* CAP_64AS=1 allows high physical addresses and writes full 64-bit fields. */
+    setup_mock();
+    mock_controller[SM8150_UFS_REG_CAPABILITIES / 4u] =
+        caps | SM8150_UFS_CAP_64_ADDRESSING;
+    setup_hw(&hw);
+    mock.dma_pa = 0x100000000ull;
+    check(sm8150_ufs_backend_init(&state, &hw) == SM8150_UFS_BACKEND_OK &&
+              state.initialized == 1u && mock.dma_free_calls == 0 &&
+              mock_controller[SM8150_UFS_REG_UTRLBA / 4u] == 0u &&
+              mock_controller[SM8150_UFS_REG_UTRLBA_H / 4u] == 1u &&
+              mock_controller[SM8150_UFS_REG_UTMRLBA_H / 4u] == 1u,
+          "CAP_64AS=1 high address >=4GiB must succeed with high base words and no free");
+    check(sm8150_ufs_backend_read_sectors(&state, 0u, 1u, sector,
+                                          sizeof(sector)) ==
+              SM8150_UFS_BACKEND_OK &&
+              get_le32(utrd + 16u) == 0x1000u && get_le32(utrd + 20u) == 1u &&
+              get_le32(prdt) == 0x2000u && get_le32(prdt + 4u) == 1u,
+          "CAP_64AS=1 high address must write 64-bit UCD and PRDT bounce addresses");
+
+    /* Post-allocation failures release exactly once and never double-free. */
+    setup_mock();
+    setup_hw(&hw);
+    mock.dma_flush_fail = 1;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_DMA && state.initialized == 0u &&
+              state.dma_va == NULL && mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE &&
+              mock.dma_free_last_va == (void *)mock_dma,
+          "initial dma_flush failure must free the allocation exactly once");
+    sm8150_ufs_backend_deinit(&state);
+    check(mock.dma_free_calls == 1,
+          "deinit after failed init must not double-free DMA");
+
+    setup_mock();
+    mock.hce_stuck_off = 1;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_CONTROLLER && state.initialized == 0u &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "post-DMA HCE enable failure must free once");
+
+    setup_mock();
+    mock.uic_no_complete = 1;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_TIMEOUT && state.initialized == 0u &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "post-DMA UIC link startup failure must free once");
+
+    setup_mock();
+    mock.utrlba_readback_bad = 1;
+    check(sm8150_ufs_backend_init(&state, &hw) ==
+              SM8150_UFS_BACKEND_ERR_CONTROLLER && state.initialized == 0u &&
+              mock.dma_free_calls == 1 &&
+              mock.dma_free_size == SM8150_UFS_DMA_SIZE,
+          "post-DMA make-operational failure must free once");
+}
+
 int main(void)
 {
     test_constants_and_tables();
     test_init_sequence_and_registers();
     test_init_failures();
+    test_dma_guard_and_free_cleanup();
     test_reads_and_write_lock();
     test_read_error_paths();
     test_write_paths_and_mutations();

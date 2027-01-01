@@ -9,7 +9,11 @@
  *   - delay(usec): osfmk/kern/clock.c:1632-1636, osfmk/kern/clock.h:337.
  *   - IOMallocContiguous(size, alignment, &phys): iokit/IOKit/IOLib.h:243-252,
  *     iokit/Kernel/IOLib.cpp:851-902 (exported in config/IOKit.exports:46);
- *     IOLibInit() runs before bsd_init.
+ *     IOLibInit() runs before bsd_init. physicalMask when phys != NULL:
+ *     iokit/Kernel/IOLib.cpp:873-877.
+ *   - IOFreeContiguous(address, size): iokit/IOKit/IOLib.h:254-260,
+ *     iokit/Kernel/IOLib.cpp:903-935 (assert(size) at :915; size must match
+ *     the IOMallocContiguous allocation size).
  *   - flush_dcache64(addr, len, phys): osfmk/arm/caches_internal.h:43,
  *     osfmk/arm64/caches_asm.s:440-447 (clean+invalidate D-cache to PoC).
  * This file is compiled in macOS kernel CI (-mkernel arm64e); host tests
@@ -27,6 +31,7 @@ extern uint64_t ml_io_map(uint64_t phys_addr, uint64_t size);
 extern void delay(int usec);
 extern void *IOMallocContiguous(uint64_t size, uint64_t alignment,
                                 uint64_t *physical_address);
+extern void IOFreeContiguous(void *address, uint64_t size);
 extern void flush_dcache64(uint64_t addr, unsigned count, int phys);
 extern int raphael_xnu_mount_hfs_root(uint64_t lba_start, uint64_t lba_end,
                                       uint32_t sector_size, int read_only);
@@ -116,6 +121,18 @@ static int xnu_dma_alloc(void *ctx, size_t size, void **va, uint64_t *pa)
     if (address == NULL || physical == 0u ||
         ((uintptr_t)address & (SM8150_UFS_UTRL_ALIGN - 1u)) != 0u ||
         (physical & (SM8150_UFS_UTRL_ALIGN - 1u)) != 0u) {
+        if (address != NULL) {
+            IOFreeContiguous(address, (uint64_t)size);
+        }
+        return 1;
+    }
+    /* IOMallocContiguous(&physical) uses physicalMask = 0xFFFFFFFF ^ alignMask
+     * (pinned XNU iokit/Kernel/IOLib.cpp:873-877); keep an explicit <4 GiB
+     * last-byte bound check so the UFS contract does not silently depend on
+     * it. size == 0 was rejected above so size - 1 cannot underflow. */
+    if (physical > 0xffffffffu || size == 0u ||
+        (uint64_t)size - 1u > 0xffffffffu - physical) {
+        IOFreeContiguous(address, (uint64_t)size);
         return 1;
     }
     bytes = (uint8_t *)address;
@@ -125,6 +142,15 @@ static int xnu_dma_alloc(void *ctx, size_t size, void **va, uint64_t *pa)
     *va = address;
     *pa = physical;
     return 0;
+}
+
+static void xnu_dma_free(void *ctx, void *va, size_t size)
+{
+    (void)ctx;
+    if (va == NULL || size == 0u) {
+        return;
+    }
+    IOFreeContiguous(va, (uint64_t)size);
 }
 
 static int xnu_dma_sync(void *ctx, uint64_t pa, size_t size)
@@ -214,6 +240,7 @@ int raphael_kernel_mount_root(void)
     ops.delay_us = xnu_delay_us;
     ops.reset_core = xnu_reset_core;
     ops.dma_alloc = xnu_dma_alloc;
+    ops.dma_free = xnu_dma_free;
     ops.dma_flush = xnu_dma_sync;
     ops.dma_invalidate = xnu_dma_sync;
     ops.ctrl_read = xnu_ctrl_read;
