@@ -6,19 +6,20 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/bsd/kern/subr_log.c b/bsd/kern/subr_log.c
-index cb7cd1c590a677f3ff14ea0f6002f10b6ae0eb33..c4fe44132e0bd7d4b3b20dc31648d437f5fbf68c 100644
+index cb7cd1c590a677f3ff14ea0f6002f10b6ae0eb33..687f4a352454a00a5818409311cce34a3bb0fa8b 100644
 --- a/bsd/kern/subr_log.c
 +++ b/bsd/kern/subr_log.c
-@@ -498,6 +498,8 @@ oslogioctl(__unused dev_t dev, u_long com, caddr_t data, __unused int flag, __un
+@@ -498,6 +498,9 @@ oslogioctl(__unused dev_t dev, u_long com, caddr_t data, __unused int flag, __un
  	return 0;
  }
  
 +extern void raphael_post_step(int code, unsigned int val8);
++volatile unsigned int raphael_fh_phase = 0;
 +
  __startup_func
  static void
  oslog_init_firehose(void)
-@@ -519,14 +521,20 @@ oslog_init_firehose(void)
+@@ -519,14 +522,36 @@ oslog_init_firehose(void)
  		__firehose_num_kernel_io_pages = FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES;
  	}
  	vm_size_t size = __firehose_buffer_kernel_chunk_count * FIREHOSE_CHUNK_SIZE;
@@ -36,9 +37,25 @@ index cb7cd1c590a677f3ff14ea0f6002f10b6ae0eb33..c4fe44132e0bd7d4b3b20dc31648d437
  
  	kernel_firehose_addr += PAGE_SIZE;
 +	raphael_post_step(29, (unsigned int)((kernel_firehose_addr >> 24) & 0xffu));
++	raphael_fh_phase = 1u;
++	*(volatile uint32_t *)(kernel_firehose_addr + 0x108u) = 0x133ed02u;
++	{
++		uint32_t raphael_rb1 = *(volatile uint32_t *)(kernel_firehose_addr + 0x108u);
++		raphael_fh_phase = 0u;
++		raphael_post_step(30, (unsigned int)(raphael_rb1 & 0xffu));
++	}
++	raphael_fh_phase = 2u;
++	*(volatile uint32_t *)(kernel_firehose_addr + (vm_offset_t)size - 0x1000u) = 0x112233a5u;
++	{
++		uint32_t raphael_rb2 = *(volatile uint32_t *)(kernel_firehose_addr + (vm_offset_t)size - 0x1000u);
++		raphael_fh_phase = 0u;
++		raphael_post_step(31, (unsigned int)(raphael_rb2 & 0xffu));
++	}
  	/* register buffer with firehose */
++	raphael_fh_phase = 3u;
  	kernel_firehose_addr = (vm_offset_t)__firehose_buffer_create((size_t *) &size);
-+	raphael_post_step(30, (unsigned int)((kernel_firehose_addr >> 24) & 0xffu));
++	raphael_fh_phase = 0u;
++	raphael_post_step(32, (unsigned int)((kernel_firehose_addr >> 24) & 0xffu));
  
  	printf("Firehose configured: %u chunks, %u io pages\n",
  	    __firehose_buffer_kernel_chunk_count, __firehose_num_kernel_io_pages);
@@ -412,6 +429,82 @@ index f90d904e408de5d165b9c9a592d22ebc66347e25..4d89c28fbc802a36e97f39d3a8c3fb43
  	} while (kr == KERN_RESOURCE_SHORTAGE || kr == KERN_ABORTED);
  
  #if XNU_MONITOR
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index ede65316abda565be180a9ff8ac4116e8812c560..4ac96fe74f7be96ba0f0bcb9156a92a0f0650756 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -568,9 +568,16 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+ 	    state->pc, state->cpsr, state->esr, state->far);
+ }
+ 
++extern void raphael_post_step(int code, unsigned int val8);
++
+ void
+ sleh_synchronous_sp1(arm_context_t *context, uint64_t esr, vm_offset_t far __unused)
+ {
++	{
++		static volatile int raphael_sp1_hold = 1;
++		raphael_post_step(4, (unsigned int)(ESR_EC(esr) & 0xffu));
++		while (raphael_sp1_hold) { __asm__ volatile("wfe"); }
++	}
+ 	esr_exception_class_t  class = ESR_EC(esr);
+ 	arm_saved_state_t    * state = &context->ss;
+ 
+@@ -670,6 +677,17 @@ is_platform_error(uint64_t esr)
+ void
+ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
+ {
++	{
++		esr_exception_class_t rclass = ESR_EC(esr);
++		static volatile int raphael_sleh_hold = 1;
++		if (rclass == ESR_EC_DABORT_EL1 || rclass == ESR_EC_DABORT_EL0) {
++			extern volatile unsigned int raphael_fh_phase;
++			raphael_post_step((int)(5u + (raphael_fh_phase & 3u)), (unsigned int)((far >> 24) & 0xffu));
++		} else {
++			raphael_post_step(3, (unsigned int)((unsigned int)rclass & 0xffu));
++		}
++		while (raphael_sleh_hold) { __asm__ volatile("wfe"); }
++	}
+ 	esr_exception_class_t  class   = ESR_EC(esr);
+ 	arm_saved_state_t    * state   = &context->ss;
+ 	thread_t               thread  = current_thread();
+@@ -2481,6 +2499,11 @@ sleh_fiq(arm_saved_state_t *state)
+ void
+ sleh_serror(arm_context_t *context, uint64_t esr, vm_offset_t far)
+ {
++	{
++		static volatile int raphael_serr_hold = 1;
++		raphael_post_step(2, (unsigned int)(esr & 0xffu));
++		while (raphael_serr_hold) { __asm__ volatile("wfe"); }
++	}
+ 	task_vtimer_check(current_thread());
+ 
+ 	KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_EXCP_SERR_ARM, 0) | DBG_FUNC_START,
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index 8306ea4179c7cce887dd05289e94155c3b2a3e73..d83da6474104c62563f6d863387959fd5df4c627 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1178,6 +1178,8 @@ panic_with_thread_context(unsigned int reason, void *ctx, uint64_t debugger_opti
+ }
+ #endif /* defined (__x86_64__) */
+ 
++extern void raphael_post_step(int code, unsigned int val8);
++
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wmissing-noreturn"
+ void
+@@ -1185,6 +1187,11 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+     uint64_t panic_options_mask, void *panic_data_ptr, unsigned long panic_caller, const char *panic_initiator)
+ {
+ #pragma clang diagnostic pop
++	{
++		static volatile int raphael_panic_hold = 1;
++		raphael_post_step(1, panic_format_str ? (unsigned int)(unsigned char)panic_format_str[0] : 0xffu);
++		while (raphael_panic_hold) { __asm__ volatile("wfe"); }
++	}
+ 
+ #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
+ 	read_lbr();
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
 index 3532d158441221e151309c931d653f6194db3d27..58564163858519f380960756c9702c6453f54371 100644
 --- a/osfmk/kern/startup.c
