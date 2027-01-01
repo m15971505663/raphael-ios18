@@ -64,6 +64,7 @@ IMAGE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*\.img$")
 MANIFEST_NAME = "boot-manifest.json"
 BOOT_VERSION_PROPERTY = "raphael-boot-version"
 KERNEL_SHA256_PROPERTY = "raphael-kernel-sha256"
+RANDOM_SEED_PROPERTY = "random-seed"
 
 # Canonical payload layout inside the ramdisk tar.  The file names are
 # logical roles: they never include caller paths so output stays deterministic.
@@ -338,18 +339,37 @@ def _validate_adt_input(adt_bytes: bytes, board: BoardInfo) -> dict:
 
 
 def inject_boot_metadata(adt_bytes: bytes, version: str, kernel_sha256: str) -> bytes:
-    """Stamp boot version/kernel sha256 into /chosen for the userland marker."""
+    """Stamp boot version/kernel sha256 and random-seed into /chosen.
+
+    /chosen/random-seed satisfies XNU PE_get_random_seed (pexpert/gen/pe_gen.c:175-213),
+    which panics when the property is missing, NULL, zero-length or all-zero, and
+    bootseed_init_bootloader (osfmk/prng/prng_random.c:117-131), which requires
+    SEED_SIZE=64 bytes or panics. XNU zeroes the RAM property in place after reading.
+
+    The seed is a deterministic SHA-512 derivation from domain tag, version and
+    kernel sha256 for reproducible RAM/debug boot. It is NOT a hardware TRNG
+    entropy source; production-grade cryptographic entropy remains an open item.
+    """
     if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
         raise BootBuildError(f"invalid boot metadata version: {version!r}")
     if not isinstance(kernel_sha256, str) or not SHA256_RE.fullmatch(kernel_sha256):
         raise BootBuildError("invalid boot metadata kernel sha256")
     try:
-        return ADTLIB.set_chosen_properties(
+        stamped = ADTLIB.set_chosen_properties(
             adt_bytes,
             {
                 BOOT_VERSION_PROPERTY: version,
                 KERNEL_SHA256_PROPERTY: kernel_sha256,
             },
+        )
+        seed = hashlib.sha512(
+            b"raphael-xnu-random-seed-v1\x00"
+            + version.encode("ascii")
+            + bytes.fromhex(kernel_sha256)
+        ).digest()
+        assert len(seed) == 64 and seed != b"\0" * 64
+        return ADTLIB.set_chosen_binary_properties(
+            stamped, {RANDOM_SEED_PROPERTY: seed}
         )
     except ADTLIB.AdtError as exc:
         raise BootBuildError(f"boot metadata injection failed: {exc}") from exc
