@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2027-01-01（基线含 2026-12-31）
-> 阶段：**M0 已验收；M1 Gate 未通过（已跨过 `arm_vm_init` 与早期 `kprintf` 进入 `raphael_kernel_bringup` 后 bootstrap，`T-M1-48` 正式 `core/0008` kprintf 缓存回放补丁已合入并 push，`T-M1-49` exp16 集成验证中）；M2 主机侧任务完成但 M2 Gate 未通过**。
+> 阶段：**M0 已验收；M1 Gate 未通过（正式 `core/0008` 已在 L5 跑通 `arm_init` 与整个 `raphael_kernel_bringup` 至 `XNU_READY`，卡点收敛在 bringup 返回后至 `bsd_init` `net_init_run()` 之间，`T-M1-50` exp17 插桩中）；M2 主机侧任务完成但 M2 Gate 未通过**。
 
 本页只保留一屏当前状态与行动入口。任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（由 `tools/tasks generate` 生成，卡片在 `docs/tasks/`）；完整历史状态与变更记录原样归档在 [`docs/archive/status-2026-12.md`](archive/status-2026-12.md)。
 
@@ -15,7 +15,7 @@
    - 自动回 fastboot 调试镜像 L5 已验证（仅自动回 fastboot 项通过，M1 Gate 仍未通过）：`artifacts/m1-guard-debug/boot-debug-guard-run1/boot-raphael-debug-device-0.1.0.img`（5,730,304 B，sha256 `ae230e6c91e4538aefb93580f3014d16966cffb3d4fc7761db523fbcf55b8fc2`）。跳 XNU 前武装 PON `bootloader` spare 与 30s 硬件看门狗，`daily` 默认链 sha256 不变；2027-01-01 经 `queue-run` 实测蓝屏卡死后约 `t=61.6s` 自动回 fastboot（无需按键，`调试记录/2027-01-01-guard-l5-fastboot-return/`），内核仍停在 `arm_init` 蓝标后（0 UDP）。
    - 未用参考/回退镜像 `m1-ram-align`：`artifacts/m1-ram-align/boot-daily-run1/`（5,718,016 B，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`）。
 3. **蓝标后卡点已定位并修复根因（2027-01-01 夜间自动 5 轮）**：`boot/adt` 从 D22AP 模板生成的 kernel.adt 保留 90 个 Apple placeholder 属性（32 位 length 的 bit31 标志；根属性 `regulatory-model-number` 长度 `0x80000011`），XNU `SecureDT`（`pexpert/gen/device_tree.c`）按原始 length 做边界检查越出 `DTEnd` 在 console 前 panic（屏幕保持蓝屏到看门狗复位）。修复 `ad7c515`（cherry-pick 自 `15c9e33`，`boot/adt/adtlib.py` 清 bit31 保留值与长度 + 回归测试），真机验证 `pe_identify_machine()` 与 `PE_init_platform(FALSE)` 全流程通过；新卡点收敛到 `configure_misc_apple_regs(true)` 之后 → `ml_parse_cpu_topology()` 返回之前，下一步细分该函数。
-4. **已跨过早期 `kprintf` 进入 bringup 后 bootstrap（`T-M1-49` doing）**：`exp14`/`exp15` 实证卡点位于 OSLog 就绪（`STARTUP_SUB_OSLOG`）前的 `kprintf`/`os_log` 调用。`T-M1-48` 正式 `core/0008-defer-kprintf.patch`（OSLog 前缓存、就绪后回放）已合入并 push（`origin/main` `7100efc`）。`exp15` 因 bringup 提前关闭 30s 看门狗，后续卡死需人工按键；`T-M1-49` 在观测分支集成正式 `core/0008`（去实验守卫、保留 12 格低 VA 前段保护色带与 24 格色带）并在实验分支 `raphael_bringup.c` 保留看门狗，打包 `exp16-boot` 验证向 `kernel_bootstrap`/`bsd_init` 推进与 USB `0525:a4a1` / UDP 5140。M1 Gate 未通过。
+4. **正式 `core/0008` L5 跑通 bringup 至 `XNU_READY`，看门狗保留实现零按键自动回 fastboot（`T-M1-50` doing）**：`exp16-boot`（`T-M1-49`，观测分支 `c979dc5`）集成正式 `core/0008`（无实验守卫）并保留实验分支 30s 看门狗，job `rb-exp16fk-1798794183` 依次点亮 bringup 全部阶段色至 `XNU_READY`（`t≈7.7–7.9s`，证明 `arm_init` 与 bringup 全部完成并返回 0），随后在 `machine_startup`/`kernel_bootstrap`/`bsd_init` 窗口卡住，75s 内无 USB `0525:a4a1`、UDP 5140 为 0；`t=61.86s` 手机自动回 fastboot（零人工按键），post-state 确认 `fastboot: present`。下一步 `T-M1-50` 在 band 3（`y=2030..2310`）插 8 格 `ml_io_map` 色带细分 `kernel_bootstrap` 至 `net_init_run()`。M1 Gate 未通过。
 5. **预研卡全部收口**：`T-M1-PRE-04`（GICv3/timer）、`PRE-05`（PSCI/SMP）、`PRE-06`（UFS 上电）、`PRE-07`（`arm_vm_init` MMU 几何）、`PRE-08`（USB/UDP 日志）、`PRE-09`（`arm_vm_init` 后启动序列与 `cpus` 阶梯）均已验收合并入本地 `main` 并标 `done`。
 6. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
 
