@@ -6,10 +6,10 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498b6c67899 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..2478318484276f4ca4815b57fbb5baa192c5fc5c 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -217,6 +217,142 @@ extern int raphael_kernel_bringup(boot_args *args);
+@@ -217,6 +217,140 @@ extern int raphael_kernel_bringup(boot_args *args);
   */
  extern void raphael_early_stage_mark_xnu_entry(void);
  
@@ -85,17 +85,15 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
 +}
 +void __attribute__((used)) raphael_post_step(int code, unsigned int val8)
 +{
-+	static volatile uint32_t *ps_fb;
++	volatile uint32_t *fb;
 +	volatile uint32_t *row;
 +	uint32_t y, x, x0, x1;
 +	int i;
 +	if (code < 1 || code > 16) return;
-+	if (ps_fb == 0) {
-+		ps_fb = (volatile uint32_t *)ml_io_map(0x9c000000u, 0x9a4000u);
-+		if (ps_fb == 0) return;
-+	}
++	fb = (volatile uint32_t *)ml_io_map(0x9c000000u, 0x9a4000u);
++	if (fb == 0) return;
 +	for (y = 2005u; y < 2135u; y++) {
-+		row = ps_fb + y * 1080u;
++		row = fb + y * 1080u;
 +		for (x = 0u; x < 1080u; x++) {
 +			row[x] = 0x00000000u;
 +		}
@@ -104,14 +102,14 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
 +		x0 = (uint32_t)i * 67u + 8u;
 +		x1 = (uint32_t)i * 67u + 56u;
 +		for (y = 2020u; y < 2120u; y++) {
-+			row = ps_fb + y * 1080u;
++			row = fb + y * 1080u;
 +			for (x = x0; x < x1; x++) {
 +				row[x] = 0xffffffffu;
 +			}
 +		}
 +	}
 +	for (y = 2160u; y < 2330u; y++) {
-+		row = ps_fb + y * 1080u;
++		row = fb + y * 1080u;
 +		for (x = 0u; x < 1080u; x++) {
 +			row[x] = 0x00000000u;
 +		}
@@ -120,7 +118,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
 +		x0 = (uint32_t)i * 135u + 12u;
 +		x1 = (uint32_t)i * 135u + 122u;
 +		for (y = 2175u; y < 2315u; y++) {
-+			row = ps_fb + y * 1080u;
++			row = fb + y * 1080u;
 +			if (((val8 >> (unsigned int)i) & 1u) != 0u) {
 +				for (x = x0; x < x1; x++) {
 +					row[x] = 0xffffffffu;
@@ -137,8 +135,8 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
 +		uint64_t ctr, line_bytes, start, end, addr;
 +		__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
 +		line_bytes = 4ull << ((ctr >> 16) & 0xfull);
-+		start = (uint64_t)(uintptr_t)(ps_fb + 2005u * 1080u);
-+		end = (uint64_t)(uintptr_t)(ps_fb + 2330u * 1080u);
++		start = (uint64_t)(uintptr_t)(fb + 2005u * 1080u);
++		end = (uint64_t)(uintptr_t)(fb + 2330u * 1080u);
 +		for (addr = start & ~(line_bytes - 1ull); addr < end; addr += line_bytes) {
 +			__asm__ volatile("dc civac, %0" :: "r"(addr) : "memory");
 +		}
@@ -152,7 +150,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  /*
   * JOP rebasing
-@@ -386,8 +522,10 @@ arm_init(
+@@ -386,8 +520,10 @@ arm_init(
  	 * Best-effort: a framebuffer write failure is ignored.
  	 */
  	raphael_early_stage_mark_xnu_entry();
@@ -163,7 +161,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  	/* If kernel integrity is supported, use a constant copy of the boot args. */
  	const_boot_args = *args;
-@@ -398,6 +536,7 @@ arm_init(
+@@ -398,6 +534,7 @@ arm_init(
  #endif /* APPLEVIRTUALPLATFORM */
  
  	cpu_data_init(&BootCpuData);
@@ -171,7 +169,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  #if defined(HAS_APPLE_PAC)
  	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
  	BootCpuData.rop_key = ml_default_rop_pid();
-@@ -405,6 +544,7 @@ arm_init(
+@@ -405,6 +542,7 @@ arm_init(
  #endif /* defined(HAS_APPLE_PAC) */
  
  	PE_init_platform(FALSE, args); /* Get platform expert set up */
@@ -179,7 +177,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  #if __arm64__
  	configure_timer_apple_regs();
-@@ -413,6 +553,7 @@ arm_init(
+@@ -413,6 +551,7 @@ arm_init(
  
  	configure_misc_apple_boot_args();
  	configure_misc_apple_regs(true);
@@ -187,7 +185,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  #if (DEVELOPMENT || DEBUG)
  	unsigned long const *platform_stall_ptr = NULL;
-@@ -471,7 +612,9 @@ arm_init(
+@@ -471,7 +610,9 @@ arm_init(
  	}
  #endif
  
@@ -197,7 +195,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  
  	master_cpu = ml_get_boot_cpu_number();
-@@ -488,8 +631,10 @@ arm_init(
+@@ -488,8 +629,10 @@ arm_init(
  	CpuDataEntries[master_cpu].cpu_data_paddr = (void *)((uintptr_t)(args->physBase)
  	    + ((uintptr_t)&BootCpuData
  	    - (uintptr_t)(args->virtBase)));
@@ -208,7 +206,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  	thread->machine.CpuDatap = &BootCpuData;
  	thread->machine.pcpu_data_base_and_cpu_number =
  	    ml_make_pcpu_base_and_cpu_number(0, BootCpuData.cpu_number);
-@@ -503,20 +648,26 @@ arm_init(
+@@ -503,20 +646,26 @@ arm_init(
  	 */
  	thread->machine.preemption_count = 0;
  	cpu_bootstrap();
@@ -235,7 +233,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
  		xmaxmem = (uint64_t) maxmem * (1024 * 1024);
-@@ -593,9 +744,11 @@ arm_init(
+@@ -593,9 +742,11 @@ arm_init(
  	} else {
  		gDramSize = *dram_size;
  	}
@@ -248,7 +246,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  	if (debug_boot_arg) {
  		patch_low_glo();
-@@ -610,7 +763,10 @@ arm_init(
+@@ -610,7 +761,10 @@ arm_init(
  	/* Setup debugging output. */
  	const unsigned int serial_exists = serial_init();
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
@@ -259,7 +257,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
-@@ -651,9 +807,11 @@ arm_init(
+@@ -651,9 +805,11 @@ arm_init(
  		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
  	}
  	PE_create_console();
@@ -271,7 +269,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  
  #if __arm64__
  #if DEBUG
-@@ -712,6 +870,7 @@ arm_init(
+@@ -712,6 +868,7 @@ arm_init(
  	 * timebase and console setup are available and before kernel_bootstrap().
  	 * A failure is fatal and never silently ignored.
  	 */
@@ -279,93 +277,32 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..d2685b5bd943b27d3ebd70b91f673498
  	int bringup_status = raphael_kernel_bringup(args);
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
-diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
-index f90d904e408de5d165b9c9a592d22ebc66347e25..4d89c28fbc802a36e97f39d3a8c3fb43606dea08 100644
---- a/osfmk/arm/pmap/pmap.c
-+++ b/osfmk/arm/pmap/pmap.c
-@@ -3605,6 +3605,10 @@ pmap_tt1_deallocate(
- 	pmap_tt_ledger_debit(pmap, size);
- }
- 
-+extern unsigned int raphael_dbg_iter;
-+extern unsigned int raphael_dbg_steal_active;
-+extern void raphael_post_step(int code, unsigned int val8);
-+
- MARK_AS_PMAP_TEXT static kern_return_t
- pmap_tt_allocate(
- 	pmap_t pmap,
-@@ -3637,6 +3641,9 @@ pmap_tt_allocate(
- 
- 		const unsigned int alloc_flags =
- 		    (options & PMAP_TT_ALLOCATE_NOWAIT) ? PMAP_PAGES_ALLOCATE_NOWAIT : 0;
-+		if (raphael_dbg_steal_active) {
-+			raphael_post_step(9, (unsigned int)((raphael_dbg_iter >> 2) & 0xffu));
-+		}
- 		/*
- 		 *  Allocate a VM page for the level x page table entries.
- 		 */
-@@ -3647,6 +3654,9 @@ pmap_tt_allocate(
- 			VM_PAGE_WAIT();
- 		}
- 
-+		if (raphael_dbg_steal_active) {
-+			raphael_post_step(10, (unsigned int)((raphael_dbg_iter >> 2) & 0xffu));
-+		}
- 		/* Allocate a new Page Table Descriptor for the newly allocated page table. */
- 		while ((ptdp = ptd_alloc(pmap)) == NULL) {
- 			if (options & PMAP_OPTIONS_NOWAIT) {
-@@ -3697,6 +3707,9 @@ pmap_tt_allocate(
- 		}
- 
- 		*ttp = (tt_entry_t *)phystokv(pa);
-+		if (raphael_dbg_steal_active) {
-+			raphael_post_step(11, (unsigned int)((raphael_dbg_iter >> 2) & 0xffu));
-+		}
- 	}
- 
- #if XNU_MONITOR
-@@ -6203,8 +6216,14 @@ pmap_enter_options_internal(
- 	while ((pte_p = pmap_pte(pmap, v)) == PT_ENTRY_NULL) {
- 		/* Must unlock to expand the pmap. */
- 		pmap_unlock(pmap, lock_mode);
-+		if (raphael_dbg_steal_active) {
-+			raphael_post_step(7, (unsigned int)((raphael_dbg_iter >> 2) & 0xffu));
-+		}
- 
- 		kr = pmap_expand(pmap, v, options, pt_attr_leaf_level(pt_attr));
-+		if (raphael_dbg_steal_active) {
-+			raphael_post_step(8, (unsigned int)((unsigned int)kr & 0xffu));
-+		}
- 
- 		if (kr != KERN_SUCCESS) {
- 			return kr;
-@@ -6642,6 +6661,12 @@ pmap_enter_options_addr(
- 				break;
- 			}
- 		}
-+		if (raphael_dbg_steal_active && kr == KERN_RESOURCE_SHORTAGE) {
-+			raphael_post_step(5, (unsigned int)((raphael_dbg_iter >> 2) & 0xffu));
-+		}
-+		if (raphael_dbg_steal_active && kr == KERN_ABORTED) {
-+			raphael_post_step(6, (unsigned int)((raphael_dbg_iter >> 2) & 0xffu));
-+		}
- 	} while (kr == KERN_RESOURCE_SHORTAGE || kr == KERN_ABORTED);
- 
- #if XNU_MONITOR
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 3532d158441221e151309c931d653f6194db3d27..9c06d05450aaae1bd4da71d93932746f8be07562 100644
+index 3532d158441221e151309c931d653f6194db3d27..416a55951ce2ff7fbc0a39c16da296af33e61e73 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
-@@ -420,6 +420,8 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
- 	startup_phase = upto;
- }
+@@ -144,6 +144,10 @@ extern void mbuf_tag_init(void);
+ #include <atm/atm_internal.h>
+ #endif
  
 +extern void raphael_post_step(int code, unsigned int val8);
++static unsigned int raphael_cb_idx;
++static unsigned int raphael_oslog_trace;
 +
- void
- kernel_bootstrap(void)
- {
-@@ -429,12 +431,14 @@ kernel_bootstrap(void)
+ #if ALTERNATE_DEBUGGER
+ #include <arm64/alternate_debugger.h>
+ #endif
+@@ -408,7 +412,9 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
+ 		}
+ 		startup_phase = cur->subsystem - 1;
+ 		kernel_startup_log(cur->subsystem);
++		if (raphael_oslog_trace) { raphael_cb_idx++; raphael_post_step(7, raphael_cb_idx & 0xffu); }
+ 		cur->func(cur->arg);
++		if (raphael_oslog_trace) { raphael_post_step(8, raphael_cb_idx & 0xffu); }
+ 		startup_entry_cur = ++cur;
+ 	}
+ 	kernel_startup_log(upto);
+@@ -429,12 +435,15 @@ kernel_bootstrap(void)
  
  	code_signing_config_t cs_config;
  
@@ -375,94 +312,75 @@ index 3532d158441221e151309c931d653f6194db3d27..9c06d05450aaae1bd4da71d93932746f
  	scale_setup();
  
  	kernel_bootstrap_log("vm_mem_bootstrap");
++	raphael_post_step(2, 0);
  	vm_mem_bootstrap();
-+	raphael_post_step(15, 0);
++	raphael_post_step(3, 0);
  
  	machine_info.memory_size = (uint32_t)mem_size;
  #if XNU_TARGET_OS_OSX
-@@ -451,6 +455,7 @@ kernel_bootstrap(void)
+@@ -448,9 +457,18 @@ kernel_bootstrap(void)
+ #if CONFIG_ATM
+ 	/* Initialize the Activity Trace Resource Manager. */
+ 	kernel_bootstrap_log("atm_init");
++	raphael_post_step(4, 0);
  	atm_init();
  #endif
++	raphael_post_step(5, 0);
++	raphael_oslog_trace = 1u;
++	raphael_cb_idx = 0u;
++	raphael_post_step(6, 0);
  	kernel_startup_initialize_upto(STARTUP_SUB_OSLOG);
-+	raphael_post_step(16, 0);
++	raphael_oslog_trace = 0u;
++	raphael_post_step(9, raphael_cb_idx & 0xffu);
++	kprintf("post-oslog kprintf ok\n");
++	raphael_post_step(10, 0);
  
  #if CONFIG_UBSAN_MINIMAL
  	kernel_bootstrap_log("UBSan minimal runtime init");
-diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
-index a25ae0051250df6c46b335b074e57489a84954f3..74882e96033e4a26ff16ffbce51b3aabcc889864 100644
---- a/osfmk/vm/vm_resident.c
-+++ b/osfmk/vm/vm_resident.c
-@@ -922,6 +922,8 @@ vm_init_before_launchd()
-  *	Each page cell is initialized and placed on the free list.
-  *	Returns the range of available kernel virtual memory.
-  */
-+extern void raphael_post_step(int code, unsigned int val8);
-+
- __startup_func
- void
- vm_page_bootstrap(
-@@ -1227,6 +1229,9 @@ vm_page_bootstrap(
- 	kernel_debug_string_early("vm_page_bootstrap complete");
- }
+@@ -484,12 +502,14 @@ kernel_bootstrap(void)
  
-+unsigned int raphael_dbg_iter = 0;
-+unsigned int raphael_dbg_steal_active = 0;
-+
- #ifndef MACHINE_PAGES
- /*
-  * This is the early boot time allocator for data structures needed to bootstrap the VM system.
-@@ -1302,6 +1307,11 @@ pmap_steal_memory_internal(
- 	 * Allocate and map physical pages to back the new virtual space.
- 	 */
- 	map_addr = round_page(addr);
-+	raphael_dbg_iter = 1u;
-+	raphael_dbg_steal_active = (might_free != FALSE) ? 1u : 0u;
-+	if (might_free) {
-+		raphael_post_step(3, 0);
-+	}
- 	while (map_addr < addr + size) {
- #if defined(__x86_64__)
- 		/*
-@@ -1345,6 +1355,10 @@ pmap_steal_memory_internal(
- 			    (unsigned long)map_addr, phys_page);
- 		}
- 		map_addr += PAGE_SIZE;
-+		raphael_dbg_iter++;
-+		if (might_free) {
-+			raphael_post_step(4, raphael_dbg_iter & 0xffu);
-+		}
+ 	kernel_bootstrap_log("console_init");
+ 	console_init();
++	raphael_post_step(11, 0);
  
- 		/*
- 		 * Account for newly stolen memory
-@@ -1353,6 +1367,11 @@ pmap_steal_memory_internal(
- 		vm_page_stolen_count++;
- 	}
+ 	kernel_bootstrap_log("stackshot_init");
+ 	stackshot_init();
  
-+	if (might_free) {
-+		raphael_dbg_steal_active = 0u;
-+		raphael_post_step(12, raphael_dbg_iter & 0xffu);
-+	}
-+
- #if defined(__x86_64__)
- 	/*
- 	 * The call with might_free is currently the last use of pmap_steal_memory*().
-@@ -1448,9 +1467,11 @@ pmap_startup(
- #endif /* defined(__arm64__) */
- 	mem_sz += round_page(virtual_space_start) - virtual_space_start;        /* Account for any slop */
- 	npages = (uint_t)(mem_sz / (PAGE_SIZE + sizeof(*vm_pages)));    /* scaled to include the vm_page_ts */
-+	raphael_post_step(2, (unsigned int)((npages >> 13) & 0xffu));
+ 	kernel_bootstrap_log("sched_init");
+ 	sched_init();
++	raphael_post_step(12, 0);
  
+ #if CONFIG_MACF
+ 	kernel_bootstrap_log("mac_policy_init");
+@@ -497,6 +517,7 @@ kernel_bootstrap(void)
+ #endif
  
- 	vm_pages = (vm_page_t) pmap_steal_freeable_memory(npages * sizeof *vm_pages);
+ 	kernel_startup_initialize_upto(STARTUP_SUB_MACH_IPC);
 +	raphael_post_step(13, 0);
  
  	/*
- 	 * Check if we want to initialize pages to a known value
-@@ -1587,6 +1608,7 @@ pmap_startup(
- 		}
- 	}
- 	vm_page_pages = vm_pages_count; /* used to report to user space */
-+	raphael_post_step(14, (unsigned int)((vm_pages_count >> 13) & 0xffu));
+ 	 * As soon as the virtual memory system is up, we record
+@@ -593,6 +614,7 @@ kernel_bootstrap(void)
+ 	thread_deallocate(thread);
  
- 	if (!vm_himemory_mode) {
- 		do {
+ 	kernel_bootstrap_log("load_context - done");
++	raphael_post_step(14, 0);
+ 	load_context(thread);
+ 	/*NOTREACHED*/
+ }
+@@ -621,6 +643,7 @@ kernel_bootstrap_thread(void)
+ 	 * Create the idle processor thread for the boot processor.
+ 	 */
+ 	idle_thread_create(processor, idle_thread);
++	raphael_post_step(15, (unsigned int)startup_phase);
+ 
+ 	/*
+ 	 * N.B. Do not stick anything else
+@@ -706,6 +729,7 @@ kernel_bootstrap_thread(void)
+ #ifdef  IOKIT
+ 	kernel_bootstrap_log("PE_init_iokit");
+ 	PE_init_iokit();
++	raphael_post_step(16, 0xffu);
+ #endif
+ 
+ 	assert(ml_get_interrupts_enabled() == FALSE);
