@@ -1011,5 +1011,249 @@ class PhysmapModelRealBootArgsTest(unittest.TestCase):
                 self.assertEqual(closed, layout)
 
 
+# ---------------------------------------------------------------------------
+# T-M1-39 landed patch contract: evaluate the exported core/0007 patch formulas
+# and cross-check against the step-by-step source reference model above.
+# These checks catch removing the pad from only one of the two expressions.
+# ---------------------------------------------------------------------------
+
+import re as _re
+from pathlib import Path as _Path
+
+_CORE0007_SLUG = "core/0007-reserve-physmap-twig-alignment-padding-in-l1-range.patch"
+
+
+def _patch_dir() -> "_Path":
+    return _Path(__file__).resolve().parent.parent / "kernel" / "patches" / "xnu-11215.81.4"
+
+
+def _read_core0007_patch_text() -> str:
+    pd = _patch_dir()
+    matches = sorted(p.name for p in (pd / "core").glob("0007-*.patch"))
+    if matches != [_CORE0007_SLUG.rsplit("/", 1)[1]]:
+        raise AssertionError(f"expected single core/0007 patch {_CORE0007_SLUG}, got {matches}")
+    return (pd / _CORE0007_SLUG).read_text(encoding="utf-8")
+
+
+def _extract_patch_formulas(patch_text: str) -> dict:
+    diff_files = _re.findall(r"^diff --git a/(\S+) b/(\S+)$", patch_text, flags=_re.M)
+    if diff_files != [("osfmk/arm64/arm_vm_init.c", "osfmk/arm64/arm_vm_init.c")]:
+        raise AssertionError(f"unexpected patch target files: {diff_files}")
+
+    lines = patch_text.splitlines()
+    plus_body = [l[1:] for l in lines if l.startswith("+") and not l.startswith("+++")]
+    minus_body = [l[1:] for l in lines if l.startswith("-") and not l.startswith("---")]
+    plus_text = "\n".join(plus_body)
+    minus_text = "\n".join(minus_body)
+
+    for l in plus_body:
+        if "static_memory_end" in l:
+            raise AssertionError("patch must not modify static_memory_end")
+
+    pads = _re.findall(r"unsigned long physmap_align_pad = ([^;]+);", plus_text)
+    if len(pads) != 2:
+        raise AssertionError(f"expected 2 physmap_align_pad declarations, got {len(pads)}")
+    m_l1_new = _re.search(r"^\s*unsigned long physmap_l1_entries = ([^;]+);", plus_text, flags=_re.M)
+    m_end_new = _re.search(r"^\s*physmap_end = ([^;]+);", plus_text, flags=_re.M)
+    m_l1_old = _re.search(r"^\s*unsigned long physmap_l1_entries = ([^;]+);", minus_text, flags=_re.M)
+    if not (m_l1_new and m_end_new and m_l1_old):
+        raise AssertionError("missing physmap_l1_entries or physmap_end assignment lines in patch")
+    return {
+        "pad_no_monitor_rhs": pads[0],
+        "pad_monitor_rhs": pads[1],
+        "l1_new_rhs": m_l1_new.group(1),
+        "end_new_rhs": m_end_new.group(1),
+        "l1_old_rhs": m_l1_old.group(1),
+    }
+
+
+def _eval_int_expr(rhs: str, env: dict) -> int:
+    if not _re.fullmatch(r"[0-9a-zA-Z_\s()+*>]+", rhs):
+        raise AssertionError(f"unexpected characters in C integer expression: {rhs!r}")
+    return int(eval(compile(rhs, "<patch-expr>", "eval"), {"__builtins__": {}}, dict(env)))
+
+
+def _assert_patch_physmap_invariants(patch_text: str, xnu_monitor: int) -> None:
+    """Numerically verify patched formulas against source reference PTOV layout."""
+    f = _extract_patch_formulas(patch_text)
+    const_env = {
+        "PTOV_TABLE_SIZE": PTOV_TABLE_SIZE,
+        "ARM_TT_TWIG_SIZE": ARM_TT_TWIG_SIZE,
+        "ARM64_PHYSMAP_SLIDE_RANGE": ARM64_PHYSMAP_SLIDE_RANGE,
+        "ARM_TT_L1_SHIFT": ARM_TT_L1_SHIFT,
+    }
+    pad = _eval_int_expr(f["pad_no_monitor_rhs" if xnu_monitor == 0 else "pad_monitor_rhs"], const_env)
+    if xnu_monitor == 0:
+        if pad != PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE:
+            raise AssertionError(f"unexpected !XNU_MONITOR pad {pad:#x}")
+        # All R must exceed kernel topOfKernelData offset above gphys_base
+        # (0x81D5C000 - 0x80000000 = 0x1D5C000); 512 MiB is the smallest legal R.
+        r_values = [
+            0x20000000,
+            0x40000000,
+            RAPHAEL_XNU_OWNED_SIZE,
+        ]
+        # Critical L1 boundary band: R + pad + S straddling 64 GiB L1 boundary
+        r_crit_base = ARM_TT_L1_SIZE - ARM64_PHYSMAP_SLIDE_RANGE - pad
+        for off in (-2 * PAGE_SIZE, -PAGE_SIZE, -1, 0, PAGE_SIZE, 2 * PAGE_SIZE):
+            r_values.append(r_crit_base + off)
+    else:
+        if pad != 0:
+            raise AssertionError(f"XNU_MONITOR pad must be 0, got {pad}")
+        r_values = [0x20000000, RAPHAEL_XNU_OWNED_SIZE, ARM_TT_L1_SIZE - ARM64_PHYSMAP_SLIDE_RANGE]
+
+    raw_slides = (
+        0,
+        0xD58000,
+        ARM64_PHYSMAP_SLIDE_RANGE // 2,
+        ARM64_PHYSMAP_SLIDE_RANGE - 2 * PAGE_SIZE,
+        ARM64_PHYSMAP_SLIDE_RANGE - PAGE_SIZE,
+    )
+    for r in r_values:
+        for raw in raw_slides:
+            slide = normalize_physmap_slide(raw)
+            l1_new = _eval_int_expr(
+                f["l1_new_rhs"],
+                {**const_env, "real_phys_size": r, "physmap_align_pad": pad},
+            )
+            l1_old = _eval_int_expr(f["l1_old_rhs"], {**const_env, "real_phys_size": r})
+            if xnu_monitor == 1:
+                if l1_new != l1_old:
+                    raise AssertionError("XNU_MONITOR=1 l1_entries changed")
+                continue
+            mem_size, real_avail_end = _window_values(
+                r, RAPHAEL_PHYS_BASE, RAPHAEL_VIRT_BASE, RAPHAEL_SEG_LOWEST,
+                RAPHAEL_TOP_OF_KERNEL_DATA,
+            )
+            layout = _walk_layout_with_l1(
+                real_phys_size=r,
+                slide=slide,
+                mem_size=mem_size,
+                real_avail_end=real_avail_end,
+                physmap_l1_entries=l1_new,
+                gphys_base=RAPHAEL_PHYS_BASE,
+                gvirt_base=RAPHAEL_VIRT_BASE,
+                seg_low=RAPHAEL_SEG_LOWEST,
+                top_of_kernel_data=RAPHAEL_TOP_OF_KERNEL_DATA,
+            )
+            patched_end = _eval_int_expr(
+                f["end_new_rhs"],
+                {**const_env, "real_phys_size": r, "physmap_align_pad": pad, "physmap_base": layout.physmap_base},
+            )
+            if layout.last_va_end > patched_end:
+                raise AssertionError(
+                    f"PTOV last_va_end {layout.last_va_end:#x} exceeds patched physmap_end "
+                    f"{patched_end:#x} (R={r:#x}, slide={slide:#x})"
+                )
+            round_l1_end = (patched_end + ARM_TT_L1_SIZE - 1) & ~(ARM_TT_L1_SIZE - 1)
+            if round_l1_end > VM_MIN_KERNEL_ADDRESS:
+                raise AssertionError(
+                    f"ROUND_L1(physmap_end) {round_l1_end:#x} exceeds VM_MIN_KERNEL_ADDRESS "
+                    f"{VM_MIN_KERNEL_ADDRESS:#x} (R={r:#x})"
+                )
+
+
+class PhysmapPatchLandingTest(unittest.TestCase):
+    """Verify exported core/0007 patch closes PTOV overflow and is mutation-sensitive."""
+
+    def test_series_and_license_entry_for_core0007(self) -> None:
+        pd = _patch_dir()
+        series_lines = [
+            l.strip() for l in (pd / "series").read_text(encoding="utf-8").splitlines()
+            if l.strip() and not l.lstrip().startswith("#")
+        ]
+        self.assertEqual(series_lines.count(_CORE0007_SLUG), 1)
+        self.assertEqual(len(series_lines), 8)
+        lic = (pd / (_CORE0007_SLUG + ".license")).read_text(encoding="utf-8")
+        self.assertIn("SPDX-License-Identifier: APSL-2.0", lic)
+        text = _read_core0007_patch_text()
+        self.assertIn("core: reserve physmap twig alignment padding in L1 range", text)
+
+    def test_patched_formulas_satisfy_ptov_and_l1_invariants(self) -> None:
+        text = _read_core0007_patch_text()
+        _assert_patch_physmap_invariants(text, xnu_monitor=0)
+        _assert_patch_physmap_invariants(text, xnu_monitor=1)
+        # Contrast on a known pre-patch overflow case: upstream model overflows,
+        # patched physmap_end covers the PTOV end computed for the patched l1.
+        r = RAPHAEL_XNU_OWNED_SIZE
+        raw = 0xD58000
+        before = reference_physmap_layout(r, raw)
+        self.assertGreater(before.overflow_bytes, 0)
+        f = _extract_patch_formulas(text)
+        const_env = {
+            "PTOV_TABLE_SIZE": PTOV_TABLE_SIZE,
+            "ARM_TT_TWIG_SIZE": ARM_TT_TWIG_SIZE,
+            "ARM64_PHYSMAP_SLIDE_RANGE": ARM64_PHYSMAP_SLIDE_RANGE,
+            "ARM_TT_L1_SHIFT": ARM_TT_L1_SHIFT,
+        }
+        pad = _eval_int_expr(f["pad_no_monitor_rhs"], const_env)
+        l1_new = _eval_int_expr(
+            f["l1_new_rhs"], {**const_env, "real_phys_size": r, "physmap_align_pad": pad}
+        )
+        self.assertEqual(l1_new, before.physmap_l1_entries)  # normal R keeps 1 L1 slot
+        mem_size, real_avail_end = _window_values(
+            r, RAPHAEL_PHYS_BASE, RAPHAEL_VIRT_BASE, RAPHAEL_SEG_LOWEST,
+            RAPHAEL_TOP_OF_KERNEL_DATA,
+        )
+        after_layout = _walk_layout_with_l1(
+            real_phys_size=r, slide=before.slide, mem_size=mem_size,
+            real_avail_end=real_avail_end, physmap_l1_entries=l1_new,
+            gphys_base=RAPHAEL_PHYS_BASE, gvirt_base=RAPHAEL_VIRT_BASE,
+            seg_low=RAPHAEL_SEG_LOWEST, top_of_kernel_data=RAPHAEL_TOP_OF_KERNEL_DATA,
+        )
+        patched_end = _eval_int_expr(
+            f["end_new_rhs"],
+            {**const_env, "real_phys_size": r, "physmap_align_pad": pad,
+             "physmap_base": after_layout.physmap_base},
+        )
+        self.assertLessEqual(after_layout.last_va_end, patched_end)
+
+    def test_mutation_l1_numerator_missing_pad_fails(self) -> None:
+        import tempfile
+
+        text = _read_core0007_patch_text()
+        old = "+	unsigned long physmap_l1_entries = ((real_phys_size + physmap_align_pad + ARM64_PHYSMAP_SLIDE_RANGE)"
+        new = "+	unsigned long physmap_l1_entries = ((real_phys_size + ARM64_PHYSMAP_SLIDE_RANGE)"
+        self.assertEqual(text.count(old), 1)
+        mutant = text.replace(old, new, 1)
+        with tempfile.TemporaryDirectory() as td:
+            mp = _Path(td) / "mutant-l1.patch"
+            mp.write_text(mutant, encoding="utf-8")
+            loaded = mp.read_text(encoding="utf-8")
+        # Must be a valid numeric expression (not failing via syntax error):
+        f = _extract_patch_formulas(loaded)
+        _eval_int_expr(
+            f["l1_new_rhs"],
+            {"PTOV_TABLE_SIZE": PTOV_TABLE_SIZE, "ARM_TT_TWIG_SIZE": ARM_TT_TWIG_SIZE,
+             "ARM64_PHYSMAP_SLIDE_RANGE": ARM64_PHYSMAP_SLIDE_RANGE, "ARM_TT_L1_SHIFT": ARM_TT_L1_SHIFT,
+             "real_phys_size": RAPHAEL_XNU_OWNED_SIZE, "physmap_align_pad": 0x10000000},
+        )
+        with self.assertRaises(AssertionError):
+            _assert_patch_physmap_invariants(loaded, xnu_monitor=0)
+
+    def test_mutation_physmap_end_missing_pad_fails(self) -> None:
+        import tempfile
+
+        text = _read_core0007_patch_text()
+        old = "+	physmap_end = physmap_base + real_phys_size + physmap_align_pad;"
+        new = "+	physmap_end = physmap_base + real_phys_size;"
+        self.assertEqual(text.count(old), 1)
+        mutant = text.replace(old, new, 1)
+        with tempfile.TemporaryDirectory() as td:
+            mp = _Path(td) / "mutant-end.patch"
+            mp.write_text(mutant, encoding="utf-8")
+            loaded = mp.read_text(encoding="utf-8")
+        f = _extract_patch_formulas(loaded)
+        _eval_int_expr(
+            f["end_new_rhs"],
+            {"PTOV_TABLE_SIZE": PTOV_TABLE_SIZE, "ARM_TT_TWIG_SIZE": ARM_TT_TWIG_SIZE,
+             "ARM64_PHYSMAP_SLIDE_RANGE": ARM64_PHYSMAP_SLIDE_RANGE, "ARM_TT_L1_SHIFT": ARM_TT_L1_SHIFT,
+             "real_phys_size": RAPHAEL_XNU_OWNED_SIZE, "physmap_align_pad": 0x10000000,
+             "physmap_base": VM_MIN_KERNEL_ADDRESS},
+        )
+        with self.assertRaises(AssertionError):
+            _assert_patch_physmap_invariants(loaded, xnu_monitor=0)
+
+
 if __name__ == "__main__":
     unittest.main()
