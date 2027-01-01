@@ -239,7 +239,7 @@ class RealRepositoryMigrationTest(unittest.TestCase):
         self.assertEqual(by_id["T-M1-57"].status, "done")
         self.assertEqual(by_id["T-M1-58"].status, "done")
         self.assertEqual(by_id["T-M1-PRE-10"].status, "done")
-        self.assertEqual(by_id["T-M1-59"].status, "doing")
+        self.assertEqual(by_id["T-M1-59"].status, "done")
         self.assertEqual(by_id["T-M1-PRE-11"].status, "done")
         self.assertEqual(by_id["T-M1-40"].status, "done")
         self.assertEqual(by_id["T-M1-38"].status, "done")
