@@ -6,24 +6,25 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a435d55b49 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..aac83a5ef91575ef575d3c7140c98eec4c8a63fb 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -217,6 +217,73 @@ extern int raphael_kernel_bringup(boot_args *args);
+@@ -217,6 +217,74 @@ extern int raphael_kernel_bringup(boot_args *args);
   */
  extern void raphael_early_stage_mark_xnu_entry(void);
  
 +/*
-+ * raphael-ios18 pre-arm_vm_init checkpoint bars (T-M1-44): paint white
-+ * vertical bands per checkpoint without clearing the screen. Band 0
-+ * (y=250..800, right column) keeps arm_init reference anchors 0..7:
-+ * bar_low(0..4) low VA before/around arm_vm_init and bar_io(5..7)
-+ * via ml_io_map after arm_vm_init. Band 1 idx 0..7 (y=850..1400,
-+ * middle column) and band 2 idx 0..6 (y=1450..2000, left column) cover
-+ * the 15 checkpoints between bar_low(3) and bar_low(4) in arm_init,
-+ * and band 2 idx 7 covers arm_vm_init entry before gVirtBase assignment.
-+ * All pre-arm_vm_init band 1/2 bars use low VA (use_io_map=0) with
-+ * dc civac because TTBR0 low identity mapping is still active.
++ * raphael-ios18 checkpoint bars (T-M1-45): paint white vertical bands
++ * per checkpoint without clearing the screen. Band 0 (y=250..800,
++ * right column) keeps arm_init reference anchors 0..7: bar_low(0..4)
++ * low VA before/around arm_vm_init and bar_io(5..7) via ml_io_map
++ * after arm_vm_init. Band 1 idx 0..7 (y=850..1400, middle column) keeps
++ * the 8 pre-arm_vm_init low-VA (use_io_map=0) protection anchors that
++ * stabilize the pre-arm_vm_init timing window. Band 2 idx 0..7
++ * (y=1450..2000, left column) covers the post-arm_vm_init window after
++ * bar_io(5) via ml_io_map (use_io_map=1): idx 0..2 in arm_init around
++ * patch_low_glo, serial_init and STARTUP_SUB_KPRINTF, and idx 3..7 in
++ * kprintf() entry and its if/else branches.
 + */
 +extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 +
@@ -73,9 +74,9 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
 +{
 +	raphael_arm_init_bar_impl(1, idx, 0);
 +}
-+void raphael_arm_prevm_b2(int idx)
++void raphael_arm_kp_bar(int idx)
 +{
-+	raphael_arm_init_bar_impl(2, idx, 0);
++	raphael_arm_init_bar_impl(2, idx, 1);
 +}
 +#define raphael_arm_init_bar_low(idx) raphael_arm_init_bar_impl(0, (idx), 0)
 +#define raphael_arm_init_bar_io(idx) raphael_arm_init_bar_impl(0, (idx), 1)
@@ -83,7 +84,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  
  /*
   * JOP rebasing
-@@ -386,8 +453,10 @@ arm_init(
+@@ -386,8 +454,10 @@ arm_init(
  	 * Best-effort: a framebuffer write failure is ignored.
  	 */
  	raphael_early_stage_mark_xnu_entry();
@@ -94,7 +95,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  
  	/* If kernel integrity is supported, use a constant copy of the boot args. */
  	const_boot_args = *args;
-@@ -398,6 +467,7 @@ arm_init(
+@@ -398,6 +468,7 @@ arm_init(
  #endif /* APPLEVIRTUALPLATFORM */
  
  	cpu_data_init(&BootCpuData);
@@ -102,7 +103,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  #if defined(HAS_APPLE_PAC)
  	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
  	BootCpuData.rop_key = ml_default_rop_pid();
-@@ -405,6 +475,7 @@ arm_init(
+@@ -405,6 +476,7 @@ arm_init(
  #endif /* defined(HAS_APPLE_PAC) */
  
  	PE_init_platform(FALSE, args); /* Get platform expert set up */
@@ -110,7 +111,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  
  #if __arm64__
  	configure_timer_apple_regs();
-@@ -413,6 +484,7 @@ arm_init(
+@@ -413,6 +485,7 @@ arm_init(
  
  	configure_misc_apple_boot_args();
  	configure_misc_apple_regs(true);
@@ -118,7 +119,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  
  #if (DEVELOPMENT || DEBUG)
  	unsigned long const *platform_stall_ptr = NULL;
-@@ -471,7 +543,9 @@ arm_init(
+@@ -471,7 +544,9 @@ arm_init(
  	}
  #endif
  
@@ -128,7 +129,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  
  
  	master_cpu = ml_get_boot_cpu_number();
-@@ -488,8 +562,10 @@ arm_init(
+@@ -488,8 +563,10 @@ arm_init(
  	CpuDataEntries[master_cpu].cpu_data_paddr = (void *)((uintptr_t)(args->physBase)
  	    + ((uintptr_t)&BootCpuData
  	    - (uintptr_t)(args->virtBase)));
@@ -139,7 +140,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  	thread->machine.CpuDatap = &BootCpuData;
  	thread->machine.pcpu_data_base_and_cpu_number =
  	    ml_make_pcpu_base_and_cpu_number(0, BootCpuData.cpu_number);
-@@ -503,20 +579,26 @@ arm_init(
+@@ -503,11 +580,14 @@ arm_init(
  	 */
  	thread->machine.preemption_count = 0;
  	cpu_bootstrap();
@@ -154,57 +155,35 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  
  	/*
  	 * Initialize the timer callout world
- 	 */
- 	timer_call_init();
-+	raphael_arm_prevm_b2(0);
- 
- 	cpu_init();
-+	raphael_arm_prevm_b2(1);
- 
- 	processor_bootstrap();
-+	raphael_arm_prevm_b2(2);
- 
- 	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
- 		xmaxmem = (uint64_t) maxmem * (1024 * 1024);
-@@ -525,6 +607,7 @@ arm_init(
- 	} else {
- 		xmaxmem = 0;
- 	}
-+	raphael_arm_prevm_b2(3);
- 
- #if SCHED_HYGIENE_DEBUG
- 	{
-@@ -572,6 +655,7 @@ arm_init(
- 	unsigned long const *dram_base;
- 	unsigned long const *dram_size;
- 
-+	raphael_arm_prevm_b2(4);
- 	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess) {
- 		panic("%s: Unable to find 'chosen' DT node", __FUNCTION__);
- 	}
-@@ -593,9 +677,12 @@ arm_init(
- 	} else {
+@@ -594,12 +674,14 @@ arm_init(
  		gDramSize = *dram_size;
  	}
-+	raphael_arm_prevm_b2(5);
  
 -
-+	raphael_arm_prevm_b2(6);
 +	raphael_arm_init_bar_low(4);
  	arm_vm_init(xmaxmem, args);
 +	raphael_arm_init_bar_io(5);
  
  	if (debug_boot_arg) {
  		patch_low_glo();
-@@ -611,6 +698,7 @@ arm_init(
+ 	}
++	raphael_arm_kp_bar(0);
+ 
+ #if __arm64__ && WITH_CLASSIC_S2R
+ 	sleep_token_buffer_init();
+@@ -609,8 +691,11 @@ arm_init(
+ 
+ 	/* Setup debugging output. */
  	const unsigned int serial_exists = serial_init();
++	raphael_arm_kp_bar(1);
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
++	raphael_arm_kp_bar(2);
  	kprintf("kprintf initialized\n");
 +	raphael_arm_init_bar_io(6);
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
-@@ -712,6 +800,7 @@ arm_init(
+@@ -712,6 +797,7 @@ arm_init(
  	 * timebase and console setup are available and before kernel_bootstrap().
  	 * A failure is fatal and never silently ignored.
  	 */
@@ -212,24 +191,46 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c2945f54a966a64c5b9d031b37ecd6a4
  	int bringup_status = raphael_kernel_bringup(args);
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
-diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
-index 979d95138d574fabf58090799ebe0bef0566a56c..9427330dee34eaeb6f4684fe388200137dc82fb0 100644
---- a/osfmk/arm64/arm_vm_init.c
-+++ b/osfmk/arm64/arm_vm_init.c
-@@ -51,6 +51,8 @@
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+index 65144c74239c3673649f9496a717be6fc6a316cd..599ffbdac8d1bad1be79652f5b6555a8952e2387 100644
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -13,6 +13,8 @@
+ #include <os/log_private.h>
+ #include <libkern/section_keywords.h>
  
- #include <san/kasan.h>
- 
-+extern void raphael_arm_prevm_b2(int idx);
++extern void raphael_arm_kp_bar(int idx);
 +
- #if __ARM_KERNEL_PROTECT__
- /*
-  * If we want to support __ARM_KERNEL_PROTECT__, we need a sufficient amount of
-@@ -1857,6 +1859,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
- 	vm_offset_t      ptpage_vaddr;
- 	vm_map_address_t dynamic_memory_begin;
+ /* Globals */
+ typedef void (*PE_kputc_t)(char);
+ SECURITY_READ_ONLY_LATE(PE_kputc_t) PE_kputc;
+@@ -102,6 +104,7 @@ kprintf(const char *fmt, ...)
+ 	boolean_t       state;
+ 	void           *caller = __builtin_return_address(0);
  
-+	raphael_arm_prevm_b2(7);
- 	/*
- 	 * Get the virtual and physical kernel-managed memory base from boot_args.
- 	 */
++	raphael_arm_kp_bar(3);
+ 	if (!disable_serial_output && !disable_kprintf_output) {
+ 		va_start(listp, fmt);
+ 		va_copy(listp2, listp);
+@@ -115,6 +118,7 @@ kprintf(const char *fmt, ...)
+ 			ml_set_interrupts_enabled(state);
+ 			ml_set_interrupts_enabled(FALSE);
+ 		}
++		raphael_arm_kp_bar(6);
+ 
+ 		if (cpu_number() != cpu_last_locked) {
+ 			MP_DEBUG_KPRINTF("[cpu%d...]\n", cpu_number());
+@@ -145,10 +149,13 @@ kprintf(const char *fmt, ...)
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
+ 		os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, fmt, listp2, caller);
+ 		va_end(listp2);
++		raphael_arm_kp_bar(7);
+ 	} else {
+ 		va_start(listp, fmt);
++		raphael_arm_kp_bar(4);
+ 		os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, fmt, listp, caller);
+ 		va_end(listp);
++		raphael_arm_kp_bar(5);
+ 	}
+ #pragma clang diagnostic pop
+ }
