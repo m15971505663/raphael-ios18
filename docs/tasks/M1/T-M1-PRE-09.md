@@ -1,7 +1,9 @@
 # T-M1-PRE-09 — `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码取证与启动阶段依赖模型，为 M1 主线跨过 `arm_vm_init` 后的下一段推进提前排雷）
+- **证据**：实现提交 `1c3daa6`（分支 `feat/T-M1-PRE-09`，kimi-k3.2-flash 子 Agent 本地提交未 push），经主控 `--no-ff` 合并入本地 `main`（merge commit `0f6ef47`）。严格 2 个新增文件（`docs/post-arm-vm-init-startup-analysis.md`、`tests/test_post_arm_vm_startup_model.py`），既有文件零改动。主控独立复核：分支 worktree `./tools/check` 全绿（1047 tests / 82 modules）；合并到 `main` 后的 `test_tasks_board` 报错仅因主控并行在 `docs/tasks/` 预写下一波 `T-M1-44.md` 尚未 `tasks generate` 导致看板文件不同步（非 PRE-09 模型或源码问题），随本次 `tools/tasks generate` 一并修复并全量验证。报告精确核实 `arm_init` 时间线（`machine_set_current_thread`/`cpu_bootstrap`/`rtclock_early_init`/`timer_call_init`/`cpu_init`/`processor_bootstrap` 均在 `arm_vm_init` 前，`raphael_kernel_bringup` 在 `arm_init` 内 `machine_startup` 前），并给出 `fiq_context_init`/`PE_init_platform(TRUE)`/`raphael_kernel_bringup` 风险与 `cpus` boot-arg 传递通道（`boards/profiles` → `ci_startup_bootargs`）单变量阶梯。证据 `调试记录/2027-01-01-post-arm-vm-startup-analysis/`。
+- **未测/遗留**：纯主机预研卡，提案文本未落代码/补丁/profile 配置、未做真机 `cpus=1` 验证；`core/0001` 在 bringup 非零返回时 panic，SMP `IOCPU.cpp` 非 AppleARMSMP 分支与 GIC timer FIQ 开放风险留后续主线窗口验证；未 push `main`。
 - **目标**：梳理 XNU `arm_init()` 从 `arm_vm_init` 返回后到调用本仓 `raphael_kernel_bringup(args)`（含其内部）的精确函数调用序列、各阶段对 GIC/定时器、PMGR/电源、IOKit/SPTM/PPL、CPU 拓扑与 `gPicBase` 的依赖，找出在 RAPHAEL（无 GICv3 宏、`pe_init_fiq` 现状、Apple timer 寄存器配置现状）最可能卡死或 panic 的启动阶段，给出配合 `cpus=1/2/8` 等原生 boot-arg 的单变量推进阶梯提案文本与双实现阶段依赖模型。**本卡不改任何代码/补丁/配置。**
 
 ## 一句话边界（硬约束）

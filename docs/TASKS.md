@@ -56,8 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-43 | `arm_vm_init` 返回后至 `PE_init_printf` 窗口语句与 `kprintf` 色带插桩 | doing | [卡片](tasks/M1/T-M1-43.md) | — |
-| T-M1-PRE-09 | `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研 | doing | [卡片](tasks/M1/T-M1-PRE-09.md) | — |
+| T-M1-44 | `bar_low(3)`→`bar_low(4)` 前段窗口 16 格低 VA 插桩定位确定性回归 | doing | [卡片](tasks/M1/T-M1-44.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -73,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：92）
+## 4. 已验收任务汇总（done：94）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -127,6 +126,7 @@
 | T-M1-40 | 引导链展平 Mach-O 链式指针重定位修复（LC_DYLD_CHAINED_FIXUPS） | [卡片](tasks/M1/T-M1-40.md) |
 | T-M1-41 | `arm_vm_init` 窗口插桩与链式重定位基线 RAM-only 产物 | [卡片](tasks/M1/T-M1-41.md) |
 | T-M1-42 | ADT `/chosen` 注入二进制 `random-seed` 修复 `early_random` 种子 panic | [卡片](tasks/M1/T-M1-42.md) |
+| T-M1-43 | `arm_vm_init` 返回后至 `PE_init_printf` 窗口语句与 `kprintf` 色带插桩 | [卡片](tasks/M1/T-M1-43.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
@@ -135,6 +135,7 @@
 | T-M1-PRE-06 | UFS 根挂载上电时钟/GDSC/复位序列主机取证与模型 | [卡片](tasks/M1/T-M1-PRE-06.md) |
 | T-M1-PRE-07 | `arm_vm_init` MMU/physmap/PTOV 后段几何与前置条件主机模型 | [卡片](tasks/M1/T-M1-PRE-07.md) |
 | T-M1-PRE-08 | USB CDC-ECM 与 UDP 5140 内核日志通道就绪核对及模型 | [卡片](tasks/M1/T-M1-PRE-08.md) |
+| T-M1-PRE-09 | `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研 | [卡片](tasks/M1/T-M1-PRE-09.md) |
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | [卡片](tasks/M2/T-M2-01.md) |
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | [卡片](tasks/M2/T-M2-02.md) |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | [卡片](tasks/M2/T-M2-03.md) |
