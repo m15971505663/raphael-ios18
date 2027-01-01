@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2027-01-01（基线含 2026-12-31）
-> 阶段：**M0 已验收；M1 Gate 未通过（T-M1-16 夜间 5 轮已定位并修复 ADT placeholder flag 根因，XNU 现停在 `ml_parse_cpu_topology` 前）；M2 主机侧任务完成但 M2 Gate 未通过**。
+> 阶段：**M0 已验收；M1 Gate 未通过（T-M1-16 蓝标后根因已定位：引导链展平未做 Mach-O chained rebase，`T-M1-40` 修复中）；M2 主机侧任务完成但 M2 Gate 未通过**。
 
 本页只保留一屏当前状态与行动入口。任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（由 `tools/tasks generate` 生成，卡片在 `docs/tasks/`）；完整历史状态与变更记录原样归档在 [`docs/archive/status-2026-12.md`](archive/status-2026-12.md)。
 
@@ -15,7 +15,8 @@
    - 自动回 fastboot 调试镜像 L5 已验证（仅自动回 fastboot 项通过，M1 Gate 仍未通过）：`artifacts/m1-guard-debug/boot-debug-guard-run1/boot-raphael-debug-device-0.1.0.img`（5,730,304 B，sha256 `ae230e6c91e4538aefb93580f3014d16966cffb3d4fc7761db523fbcf55b8fc2`）。跳 XNU 前武装 PON `bootloader` spare 与 30s 硬件看门狗，`daily` 默认链 sha256 不变；2027-01-01 经 `queue-run` 实测蓝屏卡死后约 `t=61.6s` 自动回 fastboot（无需按键，`调试记录/2027-01-01-guard-l5-fastboot-return/`），内核仍停在 `arm_init` 蓝标后（0 UDP）。
    - 未用参考/回退镜像 `m1-ram-align`：`artifacts/m1-ram-align/boot-daily-run1/`（5,718,016 B，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`）。
 3. **蓝标后卡点已定位并修复根因（2027-01-01 夜间自动 5 轮）**：`boot/adt` 从 D22AP 模板生成的 kernel.adt 保留 90 个 Apple placeholder 属性（32 位 length 的 bit31 标志；根属性 `regulatory-model-number` 长度 `0x80000011`），XNU `SecureDT`（`pexpert/gen/device_tree.c`）按原始 length 做边界检查越出 `DTEnd` 在 console 前 panic（屏幕保持蓝屏到看门狗复位）。修复 `ad7c515`（cherry-pick 自 `15c9e33`，`boot/adt/adtlib.py` 清 bit31 保留值与长度 + 回归测试），真机验证 `pe_identify_machine()` 与 `PE_init_platform(FALSE)` 全流程通过；新卡点收敛到 `configure_misc_apple_regs(true)` 之后 → `ml_parse_cpu_topology()` 返回之前，下一步细分该函数。
-4. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
+4. **蓝标后新根因已实锤并立卡修复（2027-01-01 iteration 6/7 全自动队列实验）**：iteration 6（`8b71d1b`，job `rb-exp6-1798766202`）将卡点从 `ml_parse_cpu_topology()` 前收窄到首轮循环体 `loop_bar(3)`→`loop_bar(4)` 之间；iteration 7（`3a486a8`，job `rb-exp7-1798769249`）在区间 8 语句插桩后 band2 全未亮、band1 仅 idx0/idx3 亮 → 卡在 `loop_bar(3)` 后写 `cpu->cpu_id` 前。机器码与文件核对证明 `topology_info.cpus` 字段仍是未重定位链编码 `0x00100000001981c8`（`LC_DYLD_CHAINED_FIXUPS` `pointer_format=7`），写它触发 Data Abort。根因为自研引导链展平未应用链式 rebase（XNU `arm_slide_rebase_and_sign_image` 不负责该步），已立 `T-M1-40`（doing）在展平层通用修复；两次真机均由看门狗自动回 `fastboot`、零闪存写入。证据 `调试记录/2027-01-01-m1-iter6-topology-bars/`。
+5. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
 
 ## 当前验证基线与已知限制
 
