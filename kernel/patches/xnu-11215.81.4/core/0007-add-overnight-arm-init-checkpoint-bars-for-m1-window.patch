@@ -6,22 +6,23 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
-index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388be0122944 100644
+index 079d436471ce7c45497fa91ab8cc0e056ebbd114..86699c4290980b2a0b1e251b744d5324147e28a9 100644
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -217,6 +217,75 @@ extern int raphael_kernel_bringup(boot_args *args);
+@@ -217,6 +217,76 @@ extern int raphael_kernel_bringup(boot_args *args);
   */
  extern void raphael_early_stage_mark_xnu_entry(void);
  
 +/*
-+ * raphael-ios18 iteration 6 checkpoint bars (three bands): paint white
++ * raphael-ios18 arm_vm_init checkpoint bars (three bands): paint white
 + * vertical bands per checkpoint without clearing the screen. Band 0
 + * (y=250..800) keeps arm_init checkpoints 0..7; band 1 idx 0..1 keep phase
-+ * bars after configure_misc_apple_regs(true) and after ml_parse_cpu_topology()
-+ * (band 1 idx 3..4 bracket the statement window in ml_parse_cpu_topology());
-+ * band 2 (y=1450..2000) marks iteration 7 ml_parse_cpu_topology statement-level
-+ * bars 0..7 between loop_bar(3) and loop_bar(4). pe_identify_machine sub-bars
-+ * are released. Low identity VA before arm_vm_init; ml_io_map (non-cached) after it.
++ * bars after configure_misc_apple_regs(true) and after ml_parse_cpu_topology().
++ * Band 2 idx 0..7 (y=1450..2000) cover arm_vm_init from entry up to
++ * arm_vm_physmap_init (all before TTBR0 switches to invalid_ttep, low VA).
++ * Band 1 idx 2..5 cover post-L3 milestones inside arm_vm_init via ml_io_map
++ * (after pmap_bootstrap and the dynamic_memory_begin L3 loop); band 1 idx 6..7
++ * are intentionally left unused. machine_routines.c topology bars removed.
 + */
 +extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 +
@@ -71,13 +72,13 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
 +{
 +	raphael_arm_init_bar_impl(1, idx, 0);
 +}
-+void raphael_arm_topo_bar(int idx)
++void raphael_arm_vm_bar_b2(int idx)
 +{
 +	raphael_arm_init_bar_impl(2, idx, 0);
 +}
-+void raphael_arm_loop_bar(int idx)
++void raphael_arm_vm_bar_b1_io(int idx)
 +{
-+	raphael_arm_init_bar_impl(1, idx, 0);
++	raphael_arm_init_bar_impl(1, idx, 1);
 +}
 +#define raphael_arm_init_bar_low(idx) raphael_arm_init_bar_impl(0, (idx), 0)
 +#define raphael_arm_init_bar_io(idx) raphael_arm_init_bar_impl(0, (idx), 1)
@@ -85,7 +86,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  
  /*
   * JOP rebasing
-@@ -386,8 +455,10 @@ arm_init(
+@@ -386,8 +456,10 @@ arm_init(
  	 * Best-effort: a framebuffer write failure is ignored.
  	 */
  	raphael_early_stage_mark_xnu_entry();
@@ -96,7 +97,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  
  	/* If kernel integrity is supported, use a constant copy of the boot args. */
  	const_boot_args = *args;
-@@ -398,6 +469,7 @@ arm_init(
+@@ -398,6 +470,7 @@ arm_init(
  #endif /* APPLEVIRTUALPLATFORM */
  
  	cpu_data_init(&BootCpuData);
@@ -104,7 +105,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  #if defined(HAS_APPLE_PAC)
  	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
  	BootCpuData.rop_key = ml_default_rop_pid();
-@@ -405,6 +477,7 @@ arm_init(
+@@ -405,6 +478,7 @@ arm_init(
  #endif /* defined(HAS_APPLE_PAC) */
  
  	PE_init_platform(FALSE, args); /* Get platform expert set up */
@@ -112,7 +113,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  
  #if __arm64__
  	configure_timer_apple_regs();
-@@ -413,6 +486,7 @@ arm_init(
+@@ -413,6 +487,7 @@ arm_init(
  
  	configure_misc_apple_boot_args();
  	configure_misc_apple_regs(true);
@@ -120,7 +121,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  
  #if (DEVELOPMENT || DEBUG)
  	unsigned long const *platform_stall_ptr = NULL;
-@@ -472,6 +546,7 @@ arm_init(
+@@ -472,6 +547,7 @@ arm_init(
  #endif
  
  	ml_parse_cpu_topology();
@@ -128,7 +129,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  
  
  	master_cpu = ml_get_boot_cpu_number();
-@@ -595,7 +670,9 @@ arm_init(
+@@ -595,7 +671,9 @@ arm_init(
  	}
  
  
@@ -138,7 +139,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  
  	if (debug_boot_arg) {
  		patch_low_glo();
-@@ -611,6 +688,7 @@ arm_init(
+@@ -611,6 +689,7 @@ arm_init(
  	const unsigned int serial_exists = serial_init();
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
  	kprintf("kprintf initialized\n");
@@ -146,7 +147,7 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
-@@ -712,6 +790,7 @@ arm_init(
+@@ -712,6 +791,7 @@ arm_init(
  	 * timebase and console setup are available and before kernel_bootstrap().
  	 * A failure is fatal and never silently ignored.
  	 */
@@ -154,48 +155,113 @@ index 079d436471ce7c45497fa91ab8cc0e056ebbd114..ddcb1fc6bf28c696d1f8b18605a1388b
  	int bringup_status = raphael_kernel_bringup(args);
  	if (bringup_status != 0) {
  		panic("%s: raphael kernel bringup failed (%d)", __FUNCTION__, bringup_status);
-diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index 451c6c354bc9d96267444d2da02218f16d09e2d7..df69f5b453a40e72e7e075091d4b0aaca55b0de2 100644
---- a/osfmk/arm64/machine_routines.c
-+++ b/osfmk/arm64/machine_routines.c
-@@ -1120,6 +1120,8 @@ ml_read_chip_revision(unsigned int *rev __unused)
- void
- ml_parse_cpu_topology(void)
- {
-+	extern void raphael_arm_topo_bar(int idx);
-+	extern void raphael_arm_loop_bar(int idx);
- 	DTEntry entry, child __unused;
- 	OpaqueDTEntryIterator iter;
- 	uint32_t cpu_boot_arg = MAX_CPUS;
-@@ -1179,21 +1181,31 @@ ml_parse_cpu_topology(void)
- 		}
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index 979d95138d574fabf58090799ebe0bef0566a56c..e101267366ab1881a74cc02b3c980dc55025ae60 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -51,6 +51,9 @@
  
- 		ml_topology_cpu_t *cpu = &topology_info.cpus[topology_info.num_cpus];
-+		raphael_arm_loop_bar(3);
+ #include <san/kasan.h>
  
- 		cpu->cpu_id = topology_info.num_cpus++;
- 		assert(cpu->cpu_id < MAX_CPUS);
- 		topology_info.max_cpu_id = MAX(topology_info.max_cpu_id, cpu->cpu_id);
-+		raphael_arm_topo_bar(0);
++extern void raphael_arm_vm_bar_b2(int idx);
++extern void raphael_arm_vm_bar_b1_io(int idx);
++
+ #if __ARM_KERNEL_PROTECT__
+ /*
+  * If we want to support __ARM_KERNEL_PROTECT__, we need a sufficient amount of
+@@ -1857,6 +1860,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	vm_offset_t      ptpage_vaddr;
+ 	vm_map_address_t dynamic_memory_begin;
  
- 		cpu->die_id = (int)ml_readprop(child, "die-id", 0);
- 		topology_info.max_die_id = MAX(topology_info.max_die_id, cpu->die_id);
-+		raphael_arm_topo_bar(1);
++	raphael_arm_vm_bar_b2(0);
+ 	/*
+ 	 * Get the virtual and physical kernel-managed memory base from boot_args.
+ 	 */
+@@ -1901,6 +1905,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
  
- 		cpu->phys_id = (uint32_t)ml_readprop(child, "reg", ML_READPROP_MANDATORY);
-+		raphael_arm_topo_bar(2);
+ 	// Slide the physical aperture to a random page-aligned location within the slide range
+ 	uint64_t physmap_slide = early_random() & ARM64_PHYSMAP_SLIDE_MASK & ~((uint64_t)PAGE_MASK);
++	raphael_arm_vm_bar_b2(1);
+ 	assert(physmap_slide < ARM64_PHYSMAP_SLIDE_RANGE);
  
- 		cpu->l2_access_penalty = (uint32_t)ml_readprop(child, "l2-access-penalty", 0);
-+		raphael_arm_topo_bar(3);
- 		cpu->l2_cache_size = (uint32_t)ml_readprop(child, "l2-cache-size", 0);
-+		raphael_arm_topo_bar(4);
- 		cpu->l2_cache_id = (uint32_t)ml_readprop(child, "l2-cache-id", 0);
-+		raphael_arm_topo_bar(5);
- 		cpu->l3_cache_size = (uint32_t)ml_readprop(child, "l3-cache-size", 0);
-+		raphael_arm_topo_bar(6);
- 		cpu->l3_cache_id = (uint32_t)ml_readprop(child, "l3-cache-id", 0);
-+		raphael_arm_topo_bar(7);
-+		raphael_arm_loop_bar(4);
+ 	physmap_base += physmap_slide;
+@@ -1946,6 +1951,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	if (dynamic_memory_begin > VM_MAX_KERNEL_ADDRESS) {
+ 		panic("Unsupported memory configuration %lx", mem_size);
+ 	}
++	raphael_arm_vm_bar_b2(2);
  
- 		ml_read_reg_range(child, "cpu-uttdbg-reg", &cpu->cpu_UTTDBG_pa, &cpu->cpu_UTTDBG_len);
- 		ml_read_reg_range(child, "cpu-impl-reg", &cpu->cpu_IMPL_pa, &cpu->cpu_IMPL_len);
+ 	boot_tte = (tt_entry_t *)&bootstrap_pagetables;
+ 	boot_ttep = kvtophys((vm_offset_t)boot_tte);
+@@ -2016,6 +2022,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	 */
+ 	init_ptpages(cpu_tte, physmap_base, ROUND_L1(physmap_end), TRUE, ARM_DYNAMIC_TABLE_XN | ARM_TTE_TABLE_AP(ARM_TTE_TABLE_AP_USER_NA));
+ #endif
++	raphael_arm_vm_bar_b2(3);
+ 
+ 
+ #if __ARM_KERNEL_PROTECT__
+@@ -2110,6 +2117,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	end_kern = round_page(segHIGHESTKC ? segHIGHESTKC : getlastkerneladdr()); /* Force end to next page */
+ 
+ 	vm_set_page_size();
++	raphael_arm_vm_bar_b2(4);
+ 
+ 	vm_kernel_base = segTEXTB;
+ 	vm_kernel_top = (vm_offset_t) &last_kernel_symbol;
+@@ -2131,6 +2139,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	vm_prelink_edata = segPRELINKDATAB + segSizePRELINKDATA;
+ 
+ 	arm_vm_prot_init(args);
++	raphael_arm_vm_bar_b2(5);
+ 
+ 	/*
+ 	 * Initialize the page tables for the low globals:
+@@ -2162,6 +2171,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	 */
+ 	init_ptpages(cpu_tte, dynamic_memory_begin, VM_MAX_KERNEL_ADDRESS, TRUE, ARM_DYNAMIC_TABLE_XN | ARM_TTE_TABLE_AP(ARM_TTE_TABLE_AP_USER_NA));
+ #endif
++	raphael_arm_vm_bar_b2(6);
+ 
+ #if KASAN
+ 	/* record the extent of the physmap */
+@@ -2177,6 +2187,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	arm_set_user_tbi();
+ 
+ 	arm_vm_physmap_init(args);
++	raphael_arm_vm_bar_b2(7);
+ 	set_mmu_ttb_alternate(cpu_ttep & TTBR_BADDR_MASK);
+ 
+ 	ml_enable_monitor();
+@@ -2331,6 +2342,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 		va_l1 = va_l2_end;
+ 		cpu_l1_tte++;
+ 	}
++	raphael_arm_vm_bar_b1_io(2);
+ 
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR)
+ 	/*
+@@ -2350,6 +2362,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	init_ptpages(cpu_tte, KERNEL_PMAP_HEAP_RANGE_START & ~ARM_TT_L1_OFFMASK, VM_MAX_KERNEL_ADDRESS, FALSE, ARM_DYNAMIC_TABLE_XN | ARM_TTE_TABLE_AP(ARM_TTE_TABLE_AP_USER_NA));
+ #endif
+ #endif // defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR)
++	raphael_arm_vm_bar_b1_io(3);
+ 
+ 	/*
+ 	 * Initialize l3 page table pages :
+@@ -2393,6 +2406,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 		va_l1 = va_l2_end;
+ 		cpu_l1_tte++;
+ 	}
++	raphael_arm_vm_bar_b1_io(4);
+ 
+ 
+ 	/*
+@@ -2406,6 +2420,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ #endif
+ 	first_avail = avail_start;
+ 	patch_low_glo_static_region(args->topOfKernelData, avail_start - args->topOfKernelData);
++	raphael_arm_vm_bar_b1_io(5);
+ 	enable_preemption();
+ }
+ 
