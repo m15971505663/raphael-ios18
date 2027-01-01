@@ -1,7 +1,7 @@
 # 当前状态
 
 > 更新时间：2027-01-01（基线含 2026-12-31）
-> 阶段：**M0 已验收；M1 Gate 未通过（链式重定位修复 `T-M1-40` 已真机跨过 `ml_parse_cpu_topology`，新卡点在 `arm_vm_init` 窗口）；M2 主机侧任务完成但 M2 Gate 未通过**。
+> 阶段：**M0 已验收；M1 Gate 未通过（已跨过 `ml_parse_cpu_topology` 进入 `arm_vm_init`，定位到 `early_random` 缺 `/chosen/random-seed` panic，`T-M1-42` 修复中）；M2 主机侧任务完成但 M2 Gate 未通过**。
 
 本页只保留一屏当前状态与行动入口。任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（由 `tools/tasks generate` 生成，卡片在 `docs/tasks/`）；完整历史状态与变更记录原样归档在 [`docs/archive/status-2026-12.md`](archive/status-2026-12.md)。
 
@@ -15,8 +15,8 @@
    - 自动回 fastboot 调试镜像 L5 已验证（仅自动回 fastboot 项通过，M1 Gate 仍未通过）：`artifacts/m1-guard-debug/boot-debug-guard-run1/boot-raphael-debug-device-0.1.0.img`（5,730,304 B，sha256 `ae230e6c91e4538aefb93580f3014d16966cffb3d4fc7761db523fbcf55b8fc2`）。跳 XNU 前武装 PON `bootloader` spare 与 30s 硬件看门狗，`daily` 默认链 sha256 不变；2027-01-01 经 `queue-run` 实测蓝屏卡死后约 `t=61.6s` 自动回 fastboot（无需按键，`调试记录/2027-01-01-guard-l5-fastboot-return/`），内核仍停在 `arm_init` 蓝标后（0 UDP）。
    - 未用参考/回退镜像 `m1-ram-align`：`artifacts/m1-ram-align/boot-daily-run1/`（5,718,016 B，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`）。
 3. **蓝标后卡点已定位并修复根因（2027-01-01 夜间自动 5 轮）**：`boot/adt` 从 D22AP 模板生成的 kernel.adt 保留 90 个 Apple placeholder 属性（32 位 length 的 bit31 标志；根属性 `regulatory-model-number` 长度 `0x80000011`），XNU `SecureDT`（`pexpert/gen/device_tree.c`）按原始 length 做边界检查越出 `DTEnd` 在 console 前 panic（屏幕保持蓝屏到看门狗复位）。修复 `ad7c515`（cherry-pick 自 `15c9e33`，`boot/adt/adtlib.py` 清 bit31 保留值与长度 + 回归测试），真机验证 `pe_identify_machine()` 与 `PE_init_platform(FALSE)` 全流程通过；新卡点收敛到 `configure_misc_apple_regs(true)` 之后 → `ml_parse_cpu_topology()` 返回之前，下一步细分该函数。
-4. **链式重定位根因修复已验收并推进新窗口**：`T-M1-40`（展平 `macho.py` 通用 `LC_DYLD_CHAINED_FIXUPS` rebase）已合入本地 `main`（merge `8fab203`）；用修复后 `macho.py` 打包的 `exp8-chainfix`（job `rb-exp8cf-1798771268`）经队列 RAM-only 实测跨过 `ml_parse_cpu_topology`（band2 8/8 亮、band1 `idx1` 亮），到达 `arm_vm_init` 前（band0 idx4 亮、idx5 未亮，区间仅一行 `arm_vm_init` 调用）。新窗口由 `T-M1-41`（doing）拆分定位；两次实验均自动回 `fastboot`、零闪存写入，M1 Gate 未通过。证据 `调试记录/2027-01-01-macho-chained-rebase/`。
-5. **并行主机预研准备**：已并行派发纯只读预研卡 `T-M1-PRE-04`（GICv3/timer 路由，`PRE-MORTEM` B5）、`T-M1-PRE-05`（PSCI 8 核与 XNU SMP 入口，`B6`）、`T-M1-PRE-06`（UFS 上电时钟/GDSC 序列，`D1`），均只新建独立报告与模型测试、不改现有代码不碰手机。
+4. **已跨过拓扑解析并定位到 `early_random` 种子 panic**：`T-M1-40` 链式重定位修复已合入本地 `main` 并真机跨过 `ml_parse_cpu_topology`；`T-M1-41`（`arm_vm_init` 插桩 `8e1eaf2`，镜像 `exp9-armvm` sha256 `82adc0ad…`，job `rb-exp9vm-1798773907`）实测 `arm_vm_init` 入口格 `band2 idx0` 亮而 `early_random()` 后 `band2 idx1` 未亮。源码核查 `early_random`→`bootseed_init`→`PE_get_random_seed` 在 `/chosen` 缺非空非全零 64 字节 `random-seed` 时 `panic("no random seed")`（本仓 ADT 未注入该二进制属性），已立 `T-M1-42` 注入修复。均自动回 `fastboot`，M1 Gate 未通过。
+5. **主机预研与下一波并行任务**：`T-M1-PRE-04`（GICv3/timer）、`T-M1-PRE-05`（PSCI 8 核/SMP）、`T-M1-PRE-06`（UFS 上电）均已验收合入本地 `main` 并标 `done`；现并行推进 `T-M1-42`（`random-seed` 修复与 `exp10-seed` 打包）与纯只读预研卡 `T-M1-PRE-07`（`arm_vm_init` 后段 MMU/physmap）、`T-M1-PRE-08`（USB ECM/UDP 日志就绪）、`T-M1-PRE-09`（`arm_vm_init` 后启动序列卡点）。
 6. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
 
 ## 当前验证基线与已知限制

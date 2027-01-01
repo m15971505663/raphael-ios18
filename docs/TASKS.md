@@ -56,7 +56,10 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-41 | `arm_vm_init` 窗口插桩与链式重定位基线 RAM-only 产物 | doing | [卡片](tasks/M1/T-M1-41.md) | — |
+| T-M1-42 | ADT `/chosen` 注入二进制 `random-seed` 修复 `early_random` 种子 panic | doing | [卡片](tasks/M1/T-M1-42.md) | — |
+| T-M1-PRE-07 | `arm_vm_init` MMU/physmap/PTOV 后段几何与前置条件主机模型 | doing | [卡片](tasks/M1/T-M1-PRE-07.md) | — |
+| T-M1-PRE-08 | USB CDC-ECM 与 UDP 5140 内核日志通道就绪核对及模型 | doing | [卡片](tasks/M1/T-M1-PRE-08.md) | — |
+| T-M1-PRE-09 | `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研 | doing | [卡片](tasks/M1/T-M1-PRE-09.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +75,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：88）
+## 4. 已验收任务汇总（done：89）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -124,6 +127,7 @@
 | T-M1-38 | M1 iteration 6 ml_parse_cpu_topology 内部色带插桩定位产物 | [卡片](tasks/M1/T-M1-38.md) |
 | T-M1-39 | physmap 对齐 padding XNU 最小补丁实施 | [卡片](tasks/M1/T-M1-39.md) |
 | T-M1-40 | 引导链展平 Mach-O 链式指针重定位修复（LC_DYLD_CHAINED_FIXUPS） | [卡片](tasks/M1/T-M1-40.md) |
+| T-M1-41 | `arm_vm_init` 窗口插桩与链式重定位基线 RAM-only 产物 | [卡片](tasks/M1/T-M1-41.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
