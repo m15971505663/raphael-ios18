@@ -6,24 +6,28 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
 diff --git a/bsd/kern/subr_log.c b/bsd/kern/subr_log.c
-index cb7cd1c590a677f3ff14ea0f6002f10b6ae0eb33..687f4a352454a00a5818409311cce34a3bb0fa8b 100644
+index cb7cd1c590a677f3ff14ea0f6002f10b6ae0eb33..2420c1ef0516711d5a420adecf537f90bb61d4b9 100644
 --- a/bsd/kern/subr_log.c
 +++ b/bsd/kern/subr_log.c
-@@ -498,6 +498,9 @@ oslogioctl(__unused dev_t dev, u_long com, caddr_t data, __unused int flag, __un
+@@ -498,6 +498,11 @@ oslogioctl(__unused dev_t dev, u_long com, caddr_t data, __unused int flag, __un
  	return 0;
  }
  
 +extern void raphael_post_step(int code, unsigned int val8);
 +volatile unsigned int raphael_fh_phase = 0;
++volatile vm_offset_t raphael_fault_fb_va = 0;
++extern uint64_t phystokv(uint64_t pa);
 +
  __startup_func
  static void
  oslog_init_firehose(void)
-@@ -519,14 +522,36 @@ oslog_init_firehose(void)
+@@ -519,14 +524,38 @@ oslog_init_firehose(void)
  		__firehose_num_kernel_io_pages = FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES;
  	}
  	vm_size_t size = __firehose_buffer_kernel_chunk_count * FIREHOSE_CHUNK_SIZE;
 +	raphael_post_step(27, (unsigned int)((size >> 12) & 0xffu));
++	raphael_fault_fb_va = (vm_offset_t)phystokv(0x9c000000u);
++	*(volatile uint32_t *)(raphael_fault_fb_va + (vm_offset_t)(1480u * 1080u * 4u)) = 0x00000000u;
  
 -	kmem_alloc(kernel_map, &kernel_firehose_addr, size + ptoa(2),
 -	    KMA_NOFAIL | KMA_PERMANENT | KMA_GUARD_FIRST | KMA_GUARD_LAST |
@@ -430,27 +434,25 @@ index f90d904e408de5d165b9c9a592d22ebc66347e25..4d89c28fbc802a36e97f39d3a8c3fb43
  
  #if XNU_MONITOR
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
-index ede65316abda565be180a9ff8ac4116e8812c560..7c4e739cb22ed8a1fac1165a5a00721767c22a9b 100644
+index ede65316abda565be180a9ff8ac4116e8812c560..c88e23bb3761fcdee6643f6b33b01328d5c40b2f 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -568,9 +568,69 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+@@ -568,9 +568,67 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
  	    state->pc, state->cpsr, state->esr, state->far);
  }
  
 +extern void raphael_post_step(int code, unsigned int val8);
++extern volatile vm_offset_t raphael_fault_fb_va;
 +
 +static void
 +raphael_fault_draw5x16(uint64_t pc, uint16_t iss16)
 +{
-+	extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
-+	vm_offset_t va = ml_io_map(0x9c000000u, 0x9a4000u);
-+	volatile uint32_t *fb;
++	volatile uint32_t *fb = (volatile uint32_t *)(vm_offset_t)raphael_fault_fb_va;
 +	uint16_t vals[5];
 +	uint32_t y, x, r, i, x0, x1;
-+	if (va == 0) {
++	if (fb == 0) {
 +		return;
 +	}
-+	fb = (volatile uint32_t *)(vm_offset_t)va;
 +	vals[0] = (uint16_t)(pc & 0xffffu);
 +	vals[1] = (uint16_t)((pc >> 16) & 0xffffu);
 +	vals[2] = (uint16_t)((pc >> 32) & 0xffffu);
@@ -503,7 +505,7 @@ index ede65316abda565be180a9ff8ac4116e8812c560..7c4e739cb22ed8a1fac1165a5a007217
  	esr_exception_class_t  class = ESR_EC(esr);
  	arm_saved_state_t    * state = &context->ss;
  
-@@ -670,6 +730,18 @@ is_platform_error(uint64_t esr)
+@@ -670,6 +728,18 @@ is_platform_error(uint64_t esr)
  void
  sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
  {
@@ -522,7 +524,7 @@ index ede65316abda565be180a9ff8ac4116e8812c560..7c4e739cb22ed8a1fac1165a5a007217
  	esr_exception_class_t  class   = ESR_EC(esr);
  	arm_saved_state_t    * state   = &context->ss;
  	thread_t               thread  = current_thread();
-@@ -2481,6 +2553,12 @@ sleh_fiq(arm_saved_state_t *state)
+@@ -2481,6 +2551,12 @@ sleh_fiq(arm_saved_state_t *state)
  void
  sleh_serror(arm_context_t *context, uint64_t esr, vm_offset_t far)
  {
