@@ -1,9 +1,14 @@
 # T-M1-PRE-11 — 跨过 pmap_startup 后至 bsd_init net_init_run 启动序列与卡点预研
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（服务 `T-M1-16` 主线后续关卡预研；纯主机源码/二进制取证 + 模型测试）
-- **证据**：待子 Agent 交付后主控验收合并入 `main` 时填写 commit、测试数与证据路径。
-- **未测/遗留**：纯主机预研，非真机验证结论；后续卡点由主控在观测分支实测。
+- **证据**：实现提交 `5466dd69a16e985af4577e549815320729ef284d`（分支 `feat/T-M1-PRE-11`），主控核对 2 新文件白名单、`host.yml` CI run `53150951769`（`completed/success`，`headSha` 精确匹配）并独立运行模型与变异测试全过后，以 `--no-ff` 合并入本地 `main`，合并后 `./tools/check` 全绿（`main` 保持 117 卡 `done` 收口提交正文记录实际测试数）。证据归档外部目录 `调试记录/2027-01-01-pre11-post-pmap/`。关键预研结论：
+  1. 构建表规模 `__startup`/`__startup_p0` 共 68 项，但 `STARTUP_RANK_FIRST` 低于 `MIDDLE`（`osfmk/kern/startup.h:140-151`）+ `qsort` 使 `io_map_init`（`RANK_LAST`）落到同子系统普通项之后；`xnu_prefix=` 配置下 `codesigning.c` 不编译（`CODE_SIGNING_MONITOR=0`）、`lockdown` 子系统唯一回调为 `txm_kernel_init`（`kern_trustcache.c:444`）。
+  2. **最确定的下一卡点**：`startup.c:769` 的 `trust_cache_runtime_init()`（`bsd/kern/kern_trustcache.c:475-485`）在 `img4if == NULL` 时必 `panic("image4 interface not available")`、随后还查 `amfi`/`amfi->TrustCache.version >= 2`，而全树无 `amfi_interface_register`/`img4_interface_register` 调用者——主控已直接读源码逐行核实。`load_static_trust_cache()` 因 ADT 缺 `/chosen/memory-map/TrustCache` 节点仅打印不 panic；`machine_lockdown()` 非 `XNU_MONITOR` 下是空操作（`:3687-3691`）；`PE_lockdown_iokit` 仅写 `PE_state` 标志（`pe_init.c:764-769`）。
+  3. **OSKextRemoveKextBootstrap / 清屏**：无 KLD 段（`kext_bootstrap` 计数 0），但 `machine_lockdown` 前剥离 kext `__LINKEDIT`（`OSKext.cpp:13371`）。`PE_create_console` 在无视频分支已置 `gc_acquired=TRUE`（`video_console.c:2858`），故 `initialize_screen` 中 `if (gc_acquired) break` 使 `initialize_screen(NULL, kPEAcquireScreen)` 不清屏——计数器色带可在后段持续可见。
+  4. **其它风险**：`IOKitInitializeTime` 对 `IORTC` 最长 `waitForService` **30s** 可能拖垮看门狗窗口（`PRE-11` 报告引 `bsd_init.c:729-743`/`IOKitInitializeTime`）；`PE_init_iokit`（`startup.c:708`）在本阶段只建计划项不实例化驱动；GIC 使能前 `spllo()` 本身不立即引爆中断，8 核在 `cpu_bootstrap` 完成后、点亮需平台定时器/IPI。`code_signing_init` 在 `cs_config & CS_CONFIG_NOT_CONFIGURED` 下 `panic`（`code_signing.c:153-158`）。
+  5. **后续 16 锚点已排好**：`code` 1..13 覆盖 `OSLOG`→`PE_init_iokit`→`spllo` 前（`1` OSLOG 后、`2` UBSAN/`telemetry` 后、`3` `console_init` 后、`4` `sched_init` 后、`5` `STARTUP_SUB_MACH_IPC` 后、`6` `PMAP_ACTIVATE_KERNEL` 后、`7` `clock_init` 后、`8` `task_init` 后、`9` `thread_init` 后、`10` `exception_init` 后、`11` `PE_init_iokit` 后、`12` `trust_cache_runtime_init` 前、`13` `initialize_screen` 后、`14` `OSKextRemoveKextBootstrap` 后、`15` `bsd_init` 入口前、`16` `net_init_run()` 后）——具体行号与上下文以 `docs/post-pmap-startup-bootstrap-analysis.md` §4 表为准，可在下一轮 guard 插桩直接套用（注意 `12` 在 `trust_cache_runtime_init` 前，`14` 在 `OSKextRemoveKextBootstrap` 后——按 `docs` §4 精确顺序核对，主控下一轮引用文档表为准）。**本条以报告 §4 表为准，主控引用前先读报告 §4 确认顺序**。
+- **未测/遗留**：纯预研未触机；`trust_cache_runtime_init` 的 img4/amfi 接口缺失根因（AppleMobileFileIntegrity 模块/接口注册为何未编进或调用）待主线跨过 `pmap_startup` 后单独立卡按根因处理（不做跳过 `panic` 的症状绕过，需接入真实 AMFI/img4 接口或按 XNU 原生配置补齐模块）。M1 Gate 未通过。
 - **目标**：在 `pmap_startup`/`vm_mem_bootstrap` 修复后 XNU 将继续执行 `kernel_bootstrap` 后段与 `kernel_bootstrap_thread` 直至 `bsd_init` `net_init_run()`（USB/UDP 5140 glue 挂载点）。提前用 pinned XNU 源码（`d4514f0b`）+ RAPHAEL 编译宏事实 + `main` 补丁链取证这段路径上**实际会运行的 `STARTUP` 子系统初始化函数、外部依赖与最可能的 panic/卡点**，产出 `docs/post-pmap-startup-bootstrap-analysis.md` 与模型测试 `tests/test_post_pmap_startup_bootstrap_model.py`（只新建这 2 个文件）。
 
 ## 必须覆盖的内容（全部引用 pinned 文件+行号与 RAPHAEL 宏依据）
