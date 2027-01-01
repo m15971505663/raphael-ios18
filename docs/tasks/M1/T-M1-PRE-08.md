@@ -1,7 +1,9 @@
 # T-M1-PRE-08 — USB CDC-ECM 与 UDP 5140 内核日志通道就绪核对及模型
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码取证与状态模型，服务 `T-M1-16` M1 Gate 的 USB/UDP 内核日志硬指标与后续内核日志可见性）
+- **证据**：实现提交 `96e3e2949e4a2c51699b7c555e37c5c69ce7026f`（分支 `feat/T-M1-PRE-08`，kimi-k3.2-flash 子 Agent 本地提交未 push），经主控 `--no-ff` 合并入本地 `main`（merge commit `81399fbb613ebd017ffbf0e955e4f7692aa94366`）。严格 2 个新增文件（`docs/usb-ecm-udp-log-readiness.md`、`tests/test_usb_ecm_udp_readiness_model.py`），既有文件零改动。主控独立复核：白名单精确、抽查 `core/0004` `net_init_run()` 后 USB 钩子与 `xnu_read_mac_property`（6 字节单播二进制 MAC）源码属实、在 worktree 独立重跑 `./tools/check`（1049 tests / 82 modules 全绿）与模型测试 15 个全过（含 3 个变异负例与 30+ 源码锚点核对）；合并后干净 `main` 上 `./tools/check` 全绿，`evidence --check` 无新增 warning（基线 2 条）。核心结论：M1 日志走自研 `raphael_kernel_log`→`glue_log_emit`→`sm8150_usb_log_build_frame` 裸 Ethernet/IPv4/UDP（`192.168.7.2:5140`）bulk IN 帧，不经 BSD socket/不挂钩 `kprintf`；唯一启动入口 `raphael_kernel_usb_start` 由 `core/0004` 挂在 `bsd_init` 的 `net_init_run()` 后，故当前 `arm_vm_init` 阶段必然 `udp_packets=0`；泵线程 1ms 轮询 `GEVNTCOUNT` 不依赖 GIC SPI 133；`adtlib` 注入的 6 字节 MAC 与 XNU 读取端格式字节级一致但需显式 `usb_mac_from_lock` 生成注入。证据 `调试记录/2027-01-01-usb-ecm-udp-log-readiness/`。
+- **未测/遗留**：纯主机预研卡，提案未落代码/补丁/`board.toml`/manifest（`usb/manifest.toml` 关于 MAC 配置与“`limits`”表述刷新留后续实施卡）；PHY rails（`phy_power=NULL`）是否由 ABL 保持供电、`clock-rpmh` 在 bringup 前的 init 状态、宿主机 `192.168.7.1/24` 与对端 MAC 预配、`kprintf`/`panic` 是否桥接进 `raphael_kernel_log`（当前 `glue_log_emit` 非 panic-safe）均为 open-item；未真机验证 USB 枚举或 UDP 5140 收包；未 push `main`。
 - **目标**：对照 `kernel/subsystems/usb/manifest.toml` 的 `limits`/`next_action`、本仓 USB 驱动/glue、ADT MAC 属性注入与 XNU `core/0004` 等补丁，核实 M1 阶段让内核日志通过 USB CDC-ECM + UDP 5140 发出的真实前置条件（PHY rails/GDSC、MAC 属性读取、设备枚举、GIC 未就绪时的 polled 模式、`bsd_init` 启动时机与早期串口/屏幕替代关系），给出最小单变量验证路径提案文本与双实现就绪模型。**本卡不改任何驱动源码/补丁/配置。**
 
 ## 一句话边界（硬约束）
