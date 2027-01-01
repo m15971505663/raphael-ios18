@@ -1,7 +1,9 @@
 # T-M1-PRE-05 — PSCI 8 核启动与 XNU SMP 入口衔接主机取证及方案
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码取证 + PSCI 参数/拓扑模型；服务 `T-M1-16` M1 Gate 8 核 online 指标与 `cpu` 子系统）
+- **证据**：实现提交 `ecb53fa479a2b8eb61c6634847bf2fc6a6d32448`（分支 `feat/T-M1-PRE-05`，kimi-k3.2-flash 子 Agent 本地提交未 push），经主控 `--no-ff` 合并入本地 `main`（merge commit `3accbcc753ecf113ec6b508dfb8aa5d6590e76ed`）。严格 2 个新增文件（`docs/psci-smp-xnu-wiring-analysis.md`、`tests/test_psci_smp_wiring_model.py`），既有文件 0 改动。主控独立复核抽查 pinned `start.s`（`start_cpu` 要求 `x20=boot_args PA`/`x21=cpu_data PA`、无 `HAS_CLUSTER` 时 `reset_vector` 用 `MPIDR & 0xFF` 匹配 `CPU_PHYS_ID`）与 `IOCPU.cpp` `USE_APPLEARMSMP` 分支属实；独立重跑 `./tools/check`（分支 1008 tests / 79 modules 全绿）与模型测试 20 tests（含 ≥5 个变异负例）OK，合并后 `main` `./tools/check` 全绿，`evidence --check` 基线 2 条历史 warning 无新增。证据目录 `调试记录/2027-01-01-psci-smp-wiring-analysis/`。
+- **未测/遗留**：纯主机预研卡，未改任何驱动源码或 XNU 补丁、未做真机 PSCI `CPU_ON` 验证；实施卡需覆盖报告指出的入口跳板（PA 入口 `x21`/`x20` 设置后跳 `_start_cpu`）、`IOCPU.cpp` 非 AppleARMSMP 指针误用（`PE_cpu_machine_init`/`PE_cpu_signal*` 亦需一并处理）、`reset_vector` 匹配陷阱，以及 M1 稳定 SMP 依赖 B5 GICv3 SGI/IPI 路由（可先用 `cpus=1/2/8` boot-arg 阶梯做后续单变量验证）；未 push `main`。
 - **目标**：针对 `cpu` manifest 明确记录的缺口（`secondary entry point/context are still caller-supplied`、bringup 未调用 `sm8150_cpu_start_secondaries`）与 `PRE-MORTEM.md` B6（XNU `PE_cpu_start_internal` 依赖 Apple `gPMGR->enableCPUCore`，而本仓 PSCI 驱动未接入 XNU SMP 启动链），做严格主机只读取证：理清 XNU arm64 从核启动所需的入口 ABI、per-CPU 数据/栈初始化、MPIDR 匹配与 IPI 要求，对照本仓 PSCI `smc #0` 实现给出最小接线方案提案文本与双实现模型测试。**本卡不改任何现有代码/补丁/配置。**
 
 ## 一句话边界（硬约束）
