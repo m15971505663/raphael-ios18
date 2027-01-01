@@ -1,7 +1,9 @@
 # T-M1-PRE-07 — `arm_vm_init` MMU/physmap/PTOV 后段几何与前置条件主机模型
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码与模型取证，服务 `T-M1-16` 主线跨过 `early_random` 后在 `arm_vm_init` 后段的预判排雷）
+- **证据**：实现提交 `8aed6fbf1ca5448660f64f70bef0b2d1f9b22ad3`（分支 `feat/T-M1-PRE-07`，kimi-k3.2-flash 子 Agent 本地提交未 push），经主控 `--no-ff` 合并入本地 `main`（merge commit `8fe17544197b905c2a1d765242cfe63b13e5c151`）。严格 2 个新增文件（`docs/arm-vm-init-mmu-analysis.md`、`tests/test_arm_vm_init_mmu_model.py`），既有文件零改动。主控独立复核白名单与门禁全绿，`evidence` 基线 2 条历史 warning 无新增。定量结论：在 guard 未含 `T-M1-39` pad 的 8 补丁内核（`XNU_MONITOR=0`、`ARM_LARGE_MEMORY=1`、16K 页）下，以 `real_phys_size=0xbe000000`、`physmap_l1_entries=2` 计算，`ROUND_L1(physmap_end)` 在 `physmap_slide` 全 1GB 区间（含最大页对齐 slide `0x3fffc000`）恒等于 `VM_MIN_KERNEL_ADDRESS`（0x400000000）——L1 槽位 0 处 `0x3fffffffc0000000` 起始的 physmap 窗口远端恰与 `VM_MIN` 边界相接、不与 `VM_MIN` 重叠，解释了 `exp10-seed` 真机 `arm_vm_physmap_init` 及整个 `arm_vm_init` 全部通过。
+- **未测/遗留**：纯主机预研模型卡，未改代码/补丁/manifest、未真机验证；`arm_vm_prot_init` 的 `__ARM_KERNEL_PROTECT__` / TrustCache 分支风险在当前 exp10 内核上已被真机证伪（b2 idx5 亮），若后续更换内核配置（如开启 kernel protect 或更大 `real_phys_size` 跨 L1 边界）需按报告条件重新评估；证据 `调试记录/2027-01-01-arm-vm-init-mmu-analysis/`；未 push `main`。
 - **目标**：对照 pinned XNU 与本仓 `core/0001..0006`（以及 guard 观测 `core/0007`）中 `arm_vm_init` 在 `physmap_slide`（`early_random` 之后）到函数返回的完整代码路径，计算 RAPHAEL 16K/`ARM_LARGE_MEMORY` 参数下 `physmap_base`/`physmap_end`/`ROUND_L1(physmap_end)`/`VM_MIN_KERNEL_ADDRESS` 几何关系、PTOV 页表构建与 TTBR0 切换/`pmap_bootstrap`/`ml_io_map` 前置条件，评估 guard 观测分支（未带 `T-M1-39` physmap padding 补丁）是否会在 PTOV/页表阶段溢出或 panic，给出下一轮色带判读手册与最小处置提案文本。**本卡不改任何代码/补丁/配置。**
 
 ## 一句话边界（硬约束）
