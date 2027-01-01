@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-60 | 细分 atm_init 与 STARTUP_SUB_OSLOG 64 个回调并推进至 PE_init_iokit（exp26-oslog） | todo | [卡片](tasks/M1/T-M1-60.md) | T-M1-59 |
+| T-M1-60 | 细分 atm_init 与 STARTUP_SUB_OSLOG 64 个回调并推进至 PE_init_iokit（exp26-oslog） | doing | [卡片](tasks/M1/T-M1-60.md) | T-M1-59 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
