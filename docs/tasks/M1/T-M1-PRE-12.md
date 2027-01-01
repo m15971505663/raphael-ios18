@@ -1,0 +1,44 @@
+# T-M1-PRE-12 — 信任缓存 img4/AMFI 接口根因接入方案预研
+
+- **状态**：doing
+- **依赖**：T-M1-PRE-11
+- **证据**：待子 Agent 交付并经主控验收合并 `main` 后填写（证据归档 `调试记录/2027-01-02-pre12-amfi-img4/`；纯主机预研，不触机）。
+- **未测/遗留**：纯主机源码/二进制取证与模型测试；正式实现补丁与真机 L5 验证留后续主线卡。M1 Gate 未通过。
+- **目标**：`PRE-11` 已实锤 XNU 在 `kernel_bootstrap_thread` 的 `startup.c:769` `trust_cache_runtime_init()` 中，因全树无任何代码调用 `img4_interface_register()` / `amfi_interface_register()`，`img4if == NULL` 必 `panic("image4 interface not available")`（其后还检查 `amfi != NULL` 与 `amfi->TrustCache.version >= 2`）。在主线跨过 OSLOG/firehose 之前，提前把**符合仓库“不挂空桩、不做绕过 panic 的症状掩盖、不伪造签名校验成功”原则的正式根因接入方案**取证与设计清楚，产出 `docs/img4-amfi-trustcache-interface-analysis.md` 与纯标准库离线模型测试 `tests/test_img4_amfi_trustcache_model.py`（**只新建这 2 个文件**），供后续正式补丁卡直接按图施工。
+
+## 必须覆盖的取证与设计内容（全部给出 pinned 文件路径 + 行号与 RAPHAEL 宏/构建依据）
+1. **接口结构与全局变量精确定义**（只读 pinned XNU `d4514f0bc1d3f944c22d92e68b646ac3fb40d452` 与 pinned `darwin-xnu-build` 的 `EXTERNAL_HEADERS/TrustCache/API.h`、本仓补丁链与 `boards/raphael/modules.toml` 等；不要依赖 `/tmp` 特定路径写入报告正文或测试）：
+   - `libkern/libkern/img4/interface.h` 中 `img4_interface_t` 完整字段清单（每个字段类型、函数指针签名、版本/尺寸字段语义、`img4_interface_register()` 实现与重复注册 panic 行为，`libkern/img4/interface.c` 行号）。
+   - `libkern/libkern/amfi/amfi.h` 中 `amfi_interface_t` 完整结构（尤其 `TrustCache` 子结构版本字段当前常量、`version >= 2` 要求，`amfi.h` 内所有函数指针类型与参数/返回语义，`libkern/amfi/amfi.c` 的 `amfi_interface_register()` 与全局 `amfi` 存储类/段属性）。
+   - `img4if` 与 `amfi` 全局变量的段属性（如 `SECURITY_READ_ONLY_LATE` 对应 `__DATA_CONST`）以及它们在启动哪一阶段被置为只读（找 `machine_lockdown` / `arm_vm_prot_finalize` / `ml_protect_databss` 或 pmap 权限收紧的确切函数与调用行号），从而严格证明接口注册必须发生在哪个阶段之前。
+2. **全树 `img4if` 与 `amfi` 消费方完整清单及 M1 路径可达性**：
+   - 枚举 pinned 树与本仓补丁中所有读取 `img4if` / `amfi` 全局变量的代码点（`bsd/kern/kern_trustcache.c` 全部函数、`libkern/os/log.c` 或 coprocessor 相关、`bsd/kern/kern_codesigning.c`、`bsd/kern/code_signing/*`、`security/*`、`iokit/*` 等——先 grep 再逐个核对，不要漏 `amfi->` 或 `img4if->` 直接解引用）。
+   - 按当前 RAPHAEL 编译宏（`CONFIG_MACF` 下实际编入哪些 MAC policy？AMFI kext 未编入时 `mac_policy_initmach` 对无策略/`mac_policy` 注册为空的行为；`CODE_SIGNING_MONITOR=0`、`MACH_ASSERT=False`、无 AMFI `STARTUP` 回调）区分：哪些消费点在 M1 目标（`kernel_bootstrap` → `trust_cache_runtime_init` → `load_static_trust_cache` → `machine_lockdown` → `bsd_init` → `net_init_run()`）**必然会被执行**，哪些只在后续用户态 `execve`/代码签名验证/IOKit 用户客户端场景触发。
+   - 重点逐行分析 `trust_cache_runtime_init()` 与紧随其后的 `load_static_trust_cache()`（`kern_trustcache.c` `#else` 分支）：列出 `trustCacheInitializeRuntime`（restored `EXTERNAL_HEADERS/TrustCache/API.h` 中的 `static inline`）实际解引用了 `img4if`/`amfi` 的哪些字段/回调（如果它完全不调用回调只存指针或操作 `TrustCacheRuntime_t`，必须给出精确代码证据）；`load_static_trust_cache()` 在无 `/chosen/memory-map` `TrustCache` 属性时走哪条 return 分支、途中是否调 `amfi->TrustCache.*` 或 `img4if->*`。
+   - 列出 `trust_cache_rt` / `trust_cache_mut_rt` 后续在 `cs`/`proc`/vnode 路径上的调用入口（如 `trust_cache_query*` / `trust_cache_load*` / `cs_*`），说明在 M1 `bsd_init` 到 `net_init_run()` 期间哪些会被调用（例如 `cs_init`/`cs_config`/`vnode`/`kext`/`OSKextRemoveKextBootstrap` 期间是否查询 trust cache）。
+3. **候选正式根因方案对比与推荐**（必须遵守“不挂空桩、不静默假成功、不删 panic/跳过安全检查”）：
+   - 方案 A：在 XNU 内部（如 `libkern/amfi/amfi.c` / `libkern/img4/interface.c` 或 `bsd/kern/kern_trustcache.c` 邻近的合法编译单元，或经 `core` 新补丁）提供**内建最小 AMFI/TrustCache 运行时接口实现**，并用 `STARTUP(...)` 回调（选定在 `trust_cache_runtime_init` 所属子系统之前、且 `__DATA_CONST` 只读保护之前的精确 `subsystem`/`rank`）或机器启动路径显式调用 `img4_interface_register()` / `amfi_interface_register()`。要求每个提供的回调都有**真实语义**：维护真实注册的 trust cache 集合（使用 `TrustCache/API.h` 的真实 runtime 函数或等价真结构操作），查询回调真实查询已加载缓存并返回真实的找到/未找到状态；**对于 img4 签名/对象验证等回调，若无真实密码学验证能力则返回明确的验证失败/不支持错误码，绝不伪造 `kSuccess` 或把任意镜像当受信**；明确说明哪些回调在 M1 阶段可达、可达回调的真实行为与返回码是什么、其余回调的保守安全失败行为是什么。
+   - 方案 B：把 Apple 的 AMFI/img4 相关源码（XNU `libkern/amfi`、`libkern/img4` 已编部分与外部模块机制）接入本仓 `link/0001` 外部模块或内建对象构建——核查本仓 `kernel/module_contract.py`、`boards/raphael/modules.toml`、`link/0001` 与 CI 链接机制是否支持、缺哪些闭源依赖（如 AppleMobileFileIntegrity 主体是否在公开 XNU 树内还是闭源 kext，给出 grep 证据）。若主体闭源不可获得，明确写出该证据排除“直接编官方 AMFI kext”的幻想。
+   - 方案 C：配置宏层调整（例如 `CONFIG_SPTM`/`PMAP_CS_PPL_MONITOR` 分支或其它 XNU 原生 `config/` 选项）——核查这些宏在 RAPHAEL `core/0001` 与 ARM64 裸机下的副作用（是否依赖 SPTM/PPL/硬件或 kext 不变量），说明为何不可行或可行。
+   - 给出**明确推荐方案**、精确补丁文件与函数级施工清单（含建议新建文件或修改文件的完整相对路径、注册时机、结构体初始化常量如 `.version = ...`、link/编译白名单影响面——若改 `libkern`/`bsd` 下 `Makefile` 或 `files` 列表或 `core/0001` 编译宏，指出 `core/0001` 改动是否会触碰 guard 分支共享补丁及如何避免冲突；优先评估独立 `core/0011` 新补丁只加 C 文件/最小挂接对 `main` 的侵入最小方案，并说明新增 C 文件如何进入 XNU 编译：`bsd/conf/files` 或 `libkern` Makefile 在本项目 `tools/build`/CI 构建链中哪一处生效，给出证据！）。
+   - 若发现某接口结构体字段非常多但绝大多数字段在 M1 路径完全不被解引用：设计文档必须明确区分“M1 可达回调的真实实现”与“不可达回调的安全失败返回（如 `kIOReturnUnsupported`/`ENOENT`/具体 errno，而非 panic、非假成功）”，并论证安全失败返回不属于“空桩伪造成功”且满足 `PRE-11` 引用原则；若仓库有模块接口测试或“不挂空桩”检查脚本（grep `AGENTS.md`、`.workbuddy` 以外规则与 `tools/check` 内相关规则），引用具体规则原文佐证。
+4. **后续单变量实施卡拆分建议与真机观测锚点**：
+   - 建议正式实现卡的最小文件白名单（精确到 `kernel/patches/xnu-11215.81.4/...` 或 `bsd/...` patch 目标、`series` 变化、需同步的 3 处 series 测试列表名——`tests/test_xnu_tree.py`、`tests/test_kernel_boot_glue.py`、`tests/test_storage_glue.py`）、`main` 当前 `series`（10 条：`link/0001`+`core/0001..0009`，主控 `main` 现有 physmap `core/0007` 与正式 `0008/0009`）下的编号位置建议，以及何时需要在 guard 观测分支同步验证（注意不要合并 `main` 的 physmap `0007`/guard 看门狗逻辑）。
+   - 给出实施后在 `trust_cache_runtime_init` 前后、`load_static_trust_cache` 前后、`OSKextRemoveKextBootstrap`/`machine_lockdown`/`PE_lockdown_iokit` 前后、`IOKitInitializeTime` 前后的最小观测锚点建议（与 `PRE-11` §4.5 的 12..16 锚点衔接，标出 `IOKitInitializeTime` 死锁与 30s 硬件看门狗的时序冲突：30s `IORTC` 等待 vs 硬件看门狗在离开 fastboot 后约 55s 复位，指出后续 RTC/GIC 定时器根因处理的优先级）。
+5. **模型测试 `tests/test_img4_amfi_trustcache_model.py` 要求**：
+   - 纯 Python 标准库离线测试（只 `import` `dataclasses`/`pathlib`/`subprocess`/`sys`/`unittest`/`re` 等标准库）；路径只用 `Path(__file__).resolve().parents[1]` 相对仓库内已跟踪文件（如 `kernel/patches/...`、`boot/adt/adtlib.py`、`boot/integrate.py`、本报告 md 等），**绝不读 `/tmp`、仓外目录、设备节点或网络**，不得出现字面量 `/Users` 或 `/home/zengfan`（保证 GitHub `host.yml` CI 全新 checkout 可跑）。
+   - 用 Python 数据结构精确建模 `trust_cache_runtime_init` 检查矩阵（`img4if is None`、`amfi is None`、`amfi.TrustCache.version < 2` 各分支及 `panic` 映射）、`load_static_trust_cache` 在无 `TrustCache` ADT 属性分支不 panic 返回、`__DATA_CONST` 只读前必须完成注册的时序不变量（`register_stage < trust_cache_runtime_init_stage < machine_lockdown_ro_stage`）、可达回调语义分类（`REAL_QUERY`/`REAL_LOAD`/`SAFE_FAIL_UNSUPPORTED` 且严禁 `FAKE_SUCCESS`）以及推荐接口版本/常量一致性。
+   - 至少 **2 个变异负例测试**（用子进程只跑单一 `test_mutation_target_only` 方法、通过环境变量传变异参数、防止递归）：例如变异 1 把推荐方案模型改为未注册 `img4if` 或 `TrustCache.version = 1`，断言校验函数抛特定 `ModelError`；变异 2 把某回调或注册时机改为“伪造成功 `FAKE_SUCCESS`”或“注册晚于 `__DATA_CONST` 只读点”，断言模型校验拒绝且子进程 `rc != 0`、stderr/stdout 含指定错误标识。同时测试报告 `docs/img4-amfi-trustcache-interface-analysis.md` 关键结论字符串存在（与文档同步）。
+
+## 参考线索（只读参考，不修改）
+- 本仓已合并文档：`docs/post-pmap-startup-bootstrap-analysis.md`（§3.2.1、§3.2.2、§4.4、§4.5）、`tests/test_post_pmap_startup_bootstrap_model.py`（纯标准库与变异子进程测试模板，直接模仿其 CI 安全结构）、`docs/psci-smp-xnu-wiring-analysis.md`、`docs/usb-ecm-udp-log-readiness.md`。
+- pinned XNU bare 仓只读使用（只 `git --git-dir=<bare> show <rev>:<path>` / `grep`，严禁写入共享 bare）：先检查 `/tmp/xnu-cache-T-M1-43/xnu.git` 或 `/tmp/overnight-xnu-cache` 下现有 bare 是否存在；若不存在，在自己私有 `/tmp/T-M1-PRE-12-src` 下用 `tools/xnu-tree sync` 或只读 `git clone` 取出 pinned 源码查看（不要污染共享缓存）。pinned commit 为 `d4514f0bc1d3f944c22d92e68b646ac3fb40d452`。注意本仓 `kernel/worktree/*-xnu` 目录是历史工作副本，行号/版本未必等于 pinned `d4514f0b`，**必须以 pinned commit 的 `git show` 结果为准核对所有行号**（本卡上面提到的 `:769`、`:458` 等行号若与 pinned 有出入，以 pinned 实测行号写进报告并在证据中注明）。
+- `main` 当前已合入正式 `core/0008`（kprintf OSLOG 前缓存回放）与 `core/0009`（printf/vprintf OSLOG 前缓存回放），本预研卡不改任何 patch、`series`、`core/0001` 或 `modules.toml`。
+
+## 范围、纪律与交付
+- 工作位置：主控创建的专属 worktree `/home/zengfan/文档/默认项目/k20pro/worktrees/T-M1-PRE-12`，分支 `feat/T-M1-PRE-12`（基于含本卡的本地 `main`）。每次 shell 用绝对路径 `cd` 到该 worktree 执行；文件工具只用该 worktree 绝对路径。
+- **严格 2 个新建文件白名单**：`docs/img4-amfi-trustcache-interface-analysis.md` 与 `tests/test_img4_amfi_trustcache_model.py`（仓库外证据可写到 `<worktree>/artifacts/pre12-amfi-img4/`（gitignored）与 `/home/zengfan/文档/默认项目/k20pro/调试记录/2027-01-02-pre12-amfi-img4/`）。严禁新建/修改其它仓库文件（特别是任务卡、`TASKS.md`、`STATUS.md`、`test_tasks_board.py`、任何 `kernel/patches/`、`series`、`.workbuddy/`）。
+- 不合并 `main`、不 `git rebase -i`、不 `--force`、不 tag、不 push `main`；主控**显式授权普通 push `origin feat/T-M1-PRE-12`** 用于触发 `host.yml` CI（确认 `host.yml` 对精确 commit sha `completed/success`；若 `kernel.yml` 也被路径过滤触发则一并核对，通常纯 docs+test 走 `host.yml`）。
+- 全量 `./tools/check` 必须在工作树内用干净系统环境跑：`env -i PATH=/usr/bin:/bin HOME=/home/zengfan ./tools/check`（避免 WorkBuddy python 触发 safe-delete 沙箱 trash 假失败），并加 `set -euo pipefail` 确保全绿后再 `git commit`（显式 `git add` 上述 2 个新文件，commit subject `docs: design img4 and amfi trustcache interface` ≤80 字符）。再普通 push 分支并核对远端 CI。
+- 严禁触碰手机、`fastboot`、`adb`、`/tmp/raphael-device-queue`、`overnight_queue_ctl.py`，严禁改其它 worktree（尤其 `overnight-m1-guard`）。
+- 完成后保留 worktree 与分支（主控验收合并后清理）。最终报告按固定结构给出：worktree 路径与分支、commit sha、2 文件 diff stat、`./tools/check` 实测输出（测试数）、`host.yml` CI run id/headSha/结论、报告核心结论摘要（推荐方案、为何非空桩、精确注册时机、M1 可达回调清单）、未验证项。
