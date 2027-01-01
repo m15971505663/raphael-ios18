@@ -1,9 +1,13 @@
 # T-M1-PRE-10 — 早期页表空闲池 tt_entry_free 几何、VM_PAGE_WAIT 与可抢占性根因取证
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（服务 `T-M1-16` M1 主线 `pmap_startup` 卡点；纯主机只读源码/二进制/配置取证 + 模型测试，不合观测分支、不触机）
-- **证据**：待子 Agent 交付后在本地提交验收合并入 `main` 时由主控填写合并 commit、测试数与证据路径。
-- **未测/遗留**：纯主机静态与模型分析，不含 L5 真机验证；由主控后续在观测分支以单变量实验验证正式修复机制。
+- **证据**：实现提交 `6c230ea1a761c8e140400d7911c8fa930273ee83`（分支 `feat/T-M1-PRE-10`），主控核对 2 新文件白名单与 `host.yml` CI run `53150109739`（`completed/success`，`headSha` 精确匹配）后，以 `--no-ff` 合并入本地 `main`（merge `e692b94`），合并后 `./tools/check` **1120 tests** 全绿并标 `done` 收口（证据归档外部目录 `调试记录/2027-01-01-pre10-pmap-tt/`）。核心结论（并附逐页数值模型与 CI 链接）：
+  1. `kernel_pmap` 的 `tt_entry_free` 初值 `NULL` 且不预填；叶表 16 KiB（`__ARM_16K_PG__=1`）下每页表页 1 张 L3 表覆盖 32 MiB（2048 个 PTE）。一旦 `pmap_pte` 为 NULL 触发 `pmap_expand`/`pmap_tt_allocate` 就必进 `pmap_pages_alloc_zeroed`（非 PPL 路径 `vm_page_grab` 自旋）。
+  2. **精确数学对上真机 `val8=30`（第 ~120–123 次迭代）**：`pmap_bootstrap` 的 `vstart = ROUND_TWIG(dynamic_memory_begin) = 0xFFFFFE0008000000`，预建 L3 覆盖 **128 MiB**（到 `0xFFFFFE0010000000`）；guard 分支因色带 `ml_io_map` 重复映射 framebuffer（8 次 × `0x9a4000` = 77.125 MiB）等累计把 `virtual_space_start` 推到 **126.109375 MiB**（`0x7E1C000`），只剩 **121 页**，第 122 次 `pmap_enter` 越界进空 L2 项（`ARM_TTE_EMPTY` 非 L2 block）→ `pmap_tt_allocate` → 死等。
+  3. **死锁精确位置在 `vm_page_grab()` 内部自旋**（`osfmk/vm/vm_resident.c:3924-3937` 一带）：`pmap_is_preemptible()` 此刻为 true（`arm_vm_init` 末尾 `enable_preemption` 后 `preemption_count=0`），但 `vm_page_free_count=0` 且 `vm_page_free_target=0`，`vm_page_wait` 判 `0>=0` 立即返回 TRUE 不阻塞，因此 `vm_page_grab` 内 `while (vm_page_free_count==0)` 裸热自旋（解释了只画一次 `code=9`、后续 `10/11/5/6` 全不出现）。
+  4. **`main` 干净代码在 `pmap_startup` 本不会触发此死锁**：无 guard 色带额外 `ml_io_map` 时到 `pmap_startup` 预算约 **48.984 MiB**，加上 `vm_pages` 9 MiB 后约 **58 MiB**（576 页 `size≈8.65 MiB`），距 128 MiB 尚有 ~70 MiB 余量——guard 卡死主要由色带重复 `ml_io_map` 膨胀引起。为消除结构风险推荐 **方案 B**：`osfmk/arm64/arm_vm_init.c` `va_l1_end` 预算加 `ARM_TT_L2_SIZE`（32 MiB，预建覆盖 128→160 MiB，仅多分配 1 张 16 KiB L3 页表，不改既有映射），guard 预算需求 135.1 MiB < 160 MiB。
+- **未测/遗留**：`main` 已落地正式根因分析，方案 B 由 `T-M1-59` 在观测分支做单变量 L5 验证后再决定是否合 `main`；`pmap_expand` 对 L2 block 在 RELEASE 下的覆盖分支作为独立潜在缺陷线索记录，后续按需另卡取证（不放宽现有检查）。M1 Gate 未通过。
 - **目标**：基于 pinned XNU（`d4514f0b`，bare 仓只读 `git show`/`grep`）与本仓补丁/构建配置/已有 `kernel.macho` 反汇编，精确回答 `exp24-pvtrace` 暴露的机制：为什么在 `pmap_startup` 偷 `vm_pages` 数组第 ~120 次页映射时进入 `pmap_tt_allocate` 的 `pmap_pages_alloc_zeroed` 循环并死等。产出 `docs/pmap-early-tt-alloc-analysis.md` 与配套模型测试 `tests/test_pmap_early_tt_model.py`（只新建这 2 个文件，不改任何既有文件）。
 
 ## 必须查清的 4 个具体问题（引用文件+行号+条件编译取值依据）
