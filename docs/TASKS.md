@@ -56,6 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
+| T-M1-43 | `arm_vm_init` 返回后至 `PE_init_printf` 窗口语句与 `kprintf` 色带插桩 | doing | [卡片](tasks/M1/T-M1-43.md) | — |
 | T-M1-PRE-07 | `arm_vm_init` MMU/physmap/PTOV 后段几何与前置条件主机模型 | doing | [卡片](tasks/M1/T-M1-PRE-07.md) | — |
 | T-M1-PRE-09 | `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研 | doing | [卡片](tasks/M1/T-M1-PRE-09.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
