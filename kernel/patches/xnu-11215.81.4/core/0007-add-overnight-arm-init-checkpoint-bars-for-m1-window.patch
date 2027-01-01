@@ -5,6 +5,43 @@ Subject: [PATCH] core: add overnight arm_init checkpoint bars for M1 window
 
 Iteration 5 instrumentation (no behavior change). Band 0 (y=250..800): arm_init checkpoints 0..7 unchanged (bar0 after blue marker; bar1 after arm_slide_rebase_and_sign_image; bar2 after cpu_data_init; bar3 after PE_init_platform(FALSE) returns; bar4 before arm_vm_init; bar5 after arm_vm_init via ml_io_map; bar6 after kprintf initialized; bar7 before raphael_kernel_bringup). Band 1 (y=850..1400): repurposed from the completed PE_init_platform subbars to raphael_arm_init_phase_bar 0..7 covering the arm_init phase between PE_init_platform return and arm_vm_init: 0 after configure_misc_apple_regs(true); 1 after ml_parse_cpu_topology; 2 after machine_set_current_thread; 3 after cpu_bootstrap; 4 after rtclock_early_init; 5 after timer_call_init; 6 after cpu_init; 7 after processor_bootstrap. pe_init.c subbar calls removed (band 1 now has a single owner). Band 2 (y=1450..2000): pe_identify_machine subbars 0..7 unchanged (all verified lit in iteration 4). Low VA + dc civac before arm_vm_init, ml_io_map after.
 
+diff --git a/bsd/kern/subr_log.c b/bsd/kern/subr_log.c
+index cb7cd1c590a677f3ff14ea0f6002f10b6ae0eb33..c4fe44132e0bd7d4b3b20dc31648d437f5fbf68c 100644
+--- a/bsd/kern/subr_log.c
++++ b/bsd/kern/subr_log.c
+@@ -498,6 +498,8 @@ oslogioctl(__unused dev_t dev, u_long com, caddr_t data, __unused int flag, __un
+ 	return 0;
+ }
+ 
++extern void raphael_post_step(int code, unsigned int val8);
++
+ __startup_func
+ static void
+ oslog_init_firehose(void)
+@@ -519,14 +521,20 @@ oslog_init_firehose(void)
+ 		__firehose_num_kernel_io_pages = FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES;
+ 	}
+ 	vm_size_t size = __firehose_buffer_kernel_chunk_count * FIREHOSE_CHUNK_SIZE;
++	raphael_post_step(27, (unsigned int)((size >> 12) & 0xffu));
+ 
+-	kmem_alloc(kernel_map, &kernel_firehose_addr, size + ptoa(2),
+-	    KMA_NOFAIL | KMA_PERMANENT | KMA_GUARD_FIRST | KMA_GUARD_LAST |
+-	    KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_LOG);
++	{
++		kern_return_t raphael_kr = kmem_alloc(kernel_map, &kernel_firehose_addr, size + ptoa(2),
++		    KMA_NOFAIL | KMA_PERMANENT | KMA_GUARD_FIRST | KMA_GUARD_LAST |
++		    KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_LOG);
++		raphael_post_step(28, (unsigned int)((unsigned int)raphael_kr & 0xffu));
++	}
+ 
+ 	kernel_firehose_addr += PAGE_SIZE;
++	raphael_post_step(29, (unsigned int)((kernel_firehose_addr >> 24) & 0xffu));
+ 	/* register buffer with firehose */
+ 	kernel_firehose_addr = (vm_offset_t)__firehose_buffer_create((size_t *) &size);
++	raphael_post_step(30, (unsigned int)((kernel_firehose_addr >> 24) & 0xffu));
+ 
+ 	printf("Firehose configured: %u chunks, %u io pages\n",
+ 	    __firehose_buffer_kernel_chunk_count, __firehose_num_kernel_io_pages);
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c74579d79c29026c1b68e4514a2f04d4cbb1c780 100644
 --- a/osfmk/arm/arm_init.c
@@ -376,7 +413,7 @@ index f90d904e408de5d165b9c9a592d22ebc66347e25..4d89c28fbc802a36e97f39d3a8c3fb43
  
  #if XNU_MONITOR
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 3532d158441221e151309c931d653f6194db3d27..2c050826f5214c3d984f971385bfd328c778b694 100644
+index 3532d158441221e151309c931d653f6194db3d27..58564163858519f380960756c9702c6453f54371 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
 @@ -392,6 +392,10 @@ event_register_handler(struct event_hdr *hdr)
@@ -468,46 +505,6 @@ index 3532d158441221e151309c931d653f6194db3d27..2c050826f5214c3d984f971385bfd328
  
  	/*
  	 *	Initialize the IPC, task, and thread subsystems.
-@@ -541,6 +562,7 @@ kernel_bootstrap(void)
- 
- 	kernel_bootstrap_log("task_init");
- 	task_init();
-+	raphael_post_step(27, 0);
- 
- 	kernel_bootstrap_log("thread_init");
- 	thread_init();
-@@ -593,6 +615,7 @@ kernel_bootstrap(void)
- 	thread_deallocate(thread);
- 
- 	kernel_bootstrap_log("load_context - done");
-+	raphael_post_step(28, 0);
- 	load_context(thread);
- 	/*NOTREACHED*/
- }
-@@ -621,6 +644,7 @@ kernel_bootstrap_thread(void)
- 	 * Create the idle processor thread for the boot processor.
- 	 */
- 	idle_thread_create(processor, idle_thread);
-+	raphael_post_step(29, (unsigned int)startup_phase);
- 
- 	/*
- 	 * N.B. Do not stick anything else
-@@ -630,6 +654,7 @@ kernel_bootstrap_thread(void)
- 	 */
- 	kernel_bootstrap_thread_log("sched_startup");
- 	sched_startup();
-+	raphael_post_step(30, 0);
- 
- 	/*
- 	 * Thread lifecycle maintenance (teardown, stack allocation)
-@@ -706,6 +731,7 @@ kernel_bootstrap_thread(void)
- #ifdef  IOKIT
- 	kernel_bootstrap_log("PE_init_iokit");
- 	PE_init_iokit();
-+	raphael_post_step(31, 0xffu);
- #endif
- 
- 	assert(ml_get_interrupts_enabled() == FALSE);
 diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
 index a25ae0051250df6c46b335b074e57489a84954f3..74882e96033e4a26ff16ffbce51b3aabcc889864 100644
 --- a/osfmk/vm/vm_resident.c
