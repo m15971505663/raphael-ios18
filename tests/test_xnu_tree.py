@@ -589,6 +589,7 @@ class XnuTreeTest(unittest.TestCase):
             "core/0007-add-overnight-arm-init-checkpoint-bars-for-m1-window.patch",
             "core/0008-defer-kprintf.patch",
             "core/0009-gate-pre-oslog-vprintf-on-guard-experiment-branch.patch",
+            "core/0010-expand-arm-vm-init-early-l3-window-by-one-twig.patch",
         ]
         self.assertEqual(
             (patches / "series").read_text(encoding="utf-8"),
