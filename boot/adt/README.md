@@ -32,7 +32,11 @@ without `/cpus` are unchanged.
 used by `boot/integrate.py` (T-M2-14) to stamp additional NUL-terminated
 string properties under `/chosen` (`raphael-boot-version`,
 `raphael-kernel-sha256`); it rejects malformed input, missing `/chosen` or
-invalid keys/values and never mutates the caller's input bytes.
+invalid keys/values and never mutates the caller's input bytes. It also clears
+Apple ADT property placeholder flags (length bit 31) on the kernel-facing ADT:
+iBoot resolves those syscfg placeholders before XNU sees the tree, while XNU
+`SecureDT` (`pexpert/gen/device_tree.c`) uses the raw 32-bit length word and
+panics past `DTEnd` if bit 31 is set.
 Optional runtime MAC injection (`generate --usb-mac-from-lock [--device-lock
 <path>]`, T-M1-26): reads the gitignored private device lock at runtime
 (`[private_note].usb_mac` falling back to `wifi_mac`, plus

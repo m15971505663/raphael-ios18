@@ -491,12 +491,36 @@ def _validate_cpu_facts(root: Node, board_data: dict) -> None:
         raise AdtError(f"/cpus: expected exactly one running CPU, found {running}")
 
 
+def _clear_placeholder_flags(root: Node) -> int:
+    """Clear Apple ADT property placeholder flags (length bit 31)."""
+    count = 0
+
+    def walk(node: Node) -> None:
+        nonlocal count
+        for prop in node.properties:
+            if prop.flag:
+                prop.flag = 0
+                count += 1
+        for child in node.children:
+            walk(child)
+
+    walk(root)
+    return count
+
+
 def set_chosen_properties(data: bytes, properties: dict[str, str]) -> bytes:
     """Deterministically set NUL-terminated string properties under /chosen.
 
     Used by boot/integrate.py to stamp boot version/kernel sha256 metadata
     into the embedded ADT without touching the input artifact or any other
     /chosen properties. Missing/empty malformed input fails closed.
+
+    Apple marks syscfg placeholder properties in the D22AP template with bit 31
+    of the length word; iBoot resolves those placeholders before handing the
+    tree to XNU. The exported bootloader injects the template ADT directly, so
+    clear the placeholder flag while preserving values and lengths: XNU's
+    SecureDT (pexpert/gen/device_tree.c) reads the 32-bit length word verbatim,
+    and a set bit 31 makes every region check evaluate far past DTEnd and panic.
     """
     if not isinstance(data, (bytes, bytearray)):
         raise AdtError("ADT input must be bytes")
@@ -516,6 +540,7 @@ def set_chosen_properties(data: bytes, properties: dict[str, str]) -> bytes:
         if not isinstance(value, str) or not value or "\0" in value:
             raise AdtError(f"invalid /chosen property value for {key!r}")
         _set_or_add_prop(chosen, key, _string_value(value))
+    _clear_placeholder_flags(root)
     output = serialize_adt(root)
     parse_adt(output)
     return output

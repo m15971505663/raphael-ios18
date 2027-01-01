@@ -124,6 +124,35 @@ class AdtFormatTest(unittest.TestCase):
         self.assertEqual(ref.flag, 1)
         self.assertEqual(adtlib.serialize_adt(root), template)
 
+    def test_set_chosen_properties_clears_placeholder_flags(self) -> None:
+        # Catches kernel-facing ADT regression: XNU SecureDT reads the raw
+        # 32-bit property length word; a set bit-31 placeholder flag makes
+        # ASSERT_PROP_IN_DT compute a bound past DTEnd and panic during
+        # pe_identify_machine's SecureDTFindEntry walk.
+        template = synthetic_template()
+        out = adtlib.set_chosen_properties(
+            template, {"raphael-boot-version": "0.1.0"}
+        )
+        image = adtlib.parse_adt(out)
+        ref = image.require("ref-prop", "/")
+        self.assertEqual(ref.flag, 0)
+        self.assertEqual(ref.value, _s("syscfg/example"))
+        chosen = image.child("chosen")
+        self.assertEqual(
+            chosen.require("raphael-boot-version", "/chosen").value,
+            _s("0.1.0"),
+        )
+        idx = out.index(b"ref-prop".ljust(32, b"\0"))
+        raw_len = struct.unpack_from("<I", out, idx + 32)[0]
+        self.assertEqual(raw_len, len(_s("syscfg/example")))
+        self.assertNotEqual(out, template)
+        self.assertEqual(
+            out,
+            adtlib.set_chosen_properties(
+                template, {"raphael-boot-version": "0.1.0"}
+            ),
+        )
+
     def test_parse_rejects_malformed_adt(self) -> None:
         good = synthetic_template()
         cases = {
