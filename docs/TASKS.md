@@ -57,7 +57,6 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-41 | `arm_vm_init` 窗口插桩与链式重定位基线 RAM-only 产物 | doing | [卡片](tasks/M1/T-M1-41.md) | — |
-| T-M1-PRE-06 | UFS 根挂载上电时钟/GDSC/复位序列主机取证与模型 | doing | [卡片](tasks/M1/T-M1-PRE-06.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -73,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：87）
+## 4. 已验收任务汇总（done：88）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -130,6 +129,7 @@
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
 | T-M1-PRE-04 | GICv3 与 ARM 架构定时器路由主机取证及最小接线方案 | [卡片](tasks/M1/T-M1-PRE-04.md) |
 | T-M1-PRE-05 | PSCI 8 核启动与 XNU SMP 入口衔接主机取证及方案 | [卡片](tasks/M1/T-M1-PRE-05.md) |
+| T-M1-PRE-06 | UFS 根挂载上电时钟/GDSC/复位序列主机取证与模型 | [卡片](tasks/M1/T-M1-PRE-06.md) |
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | [卡片](tasks/M2/T-M2-01.md) |
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | [卡片](tasks/M2/T-M2-02.md) |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | [卡片](tasks/M2/T-M2-03.md) |

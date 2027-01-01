@@ -1,7 +1,9 @@
 # T-M1-PRE-06 — UFS 根挂载上电时钟/GDSC/复位序列主机取证与模型
 
-- **状态**：doing
+- **状态**：done
 - **依赖**：无（纯主机只读源码/DTS 取证 + 上电顺序模型；服务 `T-M1-16` M1 Gate UFS + HFS+ 只读根卷目标）
+- **证据**：实现提交 `6b979923e1dd8aee29e8c8433faf1bfa3c030bb1`（分支 `feat/T-M1-PRE-06`，kimi-k3.2-flash 子 Agent 本地提交未 push），经主控 `--no-ff` 合并入本地 `main`（merge commit `34f7b717241aa546f6c311077bad7c437c57130e`）。严格 2 个新增文件（`docs/ufs-init-sequence-analysis.md`、`tests/test_ufs_init_sequence_model.py`），既有文件零改动。主控独立复核：白名单精确、源码事实抽查属实（`sm8150_ufs_xnu_glue.c:251` 确为 `sm8150_ufs_root_mount_read_write`）、在 worktree 独立重跑 `./tools/check` 全绿（997 tests / 79 modules）与模型测试 9 个全过（含 4 组变异负例）；合并后干净 `main` 上 `./tools/check` 全绿。证据归档 `调试记录/2027-01-01-ufs-init-sequence-analysis/`（无新增 warning）。核心缺口：`ref_aux`/`CLKREF`（CBCR `0x77090`/`0x8c000`）与 `UFS_PHY_GDSC`（`0x77004` bit31）未上电、控制器时钟未 `set_rate`、XNU 根挂载接的是 RW 路径且链路停于 PWM-G1，报告已给出最小上电提案文本。
+- **未测/遗留**：纯主机预研卡，提案未落驱动代码或 manifest 修改（报告指出的 `manifest.toml` `limits` 文字刷新留后续实施卡一并处理）；9 项硬件状态 open-item 需真机只读回读；未 push `main`。
 - **目标**：针对 `PRE-MORTEM.md` D1 与 `storage` manifest 指出的 UFS 真机初始化风险（后端上电时钟/GDSC/复位/PHY 链路时序尚未在真机验证、GDSC/AUX/CLKREF/SMMU/ICE 等缺口未逐项核对），对照 pinned Linux DTS（`sm8150.dtsi`）/Linux UFSHCI 源码与本仓 UFS 驱动实现，梳理 M1 只读根挂载所需的最小上电与控制器/PHY 初始化顺序、明确已覆盖步骤与真实缺口，给出最小上电实施提案与顺序/依赖模型测试。**本卡不改任何驱动源码/补丁/配置。**
 
 ## 一句话边界（硬约束）
