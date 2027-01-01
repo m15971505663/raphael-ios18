@@ -56,7 +56,6 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-58 | 正式 XNU printf/vprintf 在 OSLOG 前缓存回放补丁（core/0009） | doing | [卡片](tasks/M1/T-M1-58.md) | T-M1-48 |
 | T-M1-PRE-10 | 早期页表空闲池 tt_entry_free 几何、VM_PAGE_WAIT 与可抢占性根因取证 | doing | [卡片](tasks/M1/T-M1-PRE-10.md) | — |
 | T-M1-PRE-11 | 跨过 pmap_startup 后至 bsd_init net_init_run 启动序列与卡点预研 | doing | [卡片](tasks/M1/T-M1-PRE-11.md) | — |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
@@ -74,7 +73,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：108）
+## 4. 已验收任务汇总（done：109）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -143,6 +142,7 @@
 | T-M1-55 | 双排 POST 计数+二进制数值条定位 pmap_startup 卡点（exp22-pmapstart） | [卡片](tasks/M1/T-M1-55.md) |
 | T-M1-56 | 切入 pmap_steal_memory_internal 捕获 vm_pages 偷内存卡点或 panic（exp23-steal） | [卡片](tasks/M1/T-M1-56.md) |
 | T-M1-57 | pmap_enter 内部异常循环事件触发探针捕获精确卡死类型与迭代号（exp24-pvtrace） | [卡片](tasks/M1/T-M1-57.md) |
+| T-M1-58 | 正式 XNU printf/vprintf 在 OSLOG 前缓存回放补丁（core/0009） | [卡片](tasks/M1/T-M1-58.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
