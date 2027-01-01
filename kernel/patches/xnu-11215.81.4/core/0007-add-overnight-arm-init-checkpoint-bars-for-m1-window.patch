@@ -430,14 +430,66 @@ index f90d904e408de5d165b9c9a592d22ebc66347e25..4d89c28fbc802a36e97f39d3a8c3fb43
  
  #if XNU_MONITOR
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
-index ede65316abda565be180a9ff8ac4116e8812c560..4ac96fe74f7be96ba0f0bcb9156a92a0f0650756 100644
+index ede65316abda565be180a9ff8ac4116e8812c560..7c4e739cb22ed8a1fac1165a5a00721767c22a9b 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -568,9 +568,16 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+@@ -568,9 +568,69 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
  	    state->pc, state->cpsr, state->esr, state->far);
  }
  
 +extern void raphael_post_step(int code, unsigned int val8);
++
++static void
++raphael_fault_draw5x16(uint64_t pc, uint16_t iss16)
++{
++	extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++	vm_offset_t va = ml_io_map(0x9c000000u, 0x9a4000u);
++	volatile uint32_t *fb;
++	uint16_t vals[5];
++	uint32_t y, x, r, i, x0, x1;
++	if (va == 0) {
++		return;
++	}
++	fb = (volatile uint32_t *)(vm_offset_t)va;
++	vals[0] = (uint16_t)(pc & 0xffffu);
++	vals[1] = (uint16_t)((pc >> 16) & 0xffffu);
++	vals[2] = (uint16_t)((pc >> 32) & 0xffffu);
++	vals[3] = (uint16_t)((pc >> 48) & 0xffffu);
++	vals[4] = iss16;
++	for (r = 0u; r < 5u; r++) {
++		uint32_t yo = 1480u + r * 80u;
++		for (y = yo; y < yo + 64u; y++) {
++			volatile uint32_t *row = fb + (uint64_t)y * 1080u;
++			for (x = 0u; x < 1080u; x++) {
++				row[x] = 0x00000000u;
++			}
++		}
++		for (i = 0u; i < 16u; i++) {
++			uint32_t v = (uint32_t)((vals[r] >> i) & 1u);
++			x0 = i * 67u + 8u;
++			x1 = i * 67u + 56u;
++			for (y = yo + 8u; y < yo + 56u; y++) {
++				volatile uint32_t *row = fb + (uint64_t)y * 1080u;
++				for (x = x0; x < x1; x++) {
++					row[x] = v ? 0xffffffffu : 0x00000000u;
++				}
++			}
++		}
++	}
++#if defined(__aarch64__)
++	{
++		uint64_t ctr, line_bytes, start, end, addr;
++		__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
++		line_bytes = 4ull << ((ctr >> 16) & 0xfull);
++		start = (uint64_t)(vm_offset_t)(fb + (uint64_t)1460u * 1080u);
++		end = (uint64_t)(vm_offset_t)(fb + (uint64_t)1890u * 1080u);
++		for (addr = start & ~(line_bytes - 1ull); addr < end; addr += line_bytes) {
++			__asm__ volatile("dc civac, %0" :: "r"(addr) : "memory");
++		}
++	}
++#endif
++	__asm__ volatile("dsb sy" ::: "memory");
++}
 +
  void
  sleh_synchronous_sp1(arm_context_t *context, uint64_t esr, vm_offset_t far __unused)
@@ -445,12 +497,13 @@ index ede65316abda565be180a9ff8ac4116e8812c560..4ac96fe74f7be96ba0f0bcb9156a92a0
 +	{
 +		static volatile int raphael_sp1_hold = 1;
 +		raphael_post_step(4, (unsigned int)(ESR_EC(esr) & 0xffu));
++		raphael_fault_draw5x16((uint64_t)get_saved_state_pc(&context->ss), (uint16_t)(esr & 0xffffu));
 +		while (raphael_sp1_hold) { __asm__ volatile("wfe"); }
 +	}
  	esr_exception_class_t  class = ESR_EC(esr);
  	arm_saved_state_t    * state = &context->ss;
  
-@@ -670,6 +677,17 @@ is_platform_error(uint64_t esr)
+@@ -670,6 +730,18 @@ is_platform_error(uint64_t esr)
  void
  sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
  {
@@ -463,18 +516,20 @@ index ede65316abda565be180a9ff8ac4116e8812c560..4ac96fe74f7be96ba0f0bcb9156a92a0
 +		} else {
 +			raphael_post_step(3, (unsigned int)((unsigned int)rclass & 0xffu));
 +		}
++		raphael_fault_draw5x16((uint64_t)get_saved_state_pc(&context->ss), (uint16_t)(esr & 0xffffu));
 +		while (raphael_sleh_hold) { __asm__ volatile("wfe"); }
 +	}
  	esr_exception_class_t  class   = ESR_EC(esr);
  	arm_saved_state_t    * state   = &context->ss;
  	thread_t               thread  = current_thread();
-@@ -2481,6 +2499,11 @@ sleh_fiq(arm_saved_state_t *state)
+@@ -2481,6 +2553,12 @@ sleh_fiq(arm_saved_state_t *state)
  void
  sleh_serror(arm_context_t *context, uint64_t esr, vm_offset_t far)
  {
 +	{
 +		static volatile int raphael_serr_hold = 1;
 +		raphael_post_step(2, (unsigned int)(esr & 0xffu));
++		raphael_fault_draw5x16((uint64_t)get_saved_state_pc(&context->ss), (uint16_t)(esr & 0xffffu));
 +		while (raphael_serr_hold) { __asm__ volatile("wfe"); }
 +	}
  	task_vtimer_check(current_thread());
