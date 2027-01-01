@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Fri, 1 Jan 2027 08:52:21 +0800
+Subject: [PATCH] core: reserve physmap twig alignment padding in L1 range
+
+Motivation: T-M1-PRE-02 (docs/physmap-alignment-analysis.md section 4-5) proved that under ARM_LARGE_MEMORY=1 and XNU_MONITOR=0 (RAPHAEL 16K config), block-aligned PTOV entries shifted by arm_vm_physmap_slide can extend past physmap_end by up to PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE (0x10000000) on 65504/65536 page-aligned slides. Reserve the same physmap_align_pad in both physmap_l1_entries numerator (so the L1 slots below VM_MIN_KERNEL_ADDRESS still cover physmap_end) and physmap_end in the !XNU_MONITOR ARM_LARGE_MEMORY branch. XNU_MONITOR=1 has pad=0 and static_memory_end is unchanged.
+
+Reference: pinned osfmk/arm64/arm_vm_init.c:1895,1925 vs existing !ARM_LARGE_MEMORY worst-case padding; PTOV_TABLE_SIZE at arm_vm_init.c:369; twig size in osfmk/arm64/proc_reg.h.
+Untested: macOS kernel CI and on-device execution.
+
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index 979d95138d574fabf58090799ebe0bef0566a56c..2b8678123afe19750426a29895563e8335fcd93c 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1893,7 +1893,15 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ #endif
+ 
+ #if defined(ARM_LARGE_MEMORY)
+-	unsigned long physmap_l1_entries = ((real_phys_size + ARM64_PHYSMAP_SLIDE_RANGE) >> ARM_TT_L1_SHIFT) + 1;
++#if !XNU_MONITOR
++	/* !XNU_MONITOR block-aligned PTOV entries can consume up to
++	 * PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE of twig alignment padding;
++	 * reserve the same VA range in the L1 backing below VM_MIN. */
++	unsigned long physmap_align_pad = (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE);
++#else
++	unsigned long physmap_align_pad = 0;
++#endif
++	unsigned long physmap_l1_entries = ((real_phys_size + physmap_align_pad + ARM64_PHYSMAP_SLIDE_RANGE) >> ARM_TT_L1_SHIFT) + 1;
+ 	physmap_base = VM_MIN_KERNEL_ADDRESS - (physmap_l1_entries << ARM_TT_L1_SHIFT);
+ #else
+ 	physmap_base = phystokv(args->topOfKernelData);
+@@ -1919,7 +1927,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ #if defined(ARM_LARGE_MEMORY)
+ 	/* For large memory systems with no PPL such as virtual machines */
+ 	static_memory_end = phystokv(args->topOfKernelData);
+-	physmap_end = physmap_base + real_phys_size;
++	physmap_end = physmap_base + real_phys_size + physmap_align_pad; // worst possible case for block alignment
+ #else
+ 	static_memory_end = physmap_base + mem_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE); // worst possible case for block alignment
+ 	physmap_end = physmap_base + real_phys_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE);
