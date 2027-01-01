@@ -171,6 +171,8 @@ jobs:
           mkdir -p out
           test -f kernel-ci/dxb/build/xnu.obj/kernel.release.raphael
           cp kernel-ci/dxb/build/xnu.obj/kernel.release.raphael out/kernel.macho
+          python3 kernel/nonpauth_macho.py apply --input out/kernel.macho --output out/kernel.macho.nonpauth
+          mv out/kernel.macho.nonpauth out/kernel.macho
           python3 kernel/manifest.py build \
             --root . \
             --profile debug \
