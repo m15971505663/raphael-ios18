@@ -4981,5 +4981,446 @@ class BootDeviceIntegrateTest(DeviceFixture):
         board.write_text(original, encoding="utf-8")
 
 
+CHAINED_FIXTURE_TEXT_VMADDR = 0x0000010000000000
+CHAINED_FIXTURE_DATA_CONST_FILEOFF = 0x5000
+CHAINED_FIXTURE_DATA_FILEOFF = 0xC000
+CHAINED_FIXTURE_DATAOFF = 0xF000
+# Flattened SHA-256 of synthetic_macho() from pre-change macho.py (T-M1-27).
+SYNTHETIC_MACHO_FLATTENED_SHA256 = (
+    "8db2402f92af7b8051fb9ca7e80a58a3b20f1b71cdd7f36c548361ba430b9a38"
+)
+
+
+def _enc_chain_rebase(target: int, next_step: int, *, auth: bool = False) -> int:
+    word = ((1 << 63) if auth else 0) | (next_step << 51) | target
+    if auth:
+        word |= 0x5A << 32  # non-zero diversity bits: decoder uses target:32 only
+    return word
+
+
+def synthetic_chained_macho(*, with_fixups_cmd: bool = True) -> tuple[bytes, dict]:
+    """Build multi-segment kernel Mach-O with ARM64E_KERNEL (7) rebase chains.
+
+    Segments (LC order): __TEXT (idx 0), __DATA_CONST (idx 1, 4 pages), __DATA
+    (idx 2, 2 pages).  File offsets differ from VM offsets so applying fixups to
+    raw file offsets instead of flattened VM offsets cannot pass.  seg_info_offset
+    entries are relative to dyld_chained_starts_in_image start (nonzero
+    starts_offset and padded gap between segment structs verify the base).
+    """
+    text_vm = CHAINED_FIXTURE_TEXT_VMADDR
+    dc_fo = CHAINED_FIXTURE_DATA_CONST_FILEOFF
+    data_fo = CHAINED_FIXTURE_DATA_FILEOFF
+    dataoff = CHAINED_FIXTURE_DATAOFF
+    image = bytearray(0x10000)
+
+    for i in range(0x4000):
+        image[dc_fo + i] = (i * 7 + 0x11) & 0xFF
+    for i in range(0x2000):
+        image[data_fo + i] = (i * 5 + 0x23) & 0xFF
+    struct.pack_into("<I", image, 0x100, 0xD503201F)  # nop at LC_MAIN entry
+
+    def dc_pack(offset: int, value: int) -> None:
+        struct.pack_into("<Q", image, dc_fo + offset, value)
+
+    def data_pack(offset: int, value: int) -> None:
+        struct.pack_into("<Q", image, data_fo + offset, value)
+
+    # __DATA_CONST page 0 (page_start = 0x20, byte offset not index):
+    # chain slots at 0x20 -> +4 (next=1) -> 0x24 -> +8 (next=2) -> 0x2C
+    # -> +20 (next=5) -> 0x40 (next=0).  Because slot 0's 8-byte store writes
+    # high 32 bits of (text_vm + 0x4600) == 0x100 into bytes 0x24..0x27, slot at
+    # 0x24 decodes target 0x100 (in __TEXT) and its next=2 comes from bytes at
+    # 0x28..0x2B (outside slot 0's store).  Decoy at 0x20*4 = 0x80 is a valid
+    # chain word that must NOT be visited (catches page_start*4 mutation cleanly).
+    dc_pack(0x2C, _enc_chain_rebase(0x4700, 5))
+    dc_pack(0x40, _enc_chain_rebase(0x4800, 0))
+    struct.pack_into("<I", image, dc_fo + 0x28, (2 << 51) >> 32)
+    dc_pack(0x20, _enc_chain_rebase(0x4600, 1))
+    dc_pack(0x80, _enc_chain_rebase(0x4A00, 0))
+
+    # __DATA_CONST page 1 (page_start 0xFFFF) has no chain; left pattern-filled.
+
+    # __DATA_CONST page 2 (page_start = 0x200): synthetic topology_info at page
+    # offset 0x1EC so .cpus at struct +0x14 lands at 0x200.  .cpus next=2 -> 0x208
+    # auth=1 chain tail (next=0, target low 32 = 0x8320).  Decoy at 0x200*4=0x800.
+    dc_pack(0x2200, _enc_chain_rebase(0x8120, 2))
+    dc_pack(0x2208, _enc_chain_rebase(0x8320, 0, auth=True))
+    dc_pack(0x2800, _enc_chain_rebase(0x4B00, 0))
+
+    # __DATA_CONST page 3 (page_start = 0x100): bits 43..50 set on auth=0 link
+    # (outside 43-bit target mask, inside non-next field) plus decoy at 0x100*4.
+    dc_pack(0x3100, _enc_chain_rebase(0x8400, 2) | (0x15 << 43))
+    dc_pack(0x3108, _enc_chain_rebase(0x8500, 0))
+    dc_pack(0x3400, _enc_chain_rebase(0x4C00, 0))
+
+    # __DATA page 0 (page_start = 0x18): next=3 (12-byte step) then next=0.
+    data_pack(0x18, _enc_chain_rebase(0x4900, 3))
+    data_pack(0x24, _enc_chain_rebase(0x8700, 0))
+
+    # dyld_chained_fixups_header + starts_in_image (at payload + 32).
+    starts_offset = 32
+    sio1 = 4 + 4 * 3  # 16: seg_info_offset array ends here
+    sio2 = 48  # aligned gap after 30-byte segment 1 struct (16+30=46)
+    payload = bytearray(128)
+    struct.pack_into("<7I", payload, 0, 0, starts_offset, 0, 0, 0, 1, 0)
+    struct.pack_into("<I3I", payload, starts_offset, 3, 0, sio1, sio2)
+    seg1_rel = starts_offset + sio1
+    seg2_rel = starts_offset + sio2
+    struct.pack_into("<IHHQIH4H", payload, seg1_rel, 30, 0x1000, 7, 0x4000, 0, 4, 0x20, 0xFFFF, 0x200, 0x100)
+    struct.pack_into("<IHHQIH2H", payload, seg2_rel, 26, 0x1000, 7, 0x8000, 0, 2, 0x18, 0xFFFF)
+    image[dataoff:dataoff + len(payload)] = payload
+
+    segments = [
+        ("__TEXT", text_vm, 0x1000, 0x0, 0x1000, 5, 5),
+        ("__DATA_CONST", text_vm + 0x4000, 0x4000, dc_fo, 0x4000, 3, 3),
+        ("__DATA", text_vm + 0x8000, 0x2000, data_fo, 0x2000, 3, 3),
+    ]
+    commands = bytearray()
+    for name, vmaddr, vmsize, fileoff, filesize, initprot, maxprot in segments:
+        raw_name = name.encode("ascii").ljust(16, b"\0")
+        commands += struct.pack(
+            "<II16sQQQQIIII",
+            0x19, 72, raw_name, vmaddr, vmsize, fileoff, filesize,
+            maxprot, initprot, 0, 0,
+        )
+    commands += struct.pack("<IIQQ", 0x80000028, 24, 0x100, 0)  # LC_MAIN
+    fx_cmd_offset = 32 + len(commands)
+    if with_fixups_cmd:
+        commands += struct.pack("<IIII", 0x80000034, 16, dataoff, len(payload))
+    struct.pack_into(
+        "<8I", image, 0, 0xFEEDFACF, 0x0100000C, 2, 2,
+        (3 + 1 + (1 if with_fixups_cmd else 0)), len(commands), 0, 0,
+    )
+    image[32:32 + len(commands)] = commands
+
+    meta = {
+        "text_vm": text_vm,
+        "dataoff": dataoff,
+        "datasize": len(payload),
+        "fx_cmd_offset": fx_cmd_offset if with_fixups_cmd else 0,
+        "starts_raw": dataoff + starts_offset,
+        "seg1_struct_raw": dataoff + seg1_rel,
+        "seg2_struct_raw": dataoff + seg2_rel,
+        "seg1_sio_raw": dataoff + starts_offset + 4 + 4,
+        "dc_fo": dc_fo,
+        "data_fo": data_fo,
+    }
+    return bytes(image), meta
+
+
+_MACHO_REBASE_MUTATION_RUNNER = r"""
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+
+root, mut_path = sys.argv[1], sys.argv[2]
+sys.path.insert(0, root)
+test_loader = importlib.machinery.SourceFileLoader(
+    "mut_target_test_boot_device", str(Path(root) / "tests" / "test_boot_device.py")
+)
+test_spec = importlib.util.spec_from_loader(test_loader.name, test_loader)
+tbd = importlib.util.module_from_spec(test_spec)
+sys.modules[test_loader.name] = tbd
+test_loader.exec_module(tbd)
+
+loader = importlib.machinery.SourceFileLoader("raphael_device_macho_mut", mut_path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+module = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = module
+loader.exec_module(module)
+
+tbd.MachOChainedRebaseTest.macho_module = module
+suite = unittest.TestSuite(tbd.MachOChainedRebaseTest(name) for name in sys.argv[3:])
+result = unittest.TextTestRunner(verbosity=2).run(suite)
+sys.exit(0 if result.wasSuccessful() else 1)
+"""
+
+
+class MachOChainedRebaseTest(unittest.TestCase):
+    macho_module = layout.MACHO
+
+    def _parse(self, raw: bytes):
+        return self.macho_module.parse_kernel_image(raw)
+
+    def test_rebase_chain_steps_and_non_chain_neighbors(self) -> None:
+        raw, meta = synthetic_chained_macho()
+        text_vm = meta["text_vm"]
+        image = self._parse(raw)
+        flat = image.flattened
+        self.assertEqual(image.text_vmaddr, text_vm)
+        self.assertEqual(image.flattened_size, 0xA000)
+
+        # Page 0 chain: steps 1, 2, 5 and terminal 0.
+        expected_slots = {
+            0x4020: text_vm + 0x4600,
+            0x4024: text_vm + 0x100,  # low 32 from slot 0 high dword (0x100)
+            0x402C: text_vm + 0x4700,
+            0x4040: text_vm + 0x4800,
+        }
+        for off, expected in expected_slots.items():
+            self.assertEqual(
+                struct.unpack_from("<Q", flat, off)[0],
+                expected,
+                f"slot 0x{off:x}",
+            )
+
+        # Non-chain slots (before, between, after chain links and decoy) keep
+        # exact original file bytes.
+        for start, length in (
+            (0x4000, 0x20),
+            (0x4034, 0x0C),
+            (0x4048, 0x38),  # up to 0x4080 decoy
+            (0x4080, 8),     # decoy at 0x20*4 is never on the chain
+        ):
+            self.assertEqual(
+                flat[start:start + length],
+                raw[meta["dc_fo"] + (start - 0x4000):meta["dc_fo"] + (start - 0x4000) + length],
+                f"untouched range 0x{start:x}",
+            )
+
+        # __DATA segment chain (segment_offset 0x8000) with next=3 and cross-segment target.
+        self.assertEqual(struct.unpack_from("<Q", flat, 0x8018)[0], text_vm + 0x4900)
+        self.assertEqual(struct.unpack_from("<Q", flat, 0x8024)[0], text_vm + 0x8700)
+        self.assertEqual(
+            flat[0x8000:0x8018], raw[meta["data_fo"]:meta["data_fo"] + 0x18]
+        )
+
+    def test_rebase_multiple_pages_and_starts(self) -> None:
+        raw, meta = synthetic_chained_macho()
+        text_vm = meta["text_vm"]
+        flat = self._parse(raw).flattened
+        dc_fo = meta["dc_fo"]
+
+        # __DATA_CONST page 1 has page_start 0xFFFF and must be byte-identical.
+        self.assertEqual(
+            flat[0x5000:0x6000], raw[dc_fo + 0x1000:dc_fo + 0x2000]
+        )
+        # __DATA page 1 also 0xFFFF.
+        self.assertEqual(
+            flat[0x9000:0xA000], raw[meta["data_fo"] + 0x1000:meta["data_fo"] + 0x2000]
+        )
+
+        # topology_info analogue: struct at page offset 0x1EC, .cpus at +0x14 = 0x200.
+        cpus_slot = 0x4000 + 0x2000 + 0x1EC + 0x14
+        self.assertEqual(cpus_slot, 0x6200)
+        cpus_ptr = struct.unpack_from("<Q", flat, cpus_slot)[0]
+        self.assertEqual(cpus_ptr, text_vm + 0x8120)
+        data_seg = next(s for s in self._parse(raw).segments if s.name == "__DATA")
+        self.assertLessEqual(data_seg.vmaddr, cpus_ptr)
+        self.assertLess(cpus_ptr, data_seg.vmaddr + data_seg.vmsize)
+        # Following auth=1 chain tail (next=0): low 32 target, high auth bits ignored.
+        self.assertEqual(struct.unpack_from("<Q", flat, 0x6208)[0], text_vm + 0x8320)
+
+        # Page 3 nonzero byte page_start 0x100 with 43-bit mask on auth=0 word.
+        self.assertEqual(struct.unpack_from("<Q", flat, 0x7100)[0], text_vm + 0x8400)
+        self.assertEqual(struct.unpack_from("<Q", flat, 0x7108)[0], text_vm + 0x8500)
+
+        # Decoys at ps*4 offsets must remain untouched (byte offset != *4 index).
+        for page_base, decoy_page_off in ((0x4000, 0x80), (0x6000, 0x800), (0x7000, 0x400)):
+            off = page_base + decoy_page_off
+            self.assertEqual(
+                flat[off:off + 8], raw[dc_fo + (off - 0x4000):dc_fo + (off - 0x4000) + 8]
+            )
+
+        # Non-chain gap between .cpus struct fields and adjacent slots untouched.
+        self.assertEqual(
+            flat[0x6210:0x6300], raw[dc_fo + 0x2210:dc_fo + 0x2300]
+        )
+
+    def test_no_fixups_command_and_empty_chains_preserve_flatten_bytes(self) -> None:
+        raw_plain = synthetic_macho()
+        plain_flat = self._parse(raw_plain).flattened
+        self.assertEqual(
+            _sha256(plain_flat), SYNTHETIC_MACHO_FLATTENED_SHA256
+        )
+
+        def assemble_from_segments(src: bytes) -> bytes:
+            expected = bytearray(0xA000)
+            for vm_off, fileoff, filesize in (
+                (0, 0, 0x1000),
+                (0x4000, CHAINED_FIXTURE_DATA_CONST_FILEOFF, 0x4000),
+                (0x8000, CHAINED_FIXTURE_DATA_FILEOFF, 0x2000),
+            ):
+                expected[vm_off:vm_off + filesize] = src[fileoff:fileoff + filesize]
+            return bytes(expected)
+
+        raw_no_cmd, _ = synthetic_chained_macho(with_fixups_cmd=False)
+        no_cmd_flat = self._parse(raw_no_cmd).flattened
+        self.assertEqual(no_cmd_flat, assemble_from_segments(raw_no_cmd))
+
+        raw_empty, meta = synthetic_chained_macho(with_fixups_cmd=True)
+        d = bytearray(raw_empty)
+        seg1 = meta["seg1_struct_raw"] + 22
+        for page in (0, 2, 3):
+            struct.pack_into("<H", d, seg1 + 2 * page, 0xFFFF)
+        seg2 = meta["seg2_struct_raw"] + 22
+        struct.pack_into("<H", d, seg2, 0xFFFF)
+        empty_img = self._parse(bytes(d))
+        # All-0xFFFF chains modify zero bytes of the flattened image.
+        self.assertEqual(empty_img.flattened, assemble_from_segments(bytes(d)))
+        # Segment bodies outside the Mach-O header/load commands match no-LC build.
+        self.assertEqual(
+            empty_img.flattened[0x1000:], no_cmd_flat[0x1000:]
+        )
+
+    def test_chained_rebase_rejects_invalid_headers_and_segments(self) -> None:
+        cases: dict[str, object] = {}
+
+        def fx_version(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["dataoff"], 1)
+
+        def imports_nonzero(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["dataoff"] + 16, 1)
+
+        def pointer_format_wrong(d: bytearray, m: dict) -> None:
+            struct.pack_into("<H", d, m["seg1_struct_raw"] + 6, 6)
+
+        def multi_start(d: bytearray, m: dict) -> None:
+            struct.pack_into("<H", d, m["seg1_struct_raw"] + 22, 0x8000)
+
+        def data_range_oob(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["fx_cmd_offset"] + 12, len(d))
+
+        def dataoff_oob(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["fx_cmd_offset"] + 8, len(d))
+
+        def segment_offset_mismatch(d: bytearray, m: dict) -> None:
+            struct.pack_into("<Q", d, m["seg1_struct_raw"] + 8, 0x5000)
+
+        def segment_size_too_small(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["seg1_struct_raw"], 21)
+
+        def segment_struct_oob(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["seg1_struct_raw"], 0x10000)
+
+        def seg_count_too_large(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["starts_raw"], 99)
+
+        def sio_outside_payload(d: bytearray, m: dict) -> None:
+            struct.pack_into("<I", d, m["seg1_sio_raw"], 0x10000)
+
+        cases = {
+            "fixups_version_nonzero": fx_version,
+            "imports_count_nonzero": imports_nonzero,
+            "pointer_format_not_7": pointer_format_wrong,
+            "page_start_multi_start_flag": multi_start,
+            "dataoff_plus_datasize_oob": data_range_oob,
+            "dataoff_oob": dataoff_oob,
+            "segment_offset_mismatch": segment_offset_mismatch,
+            "segment_size_below_header": segment_size_too_small,
+            "segment_struct_exceeds_datasize": segment_struct_oob,
+            "seg_count_exceeds_lc_segments": seg_count_too_large,
+            "seg_info_offset_outside_payload": sio_outside_payload,
+        }
+        for label, mutate in cases.items():
+            with self.subTest(case=label):
+                raw, meta = synthetic_chained_macho()
+                d = bytearray(raw)
+                mutate(d, meta)  # type: ignore[operator]
+                with self.assertRaises(self.macho_module.MachOError):
+                    self._parse(bytes(d))
+
+    def test_chained_rebase_rejects_invalid_chain_links_and_targets(self) -> None:
+        def bind_link(d: bytearray, m: dict) -> None:
+            struct.pack_into("<Q", d, m["dc_fo"] + 0x20, (1 << 62) | _enc_chain_rebase(0x4600, 0))
+
+        def entry_past_page_end(d: bytearray, m: dict) -> None:
+            struct.pack_into("<H", d, m["seg1_struct_raw"] + 22 + 2 * 3, 0xFFC)
+
+        def entry_unaligned(d: bytearray, m: dict) -> None:
+            struct.pack_into("<H", d, m["seg1_struct_raw"] + 22 + 2 * 3, 0x21)
+
+        def chain_step_leaves_page(d: bytearray, m: dict) -> None:
+            struct.pack_into("<Q", d, m["dc_fo"] + 0x3100, _enc_chain_rebase(0x8400, 0x7FF))
+
+        def non_terminating_chain_step_guard(d: bytearray, m: dict) -> None:
+            for slot in range(0x100, 0x1000, 8):
+                struct.pack_into("<Q", d, m["dc_fo"] + 0x3000 + slot, _enc_chain_rebase(0x8400, 2))
+
+        def target_outside_mapped(d: bytearray, m: dict) -> None:
+            struct.pack_into("<Q", d, m["dc_fo"] + 0x3100, _enc_chain_rebase(0x50000, 0))
+
+        def target_in_unmapped_gap(d: bytearray, m: dict) -> None:
+            struct.pack_into("<Q", d, m["dc_fo"] + 0x3100, _enc_chain_rebase(0x2000, 0))
+
+        cases = {
+            "bind_bit_set": bind_link,
+            "page_start_slot_straddles_page_end": entry_past_page_end,
+            "page_start_not_4byte_aligned": entry_unaligned,
+            "chain_next_step_outside_page": chain_step_leaves_page,
+            "non_terminating_chain_step_guard": non_terminating_chain_step_guard,
+            "target_beyond_mapped_segments": target_outside_mapped,
+            "target_in_unmapped_segment_gap": target_in_unmapped_gap,
+        }
+        for label, mutate in cases.items():
+            with self.subTest(case=label):
+                raw, meta = synthetic_chained_macho()
+                d = bytearray(raw)
+                mutate(d, meta)  # type: ignore[operator]
+                with self.assertRaises(self.macho_module.MachOError):
+                    self._parse(bytes(d))
+
+    def test_rebase_source_mutations_fail(self) -> None:
+        source = (ROOT / "boot" / "device" / "macho.py").read_text(encoding="utf-8")
+        mutations = [
+            (
+                "page_start_times_4",
+                "entry_vm = page_base + page_start",
+                "entry_vm = page_base + page_start * 4",
+                (
+                    "test_rebase_multiple_pages_and_starts",
+                    "test_rebase_chain_steps_and_non_chain_neighbors",
+                ),
+            ),
+            (
+                "stride_next_times_8",
+                "entry_vm += next_step * 4",
+                "entry_vm += next_step * 8",
+                (
+                    "test_rebase_chain_steps_and_non_chain_neighbors",
+                    "test_rebase_multiple_pages_and_starts",
+                ),
+            ),
+            (
+                "write_target_without_text_base",
+                'struct.pack_into("<Q", flattened, off, target_va)',
+                'struct.pack_into("<Q", flattened, off, target)',
+                (
+                    "test_rebase_chain_steps_and_non_chain_neighbors",
+                    "test_rebase_multiple_pages_and_starts",
+                ),
+            ),
+        ]
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        with tempfile.TemporaryDirectory(prefix="macho-rebase-mut-") as tmp:
+            for label, old, new, method_names in mutations:
+                with self.subTest(mutation=label):
+                    for name in method_names:
+                        self.assertNotIn("mutation", name)
+                    self.assertEqual(source.count(old), 1, label)
+                    mutated = source.replace(old, new, 1)
+                    path = Path(tmp) / f"macho_{label}.py"
+                    # Must compile cleanly; syntax errors cannot count as caught bugs.
+                    compile(mutated, str(path), "exec")
+                    path.write_text(mutated, encoding="utf-8")
+                    cp = subprocess.run(
+                        [sys.executable, "-c", _MACHO_REBASE_MUTATION_RUNNER, str(ROOT), str(path), *method_names],
+                        cwd=ROOT,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    combined = cp.stdout + cp.stderr
+                    self.assertNotEqual(cp.returncode, 0, msg=f"{label} unexpectedly passed")
+                    self.assertIn("Ran ", combined, msg=combined)
+                    self.assertTrue(
+                        "AssertionError" in combined or "FAIL" in combined,
+                        msg=f"{label}: {combined[-2000:]}",
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
