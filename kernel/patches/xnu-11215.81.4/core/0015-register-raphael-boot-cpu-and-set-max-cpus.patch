@@ -22,19 +22,16 @@ Untested: real hardware L5 boot until main controller integrates guard.
 SPDX-License-Identifier: APSL-2.0
 
 diff --git a/iokit/Kernel/IOCPU.cpp b/iokit/Kernel/IOCPU.cpp
-index c7b3a7717af07aacca532b076511130dce29d21f..bee7dc58e290c53368c0eb8241b154baccbc6e6d 100644
+index c7b3a7717af07aacca532b076511130dce29d21f..f8a90d52a3f43a3638e434c4d69dee2be430ba00 100644
 --- a/iokit/Kernel/IOCPU.cpp
 +++ b/iokit/Kernel/IOCPU.cpp
-@@ -45,6 +45,16 @@ extern void kperf_kernel_configure(char *);
+@@ -45,6 +45,13 @@ extern void kperf_kernel_configure(char *);
  #include <IOKit/IOCPU.h>
  #include "IOKitKernelInternal.h"
  
 +#if defined(__arm64__)
 +#include <pexpert/arm64/board_config.h>
 +#if defined(RAPHAEL)
-+extern "C" {
-+#include <cpu_topology.h>
-+}
 +extern "C" int sm8150_gicv3_send_sgi1(uint64_t target_aff);
 +#endif
 +#endif
@@ -42,7 +39,7 @@ index c7b3a7717af07aacca532b076511130dce29d21f..bee7dc58e290c53368c0eb8241b154ba
  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
  
  #include <kern/queue.h>
-@@ -97,13 +107,34 @@ PE_cpu_start_from_kext(cpu_id_t target,
+@@ -97,13 +104,34 @@ PE_cpu_start_from_kext(cpu_id_t target,
  	panic("PE_cpu_start_from_kext unimplemented");
  }
  
@@ -77,7 +74,7 @@ index c7b3a7717af07aacca532b076511130dce29d21f..bee7dc58e290c53368c0eb8241b154ba
  }
  
  /*
-@@ -116,35 +147,69 @@ PE_cpu_halt(cpu_id_t target)
+@@ -116,35 +144,69 @@ PE_cpu_halt(cpu_id_t target)
  }
  
  void
@@ -150,7 +147,7 @@ index c7b3a7717af07aacca532b076511130dce29d21f..bee7dc58e290c53368c0eb8241b154ba
  	IOCPU *targetCPU = OSDynamicCast(IOCPU, (OSObject *)target);
  
  	if (targetCPU == NULL) {
-@@ -185,11 +250,15 @@ PE_cpu_machine_init(cpu_id_t target, boolean_t bootb)
+@@ -185,11 +247,15 @@ PE_cpu_machine_init(cpu_id_t target, boolean_t bootb)
  		ml_set_interrupts_enabled(intr);
  	}
  #endif /* defined(__arm64__) */
@@ -166,7 +163,7 @@ index c7b3a7717af07aacca532b076511130dce29d21f..bee7dc58e290c53368c0eb8241b154ba
  	IOCPU *targetCPU = (IOCPU*)target;
  #if defined(__arm64__)
  	if (targetCPU->getCPUNumber() == (UInt32)master_cpu) {
-@@ -197,6 +266,7 @@ PE_cpu_machine_quiesce(cpu_id_t target)
+@@ -197,6 +263,7 @@ PE_cpu_machine_quiesce(cpu_id_t target)
  	}
  #endif /* defined(__arm64__) */
  	targetCPU->quiesceCPU();
@@ -176,10 +173,10 @@ index c7b3a7717af07aacca532b076511130dce29d21f..bee7dc58e290c53368c0eb8241b154ba
  #if defined(__arm64__)
 diff --git a/iokit/Kernel/RaphaelCPU.cpp b/iokit/Kernel/RaphaelCPU.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..63a92a1c9970738ec2e5a8c027d46e789859ac41
+index 0000000000000000000000000000000000000000..67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f
 --- /dev/null
 +++ b/iokit/Kernel/RaphaelCPU.cpp
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,226 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause-Patent
 + *
@@ -203,7 +200,6 @@ index 0000000000000000000000000000000000000000..63a92a1c9970738ec2e5a8c027d46e78
 +
 +extern "C" {
 +#include <pexpert/arm64/board_config.h>
-+#include <cpu_topology.h>
 +#include <machine/machine_routines.h>
 +}
 +
@@ -574,10 +570,18 @@ index 451c6c354bc9d96267444d2da02218f16d09e2d7..9ca44082cae0d0ebb8a1bd9933306c50
  	}
  
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
-index ed2333e42ed5402defa65846b99b1ba10c191988..a65c7a3b250d5c2720567deb8e758d66b1203797 100644
+index ed2333e42ed5402defa65846b99b1ba10c191988..63ff2d4cf24253b1a2c4bf23b5c05d62424eff93 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -2388,6 +2388,11 @@ sleh_irq(arm_saved_state_t *state)
+@@ -279,6 +279,7 @@ extern unsigned int gFastIPI;
+  */
+ extern uint32_t sm8150_gicv3_irq_ack(void);
+ extern void sm8150_gicv3_irq_eoi(uint32_t intid);
++extern void cpu_signal_handler(void);
+ #endif /* defined(RAPHAEL) */
+ 
+ static arm_saved_state64_t *original_faulting_state = NULL;
+@@ -2388,6 +2389,11 @@ sleh_irq(arm_saved_state_t *state)
  		rtclock_intr(TRUE);
  		INTERRUPT_MASKED_DEBUG_END();
  		sm8150_gicv3_irq_eoi(r_intid);

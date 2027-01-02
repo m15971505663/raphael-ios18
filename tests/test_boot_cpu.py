@@ -607,6 +607,8 @@ int main(void) {{
         self.assertIn("sm8150_gicv3_enable_ipi_sgi1();", ptxt)
         self.assertIn("> topology_info.num_cpus", ptxt)
         self.assertIn("\tsourceCPU->signalCPU(targetCPU);", sec)
+        self.assertIn("extern void cpu_signal_handler(void);", ptxt)
+        self.assertNotIn("<cpu_topology.h>", ptxt)
 
     def test_06_mutation_negatives(self):
         with tempfile.TemporaryDirectory() as td:
