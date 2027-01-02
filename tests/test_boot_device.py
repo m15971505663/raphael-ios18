@@ -28,6 +28,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -1051,18 +1052,26 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
                 {"xnu_virt_base": 0xFFFFFFFFFFFFF000, "xnu_mem_size": 0x2000},
             ),
             ("actual below mem", {"xnu_mem_size_actual": 0xFFF}),
-            ("top below phys", {"xnu_top_of_kernel_data": PHYS_BASE - 0x1000}),
+            ("top below phys", {"xnu_top_of_kernel_data": PHYS_BASE - 0x4000}),
             (
                 "top above window",
-                {"xnu_top_of_kernel_data": PHYS_BASE + 0x10000000 + 0x1000},
+                {"xnu_top_of_kernel_data": PHYS_BASE + 0x10000000 + 0x4000},
             ),
             (
                 "top misaligned",
                 {"xnu_top_of_kernel_data": XNU_TOP_OF_KERNEL_DATA + 1},
             ),
             (
+                "top 4KiB-only aligned",
+                {"xnu_top_of_kernel_data": XNU_TOP_OF_KERNEL_DATA + 0x1000},
+            ),
+            (
+                "top 8KiB-only aligned",
+                {"xnu_top_of_kernel_data": XNU_TOP_OF_KERNEL_DATA + 0x2000},
+            ),
+            (
                 "top below image end",
-                {"xnu_top_of_kernel_data": 0x80089000},
+                {"xnu_top_of_kernel_data": 0x80088000},
             ),
             ("image exceeds phys window", {"xnu_mem_size": 0x10000}),
             ("entry offset outside kernel", {"xnu_entry_offset": 0x2000}),
@@ -1121,6 +1130,67 @@ class BootDeviceLayoutUnitTest(unittest.TestCase):
             padded.kernel_base & (layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1),
             padded.kernel_text_vmaddr & (layout.XNU_BOOTSTRAP_L2_BLOCK_SIZE - 1),
         )
+
+    def test_xnu_page_size_constants_in_sync_across_layers(self) -> None:
+        layout_text = LAYOUT.read_text(encoding="utf-8")
+        plan_text = DEVICE_PLAN_C.read_text(encoding="utf-8")
+        darwin_header = (
+            ROOT / "boot" / "darwin" / "include" / "xnu_boot_args.h"
+        ).read_text(encoding="utf-8")
+        darwin_source = (
+            ROOT / "boot" / "darwin" / "src" / "darwin_xnu.c"
+        ).read_text(encoding="utf-8")
+
+        values = []
+        patterns = [
+            (layout_text, r"^XNU_ARM64_PAGE_SIZE = (0x[0-9a-fA-F]+)$"),
+            (
+                plan_text,
+                r"^#define DEVICE_XNU_PT_PAGE_SIZE (0x[0-9a-fA-F]+)ull$",
+            ),
+            (
+                darwin_header,
+                r"^#define RAPHAEL_XNU_PAGE_SIZE (0x[0-9a-fA-F]+)UL$",
+            ),
+        ]
+        for text, pattern in patterns:
+            match = re.search(pattern, text, re.MULTILINE)
+            self.assertIsNotNone(match, msg=f"missing constant matching {pattern}")
+            assert match is not None
+            values.append(int(match.group(1), 16))
+        self.assertEqual(values, [0x4000, 0x4000, 0x4000])
+        self.assertIn("#define DEVICE_XNU_PAGE_SIZE 0x1000ull", plan_text)
+
+        layout_checks = [
+            line for line in layout_text.splitlines() if "xnu_top_of_kernel_data &" in line
+        ]
+        self.assertEqual(len(layout_checks), 1)
+        self.assertIn("XNU_ARM64_PAGE_SIZE", layout_checks[0])
+        self.assertNotIn("facts.page_size", layout_checks[0])
+
+        plan_checks = [
+            line
+            for line in plan_text.splitlines()
+            if "header->xnu_top_of_kernel_data &" in line
+        ]
+        self.assertEqual(len(plan_checks), 1)
+        self.assertIn("DEVICE_XNU_PT_PAGE_SIZE", plan_checks[0])
+        self.assertNotIn("DEVICE_XNU_PAGE_SIZE", plan_checks[0])
+
+        darwin_checks = [
+            line
+            for line in darwin_source.splitlines()
+            if "params->top_of_kernel_data &" in line
+        ]
+        self.assertEqual(len(darwin_checks), 1)
+        self.assertIn("RAPHAEL_XNU_PAGE_SIZE", darwin_checks[0])
+
+        region_checks = [
+            line
+            for line in plan_text.splitlines()
+            if "region->base &" in line and "DEVICE_XNU_PAGE_SIZE" in line
+        ]
+        self.assertEqual(len(region_checks), 1)
 
 
 class BootDeviceFdtTest(unittest.TestCase):
@@ -2400,7 +2470,10 @@ def _device_derived_params(
         xnu_boot_flags=0,
         xnu_entry_offset=kernel_image.entry_offset,
     )
-    top = layout.plan_layout(facts, **kwargs).handoff_end
+    top = layout.align_up(
+        layout.plan_layout(facts, **kwargs).handoff_end,
+        layout.XNU_ARM64_PAGE_SIZE,
+    )
     kwargs["xnu_top_of_kernel_data"] = top
     plan = layout.plan_layout(facts, **kwargs)
     return {
@@ -3059,6 +3132,16 @@ class BootDeviceChainBuildTest(DeviceFixture):
                 "ADT must be at or after kernel_end",
                 "    if (adt_phys < kernel_end || adt_phys < header->xnu_phys_base ||\n",
                 "    if (adt_phys < header->xnu_phys_base ||\n",
+            ),
+            (
+                "topOfKernelData 16 KiB page-table alignment check degraded to 4 KiB",
+                "(DEVICE_XNU_PT_PAGE_SIZE - 1u)",
+                "(DEVICE_XNU_PAGE_SIZE - 1u)",
+            ),
+            (
+                "topOfKernelData 16 KiB page-table page-size macro value wrong",
+                "#define DEVICE_XNU_PT_PAGE_SIZE 0x4000ull",
+                "#define DEVICE_XNU_PT_PAGE_SIZE 0x1000ull",
             ),
             (
                 "RESERVED boot_args memory-map region required",
@@ -4881,12 +4964,13 @@ class BootDeviceIntegrateTest(DeviceFixture):
         self.assertFalse(out.exists())
 
         out = self.root / "artifacts" / "bad-top"
+        bad_top = (self.plan.handoff_end - 1) & ~(
+            layout.XNU_ARM64_PAGE_SIZE - 1
+        )
         cp = self._build(
             out,
             overrides={
-                "--xnu-top-of-kernel-data": hex(
-                    self.plan.kernel_base + self.plan.kernel_region_size
-                )
+                "--xnu-top-of-kernel-data": hex(bad_top)
             },
         )
         self.assertEqual(cp.returncode, 1)

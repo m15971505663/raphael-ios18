@@ -78,6 +78,9 @@ darwin_xnu_validate_window(const raphael_boot_adt_region_t *adt,
         params->top_of_kernel_data > phys_end) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
+    if ((params->top_of_kernel_data & (RAPHAEL_XNU_PAGE_SIZE - 1u)) != 0u) {
+        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
+    }
     if (params->mem_size_actual != 0u &&
         params->mem_size_actual < params->mem_size) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
