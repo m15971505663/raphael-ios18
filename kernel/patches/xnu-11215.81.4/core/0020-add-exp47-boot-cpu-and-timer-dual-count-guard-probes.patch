@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sun, 3 Jan 2027 00:19:58 +0800
+Subject: [PATCH] core: add exp47 boot cpu and timer dual-count guard probes
+
+
+diff --git a/iokit/Kernel/RaphaelCPU.cpp b/iokit/Kernel/RaphaelCPU.cpp
+index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..808e886100fb46f38f9ff0c259865e61b7d0c760 100644
+--- a/iokit/Kernel/RaphaelCPU.cpp
++++ b/iokit/Kernel/RaphaelCPU.cpp
+@@ -27,6 +27,7 @@ extern "C" {
+ #if defined(RAPHAEL)
+ 
+ extern "C" int sm8150_gicv3_send_sgi1(uint64_t target_aff);
++extern "C" void raphael_trace6(unsigned int idx, unsigned int v8);
+ 
+ class RaphaelCPU : public IOCPU {
+ 	OSDeclareDefaultStructors(RaphaelCPU);
+@@ -88,12 +89,14 @@ raphael_boot_cpu_nub_matches(IOService *provider)
+ IOService *
+ RaphaelCPU::probe(IOService *provider, SInt32 *score)
+ {
++	raphael_trace6(63u, 101u);
+ 	if (super::probe(provider, score) == NULL) {
+ 		return NULL;
+ 	}
+ 	if (!raphael_boot_cpu_nub_matches(provider)) {
+ 		return NULL;
+ 	}
++	raphael_trace6(63u, 102u);
+ 	return this;
+ }
+ 
+@@ -108,15 +111,18 @@ RaphaelCPU::start(IOService *provider)
+ 	kern_return_t kr;
+ 
+ 	cpuName = NULL;
++	raphael_trace6(63u, 1u);
+ 	if (!raphael_boot_cpu_nub_matches(provider)) {
+ 		return false;
+ 	}
+ 	if (sBootCpuRegistered) {
+ 		return false;
+ 	}
++	raphael_trace6(63u, 2u);
+ 	if (!super::start(provider)) {
+ 		return false;
+ 	}
++	raphael_trace6(63u, 3u);
+ 
+ 	topology = ml_get_topology_info();
+ 	cpu = topology->boot_cpu;
+@@ -148,15 +154,19 @@ RaphaelCPU::start(IOService *provider)
+ 	if (kr != KERN_SUCCESS) {
+ 		panic("RaphaelCPU: ml_processor_register failed (%d)", (int)kr);
+ 	}
++	raphael_trace6(63u, 4u);
+ 
+ 	ml_cpu_init_completed();
+ 	setCPUState(kIOCPUStateRunning);
+ 	sBootCpuRegistered = true;
++	raphael_trace6(63u, 5u);
+ 	registerService();
+ 	IOService::publishResource(gIOAllCPUInitializedKey, kOSBooleanTrue);
+ 
+ 	/* Wake kperf_init_early() -> ml_wait_max_cpus only after all above. */
++	raphael_trace6(63u, 6u);
+ 	ml_set_max_cpus(topology->max_cpu_id + 1);
++	raphael_trace6(63u, 7u);
+ 
+ 	return true;
+ }
+diff --git a/iokit/Kernel/RaphaelPlatformExpert.cpp b/iokit/Kernel/RaphaelPlatformExpert.cpp
+index fec986e64d09cf9b7a948daec79f2b9193c81e0c..1d397b42fb4d58f70fb23695646d9ee23e94557e 100644
+--- a/iokit/Kernel/RaphaelPlatformExpert.cpp
++++ b/iokit/Kernel/RaphaelPlatformExpert.cpp
+@@ -64,13 +64,16 @@ RaphaelPlatformExpert::processTopLevel(IORegistryEntry *root)
+ 		return;
+ 	}
+ 
++	raphael_trace6(60u, 1u);
+ 	cpus = root->childFromPath("cpus", gIODTPlane);
+ 	if (cpus != NULL) {
+ 		createNubs(this, IODTFindMatchingEntries(cpus, kIODTExclusive, NULL));
+ 		cpus->release();
+ 	}
++	raphael_trace6(60u, 2u);
+ 
+ 	createNubs(this, IODTFindMatchingEntries(root, kIODTExclusive, excludeList()));
++	raphael_trace6(60u, 3u);
+ }
+ 
+ const char *
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index b00b7c21151b094c65cefe8dc4714fdfaa984871..deda05ee34786f6442cf319d726dbd855b98e15e 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -2438,8 +2438,10 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
+  * Runs in IRQ context: phystokv() is a pure address translation, so no
+  * locks, no allocation, no ml_io_map and no libc are used here.
+  */
++static volatile uint32_t raphael_guard_timer_done_count = 0u;
++
+ static void
+-raphael_guard_draw_timer_count(unsigned int v8)
++raphael_guard_draw_timer_count(unsigned int v8, uint32_t anchor_color)
+ {
+ 	volatile uint32_t *fb =
+ 	    (volatile uint32_t *)(unsigned long)phystokv(0x9c000000u);
+@@ -2451,7 +2453,7 @@ raphael_guard_draw_timer_count(unsigned int v8)
+ 	for (y = 1404u; y < 1406u; y++) {
+ 		volatile uint32_t *row = fb + (uint64_t)y * 1080u;
+ 		for (x = 0u; x < 1080u; x++) {
+-			row[x] = 0xff00ffffu;
++			row[x] = anchor_color;
+ 		}
+ 	}
+ 	/* Clear the 8-bit-bar band background at y=1408..1444. */
+@@ -2520,13 +2522,19 @@ sleh_irq(arm_saved_state_t *state)
+ 	if (r_intid >= 1020u && r_intid <= 1023u) {
+ 		/* Spurious: no EOI per GICv3. */
+ 	} else if (r_intid == 19u) {
++		/* Guard exp47: entry count + red anchor while inside handler. */
++		raphael_guard_draw_timer_count(
++		    (unsigned int)(sm8150_gicv3_timer_irq_count() & 0xffu),
++		    0xffff0000u);
+ 		cdp->cpu_decrementer = -1;
+ 		INTERRUPT_MASKED_DEBUG_START(rtclock_intr, DBG_INTR_TYPE_TIMER);
+ 		rtclock_intr(TRUE);
+ 		INTERRUPT_MASKED_DEBUG_END();
+ 		sm8150_gicv3_irq_eoi(r_intid);
++		raphael_guard_timer_done_count++;
+ 		raphael_guard_draw_timer_count(
+-		    (unsigned int)(sm8150_gicv3_timer_irq_count() & 0xffu));
++		    (unsigned int)(raphael_guard_timer_done_count & 0xffu),
++		    0xff00ffffu);
+ 	} else if (r_intid == 1u) {
+ 		/* SGI 1 (NS Group 1 IPI): EOI before cpu_signal_handler() so an IPI
+ 		 * raised while handling signals is not masked/lost (sleh_fiq order). */

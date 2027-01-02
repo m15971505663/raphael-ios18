@@ -1,0 +1,615 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sun, 3 Jan 2027 00:19:58 +0800
+Subject: [PATCH] core: register raphael boot CPU and set max cpus
+
+
+diff --git a/iokit/Kernel/IOCPU.cpp b/iokit/Kernel/IOCPU.cpp
+index c7b3a7717af07aacca532b076511130dce29d21f..f8a90d52a3f43a3638e434c4d69dee2be430ba00 100644
+--- a/iokit/Kernel/IOCPU.cpp
++++ b/iokit/Kernel/IOCPU.cpp
+@@ -45,6 +45,13 @@ extern void kperf_kernel_configure(char *);
+ #include <IOKit/IOCPU.h>
+ #include "IOKitKernelInternal.h"
+ 
++#if defined(__arm64__)
++#include <pexpert/arm64/board_config.h>
++#if defined(RAPHAEL)
++extern "C" int sm8150_gicv3_send_sgi1(uint64_t target_aff);
++#endif
++#endif
++
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+ #include <kern/queue.h>
+@@ -97,13 +104,34 @@ PE_cpu_start_from_kext(cpu_id_t target,
+ 	panic("PE_cpu_start_from_kext unimplemented");
+ }
+ 
++#if defined(RAPHAEL)
++static void
++raphael_pe_send_ipi1(cpu_id_t target)
++{
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	if (topology == NULL || (uintptr_t)target >= topology->num_cpus) {
++		panic("raphael: invalid IPI target CPU %u", (unsigned)(uintptr_t)target);
++	}
++	if (sm8150_gicv3_send_sgi1(topology->cpus[target].phys_id) != 0) {
++		panic("raphael: SGI1 send failed for CPU %u", (unsigned)(uintptr_t)target);
++	}
++}
++#endif /* defined(RAPHAEL) */
++
+ void
+ PE_cpu_start_internal(cpu_id_t target,
+     vm_offset_t start_paddr, vm_offset_t arg_paddr)
+ {
++#if defined(RAPHAEL)
++	/* Boot CPU takes cpu_start's cpu == cpu_number() branch and never
++	 * enters here; secondary bring-up is not enabled yet. Never cast
++	 * integer cpu_id_t to IOCPU*. */
++	panic("raphael: unexpected PE_cpu_start_internal target %u", (unsigned)(uintptr_t)target);
++#else
+ 	IOCPU *targetCPU = (IOCPU *)target;
+ 
+ 	targetCPU->startCPU(start_paddr, arg_paddr);
++#endif /* defined(RAPHAEL) */
+ }
+ 
+ /*
+@@ -116,35 +144,69 @@ PE_cpu_halt(cpu_id_t target)
+ }
+ 
+ void
+-PE_cpu_signal(cpu_id_t source, cpu_id_t target)
++PE_cpu_signal(cpu_id_t source __unused, cpu_id_t target)
+ {
++#if defined(RAPHAEL)
++	raphael_pe_send_ipi1(target);
++#else
+ 	IOCPU *sourceCPU = (IOCPU *)source;
+ 	IOCPU *targetCPU = (IOCPU *)target;
+ 
+ 	sourceCPU->signalCPU(targetCPU);
++#endif /* defined(RAPHAEL) */
+ }
+ 
+ void
+-PE_cpu_signal_deferred(cpu_id_t source, cpu_id_t target)
++PE_cpu_signal_deferred(cpu_id_t source __unused, cpu_id_t target)
+ {
++#if defined(RAPHAEL)
++	raphael_pe_send_ipi1(target);
++#else
+ 	IOCPU *sourceCPU = (IOCPU *)source;
+ 	IOCPU *targetCPU = (IOCPU *)target;
+ 
+ 	sourceCPU->signalCPUDeferred(targetCPU);
++#endif /* defined(RAPHAEL) */
+ }
+ 
+ void
+-PE_cpu_signal_cancel(cpu_id_t source, cpu_id_t target)
++PE_cpu_signal_cancel(cpu_id_t source __unused, cpu_id_t target)
+ {
++#if defined(RAPHAEL)
++	panic("raphael: PE_cpu_signal_cancel unsupported target %u", (unsigned)(uintptr_t)target);
++#else
+ 	IOCPU *sourceCPU = (IOCPU *)source;
+ 	IOCPU *targetCPU = (IOCPU *)target;
+ 
+ 	sourceCPU->signalCPUCancel(targetCPU);
++#endif /* defined(RAPHAEL) */
+ }
+ 
+ void
+ PE_cpu_machine_init(cpu_id_t target, boolean_t bootb)
+ {
++#if defined(RAPHAEL)
++	/*
++	 * ml_processor_register has already set InitState and cpu_machine_init
++	 * has set StartedState before calling us. Send a GIC SGI1 self-IPI so
++	 * cpu_signal_handler() clears SIGPdisabled (machine.c contract), and
++	 * publish ml_cpu_up once interrupts are enabled. Never cast target to
++	 * an IOCPU* (it is a logical cpu_id_t integer here).
++	 */
++	if ((uintptr_t)target != (uint32_t)ml_get_boot_cpu_number() ||
++	    ml_get_topology_info() == NULL ||
++	    (uintptr_t)target >= ml_get_topology_info()->num_cpus) {
++		panic("raphael: invalid PE_cpu_machine_init target %u", (unsigned)(uintptr_t)target);
++	}
++	(void)bootb;
++	raphael_pe_send_ipi1(target);
++	if (ml_get_interrupts_enabled()) {
++		bool intr = ml_set_interrupts_enabled(FALSE);
++		ml_cpu_up();
++		ml_set_interrupts_enabled(intr);
++	}
++	return;
++#else
+ 	IOCPU *targetCPU = OSDynamicCast(IOCPU, (OSObject *)target);
+ 
+ 	if (targetCPU == NULL) {
+@@ -185,11 +247,15 @@ PE_cpu_machine_init(cpu_id_t target, boolean_t bootb)
+ 		ml_set_interrupts_enabled(intr);
+ 	}
+ #endif /* defined(__arm64__) */
++#endif /* defined(RAPHAEL) */
+ }
+ 
+ void
+ PE_cpu_machine_quiesce(cpu_id_t target)
+ {
++#if defined(RAPHAEL)
++	panic("raphael: PE_cpu_machine_quiesce unsupported target %u", (unsigned)(uintptr_t)target);
++#else
+ 	IOCPU *targetCPU = (IOCPU*)target;
+ #if defined(__arm64__)
+ 	if (targetCPU->getCPUNumber() == (UInt32)master_cpu) {
+@@ -197,6 +263,7 @@ PE_cpu_machine_quiesce(cpu_id_t target)
+ 	}
+ #endif /* defined(__arm64__) */
+ 	targetCPU->quiesceCPU();
++#endif /* defined(RAPHAEL) */
+ }
+ 
+ #if defined(__arm64__)
+diff --git a/iokit/Kernel/RaphaelCPU.cpp b/iokit/Kernel/RaphaelCPU.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f
+--- /dev/null
++++ b/iokit/Kernel/RaphaelCPU.cpp
+@@ -0,0 +1,226 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause-Patent
++ *
++ * RaphaelCPU.cpp - minimal boot-CPU IOCPU driver for RAPHAEL (cpus=1 stage).
++ *
++ * Scope (T-M1-81): registers only the boot CPU through native
++ * ml_processor_register (which under !USE_APPLEARMSMP also invokes
++ * processor_boot internally at osfmk/arm64/machine_routines.c, so we never
++ * call processor_boot a second time), then completes CPU init with
++ * ml_cpu_init_completed and finally wakes ml_wait_max_cpus via ml_set_max_cpus.
++ * Secondary CPUs and S2R sleep/wake are explicitly rejected until PSCI SMP work.
++ */
++
++#include <IOKit/IOCPU.h>
++#include <IOKit/IOLib.h>
++#include <IOKit/IOPlatformExpert.h>
++#include <libkern/c++/OSBoolean.h>
++#include <libkern/c++/OSData.h>
++#include <libkern/c++/OSNumber.h>
++#include <libkern/libkern.h>
++
++extern "C" {
++#include <pexpert/arm64/board_config.h>
++#include <machine/machine_routines.h>
++}
++
++#if defined(RAPHAEL)
++
++extern "C" int sm8150_gicv3_send_sgi1(uint64_t target_aff);
++
++class RaphaelCPU : public IOCPU {
++	OSDeclareDefaultStructors(RaphaelCPU);
++
++private:
++	const OSSymbol *cpuName;
++
++public:
++	IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;
++	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	void free(void) APPLE_KEXT_OVERRIDE;
++	void initCPU(bool boot) APPLE_KEXT_OVERRIDE;
++	void quiesceCPU(void) APPLE_KEXT_OVERRIDE;
++	kern_return_t startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr) APPLE_KEXT_OVERRIDE;
++	void haltCPU(void) APPLE_KEXT_OVERRIDE;
++	void signalCPU(IOCPU *target) APPLE_KEXT_OVERRIDE;
++	const OSSymbol *getCPUName(void) APPLE_KEXT_OVERRIDE;
++};
++
++#define super IOCPU
++
++OSDefineMetaClassAndStructors(RaphaelCPU, IOCPU);
++
++static bool
++raphael_boot_cpu_nub_matches(IOService *provider)
++{
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	OSNumber *logical;
++	OSData *reg;
++	OSData *dtype;
++	const uint32_t *regp;
++
++	if (provider == NULL || topology == NULL || topology->num_cpus != 1 ||
++	    topology->boot_cpu == NULL) {
++		return false;
++	}
++
++	logical = OSDynamicCast(OSNumber, provider->getProperty("logical-cpu-id"));
++	reg = OSDynamicCast(OSData, provider->getProperty("reg"));
++	dtype = OSDynamicCast(OSData, provider->getProperty("device_type"));
++	if (logical == NULL || reg == NULL || reg->getLength() < sizeof(uint32_t)) {
++		return false;
++	}
++	if (dtype != NULL && (dtype->getLength() < 3 ||
++	    strcmp((const char *)dtype->getBytesNoCopy(), "cpu") != 0)) {
++		return false;
++	}
++	if (logical->unsigned32BitValue() != (uint32_t)ml_get_boot_cpu_number() ||
++	    logical->unsigned32BitValue() != (uint32_t)topology->boot_cpu->cpu_id) {
++		return false;
++	}
++	regp = (const uint32_t *)reg->getBytesNoCopy();
++	if (*regp != topology->boot_cpu->phys_id) {
++		return false;
++	}
++	return true;
++}
++
++IOService *
++RaphaelCPU::probe(IOService *provider, SInt32 *score)
++{
++	if (super::probe(provider, score) == NULL) {
++		return NULL;
++	}
++	if (!raphael_boot_cpu_nub_matches(provider)) {
++		return NULL;
++	}
++	return this;
++}
++
++bool
++RaphaelCPU::start(IOService *provider)
++{
++	static volatile bool sBootCpuRegistered = false;
++	const ml_topology_info_t *topology;
++	ml_processor_info_t info;
++	perfmon_interrupt_handler_func pmi_handler = NULL;
++	const ml_topology_cpu_t *cpu;
++	kern_return_t kr;
++
++	cpuName = NULL;
++	if (!raphael_boot_cpu_nub_matches(provider)) {
++		return false;
++	}
++	if (sBootCpuRegistered) {
++		return false;
++	}
++	if (!super::start(provider)) {
++		return false;
++	}
++
++	topology = ml_get_topology_info();
++	cpu = topology->boot_cpu;
++
++	cpuName = OSSymbol::withCStringNoCopy("Kryo 485");
++	if (cpuName == NULL) {
++		return false;
++	}
++	setCPUNumber((UInt32)cpu->cpu_id);
++
++	memset(&info, 0, sizeof(info));
++	info.cpu_id = reinterpret_cast<cpu_id_t>(cpu->cpu_id);
++	info.phys_id = cpu->phys_id;
++	info.log_id = (uint32_t)cpu->cpu_id;
++	info.cluster_id = cpu->cluster_id;
++	info.cluster_type = cpu->cluster_type;
++	info.l2_access_penalty = cpu->l2_access_penalty;
++	info.l2_cache_id = cpu->l2_cache_id;
++	info.l2_cache_size = cpu->l2_cache_size;
++	info.l3_cache_id = cpu->l3_cache_id;
++	info.l3_cache_size = cpu->l3_cache_size;
++
++	/*
++	 * Under !USE_APPLEARMSMP ml_processor_register itself calls
++	 * processor_boot(processor) before returning (machine_routines.c).
++	 * Do NOT call processor_boot again (it panics on already-booted CPUs).
++	 */
++	kr = ml_processor_register(&info, &machProcessor, &ipi_handler, &pmi_handler);
++	if (kr != KERN_SUCCESS) {
++		panic("RaphaelCPU: ml_processor_register failed (%d)", (int)kr);
++	}
++
++	ml_cpu_init_completed();
++	setCPUState(kIOCPUStateRunning);
++	sBootCpuRegistered = true;
++	registerService();
++	IOService::publishResource(gIOAllCPUInitializedKey, kOSBooleanTrue);
++
++	/* Wake kperf_init_early() -> ml_wait_max_cpus only after all above. */
++	ml_set_max_cpus(topology->max_cpu_id + 1);
++
++	return true;
++}
++
++void
++RaphaelCPU::free(void)
++{
++	OSSafeReleaseNULL(cpuName);
++	IOCPU::free();
++}
++
++void
++RaphaelCPU::initCPU(bool boot)
++{
++	if (!boot) {
++		panic("RaphaelCPU: non-boot resume not supported");
++	}
++	setCPUState(kIOCPUStateRunning);
++}
++
++void
++RaphaelCPU::quiesceCPU(void)
++{
++	panic("RaphaelCPU: quiesce not supported");
++}
++
++kern_return_t
++RaphaelCPU::startCPU(vm_offset_t start_paddr __unused, vm_offset_t arg_paddr __unused)
++{
++	return KERN_NOT_SUPPORTED;
++}
++
++void
++RaphaelCPU::haltCPU(void)
++{
++	panic("RaphaelCPU: halt not supported");
++}
++
++void
++RaphaelCPU::signalCPU(IOCPU *target)
++{
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	if (target == NULL || topology == NULL ||
++	    target->getCPUNumber() >= topology->num_cpus) {
++		panic("RaphaelCPU: signalCPU invalid target");
++	}
++	if (sm8150_gicv3_send_sgi1(topology->cpus[target->getCPUNumber()].phys_id) != 0) {
++		panic("RaphaelCPU: signalCPU SGI1 send failed");
++	}
++}
++
++const OSSymbol *
++RaphaelCPU::getCPUName(void)
++{
++	return cpuName;
++}
++
++/*
++ * Link-time anchor for symbol-stripped verification and dead-strip safety.
++ */
++extern "C" __attribute__((used))
++const OSMetaClass *
++raphael_cpu_metaclass_anchor(void)
++{
++	return RaphaelCPU::metaClass;
++}
++#endif /* defined(RAPHAEL) */
+diff --git a/iokit/Kernel/RaphaelPlatformExpert.cpp b/iokit/Kernel/RaphaelPlatformExpert.cpp
+index 279ce2212ed170c0d1e2943761ee3e5544c72f65..fec986e64d09cf9b7a948daec79f2b9193c81e0c 100644
+--- a/iokit/Kernel/RaphaelPlatformExpert.cpp
++++ b/iokit/Kernel/RaphaelPlatformExpert.cpp
+@@ -1,39 +1,36 @@
+ /*
+  * SPDX-License-Identifier: BSD-2-Clause-Patent
+  *
+- * RaphaelPlatformExpert.cpp - builtin raphael platform expert personality.
++ * RaphaelPlatformExpert.cpp - builtin raphael device-tree platform expert.
+  *
+- * The open-source tree ships no platform expert driver, so the only
+- * personality matching the IOPlatformExpertDevice root nub is the builtin
+- * IOPanicPlatform fallback, which panics ("Unable to find driver for this
+- * platform") during PE_lockdown_iokit() -> StartIOKitMatching() before
+- * bsd_init. Real device evidence: panic_caller 0xfffffe00079302b4 with the
+- * IOPanicPlatform format string at iokit/Kernel/IOPlatformExpert.cpp:2351.
+- *
+- * This file registers a minimal builtin RaphaelPlatformExpert personality
+- * (IOProbeScore 100 in gIOKernelConfigTables) whose start runs the complete
+- * IOPlatformExpert base-class initialization (gIOPlatform, PM power domains
+- * with the mandatory gRootDomain instantiation, configure) and then
+- * registers the service so downstream drivers can match. It performs no
+- * hardware register access and no fake probing; the IOPanicPlatform
+- * fallback personality and its panic check stay untouched so a failed
+- * platform expert start still panics loudly.
++ * Inherits IODTPlatformExpert so ADT nubs are published with logical CPU IDs
++ * (IODTPlatformExpert::createNubs sets logical-cpu-id from reg via
++ * ml_get_cpu_number). processTopLevel publishes the ADT cpus children and
++ * top-level entries while skipping publishNVRAM/gIOOptionsEntry, which require
++ * an Apple DT /options NVRAM node. IOPanicPlatform score 0 fallback stays.
+  */
+ 
+ #include <IOKit/IOPlatformExpert.h>
++#include <IOKit/IODeviceTreeSupport.h>
++#include <libkern/libkern.h>
+ 
+ extern "C" void raphael_trace6(unsigned int idx, unsigned int v8);
+ 
+-class RaphaelPlatformExpert : public IOPlatformExpert {
++class RaphaelPlatformExpert : public IODTPlatformExpert {
+ 	OSDeclareDefaultStructors(RaphaelPlatformExpert);
+ 
+ public:
+ 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	void processTopLevel(IORegistryEntry *root) APPLE_KEXT_OVERRIDE;
++	const char *deleteList(void) APPLE_KEXT_OVERRIDE;
++	const char *excludeList(void) APPLE_KEXT_OVERRIDE;
++	bool getTargetName(char *name, int maxLength) APPLE_KEXT_OVERRIDE;
++	bool getProductName(char *name, int maxLength) APPLE_KEXT_OVERRIDE;
+ };
+ 
+-#define super IOPlatformExpert
++#define super IODTPlatformExpert
+ 
+-OSDefineMetaClassAndStructors(RaphaelPlatformExpert, IOPlatformExpert);
++OSDefineMetaClassAndStructors(RaphaelPlatformExpert, IODTPlatformExpert);
+ 
+ bool
+ RaphaelPlatformExpert::start(IOService *provider)
+@@ -42,20 +39,69 @@ RaphaelPlatformExpert::start(IOService *provider)
+ 		return false;
+ 	}
+ 
+-	raphael_trace6(61u, 1);
+-
+-	raphael_trace6(61u, 2);
++	raphael_trace6(61u, 1u);
++	raphael_trace6(61u, 2u);
+ 	if (!super::start(provider)) {
+ 		return false;
+ 	}
+ 
+-	raphael_trace6(61u, 3);
+-
++	raphael_trace6(61u, 3u);
+ 	setProperty("RaphaelBuiltinPlatformExpert", true);
+-	raphael_trace6(61u, 4);
++	setProperty("RaphaelDTPlatformExpert", true);
++	raphael_trace6(61u, 4u);
+ 	registerService();
+-	raphael_trace6(61u, 5);
++	raphael_trace6(61u, 5u);
++
++	return true;
++}
++
++void
++RaphaelPlatformExpert::processTopLevel(IORegistryEntry *root)
++{
++	IORegistryEntry *cpus;
+ 
++	if (root == NULL) {
++		return;
++	}
++
++	cpus = root->childFromPath("cpus", gIODTPlane);
++	if (cpus != NULL) {
++		createNubs(this, IODTFindMatchingEntries(cpus, kIODTExclusive, NULL));
++		cpus->release();
++	}
++
++	createNubs(this, IODTFindMatchingEntries(root, kIODTExclusive, excludeList()));
++}
++
++const char *
++RaphaelPlatformExpert::deleteList(void)
++{
++	return "()";
++}
++
++const char *
++RaphaelPlatformExpert::excludeList(void)
++{
++	return "('chosen', 'defaults', 'cpus', 'options')";
++}
++
++bool
++RaphaelPlatformExpert::getTargetName(char *name, int maxLength)
++{
++	if (name == NULL || maxLength <= 0) {
++		return false;
++	}
++	strlcpy(name, "raphael", (size_t)maxLength);
++	return true;
++}
++
++bool
++RaphaelPlatformExpert::getProductName(char *name, int maxLength)
++{
++	if (name == NULL || maxLength <= 0) {
++		return false;
++	}
++	strlcpy(name, "Redmi K20 Pro", (size_t)maxLength);
+ 	return true;
+ }
+ 
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 1498f4e800e9d931ab627b77910aeea4e174aa02..5f3168f76f871ebd36764a4cd80e1e6b40995079 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -42,6 +42,12 @@ const char * gIOKernelConfigTables =
+     "   {"
+     "     'IOClass'         = RaphaelPlatformExpert;"
+     "     'IOProviderClass' = IOPlatformExpertDevice;"
++    "     'IONameMatch'     = 'device-tree';"
++    "     'IOProbeScore'    = 100:32;"
++    "   },"
++    "   {"
++    "     'IOClass'         = RaphaelCPU;"
++    "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IOProbeScore'    = 100:32;"
+     "   },"
+     "   {"
+diff --git a/iokit/conf/files b/iokit/conf/files
+index ec6f2379af506272dc024b0f26e2a27df7fb964f..af512a2441365cd4c381358546dceec28ac4a25b 100644
+--- a/iokit/conf/files
++++ b/iokit/conf/files
+@@ -81,6 +81,7 @@ iokit/Kernel/IOGuardPageMemoryDescriptor.cpp		optional iokitcpp
+ 
+ iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
+ iokit/Kernel/RaphaelPlatformExpert.cpp			optional iokitcpp
++iokit/Kernel/RaphaelCPU.cpp			optional iokitcpp
+ iokit/Kernel/IOPlatformIO.cpp				optional iokitcpp
+ 
+ iokit/Kernel/IOCPU.cpp					optional iokitcpp
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index 451c6c354bc9d96267444d2da02218f16d09e2d7..9ca44082cae0d0ebb8a1bd9933306c5042841ad2 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1586,7 +1586,10 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
+ 		return KERN_FAILURE;
+ 	}
+ 
+-	if ((unsigned)OSIncrementAtomic((SInt32*)&reg_cpu_count) >= topology_info.num_cpus) {
++	/* OSIncrementAtomic returns the post-increment count (1..N), so allow
++	 * at most num_cpus registrations and reject only count > num_cpus;
++	 * with cpus=1 (num_cpus==1) the boot CPU must not be rejected. */
++	if ((unsigned)OSIncrementAtomic((SInt32*)&reg_cpu_count) > topology_info.num_cpus) {
+ 		return KERN_FAILURE;
+ 	}
+ 
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index 0e8aa748405f725c08daa10b6b25b9305a9c823d..b00b7c21151b094c65cefe8dc4714fdfaa984871 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -285,6 +285,7 @@ extern void sm8150_gicv3_irq_eoi(uint32_t intid);
+  */
+ extern uint32_t sm8150_gicv3_timer_irq_count(void);
+ extern uint64_t phystokv(uint64_t pa);
++extern void cpu_signal_handler(void);
+ #endif /* defined(RAPHAEL) */
+ 
+ static arm_saved_state64_t *original_faulting_state = NULL;
+@@ -2526,6 +2527,11 @@ sleh_irq(arm_saved_state_t *state)
+ 		sm8150_gicv3_irq_eoi(r_intid);
+ 		raphael_guard_draw_timer_count(
+ 		    (unsigned int)(sm8150_gicv3_timer_irq_count() & 0xffu));
++	} else if (r_intid == 1u) {
++		/* SGI 1 (NS Group 1 IPI): EOI before cpu_signal_handler() so an IPI
++		 * raised while handling signals is not masked/lost (sleh_fiq order). */
++		sm8150_gicv3_irq_eoi(r_intid);
++		cpu_signal_handler();
+ 	} else {
+ 		sm8150_gicv3_irq_eoi(r_intid);
+ 		panic("raphael: unexpected GIC IRQ INTID %u", (unsigned)r_intid);
+diff --git a/pexpert/arm/pe_fiq.c b/pexpert/arm/pe_fiq.c
+index 98ae1133c6a99b565175733813a3f26a55312532..cca75d43598c2e512ba33a7ba7f8991ffc5ab49b 100644
+--- a/pexpert/arm/pe_fiq.c
++++ b/pexpert/arm/pe_fiq.c
+@@ -174,11 +174,16 @@ void
+ pe_init_fiq()
+ {
+ 	extern int sm8150_gicv3_fiq_init(void);
++	extern int sm8150_gicv3_enable_ipi_sgi1(void);
+ 	int rc = sm8150_gicv3_fiq_init();
+ 
+ 	if (rc != 0) {
+ 		panic("raphael: SM8150 GICv3 init failed (%d)", rc);
+ 	}
++	rc = sm8150_gicv3_enable_ipi_sgi1();
++	if (rc != 0) {
++		panic("raphael: SM8150 SGI1 enable failed (%d)", rc);
++	}
+ }
+ #else
+ void

@@ -299,13 +299,23 @@ class ModuleWiringTest(unittest.TestCase):
 class XnuCore0017PatchTest(unittest.TestCase):
     """core/0017 export, series wiring and clean-room content rules."""
 
-    def test_series_has_19_entries_with_core0017_then_core0018_last(self) -> None:
+    def test_series_has_21_entries_with_core0019_and_core0020_last(self) -> None:
         entries = _series_entries()
-        self.assertEqual(len(entries), 19)
-        self.assertEqual(entries[-2], CORE0017_REL)
-        self.assertEqual(entries[-1], CORE0018_REL)
+        self.assertEqual(len(entries), 21)
+        self.assertEqual(entries[-4], CORE0017_REL)
+        self.assertEqual(entries[-3], CORE0018_REL)
+        self.assertEqual(
+            entries[-2],
+            "core/0019-register-raphael-boot-cpu-and-set-max-cpus.patch",
+        )
+        self.assertEqual(
+            entries[-1],
+            "core/0020-add-exp47-boot-cpu-and-timer-dual-count-guard-probes.patch",
+        )
         self.assertEqual(len(list(PATCH_DIR.glob("core/0017-*.patch"))), 1)
         self.assertEqual(len(list(PATCH_DIR.glob("core/0018-*.patch"))), 1)
+        self.assertEqual(len(list(PATCH_DIR.glob("core/0019-*.patch"))), 1)
+        self.assertEqual(len(list(PATCH_DIR.glob("core/0020-*.patch"))), 1)
 
     def test_patch_licenses(self) -> None:
         for rel in (CORE0017_REL, CORE0018_REL):

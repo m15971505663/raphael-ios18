@@ -53,6 +53,8 @@ EXPECTED_SERIES = [
     "core/0016-add-pe-lockdown-and-expert-start-probes-for-guard.patch",
     "core/0017-route-sm8150-vtimer-ppi19-through-gicv3-group1-irq.patch",
     "core/0018-draw-guard-timer-irq-count-bars-for-exp46.patch",
+    "core/0019-register-raphael-boot-cpu-and-set-max-cpus.patch",
+    "core/0020-add-exp47-boot-cpu-and-timer-dual-count-guard-probes.patch",
 ]
 STRICT_FLAGS = [
     "clang",

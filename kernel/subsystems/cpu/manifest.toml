@@ -13,7 +13,7 @@ host_tests = [
   "tests/test_kernel_boot_glue.py",
 ]
 device_smoke = []
-boot_args = []
+boot_args = [ { name = "cpus", kind = "debug-only", default = "1", owner = "cpu", description = "XNU native maximum CPU count boot-arg set to 1 on debug profile for boot-CPU-only bring-up", source = "pinned xnu-11215.81.4 osfmk/arm64/machine_routines.c:1125-1131 ml_parse_cpu_topology cpus boot-arg" } ]
 evidence = []
 next_action = "T-M1-16: validate the SM8150 arm64 smc #0 conduit and 8-core bring-up on device (secondary entry path still caller-supplied); T-M2-16/后续: add DVFS MMIO/clock glue and verify the real raphael hardware LUT rows/voltages/alternate clock rate on device"
 limits = [
