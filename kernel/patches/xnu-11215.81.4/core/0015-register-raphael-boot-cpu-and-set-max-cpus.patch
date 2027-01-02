@@ -22,7 +22,7 @@ Untested: real hardware L5 boot until main controller integrates guard.
 SPDX-License-Identifier: APSL-2.0
 
 diff --git a/iokit/Kernel/IOCPU.cpp b/iokit/Kernel/IOCPU.cpp
-index c7b3a7717af07aacca532b076511130dce29d21f..f8a90d52a3f43a3638e434c4d69dee2be430ba00 100644
+index c7b3a7717af07aacca532b076511130dce29d21f..6b5936d751712719f96e63bc703217a201f03cff 100644
 --- a/iokit/Kernel/IOCPU.cpp
 +++ b/iokit/Kernel/IOCPU.cpp
 @@ -45,6 +45,13 @@ extern void kperf_kernel_configure(char *);
@@ -51,7 +51,7 @@ index c7b3a7717af07aacca532b076511130dce29d21f..f8a90d52a3f43a3638e434c4d69dee2b
 +	if (topology == NULL || (uintptr_t)target >= topology->num_cpus) {
 +		panic("raphael: invalid IPI target CPU %u", (unsigned)(uintptr_t)target);
 +	}
-+	if (sm8150_gicv3_send_sgi1(topology->cpus[target].phys_id) != 0) {
++	if (sm8150_gicv3_send_sgi1(topology->cpus[(uintptr_t)target].phys_id) != 0) {
 +		panic("raphael: SGI1 send failed for CPU %u", (unsigned)(uintptr_t)target);
 +	}
 +}
