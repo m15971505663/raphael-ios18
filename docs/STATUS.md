@@ -1,21 +1,21 @@
 # 当前状态
 
 > 更新时间：2027-01-01（基线含 2026-12-31）
-> 阶段：**M0 已验收；M1 Gate 未通过（已跨过 bringup 定位到偷 `vm_pages` 时 `pmap_tt_allocate` 页表页分配 `VM_PAGE_WAIT` 死等，`T-M1-PRE-10`/`T-M1-PRE-11`/`T-M1-58` 三线并行攻坚）；M2 主机侧任务完成但 M2 Gate 未通过**。
+> 阶段：**M0 已验收；M1 Gate 未通过（已跨过 `arm_init` 蓝标与 `PE_lockdown_iokit`，当前卡在 `ml_wait_max_cpus` 睡眠，唯一在做正式卡为 `T-M1-81` boot CPU 注册与唤醒；`T-M1-16` retry-10 已于 2026-12-31 完成，当前不在玫瑰 halt）；M2 主机侧任务完成但 M2 Gate 未通过**。
 
 本页只保留一屏当前状态与行动入口。任务队列与任务卡见 [`docs/TASKS.md`](TASKS.md)（由 `tools/tasks generate` 生成，卡片在 `docs/tasks/`）；完整历史状态与变更记录原样归档在 [`docs/archive/status-2026-12.md`](archive/status-2026-12.md)。
 
 ## 当前阻塞与需要用户操作的事
 
-1. **手机当前在 `fastboot`**（2027-01-01 夜间 5 次 RAM-only 启动均由 30s 硬件看门狗自动回 fastboot 并经队列 `state` 复核；若后续掉出需重新进入仍须用户长按**电源+音量下 10–15 s**）。
-2. **retry-10 已执行且越过 retry-9 玫瑰卡点（但未过 M1 Gate）**：2026-12-31 选用直通链镜像 `m1-direct`（`601969e`）RAM-only `fastboot boot` 成功（零闪存写入、rollback `25b785d2…` 未变）。
+1. **手机当前在 `fastboot`**（2027-01-03 核实；RAM-only 队列投递后由 guard 30s 硬件看门狗自动回 `fastboot` 并经 `state` 复核；仅当后续掉出 `fastboot` 时才需长按**电源+音量下 10–15 s** 恢复，当前无需任何按键恢复）。
+2. **【历史里程碑，2026-12-31 已完成，勿重复执行】`T-M1-16` retry-10 已执行且越过 retry-9 玫瑰卡点（但未过 M1 Gate）**：2026-12-31 选用直通链镜像 `m1-direct`（`601969e`）RAM-only `fastboot boot` 成功（零闪存写入、rollback `25b785d2…` 未变）。此后主线早已越过 `arm_init` 与 bring-up，当前卡点见第 4 条。
    - 镜像与布局：`artifacts/m1-direct/boot-daily-run1/`，5,713,920 B，sha256 `5a55d11c92bd65f020d7b03f1766666b922d1b3631d839546e44f5cf30f79a92`；已含 `1d515c6` 对齐修复，布局参数 `kernel_offset=0xF84000`、`kernel_base=0x81004000`、`xnu_virt_base=0xfffffe0006000000`。
    - 屏幕阶段（30fps 摄像头）：boot chain 白→黄→青→绿→浅绿全过 → `start.s` 满屏 `XNU_START_ENTRY` 玫瑰填充 → `t≈6.93s` 起稳定纯蓝 `XNU_BOOT_ARGS`（`arm_init` 入口），无故障网格、未自动重启。
    - 主机观测与证据：90s 内 0 新 USB、无 `0525:a4a1` USB ECM、UDP 5140 为 0，未到 `bsd_init` `net_init_run()`。证据 `调试记录/2026-12-31-m1-ram-smoke-retry10b/` 与首次 `调试记录/2026-12-31-m1-ram-smoke/`。
    - 自动回 fastboot 调试镜像 L5 已验证（仅自动回 fastboot 项通过，M1 Gate 仍未通过）：`artifacts/m1-guard-debug/boot-debug-guard-run1/boot-raphael-debug-device-0.1.0.img`（5,730,304 B，sha256 `ae230e6c91e4538aefb93580f3014d16966cffb3d4fc7761db523fbcf55b8fc2`）。跳 XNU 前武装 PON `bootloader` spare 与 30s 硬件看门狗，`daily` 默认链 sha256 不变；2027-01-01 经 `queue-run` 实测蓝屏卡死后约 `t=61.6s` 自动回 fastboot（无需按键，`调试记录/2027-01-01-guard-l5-fastboot-return/`），内核仍停在 `arm_init` 蓝标后（0 UDP）。
    - 未用参考/回退镜像 `m1-ram-align`：`artifacts/m1-ram-align/boot-daily-run1/`（5,718,016 B，sha256 `24e3350441663628e4c95abe52c46bae577e7358c9effcc820b2dbbae70934a1`）。
-3. **蓝标后卡点已定位并修复根因（2027-01-01 夜间自动 5 轮）**：`boot/adt` 从 D22AP 模板生成的 kernel.adt 保留 90 个 Apple placeholder 属性（32 位 length 的 bit31 标志；根属性 `regulatory-model-number` 长度 `0x80000011`），XNU `SecureDT`（`pexpert/gen/device_tree.c`）按原始 length 做边界检查越出 `DTEnd` 在 console 前 panic（屏幕保持蓝屏到看门狗复位）。修复 `ad7c515`（cherry-pick 自 `15c9e33`，`boot/adt/adtlib.py` 清 bit31 保留值与长度 + 回归测试），真机验证 `pe_identify_machine()` 与 `PE_init_platform(FALSE)` 全流程通过；新卡点收敛到 `configure_misc_apple_regs(true)` 之后 → `ml_parse_cpu_topology()` 返回之前，下一步细分该函数。
-4. **`T-M1-81` boot CPU 注册与 `ml_set_max_cpus` 实现中**：GIC PPI19 定时器路由已真机 `exp46` 验证通过（`T-M1-79`/`80` done），纯主机卡 `T-M2-21`、`T-M3-01`..`06` 均已合本地 `main`（未 push）。`T-M1-81`（doing，因 glm-5.3-flash 配额 429 由主控直接实现）在 `debug` profile 原生 `cpus=1` 单核范围内：平台专家升级 `IODTPlatformExpert` 发布 ADT `cpus`（跳过 `publishNVRAM`），新增 boot-only `RaphaelCPU` 调 `ml_processor_register`（内部已 `processor_boot`）→ `ml_cpu_init_completed` → 最后 `ml_set_max_cpus`，修 `reg_cpu_count` 后增量 `>=` 为 `>`，补 RAPHAEL `PE_cpu_*` 安全钩子和 GIC SGI1 IPI 自测清 `SIGPdisabled`；已开 PR 分支 `feat/T-M1-81` 等 CI。M1 Gate 未通过。
+3. **【历史卡点，已解决并真机越过】2027-01-01 蓝标后阶段（ADT placeholder 与早期页表分配）**：当时定位的 ADT placeholder 越界（修复 `ad7c515`）及后续早期页表/布局问题均已闭合；`1d515c6` 的 L2 对齐与后续补丁链之后，真机已推进至 `PE_lockdown_iokit()` 返回与 GICv3 定时器路由打通（`exp46` 实测），当前卡点不再是 pmap 偷页。
+4. **`T-M1-81` boot CPU 注册与 `ml_set_max_cpus`（当前唯一在做正式卡，doing）**：`T-M1-79`/`80` GIC 定时器路由真机 `exp46` 验证通过，纯主机卡 `T-M2-21`、`T-M3-01`..`06` 均已合入并推送远程 `main`（远程 `main` 当前 `736ceda`）。`T-M1-81` 在 `debug` profile 原生 `cpus=1` 范围做 `IODTPlatformExpert` 发布 `cpus` + `RaphaelCPU` 注册与 `ml_set_max_cpus` 唤醒（用户已要求完成本卡后不再建新卡）。分支 `feat/T-M1-81` 已推至 `d86e557`：`host` CI `53323189360` 绿，**`kernel` CI `53323189366` 失败待修编译/链接错误**（修后需同步 guard）。guard `feat/overnight-m1-guard` 已推 `d8efb27`（`core/0019` 生产逻辑 + `core/0020` `exp47` 探针，`host` CI `53324390441` 绿）。接续细节见 `调试记录/HANDOFF-2027-01-03-tm181-checkpoint.md`。
 5. **预研卡全部收口**：`T-M1-PRE-04`（GICv3/timer）至 `PRE-09`（启动序列/cpus 阶梯）、`PRE-10`（pmap 偷内存 L3 窗口模型）、`PRE-11`（pmap 后启动序列与排雷）、`PRE-12`（信任缓存 `img4`/`AMFI` 接口根因接入方案：内建真实 TrustCache 链表实现 + `STARTUP(CODESIGNING, RANK_SECOND)` 注册 + `libkern/conf/files` 编译）均已验收合并入本地 `main` 并标 `done`。
 6. **M2 设备侧等待**：M2 剩余真机 Gate 验证 `T-M2-16` 依赖 `T-M1-16` 通过及用户授权（持久写闪存另需明确确认）。
 

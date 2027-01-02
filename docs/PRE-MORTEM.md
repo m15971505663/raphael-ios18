@@ -3,8 +3,8 @@
 > 日期：2026-12-31
 > 依据：用户决策 2（旧仓只作问题线索/标题清单，禁止复制旧仓代码、补丁文本、
 > 脚本、二进制；每项必须用 pinned XNU / Linux / 本仓源码 / 真机证据重新取证）。
-> 本轮先完成**主机侧完整清单**与证据核对；设备当前 offline/玫瑰 halt，
-> 真机项明确标为待 retry-10 或后续里程碑。
+> 本轮先完成**主机侧完整清单**与证据核对（历史文档，写于 2026-12-31 retry-10 前；文中「当前 offline/玫瑰 halt」「待 retry-10」均为当时背景，retry-10 已于 2026-12-31 执行并越过 `arm_init` 蓝标）。
+> **当前时效以 [`docs/STATUS.md`](STATUS.md) 和 `docs/tasks/M1/T-M1-81.md` 为准**：设备当前在 `fastboot`，已推进至 `ml_wait_max_cpus` 卡点（`T-M1-81`），请勿按本文重做 retry-10 或要求用户做玫瑰 halt 恢复。
 >
 > 旧仓线索范围：`../UniXNU-raphael-iOS18-K20Pro/xnu/patches-11215/` 的 264 个
 > `.patch`、若干 `stage-*.sh` 与 `hakios.*` 辅助源文件；仅读取文件名/标题作

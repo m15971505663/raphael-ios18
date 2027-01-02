@@ -161,9 +161,9 @@ L0 `tools/check` 校验 → L1 主机测试 → L2 `xnu-tree verify` → L3 内�
 
 ## 9. 当前重点与去向
 
-- 当前阶段：**M0 已验收；M1 Gate 未通过（`T-M1-16` 待 retry-10，需用户先将手机从玫瑰 halt 恢复进 fastboot）；M2 主机侧任务完成但 M2 Gate 未通过**（详见一屏 [`docs/STATUS.md`](docs/STATUS.md)、生成索引 [`docs/TASKS.md`](docs/TASKS.md) 与 `docs/tasks/<Area>/` 下源任务卡）。当前优先顺序：
-  1. `T-M1-16` retry-10 单次 RAM-only 验证（先经 L5 打通 XNU `arm_init` 蓝标、bring-up、8 核/RTC/UFS+只读 HFS+/USB UDP 5140 观测，按 `docs/PRE-MORTEM.md` 闭合高优先早期阻塞）；
-  2. 未通过 Gate 前，主机侧纯逻辑/工具链/独立模块任务可在独立 worktree 并行推进，但不把未验证硬件能力混入 `daily` 默认发布路径；
-  3. M1 Gate 通过且用户确认后推进 `T-M2-16` 与后续 L5/L6 验收。
+- 当前阶段：**M0 已验收；M1 Gate 未通过（已越过 `arm_init` 蓝标与 `PE_lockdown_iokit`，当前卡在 `kperf_init_early → ml_wait_max_cpus` 睡眠；`T-M1-16` retry-10 早在 2026-12-31 已完成并越过玫瑰 `XNU_START_ENTRY` 到达 `arm_init` 蓝标，设备当前在 `fastboot`，不再处于玫瑰 halt）；M2 主机侧任务完成但 M2 Gate 未通过**（详见一屏 [`docs/STATUS.md`](docs/STATUS.md)、生成索引 [`docs/TASKS.md`](docs/TASKS.md) 与 `docs/tasks/<Area>/` 下源任务卡）。当前优先顺序：
+  1. 完成当前唯一正式任务 `T-M1-81`（boot CPU 注册与 `ml_set_max_cpus` 唤醒进入 `bsd_init`）：先修 `feat/T-M1-81` `kernel` CI 编译/链接错误，CI 绿后合入本地并推送远程 `main`，再在 `feat/overnight-m1-guard` 观测分支做 `exp47` RAM-only L5 验证。用户已明确约束：**完成 `T-M1-81` 后不再新建任务卡、不再派新子任务**，后续方向等用户指示。
+  2. `T-M1-16` 保留 `doing` 仅作 **M1 Gate 最终真机总验收卡**（须进入 `bsd_init` 并验证内核日志、USB/UDP 5140、RTC、UFS+只读 HFS+ 根卷、回退镜像可启动等全部 Gate 条件后才标 `done`）；**不要重复执行 retry-10**。
+  3. 未通过 Gate 前，主机侧纯逻辑/工具链/独立模块任务可在独立 worktree 并行推进（当前用户已暂停新卡），但不把未验证硬件能力混入 `daily` 默认发布路径；M1 Gate 通过且用户确认后再推进 `T-M2-16` 与后续 L5/L6 验收。
 - 未明确的硬件事实先查：`../onepluspad-2pro-macos`/`../UniXNU-sheng` 的工程写法；`../hackios-raphael`、`../ios-raphael` 的 raphael 硬件细节；`boards/raphael/board.toml` 与 `docs/ARCHITECTURE.md` 的引用规则。
 - 状态维护分工：执行会话把进展、证据路径与未测项写入返回报告和任务卡允许的证据段及 `调试记录/<YYYY-MM-DD>-<topic>/`（不要只留在会话记忆里）；任务卡状态由主控更新 `docs/tasks/` 后运行 `tools/tasks generate` 生成 `docs/TASKS.md`，`docs/SUBSYSTEMS.md` 标记块由 `tools/evidence` 维护，`docs/STATUS.md` 保持一屏由主控更新。
