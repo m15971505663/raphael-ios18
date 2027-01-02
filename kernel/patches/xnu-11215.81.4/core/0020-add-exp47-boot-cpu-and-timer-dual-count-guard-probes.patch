@@ -135,6 +135,49 @@ index 750026e8be4848a85c7e50e9ec6d30dcff6005e9..813f9f12129a38eb53a1512c0410b7dd
  	if (!ok) {
  		return false;
  	}
+diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
+index 08c58f97cd6128fe8d6f28f94a1bce0a97d1a0db..b74333e77ee7a93c37ffee13307ef8129b969b85 100644
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -70,22 +70,38 @@ SECURITY_READ_ONLY_LATE(static IOPlatformExpertDevice*) gRootNub;
+ #include <kern/clock.h>
+ #include <sys/time.h>
+ 
++#if defined(RAPHAEL)
++extern "C" void raphael_post_step(int code, unsigned int val8);
++#endif
++
+ void
+ IOKitInitializeTime( void )
+ {
+ 	mach_timespec_t         t;
+ 
++#if defined(RAPHAEL)
++	/* Guard-only exp51: prove 30s IORTC timeout vs watchdog budget. */
++	raphael_post_step(24, 11);
++	t.tv_sec = 1;
++#else
+ 	t.tv_sec = 30;
++#endif
+ 	t.tv_nsec = 0;
+ 
+ 	IOService::waitForService(
+ 		IOService::resourceMatching("IORTC"), &t );
++#if defined(RAPHAEL)
++	raphael_post_step(24, 12);
++#endif
+ #if defined(__i386__) || defined(__x86_64__)
+ 	IOService::waitForService(
+ 		IOService::resourceMatching("IONVRAM"), &t );
+ #endif
+ 
+ 	clock_initialize_calendar();
++#if defined(RAPHAEL)
++	raphael_post_step(24, 13);
++#endif
+ }
+ 
+ void
 diff --git a/iokit/Kernel/RaphaelCPU.cpp b/iokit/Kernel/RaphaelCPU.cpp
 index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..09e2b9e4b011a1c1e3d848b243e7ee8c97819edd 100644
 --- a/iokit/Kernel/RaphaelCPU.cpp
