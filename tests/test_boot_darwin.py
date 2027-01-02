@@ -677,6 +677,16 @@ class BootDarwinCTest(unittest.TestCase):
                 "    }\n",
                 "fixed-profile XNU prepare bypasses canonical staging buffer",
             ),
+            (
+                "    out_prepared->boot_args.Video.v_height = RAPHAEL_XNU_VIDEO_HEIGHT;\n",
+                "    out_prepared->boot_args.Video.v_height = 0u;\n",
+                "Video v_height is forced to zero (display_size=0 hang)",
+            ),
+            (
+                "    out_prepared->boot_args.Video.v_baseAddr = RAPHAEL_XNU_VIDEO_BASE_ADDR;\n",
+                "    out_prepared->boot_args.Video.v_baseAddr = RAPHAEL_XNU_VIDEO_BASE_ADDR & ~1UL;\n",
+                "Video v_baseAddr loses the physical-address bit0 flag",
+            ),
         ]
         for target, replacement, defect in cases:
             with self.subTest(defect=defect):
@@ -735,6 +745,81 @@ class BootDarwinXnuSourceTest(unittest.TestCase):
         self.assertIn("BOOT_LINE_LENGTH", header)
         self.assertNotIn("@APPLE_OSREFERENCE_LICENSE_HEADER_START@", header)
         self.assertNotIn("Copyright (c) 2007", header)
+
+    def test_video_macros_match_board_and_early_stage_facts(self) -> None:
+        board = tomllib.loads(
+            (ROOT / "boards" / "raphael" / "board.toml").read_text(encoding="utf-8")
+        )["display"]
+        header_text = (DARWIN_INCLUDE / "xnu_boot_args.h").read_text(encoding="utf-8")
+        facts_text = (
+            ROOT
+            / "drivers"
+            / "common"
+            / "early-stage"
+            / "include"
+            / "raphael_early_stage_facts.h"
+        ).read_text(encoding="utf-8")
+
+        def macro_value(text: str, name: str) -> int:
+            match = re.search(
+                rf"^#define\s+{re.escape(name)}\s+(0x[0-9A-Fa-f]+|[0-9]+)[uUlL]*\s*$",
+                text,
+                re.MULTILINE,
+            )
+            self.assertIsNotNone(match, msg=f"missing integer macro {name}")
+            assert match is not None
+            return int(match.group(1), 0)
+
+        fb_base = int(board["early_fb_base"], 16)
+        early_fb_base = macro_value(facts_text, "RAPHAEL_EARLY_FB_BASE")
+        early_fb_stride = macro_value(facts_text, "RAPHAEL_EARLY_FB_STRIDE_BYTES")
+        early_fb_width = macro_value(facts_text, "RAPHAEL_EARLY_FB_WIDTH")
+        early_fb_height = macro_value(facts_text, "RAPHAEL_EARLY_FB_HEIGHT")
+        early_fb_bpp = macro_value(facts_text, "RAPHAEL_EARLY_FB_BPP")
+
+        self.assertEqual(fb_base, early_fb_base)
+        self.assertEqual(board["early_fb_stride"], early_fb_stride)
+        self.assertEqual(board["early_fb_width"], early_fb_width)
+        self.assertEqual(board["early_fb_height"], early_fb_height)
+        self.assertEqual(board["early_fb_bpp"], early_fb_bpp)
+        self.assertEqual(board["resolution"], [early_fb_width, early_fb_height])
+
+        base_addr = macro_value(header_text, "RAPHAEL_XNU_VIDEO_BASE_ADDR")
+        self.assertEqual(base_addr, fb_base | 1)
+        self.assertEqual(base_addr, early_fb_base | 1)
+        self.assertEqual(base_addr & 0x3, 1)
+        self.assertEqual(macro_value(header_text, "RAPHAEL_XNU_VIDEO_DISPLAY"), 1)
+        self.assertEqual(
+            macro_value(header_text, "RAPHAEL_XNU_VIDEO_ROW_BYTES"),
+            early_fb_stride,
+        )
+        self.assertEqual(macro_value(header_text, "RAPHAEL_XNU_VIDEO_WIDTH"), early_fb_width)
+        self.assertEqual(macro_value(header_text, "RAPHAEL_XNU_VIDEO_HEIGHT"), early_fb_height)
+        self.assertEqual(macro_value(header_text, "RAPHAEL_XNU_VIDEO_DEPTH"), early_fb_bpp)
+
+        source = (DARWIN_SRC / "darwin_xnu.c").read_text(encoding="utf-8")
+        commit_match = re.search(
+            r"\ndarwin_xnu_commit\([^)]*\)\n\{(?P<body>.*?)\n\}\n",
+            source,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(commit_match, msg="darwin_xnu_commit body not found")
+        assert commit_match is not None
+        body = commit_match.group("body")
+        expected_assignments = (
+            "    out_prepared->boot_args.Video.v_baseAddr = RAPHAEL_XNU_VIDEO_BASE_ADDR;\n",
+            "    out_prepared->boot_args.Video.v_display = RAPHAEL_XNU_VIDEO_DISPLAY;\n",
+            "    out_prepared->boot_args.Video.v_rowBytes = RAPHAEL_XNU_VIDEO_ROW_BYTES;\n",
+            "    out_prepared->boot_args.Video.v_width = RAPHAEL_XNU_VIDEO_WIDTH;\n",
+            "    out_prepared->boot_args.Video.v_height = RAPHAEL_XNU_VIDEO_HEIGHT;\n",
+            "    out_prepared->boot_args.Video.v_depth = RAPHAEL_XNU_VIDEO_DEPTH;\n",
+        )
+        anchor = "    out_prepared->boot_args.memSizeActual = params->mem_size_actual;\n"
+        self.assertIn(anchor, body)
+        for assignment in expected_assignments:
+            self.assertEqual(source.count(assignment), 1, msg=assignment)
+            self.assertEqual(body.count(assignment), 1, msg=assignment)
+            self.assertGreater(body.index(assignment), body.index(anchor))
 
 
 class BootDarwinJumpAbiTest(unittest.TestCase):

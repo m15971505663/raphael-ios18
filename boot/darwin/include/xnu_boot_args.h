@@ -75,7 +75,8 @@
  *     handoff ADT/kernel entry and never invents values.
  *   - Fields that cannot be derived from the current shared contract are
  *     deterministically zeroed and tracked as pending evidence in
- *     boot/darwin/README.md: Video, machineType.
+ *     boot/darwin/README.md: machineType (Video is populated from the
+ *     sourced display facts below).
  *
  * Error semantics (all failures leave *out_prepared, *prepared_storage and
  * the caller bootargs buffer untouched; jump is never invoked on failure):
@@ -129,6 +130,23 @@ extern "C" {
 #define RAPHAEL_XNU_BOOT_ARGS_ALIGN 8u
 #define RAPHAEL_XNU_BOOT_VIDEO_SIZE 48u
 #define RAPHAEL_XNU_BOOT_ARGS_SIZE 1152u
+
+/*
+ * Sourced framebuffer facts from boards/raphael/board.toml [display]
+ * (early_fb_*) consistent with drivers/common/early-stage/include/
+ * raphael_early_stage_facts.h RAPHAEL_EARLY_FB_*.
+ *   - v_baseAddr: 0x9C000000 physical framebuffer base | bit0=1, the XNU
+ *     video_console.c physical-address flag convention (initialize_screen
+ *     maps it with ml_io_map_unmappable pre- and post-KMEM).
+ *   - v_depth = 32: low 8 bits carry depth=32 while scale bits 16..23 are 0
+ *     (v_scale = 1) and rotate is 0; v_display = 1.
+ */
+#define RAPHAEL_XNU_VIDEO_BASE_ADDR 0x9C000001UL
+#define RAPHAEL_XNU_VIDEO_DISPLAY 1UL
+#define RAPHAEL_XNU_VIDEO_ROW_BYTES 4320UL
+#define RAPHAEL_XNU_VIDEO_WIDTH 1080UL
+#define RAPHAEL_XNU_VIDEO_HEIGHT 2340UL
+#define RAPHAEL_XNU_VIDEO_DEPTH 32UL
 
 typedef struct raphael_xnu_boot_video {
     uint64_t v_baseAddr;
