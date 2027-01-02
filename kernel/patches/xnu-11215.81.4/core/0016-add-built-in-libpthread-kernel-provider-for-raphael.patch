@@ -5,10 +5,10 @@ Subject: [PATCH] core: add built-in libpthread kernel provider for raphael
 
 
 diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
-index 8c9730f5c1264ac0fc0924872a295e1dd0f79312..caae9e9851fd6a74cf17c0d51c70eb35046c2ac0 100644
+index 8c9730f5c1264ac0fc0924872a295e1dd0f79312..c068d6c4a96f26aa93fdbfcc36d519885c485b68 100644
 --- a/bsd/conf/Makefile.template
 +++ b/bsd/conf/Makefile.template
-@@ -583,6 +583,15 @@ $(foreach o,$(RAPHAEL_HFS_OBJS),$(eval $(o)_CFLAGS_ADD += -include $(RAPHAEL_HFS
+@@ -583,6 +583,16 @@ $(foreach o,$(RAPHAEL_HFS_OBJS),$(eval $(o)_CFLAGS_ADD += -include $(RAPHAEL_HFS
  hfs_encodings.o_CFLAGS_ADD += -Dhfs_allocated=hfs_encodings_allocated
  hfs_encodinghint.o_CFLAGS_ADD += -Dhfs_allocated=hfs_encodings_allocated
  
@@ -19,7 +19,8 @@ index 8c9730f5c1264ac0fc0924872a295e1dd0f79312..caae9e9851fd6a74cf17c0d51c70eb35
 +#
 +RAPHAEL_LIBPTHREAD_ROOT = $(SRCROOT)/bsd/raphael_libpthread
 +RAPHAEL_LIBPTHREAD_WRAPPER_OBJS = raphael_libpthread_init.o raphael_libpthread_support.o raphael_libpthread_synch.o
-+$(foreach o,$(RAPHAEL_LIBPTHREAD_WRAPPER_OBJS),$(eval $(o)_CFLAGS_ADD += -I$(RAPHAEL_LIBPTHREAD_ROOT) -I$(RAPHAEL_LIBPTHREAD_ROOT)/include -I$(RAPHAEL_LIBPTHREAD_ROOT)/private -I$(SRCROOT)/bsd))
++$(foreach o,$(RAPHAEL_LIBPTHREAD_WRAPPER_OBJS),$(eval $(o)_CFLAGS_ADD += -std=gnu11))
++$(foreach o,$(RAPHAEL_LIBPTHREAD_WRAPPER_OBJS),$(eval $(o)_INCFLAGS += -I$(RAPHAEL_LIBPTHREAD_ROOT) -I$(RAPHAEL_LIBPTHREAD_ROOT)/private -I$(RAPHAEL_LIBPTHREAD_ROOT)/include))
 +
  # Rebuild if per-file overrides change
  ${OBJS}: $(firstword $(MAKEFILE_LIST))
@@ -44,36 +45,24 @@ index 1b027f058420f194da697d263334bb1227bd3ccc..767662392491452ef9028f692601bc71
  
 diff --git a/bsd/raphael_libpthread/raphael_libpthread_builtin.c b/bsd/raphael_libpthread/raphael_libpthread_builtin.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a54e19596c2ef965fed65689334ca4a48f97df1a
+index 0000000000000000000000000000000000000000..d6a9ca2f0e5ea84857752060dea6ba35f6a3a1f2
 --- /dev/null
 +++ b/bsd/raphael_libpthread/raphael_libpthread_builtin.c
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,19 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
-+/*
-+ * Register the built-in libpthread-539.100.4 kernel provider function table
-+ * with bsd/pthread/pthread_shims.c before bsd_init() calls pthread_init().
-+ *
-+ * The provider entry point is macro-renamed to raphael_libpthread_start in
-+ * raphael_libpthread_compat.h; calling it here performs pthread_kext_register
-+ * without requiring kext loading or IOKit matching.
-+ */
 +#include <mach/kmod.h>
 +#include <kern/startup.h>
 +#include <kern/debug.h>
-+#include <libkern/libkern.h>
-+#include <sys/pthread_internal.h>
-+
-+_Static_assert(sizeof(struct ksyn_waitq_element) == 56,
-+    "kernel opaque ksyn_waitq_element storage must be 56 bytes on LP64");
 +
 +extern kern_return_t raphael_libpthread_start(kmod_info_t *ki, void *d);
++extern void *raphael_libpthread_kern;
 +
 +__startup_func
 +static void
 +raphael_libpthread_static_start(void)
 +{
 +	kern_return_t kr = raphael_libpthread_start(NULL, NULL);
-+	if (kr != KERN_SUCCESS) {
++	if (kr != KERN_SUCCESS || raphael_libpthread_kern == NULL) {
 +		panic("raphael: built-in libpthread start failed (%d)", (int)kr);
 +	}
 +}
@@ -81,54 +70,39 @@ index 0000000000000000000000000000000000000000..a54e19596c2ef965fed65689334ca4a4
 +STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, raphael_libpthread_static_start);
 diff --git a/bsd/raphael_libpthread/raphael_libpthread_compat.h b/bsd/raphael_libpthread/raphael_libpthread_compat.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d1c97af0341373918de7037eab1d4c66b09f67d
+index 0000000000000000000000000000000000000000..4203bc381f0046006b3265fadd9adbc9955c148b
 --- /dev/null
 +++ b/bsd/raphael_libpthread/raphael_libpthread_compat.h
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,22 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
-+/*
-+ * Compatibility interface for compiling Apple OSS libpthread-539.100.4 kern/
-+ * as a built-in provider inside the RAPHAEL kernel.
-+ *
-+ * Keep KERNEL_PRIVATE defined (required by <sys/pthread_shims.h>), expose the
-+ * kext-side header view without BSD_KERNEL_PRIVATE/XNU_KERNEL_PRIVATE, enable
-+ * sched_call_t for kern_internal.h, pull in libpthread's full internal header
-+ * before any <sys/user.h> so its _SYS_PTHREAD_INTERNAL_H_ guard owns the single
-+ * 56-byte ksyn_waitq_element layout, and namespace provider globals so they do
-+ * not collide with kernel globals in bsd/pthread/pthread_shims.c.
-+ */
 +#ifndef RAPHAEL_LIBPTHREAD_COMPAT_H
 +#define RAPHAEL_LIBPTHREAD_COMPAT_H
 +
++#include <stdatomic.h>
++
 +#undef BSD_KERNEL_PRIVATE
 +#undef XNU_KERNEL_PRIVATE
-+
++#define __PTHREAD_EXPOSE_INTERNALS__ 1
 +#define NEEDS_SCHED_CALL_T 1
 +
-+#define pthread_kern raphael_libpthread_kern
-+#define pthread_start raphael_libpthread_start
-+#define pthread_stop raphael_libpthread_stop
-+#define current_uthread raphael_libpthread_current_uthread
 +#define vm_fault vm_fault_external
 +
 +extern void *raphael_libpthread_log_image __asm("__mh_execute_header");
 +#define __dso_handle raphael_libpthread_log_image
 +
-+#include "kern/kern_internal.h"
++#define pthread_kern raphael_libpthread_kern
++#define pthread_start raphael_libpthread_start
++#define pthread_stop raphael_libpthread_stop
++#define current_uthread raphael_libpthread_current_uthread
 +
 +#endif /* RAPHAEL_LIBPTHREAD_COMPAT_H */
 diff --git a/bsd/raphael_libpthread/raphael_libpthread_init.c b/bsd/raphael_libpthread/raphael_libpthread_init.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ecc38123edbc84c174d8e612266ab19b66f6532
+index 0000000000000000000000000000000000000000..31c43ba76bb22918703c967d8021688ecdbb79f8
 --- /dev/null
 +++ b/bsd/raphael_libpthread/raphael_libpthread_init.c
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,6 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
-+/*
-+ * Wrapper compiling Apple OSS libpthread-539.100.4 kern/kern_init.c with the
-+ * RAPHAEL builtin provider compatibility header (upstream source is staged
-+ * under bsd/raphael_libpthread/kern by kernel/setup and left unmodified).
-+ */
 +#include "raphael_libpthread_compat.h"
 +#include "kern/kern_init.c"
 +
@@ -136,16 +110,11 @@ index 0000000000000000000000000000000000000000..9ecc38123edbc84c174d8e612266ab19
 +    "provider ksyn_waitq_element layout must be 56 bytes on LP64");
 diff --git a/bsd/raphael_libpthread/raphael_libpthread_support.c b/bsd/raphael_libpthread/raphael_libpthread_support.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..29533d4d64f4c9dd6618f4a9aed162d236ec55d9
+index 0000000000000000000000000000000000000000..a42ccf1550d22fc44f02bf28dabc87ad6e2fa9fd
 --- /dev/null
 +++ b/bsd/raphael_libpthread/raphael_libpthread_support.c
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,6 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
-+/*
-+ * Wrapper compiling Apple OSS libpthread-539.100.4 kern/kern_support.c with the
-+ * RAPHAEL builtin provider compatibility header (upstream source is staged
-+ * under bsd/raphael_libpthread/kern by kernel/setup and left unmodified).
-+ */
 +#include "raphael_libpthread_compat.h"
 +#include "kern/kern_support.c"
 +
@@ -153,16 +122,11 @@ index 0000000000000000000000000000000000000000..29533d4d64f4c9dd6618f4a9aed162d2
 +    "provider ksyn_waitq_element layout must be 56 bytes on LP64");
 diff --git a/bsd/raphael_libpthread/raphael_libpthread_synch.c b/bsd/raphael_libpthread/raphael_libpthread_synch.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c171672540c7179e59901dec073887b78a4946da
+index 0000000000000000000000000000000000000000..bdd401f3168310f047b3a1ca53a980567e76864c
 --- /dev/null
 +++ b/bsd/raphael_libpthread/raphael_libpthread_synch.c
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,6 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
-+/*
-+ * Wrapper compiling Apple OSS libpthread-539.100.4 kern/kern_synch.c with the
-+ * RAPHAEL builtin provider compatibility header (upstream source is staged
-+ * under bsd/raphael_libpthread/kern by kernel/setup and left unmodified).
-+ */
 +#include "raphael_libpthread_compat.h"
 +#include "kern/kern_synch.c"
 +

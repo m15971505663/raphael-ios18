@@ -183,22 +183,26 @@ stage_display_io_map_source = "osfmk/arm/io_map.c:88-135; osfmk/arm64/machine_ro
 stage_display_hook_phase_source = "osfmk/arm/arm_init.c:590-591,650,677"
 
 [libpthread]
-# Apple OSS libpthread kernel provider (libpthread-539.100.4) staged into
+# Apple OSS libpthread kernel provider (libpthread-535) staged into
 # bsd/raphael_libpthread/ by kernel/setup/15-stage-libpthread-source.py during
 # tools/xnu-tree sync; never committed into this repository.
+# libpthread-535 is paired with xnu-11215.81.4 in Apple's official macOS 15.3
+# release.json (apple-oss-distributions/distribution-macOS branch macos-153):
+# all 60 pthread_kern-> callback fields used by its kern/*.c are present in
+# xnu-11215.81.4 bsd/sys/pthread_shims.h (verified 0 missing callbacks).
 # Source verification (2027-01-03):
-#   gh api repos/apple-oss-distributions/libpthread/git/ref/tags/libpthread-539.100.4
-#   -> annotated tag object 68ea242a599b7fc735cfb3e38467c9ed96097d0f (type tag),
-#      dereferenced commit 1f4f5265b319111142f1bf3a27d4484ef5a98314 (type commit)
-#   tarball size 230730 B, sha256 48b84991ace3ce5018103bda2c5566f6308cd468fff062027809ffe21b2652bf
+#   gh api repos/apple-oss-distributions/libpthread/git/ref/tags/libpthread-535
+#   -> annotated tag object b785cae21e02fd79750d8c90edd5ac31ab284811 (type tag),
+#      dereferenced commit c032e0b076700a0a47db75528a282b8d3a06531a (type commit)
+#   tarball size 230399 B, sha256 e724146591410e4f7525655740cba26a57d910d907867e6bdf85b7278ed36ec1
 name = "apple-oss-distributions/libpthread"
 url = "https://github.com/apple-oss-distributions/libpthread"
-version = "libpthread-539.100.4"
-tag = "libpthread-539.100.4"
-tag_object = "68ea242a599b7fc735cfb3e38467c9ed96097d0f"
-commit = "1f4f5265b319111142f1bf3a27d4484ef5a98314"
+version = "libpthread-535"
+tag = "libpthread-535"
+tag_object = "b785cae21e02fd79750d8c90edd5ac31ab284811"
+commit = "c032e0b076700a0a47db75528a282b8d3a06531a"
 license = "APSL-2.0 (with per-file upstream copyright/Apache-2.0 headers preserved verbatim)"
-archive_url = "https://codeload.github.com/apple-oss-distributions/libpthread/tar.gz/1f4f5265b319111142f1bf3a27d4484ef5a98314"
-tarball_sha256 = "48b84991ace3ce5018103bda2c5566f6308cd468fff062027809ffe21b2652bf"
-size = 230730
-verified_with = "GitHub API tag ref/object and annotated tag dereference; sha256sum of archive_url tarball"
+archive_url = "https://codeload.github.com/apple-oss-distributions/libpthread/tar.gz/c032e0b076700a0a47db75528a282b8d3a06531a"
+tarball_sha256 = "e724146591410e4f7525655740cba26a57d910d907867e6bdf85b7278ed36ec1"
+size = 230399
+verified_with = "GitHub API tag ref/object and annotated tag dereference; sha256sum of archive_url tarball; Apple macOS 15.3 release.json pairing"

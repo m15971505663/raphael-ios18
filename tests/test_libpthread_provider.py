@@ -35,10 +35,10 @@ PATCH_DIR = ROOT / "kernel" / "patches" / "xnu-11215.81.4"
 C0002_REL = "core/0002-add-built-in-apple-oss-hfs-filesystem.patch"
 C0016_REL = "core/0016-add-built-in-libpthread-kernel-provider-for-raphael.patch"
 
-EXPECTED_COMMIT = "1f4f5265b319111142f1bf3a27d4484ef5a98314"
-EXPECTED_TAG_OBJECT = "68ea242a599b7fc735cfb3e38467c9ed96097d0f"
-EXPECTED_TARBALL_SHA256 = "48b84991ace3ce5018103bda2c5566f6308cd468fff062027809ffe21b2652bf"
-EXPECTED_TARBALL_SIZE = 230730
+EXPECTED_COMMIT = "c032e0b076700a0a47db75528a282b8d3a06531a"
+EXPECTED_TAG_OBJECT = "b785cae21e02fd79750d8c90edd5ac31ab284811"
+EXPECTED_TARBALL_SHA256 = "e724146591410e4f7525655740cba26a57d910d907867e6bdf85b7278ed36ec1"
+EXPECTED_TARBALL_SIZE = 230399
 
 FIXTURE_COMMIT = "a" * 40
 
@@ -53,21 +53,64 @@ def load_setup(path: Path = SETUP_PATH):
     return mod
 
 
+def fixture_upstream_bodies() -> dict[str, str]:
+    """Minimal upstream-shaped snippets that exercise every staging rewrite."""
+    return {
+        "kern/kern_trace.h": (
+            "// Copyright (c) 2027 fixture\n"
+            "void f(void *ptr) { vm_kernel_unslide_or_perm_external(ptr, &p); }\n"
+        ),
+        "kern/kern_synch.c": (
+            "// Copyright (c) 2027 fixture\n"
+            "void f(void) {\n"
+            " pthread_kern->psynch_wait_update_owner(kwq, a, b);\n"
+            " pthread_kern->psynch_wait_update_owner(kwq, a, b);\n"
+            " pthread_kern->psynch_wait_update_owner(kwq, a, b);\n"
+            " pthread_kern->psynch_wait_update_owner(kwq, a, b);\n"
+            " pthread_kern->psynch_wait_complete(kwq, c);\n"
+            " pthread_kern->psynch_wait_wakeup(kwq, d);\n"
+            " pthread_kern->psynch_wait_wakeup(kwq, d);\n"
+            "}\n"
+        ),
+        "kern/kern_support.c": (
+            "// Copyright (c) 2027 fixture\n"
+            "void f(void) {\n"
+            ' panic(__func__ ": thread_set_wq_state failed: %d", error);\n'
+            ' panic(__func__ ": thread_set_wq_state failed: %d", error);\n'
+            ' panic(__func__ ": thread_set_wq_state failed: %d", error);\n'
+            ' panic(__func__ ": thread_set_wq_state failed: %d", error);\n'
+            " *kevent_list_out = NULL;\n"
+            " user_addr_t kevent_list = NULL;\n"
+            " user_addr_t kevent_list = NULL;\n"
+            " workq_kevent(p, &th_addrs, NULL, 0, flags, &kevent_list, &kevent_count);\n"
+            "}\n"
+        ),
+    }
+
+
 def make_fixture_tarball(
     tmp: Path,
     omit_member: str | None = None,
     strip_copyright_for: str | None = None,
     add_traversal: bool = False,
     add_symlink: bool = False,
+    mutate_member_text: tuple[str, str, str] | None = None,
 ) -> tuple[Path, dict]:
     setup = load_setup()
     top = f"libpthread-{FIXTURE_COMMIT}"
+    bodies = fixture_upstream_bodies()
     members: dict[str, bytes] = {}
     for idx, rel in enumerate(setup.REQUIRED_MEMBERS):
         prefix = "// Copyright (c) 2027 Apple Inc. fixture\n"
         if rel == strip_copyright_for:
             prefix = "// fixture without notice\n"
-        members[rel] = (prefix + f"/* member {idx} {rel} */\n").encode("utf-8")
+        body = bodies.get(rel, f"/* member {idx} {rel} */\n")
+        members[rel] = (prefix + body).encode("utf-8")
+    if mutate_member_text is not None:
+        rel, old, new = mutate_member_text
+        text = members[rel].decode("utf-8")
+        assert old in text, f"fixture mutation anchor missing: {old!r}"
+        members[rel] = text.replace(old, new, 1).encode("utf-8")
 
     tar_path = tmp / "fixture-libpthread.tar.gz"
     with tarfile.open(tar_path, "w:gz") as tar:
@@ -131,7 +174,7 @@ class LibpthreadPinAndPatchTests(unittest.TestCase):
         self.assertEqual(lp["commit"], EXPECTED_COMMIT)
         self.assertEqual(lp["tag_object"], EXPECTED_TAG_OBJECT)
         self.assertNotEqual(lp["commit"], lp["tag_object"])
-        self.assertEqual(lp["tag"], "libpthread-539.100.4")
+        self.assertEqual(lp["tag"], "libpthread-535")
         self.assertEqual(lp["tarball_sha256"], EXPECTED_TARBALL_SHA256)
         self.assertEqual(lp["size"], EXPECTED_TARBALL_SIZE)
         self.assertTrue(lp["archive_url"].startswith("https://"))
@@ -170,6 +213,9 @@ class LibpthreadPinAndPatchTests(unittest.TestCase):
         self.assertIn("options\t\tRAPHAEL_LIBPTHREAD", ptxt)
         self.assertIn("optional raphael_libpthread", ptxt)
         self.assertIn("RAPHAEL_LIBPTHREAD_ROOT", ptxt)
+        self.assertIn("_INCFLAGS", ptxt)
+        self.assertIn("-std=gnu11", ptxt)
+        self.assertIn("#define __PTHREAD_EXPOSE_INTERNALS__ 1", ptxt)
         self.assertIn("#define NEEDS_SCHED_CALL_T 1", ptxt)
         self.assertIn("#define pthread_kern raphael_libpthread_kern", ptxt)
         self.assertIn("#define pthread_start raphael_libpthread_start", ptxt)
@@ -225,7 +271,16 @@ class LibpthreadStageHookTests(unittest.TestCase):
             self.assertTrue((stage_dir / rel).is_file(), rel)
             self.assertIn(b"Copyright", (stage_dir / rel).read_bytes()[:1024])
         self.assertTrue((stage_dir / "TargetConditionals.h").is_file())
-        self.assertIn("TARGET_OS_OSX 1", (stage_dir / "TargetConditionals.h").read_text())
+        tc_txt = (stage_dir / "TargetConditionals.h").read_text()
+        self.assertIn("TARGET_OS_OSX 1", tc_txt)
+        self.assertIn("TARGET_OS_VISION 0", tc_txt)
+        self.assertIn("TARGET_CPU_ARM64 1", tc_txt)
+        ks_txt = (stage_dir / "kern/kern_synch.c").read_text()
+        self.assertIn("pthread_kern->psynch_wait_complete((uintptr_t)kwq,", ks_txt)
+        self.assertNotIn("psynch_wait_wakeup(kwq,", ks_txt)
+        ks_up_txt = (stage_dir / "kern/kern_support.c").read_text()
+        self.assertIn("user_addr_t kevent_list = 0;", ks_up_txt)
+        self.assertIn('panic("thread_set_wq_state failed: %d", error);', ks_up_txt)
         self.assertEqual((stage_dir / "raphael_libpthread_compat.h").read_text(), "PATCH OWNED COMPAT\n")
         self.assertEqual((stage_dir / "raphael_libpthread_builtin.c").read_text(), "PATCH OWNED BUILTIN\n")
         exclude_txt = (tree / ".git" / "info" / "exclude").read_text(encoding="utf-8")
@@ -270,6 +325,23 @@ class LibpthreadStageHookTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"RAPHAEL_LIBPTHREAD_TARBALL": str(tar_path)}, clear=False):
                 with self.assertRaises(mod.SetupError):
                     mod.stage(repo, tree)
+
+    def test_stage_rejects_upstream_pattern_count_drift(self) -> None:
+        # If upstream shifts one of the pattern counts the hook must fail closed.
+        tar_path, pin = make_fixture_tarball(
+            self.tmp,
+            mutate_member_text=(
+                "kern/kern_synch.c",
+                "pthread_kern->psynch_wait_wakeup(kwq, d);",
+                "/* removed one wakeup site */",
+            ),
+        )
+        repo = self._write_pin_to_repo(pin)
+        tree = make_xnu_tree(self.tmp)
+        mod = load_setup()
+        with mock.patch.dict(os.environ, {"RAPHAEL_LIBPTHREAD_TARBALL": str(tar_path)}, clear=False):
+            with self.assertRaises(mod.SetupError):
+                mod.stage(repo, tree)
 
     def test_mutated_hook_losing_copyright_or_ignore_check_is_detected(self) -> None:
         # Independent negative proof: replacing the copyright guard in a temp copy
