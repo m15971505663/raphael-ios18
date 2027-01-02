@@ -19,6 +19,8 @@ host_tests = [
   "drivers/soc/sm8150/platform/tests/test_ram_guard.c",
   "tests/test_ram_guard.py",
   "tests/test_boot_ram_guard.py",
+  "drivers/soc/sm8150/platform/tests/test_gicv3.c",
+  "tests/test_sm8150_gicv3.py",
 ]
 device_smoke = []
 boot_args = []
