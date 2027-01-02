@@ -4,6 +4,29 @@ Date: Sun, 3 Jan 2027 00:19:58 +0800
 Subject: [PATCH] core: add exp47 boot cpu and timer dual-count guard probes
 
 
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 3740c1ce71bb44b7f9a24a6e65e5cf0bd803e1fd..fa4710f948da6b9733ce651db53b377651a1dd17 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -490,6 +490,10 @@ bsd_rooted_ramdisk(void)
+  * of the tro_ucred field so that the uthread structure can be
+  * used like any other.
+  */
++#if defined(RAPHAEL)
++extern void raphael_post_step(int code, unsigned int val8);
++#endif
++
+ void
+ bsd_init(void)
+ {
+@@ -506,6 +510,7 @@ bsd_init(void)
+ #if (DEVELOPMENT || DEBUG)
+ 	platform_stall_panic_or_spin(PLATFORM_STALL_XNU_LOCATION_BSD_INIT);
+ #endif
++	raphael_post_step(27u, 204u);
+ 	raphael_trace6(62u, 1);
+ 
+ #define DEBUG_BSDINIT 0
 diff --git a/iokit/Kernel/RaphaelCPU.cpp b/iokit/Kernel/RaphaelCPU.cpp
 index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..f590f0050c50beff3160e2d0e4222c3511c568a9 100644
 --- a/iokit/Kernel/RaphaelCPU.cpp
@@ -189,7 +212,7 @@ index b00b7c21151b094c65cefe8dc4714fdfaa984871..deda05ee34786f6442cf319d726dbd85
  		/* SGI 1 (NS Group 1 IPI): EOI before cpu_signal_handler() so an IPI
  		 * raised while handling signals is not masked/lost (sleh_fiq order). */
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 797091d87df98494c9101dbd270f1a20eba205a3..9448c9e97f8a4bb52e1e3edc9006744773b2eb62 100644
+index 797091d87df98494c9101dbd270f1a20eba205a3..be9fccf7ec73ee2406e1161bcefa1de9022da56e 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
 @@ -927,12 +927,14 @@ kernel_bootstrap_thread(void)
@@ -207,14 +230,19 @@ index 797091d87df98494c9101dbd270f1a20eba205a3..9448c9e97f8a4bb52e1e3edc90067447
  
  
  #if KPERF
-@@ -943,6 +945,7 @@ kernel_bootstrap_thread(void)
+@@ -943,7 +945,12 @@ kernel_bootstrap_thread(void)
  	 *	Start the user bootstrap.
  	 */
  #ifdef  MACH_BSD
 +	raphael_post_step(22, 153u);
++	raphael_post_step(27, 201u);
++	raphael_trace6(41u, 201u);
++	raphael_post_step(27, 202u);
  	raphael_trace6(38, 0);
++	raphael_post_step(27, 203u);
  	bsd_init();
  #endif
+ 
 diff --git a/osfmk/kperf/kperf.c b/osfmk/kperf/kperf.c
 index 7b2e884fb0c38b0a7825605fa1c710dcc112b816..430ac5b549e40618487fe4b5b0dbc0eb4e59cc5d 100644
 --- a/osfmk/kperf/kperf.c
