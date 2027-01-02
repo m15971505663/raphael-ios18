@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-78 | guard布PE_lockdown与平台专家start探针 | doing | [卡片](tasks/M1/T-M1-78.md) | T-M1-77 |
+| T-M1-79 | SM8150 GICv3 Group1NS虚拟定时器INTID19接线 | doing | [卡片](tasks/M1/T-M1-79.md) | T-M1-78 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-01 | SM8150 SMMU 后端纯逻辑核心（debug-only） | doing | [卡片](tasks/M3/T-M3-01.md) | T-M3-PRE-07 |
 | T-M3-02 | HCI/H4 蓝牙协议纯 C 核心库 | doing | [卡片](tasks/M3/T-M3-02.md) | — |
@@ -75,7 +75,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：131）
+## 4. 已验收任务汇总（done：132）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -164,6 +164,7 @@
 | T-M1-75 | 修未注册PRNG时read_random/write_random空指针崩溃 | [卡片](tasks/M1/T-M1-75.md) |
 | T-M1-76 | 内建 TrustCache/AMFI 运行时接口 | [卡片](tasks/M1/T-M1-76.md) |
 | T-M1-77 | 内建最小平台专家驱动修IOPanicPlatform panic | [卡片](tasks/M1/T-M1-77.md) |
+| T-M1-78 | guard布PE_lockdown与平台专家start探针 | [卡片](tasks/M1/T-M1-78.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | physmap 对齐越界风险主机模型 | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | 早期日志盲区主机取证与最小出口方案 | [卡片](tasks/M1/T-M1-PRE-03.md) |
