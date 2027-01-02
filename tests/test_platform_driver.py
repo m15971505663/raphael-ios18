@@ -235,6 +235,7 @@ class PlatformConstantsAndSourcesTest(unittest.TestCase):
                 "include/sm8150_platform.h",
                 "include/sm8150_platform_backend.h",
                 "include/sm8150_ram_guard.h",
+                "include/sm8150_gicv3.h",
             ],
         )
         self.assertIn("src/sm8150_platform_backend.c", module["sources"])
