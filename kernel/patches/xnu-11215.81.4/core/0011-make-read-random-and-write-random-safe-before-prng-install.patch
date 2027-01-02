@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sat, 2 Jan 2027 14:17:15 +0800
+Subject: [PATCH] core: make read_random and write_random safe before PRNG
+ install
+
+read_random() and write_random() unconditionally dereferenced
+prng_funcs before corecrypto registers a PRNG. In this build there is
+no corecrypto kext, so prng_ready stays 0 and prng_funcs.refresh is a
+NULL function pointer. exp41 (sleh guard) faulted with PC=0 at
+osfmk/prng/prng_random.c read_random's blr x8 via lr=0xfffffe00073b7838
+during STARTUP_SUB_EARLY_BOOT, first reached by exe_boothash_salt_generate.
+
+Fall back to the existing early erandom DRBG in read_random() while
+prng_ready is 0 (ensure init via early_random(), then
+read_erandom_generate), keeping the registered-PRNG path unchanged.
+write_random() fails closed with -1 until a PRNG is installed.
+
+Validated by host C harness tests and full check; device L5 retest and
+secondary CPU random_cpu_init/SMP locking remain follow-up work.
+
+diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
+index f51b4b0e9e397b740c595d6877ab7d98e8c75950..5b087ffc2b2abb0d17ab586f4d64701a7bf6a910 100644
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -420,6 +420,11 @@ random_cpu_init(int cpu)
+ void
+ read_random(void * buffer, u_int numbytes)
+ {
++	if (!prng_ready) {
++		(void)early_random();
++		read_erandom_generate(buffer, (size_t)numbytes);
++		return;
++	}
+ 	prng_funcs.refresh(prng_ctx);
+ 	read_random_generate(buffer, numbytes);
+ }
+@@ -462,6 +467,9 @@ read_random_generate(uint8_t *buffer, size_t numbytes)
+ int
+ write_random(void * buffer, u_int numbytes)
+ {
++	if (!prng_ready) {
++		return -1;
++	}
+ 	uint8_t seed[SHA256_DIGEST_LENGTH];
+ 	SHA256_CTX ctx;
+ 
