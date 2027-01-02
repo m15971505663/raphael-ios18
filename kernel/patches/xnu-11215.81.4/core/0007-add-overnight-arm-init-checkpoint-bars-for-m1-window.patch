@@ -530,17 +530,18 @@ index f90d904e408de5d165b9c9a592d22ebc66347e25..4d89c28fbc802a36e97f39d3a8c3fb43
  
  #if XNU_MONITOR
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
-index ede65316abda565be180a9ff8ac4116e8812c560..c88e23bb3761fcdee6643f6b33b01328d5c40b2f 100644
+index ede65316abda565be180a9ff8ac4116e8812c560..e57f6b8d7bda035ffaf259d827a95a2389ffcd29 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -568,9 +568,67 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+@@ -568,9 +568,68 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
  	    state->pc, state->cpsr, state->esr, state->far);
  }
  
 +extern void raphael_post_step(int code, unsigned int val8);
 +extern volatile vm_offset_t raphael_fault_fb_va;
 +
-+static void
++void raphael_fault_draw5x16(uint64_t pc, uint16_t iss16);
++void
 +raphael_fault_draw5x16(uint64_t pc, uint16_t iss16)
 +{
 +	volatile uint32_t *fb = (volatile uint32_t *)(vm_offset_t)raphael_fault_fb_va;
@@ -601,7 +602,7 @@ index ede65316abda565be180a9ff8ac4116e8812c560..c88e23bb3761fcdee6643f6b33b01328
  	esr_exception_class_t  class = ESR_EC(esr);
  	arm_saved_state_t    * state = &context->ss;
  
-@@ -670,6 +728,18 @@ is_platform_error(uint64_t esr)
+@@ -670,6 +729,18 @@ is_platform_error(uint64_t esr)
  void
  sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
  {
@@ -620,7 +621,7 @@ index ede65316abda565be180a9ff8ac4116e8812c560..c88e23bb3761fcdee6643f6b33b01328
  	esr_exception_class_t  class   = ESR_EC(esr);
  	arm_saved_state_t    * state   = &context->ss;
  	thread_t               thread  = current_thread();
-@@ -2481,6 +2551,12 @@ sleh_fiq(arm_saved_state_t *state)
+@@ -2481,6 +2552,12 @@ sleh_fiq(arm_saved_state_t *state)
  void
  sleh_serror(arm_context_t *context, uint64_t esr, vm_offset_t far)
  {
@@ -634,25 +635,27 @@ index ede65316abda565be180a9ff8ac4116e8812c560..c88e23bb3761fcdee6643f6b33b01328
  
  	KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_EXCP_SERR_ARM, 0) | DBG_FUNC_START,
 diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
-index 8306ea4179c7cce887dd05289e94155c3b2a3e73..d83da6474104c62563f6d863387959fd5df4c627 100644
+index 8306ea4179c7cce887dd05289e94155c3b2a3e73..d246a9d41810a3dd9a5c91f8a6d99c98b2705707 100644
 --- a/osfmk/kern/debug.c
 +++ b/osfmk/kern/debug.c
-@@ -1178,6 +1178,8 @@ panic_with_thread_context(unsigned int reason, void *ctx, uint64_t debugger_opti
+@@ -1178,6 +1178,9 @@ panic_with_thread_context(unsigned int reason, void *ctx, uint64_t debugger_opti
  }
  #endif /* defined (__x86_64__) */
  
 +extern void raphael_post_step(int code, unsigned int val8);
++extern void raphael_fault_draw5x16(uint64_t pc, uint16_t iss16);
 +
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wmissing-noreturn"
  void
-@@ -1185,6 +1187,11 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+@@ -1185,6 +1188,12 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
      uint64_t panic_options_mask, void *panic_data_ptr, unsigned long panic_caller, const char *panic_initiator)
  {
  #pragma clang diagnostic pop
 +	{
 +		static volatile int raphael_panic_hold = 1;
 +		raphael_post_step(1, panic_format_str ? (unsigned int)(unsigned char)panic_format_str[0] : 0xffu);
++		raphael_fault_draw5x16((uint64_t)panic_caller, (uint16_t)((panic_format_str ? (unsigned char)panic_format_str[1] : 0u) | (((uint16_t)(panic_format_str ? (unsigned char)panic_format_str[2] : 0u)) << 8)));
 +		while (raphael_panic_hold) { __asm__ volatile("wfe"); }
 +	}
  
