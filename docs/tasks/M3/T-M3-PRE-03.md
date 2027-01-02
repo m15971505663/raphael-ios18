@@ -1,4 +1,4 @@
-# T-M3-PRE-03 — B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块
+# T-M3-PRE-03 — gpu 子系统 manifest 与单环调度核心
 
 - **状态**：done
 - **依赖**：T-FW-06（外部模块 CI 与 `kernel/manifest.py` 按单一 profile 构建/校验已落地，使候选模块只进 `debug` 而不污染 `daily`；ADR-0004 B1 与 `pins/gpu-userland.toml [turnipmetal]` 已由主控落 `main`）

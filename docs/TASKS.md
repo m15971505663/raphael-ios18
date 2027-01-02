@@ -58,6 +58,9 @@
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-78 | guard布PE_lockdown与平台专家start探针 | doing | [卡片](tasks/M1/T-M1-78.md) | T-M1-77 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
+| T-M3-01 | SM8150 SMMU 后端纯逻辑核心（debug-only） | doing | [卡片](tasks/M3/T-M3-01.md) | T-M3-PRE-07 |
+| T-M3-02 | HCI/H4 蓝牙协议纯 C 核心库 | doing | [卡片](tasks/M3/T-M3-02.md) | — |
+| T-M3-03 | Adreno PM4 命令流编码核心库 | doing | [卡片](tasks/M3/T-M3-03.md) | — |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
 ---
@@ -110,11 +113,11 @@
 | T-M1-24 | XNU 内核启动适配与 `platform`/`clock`/`cpu` 真机后端胶水 | [卡片](tasks/M1/T-M1-24.md) |
 | T-M1-25 | XNU UFS/HFS+ 只读根卷内核胶水 | [卡片](tasks/M1/T-M1-25.md) |
 | T-M1-26 | XNU USB DWC3/CDC-ECM 胶水与 UDP 5140 内核日志 | [卡片](tasks/M1/T-M1-26.md) |
-| T-M1-27 | 引导链 XNU 镜像布局修复（Mach-O 段加载/flatten + boot_args/ADT 可映射重排） | [卡片](tasks/M1/T-M1-27.md) |
+| T-M1-27 | 引导链 XNU 镜像布局修复 | [卡片](tasks/M1/T-M1-27.md) |
 | T-M1-28 | ABL boot handoff 兼容修复（appended FDT 单变量 + 证据化镜像布局） | [卡片](tasks/M1/T-M1-28.md) |
 | T-M1-29 | RAPHAEL-specific FDT 生成/叠加与镜像构建（FDT 兼容性单变量） | [卡片](tasks/M1/T-M1-29.md) |
 | T-M1-30 | Post-handoff 早期可观测性：root mount 前 USB 内核日志通道/阶段诊断 | [卡片](tasks/M1/T-M1-30.md) |
-| T-M1-31 | 引导链/XNU 早期阶段指示：ABL splash framebuffer 进度条（屏显）+ bringup 早期阶段色标 | [卡片](tasks/M1/T-M1-31.md) |
+| T-M1-31 | 早期 framebuffer 阶段色标 | [卡片](tasks/M1/T-M1-31.md) |
 | T-M1-32 | Post-cyan 定位：boot chain 异常向量/更细阶段 + XNU arm_init 早期色标 | [卡片](tasks/M1/T-M1-32.md) |
 | T-M1-33 | BGRX 色序修正与异常屏显 | [卡片](tasks/M1/T-M1-33.md) |
 | T-M1-34 | XNU `start.s` 最早阶段色标（BGRX 新 kernel）+ XNU 早期停滞定位 | [卡片](tasks/M1/T-M1-34.md) |
@@ -130,9 +133,9 @@
 | T-M1-44 | `bar_low(3)`→`bar_low(4)` 前段窗口 16 格低 VA 插桩定位确定性回归 | [卡片](tasks/M1/T-M1-44.md) |
 | T-M1-45 | 保留前段低 VA 保护锚点，细拆 `kprintf`/`os_log_with_args` 窗口 | [卡片](tasks/M1/T-M1-45.md) |
 | T-M1-46 | 实验分支验证提前 `kprintf`（`PE_kputc==NULL`）假设与 24 格前后段联测 | [卡片](tasks/M1/T-M1-46.md) |
-| T-M1-47 | 验证 OSLog 就绪前跳过 `kprintf` 能否跨过 `bar_io(6)` 并推进控制台初始化 | [卡片](tasks/M1/T-M1-47.md) |
+| T-M1-47 | OSLog 就绪前跳过 kprintf 实验 | [卡片](tasks/M1/T-M1-47.md) |
 | T-M1-48 | Formal XNU core/0008 patch for OSLog-safe early kprintf | [卡片](tasks/M1/T-M1-48.md) |
-| T-M1-49 | 集成正式 core/0008 kprintf 缓存回放与实验分支看门狗保留推进 bootstrap | [卡片](tasks/M1/T-M1-49.md) |
+| T-M1-49 | core/0008 kprintf 缓存回放集成 | [卡片](tasks/M1/T-M1-49.md) |
 | T-M1-50 | exp17-bootstrap 插桩细分 bringup 返回后至 bsd_init net_init_run 窗口 | [卡片](tasks/M1/T-M1-50.md) |
 | T-M1-51 | 单变量验证 vprintf 在 OSLOG 前直接调 os_log 卡点（exp18-printf） | [卡片](tasks/M1/T-M1-51.md) |
 | T-M1-52 | 16 格细分 scale_setup 与 vm_mem_bootstrap 内部窗口（exp19-vm） | [卡片](tasks/M1/T-M1-52.md) |
@@ -143,9 +146,9 @@
 | T-M1-57 | pmap_enter 循环事件探针（exp24） | [卡片](tasks/M1/T-M1-57.md) |
 | T-M1-58 | 正式 XNU printf/vprintf 在 OSLOG 前缓存回放补丁（core/0009） | [卡片](tasks/M1/T-M1-58.md) |
 | T-M1-59 | 验证 arm_vm_init 预建 L3 窗口（exp25） | [卡片](tasks/M1/T-M1-59.md) |
-| T-M1-60 | 细分 atm_init 与 STARTUP_SUB_OSLOG 64 个回调并推进至 PE_init_iokit（exp26-oslog） | [卡片](tasks/M1/T-M1-60.md) |
+| T-M1-60 | OSLOG 回调细分推进至 PE_init_iokit | [卡片](tasks/M1/T-M1-60.md) |
 | T-M1-61 | 扩展 OSLOG 观测至 PE_init_iokit（exp27） | [卡片](tasks/M1/T-M1-61.md) |
-| T-M1-62 | 切入 oslog_init_firehose 捕获 kmem_alloc 返回码与缓冲创建边界（exp28-firehose） | [卡片](tasks/M1/T-M1-62.md) |
+| T-M1-62 | oslog_init_firehose 卡点定位 | [卡片](tasks/M1/T-M1-62.md) |
 | T-M1-63 | firehose 页写测试与异常挂钩（exp29） | [卡片](tasks/M1/T-M1-63.md) |
 | T-M1-64 | firehose 异常画 5 组 PC 码带（exp30） | [卡片](tasks/M1/T-M1-64.md) |
 | T-M1-65 | 安全直写画异常 PC（exp31） | [卡片](tasks/M1/T-M1-65.md) |
@@ -185,7 +188,7 @@
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | [卡片](tasks/M2/T-M2-10.md) |
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | [卡片](tasks/M2/T-M2-11.md) |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | [卡片](tasks/M2/T-M2-12.md) |
-| T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | [卡片](tasks/M2/T-M2-13.md) |
+| T-M2-13 | 最小 runtime overlay 覆盖集 | [卡片](tasks/M2/T-M2-13.md) |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | [卡片](tasks/M2/T-M2-14.md) |
 | T-M2-15 | 主机侧工具扩展骨架 | [卡片](tasks/M2/T-M2-15.md) |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | [卡片](tasks/M2/T-M2-17.md) |
@@ -203,7 +206,7 @@
 | T-FW-08 | 受控队列执行器 queue-run（白名单 RAM 实验底座） | [卡片](tasks/engineering/T-FW-08.md) |
 | T-M3-PRE-01 | GPU（TurnipMetal / Adreno 640）主机侧架构与调度核心预研 | [卡片](tasks/M3/T-M3-PRE-01.md) |
 | T-M3-PRE-02 | iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证 | [卡片](tasks/M3/T-M3-PRE-02.md) |
-| T-M3-PRE-03 | B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块 | [卡片](tasks/M3/T-M3-PRE-03.md) |
+| T-M3-PRE-03 | gpu 子系统 manifest 与单环调度核心 | [卡片](tasks/M3/T-M3-PRE-03.md) |
 | T-M3-PRE-05 | ArmSmmu4K 4K 页表核心引入（debug-only） | [卡片](tasks/M3/T-M3-PRE-05.md) |
 | T-M3-PRE-06 | 插件 C ABI 与 Metal bundle 打包契约 | [卡片](tasks/M3/T-M3-PRE-06.md) |
 | T-M3-PRE-07 | IOVA 分配器与 SMMU4K 桥接核心 | [卡片](tasks/M3/T-M3-PRE-07.md) |
