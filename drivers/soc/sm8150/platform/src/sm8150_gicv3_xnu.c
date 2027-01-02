@@ -34,6 +34,7 @@ static volatile uint32_t sm8150_gicv3_initialized = 0u;
 static volatile uint32_t sm8150_gicv3_timer_irq_count_value = 0u;
 static uint64_t sm8150_gicv3_gicd_va = 0u;
 static uint64_t sm8150_gicv3_gicr_va = 0u;
+static uint64_t sm8150_gicv3_gicr_pe_va = 0u;
 
 static void sm8150_gicv3_isb(void)
 {
@@ -186,6 +187,7 @@ int sm8150_gicv3_fiq_init(void)
     }
 
     sm8150_gicv3_isb();
+    sm8150_gicv3_gicr_pe_va = sm8150_gicv3_gicr_va + pe_offset;
     sm8150_gicv3_initialized = 1u;
     return 0;
 }
@@ -214,6 +216,41 @@ uint32_t sm8150_gicv3_timer_irq_count(void)
     return sm8150_gicv3_timer_irq_count_value;
 }
 
+
+int sm8150_gicv3_enable_ipi_sgi1(void)
+{
+    uint32_t want = (1u << SM8150_GICV3_VTIMER_INTID_DEFAULT) | (1u << 1);
+    volatile uint32_t *isenabler;
+    uint32_t readback;
+
+    if (sm8150_gicv3_initialized == 0u || sm8150_gicv3_gicr_pe_va == 0u) {
+        return SM8150_GICV3_ERR_ARGS;
+    }
+    /* GICR ISENABLER0 priority word0 was already set to 0xA0A0A0A0 by
+     * gicr_configure and IGROUPR0 set all SGIs/PPIs Group 1; just set the
+     * SGI1 enable bit alongside PPI19 and confirm the NS readback. */
+    isenabler = (volatile uint32_t *)(uintptr_t)(sm8150_gicv3_gicr_pe_va +
+        (uint64_t)SM8150_GICV3_GICR_ISENABLER0_OFFSET);
+    sm8150_gicv3_dsb();
+    *isenabler = want;
+    sm8150_gicv3_dsb();
+    readback = *isenabler;
+    if (readback != want) {
+        return SM8150_GICV3_ERR_ISENABLER;
+    }
+    return 0;
+}
+
+int sm8150_gicv3_send_sgi1(uint64_t target_aff)
+{
+    uint64_t val = sm8150_gicv3_sgi1r_value(target_aff, 1u);
+
+    __asm__ volatile("dsb ishst" ::: "memory");
+    __asm__ volatile("msr ICC_SGI1R_EL1, %0" :: "r"(val) : "memory");
+    sm8150_gicv3_isb();
+    return 0;
+}
+
 #else /* !arm64: host stubs, so compiling this file anywhere stays clean */
 
 int sm8150_gicv3_fiq_init(void)
@@ -234,6 +271,18 @@ void sm8150_gicv3_irq_eoi(uint32_t intid)
 uint32_t sm8150_gicv3_timer_irq_count(void)
 {
     return 0u;
+}
+
+
+int sm8150_gicv3_enable_ipi_sgi1(void)
+{
+    return SM8150_GICV3_ERR_UNSUPPORTED;
+}
+
+int sm8150_gicv3_send_sgi1(uint64_t target_aff)
+{
+    (void)target_aff;
+    return SM8150_GICV3_ERR_UNSUPPORTED;
 }
 
 #endif /* defined(__aarch64__) || defined(__arm64__) */

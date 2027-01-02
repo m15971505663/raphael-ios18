@@ -1166,7 +1166,7 @@ int main(int argc, char **argv)
     if (strcmp(selected, "debug") != 0) {
         return 7;
     }
-    if (bootargs_size != 0u || bootargs[0] != '\0') {
+    if (bootargs_size != 6u || strcmp(bootargs, "cpus=1") != 0) {
         return 8;
     }
     return 0;

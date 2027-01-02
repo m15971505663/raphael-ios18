@@ -302,3 +302,15 @@ int sm8150_gicv3_gicd_configure(const struct sm8150_gicv3_config *cfg,
         }
     }
 }
+
+uint64_t sm8150_gicv3_sgi1r_value(uint64_t target_aff, uint32_t sgi_intid)
+{
+    uint64_t tlist = 1ULL << (target_aff & 0xFu);
+    uint64_t aff1 = ((target_aff >> 8) & 0xFFu) << 16;
+    uint64_t sgi = ((uint64_t)sgi_intid & 0xFu) << 24;
+    uint64_t aff2 = ((target_aff >> 16) & 0xFFu) << 32;
+    uint64_t rs = ((target_aff >> 4) & 0xFu) << 44;
+    uint64_t aff3 = ((target_aff >> 24) & 0xFFu) << 48;
+
+    return tlist | aff1 | sgi | aff2 | rs | aff3;
+}

@@ -702,9 +702,10 @@ class ConstantsAndAnchorsTest(unittest.TestCase):
         self.assertEqual(int(board["memory"]["xnu_owned_size"], 16), XNU_OWNED_SIZE)
         self.assertEqual(int(board["boot"]["dram_base"], 16), DRAM_BASE)
         self.assertIsInstance(board["memory"]["physical_ram"], str)
+        expected_args = {"daily": [], "debug": ["cpus"]}  # no maxmem= override; debug selects native cpus=1
         for prof in ("daily", "debug"):
             data = tomllib.loads((REPO_ROOT / f"boards/profiles/{prof}.toml").read_text(encoding="utf-8"))
-            self.assertEqual(data["bootargs"], [])  # no maxmem= override in profiles
+            self.assertEqual(data["bootargs"], expected_args[prof])
 
     def test_core0001_macro_and_stub_anchors(self) -> None:
         text = (CORE_DIR / "core" / CORE0001_NAME).read_text(encoding="utf-8")
