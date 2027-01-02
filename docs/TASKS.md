@@ -58,7 +58,6 @@
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-79 | SM8150 GICv3 Group1NS虚拟定时器INTID19接线 | doing | [卡片](tasks/M1/T-M1-79.md) | T-M1-78 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
-| T-M3-01 | SM8150 SMMU 后端纯逻辑核心（debug-only） | doing | [卡片](tasks/M3/T-M3-01.md) | T-M3-PRE-07 |
 | T-M3-02 | HCI/H4 蓝牙协议纯 C 核心库 | doing | [卡片](tasks/M3/T-M3-02.md) | — |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -74,7 +73,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：133）
+## 4. 已验收任务汇总（done：134）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -204,6 +203,7 @@
 | T-FW-06 | 模块 CI 与 manifest 按单一 profile 构建 | [卡片](tasks/engineering/T-FW-06.md) |
 | T-FW-07 | tools/fetch-inputs 支持 [turnipmetal] pin 归档拉取与哈希/大小校验 | [卡片](tasks/engineering/T-FW-07.md) |
 | T-FW-08 | 受控队列执行器 queue-run（白名单 RAM 实验底座） | [卡片](tasks/engineering/T-FW-08.md) |
+| T-M3-01 | SM8150 SMMU 后端纯逻辑核心（debug-only） | [卡片](tasks/M3/T-M3-01.md) |
 | T-M3-03 | Adreno PM4 命令流编码核心库 | [卡片](tasks/M3/T-M3-03.md) |
 | T-M3-PRE-01 | GPU（TurnipMetal / Adreno 640）主机侧架构与调度核心预研 | [卡片](tasks/M3/T-M3-PRE-01.md) |
 | T-M3-PRE-02 | iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证 | [卡片](tasks/M3/T-M3-PRE-02.md) |
