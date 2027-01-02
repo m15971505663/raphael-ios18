@@ -378,6 +378,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 "core/0007-reserve-physmap-twig-alignment-padding-in-l1-range.patch",
                 "core/0008-defer-kprintf.patch",
                 "core/0009-defer-printf.patch",
+                "core/0010-add-software-crypto-functions-runtime-and-registration.patch",
             ],
         )
         self.assertTrue(CORE_PATCH.is_file())

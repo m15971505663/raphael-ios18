@@ -253,9 +253,9 @@ class XnuPrintfGateTests(unittest.TestCase):
             for line in (PD / "series").read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         ]
-        self.assertEqual(len(series_lines), 10)
+        self.assertEqual(len(series_lines), 11)
         self.assertEqual(series_lines.count(PATCH_REL), 1)
-        self.assertEqual(series_lines[-1], PATCH_REL)
+        self.assertEqual(series_lines[9], PATCH_REL)
         self.assertIn("SPDX-License-Identifier", LICENSE_PATH.read_text(encoding="utf-8"))
 
         text = _patch_text()
