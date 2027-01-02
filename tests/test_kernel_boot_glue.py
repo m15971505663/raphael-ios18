@@ -384,6 +384,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 "core/0013-builtin-platform-expert-personality.patch",
                 "core/0014-route-sm8150-vtimer-ppi19-through-gicv3-group1-irq.patch",
                 "core/0015-register-raphael-boot-cpu-and-set-max-cpus.patch",
+                "core/0016-add-built-in-libpthread-kernel-provider-for-raphael.patch",
             ],
         )
         self.assertTrue(CORE_PATCH.is_file())

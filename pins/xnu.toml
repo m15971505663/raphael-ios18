@@ -181,3 +181,24 @@ early_entry_boot_state_source = "Documentation/arch/arm64/booting.rst:75-86,160-
 # virtual_space_start by round_page(size); no IOKit/thread dependency.
 stage_display_io_map_source = "osfmk/arm/io_map.c:88-135; osfmk/arm64/machine_routines.c:1788-1794; osfmk/kern/startup.h:59-67; osfmk/kern/startup.c:399-421"
 stage_display_hook_phase_source = "osfmk/arm/arm_init.c:590-591,650,677"
+
+[libpthread]
+# Apple OSS libpthread kernel provider (libpthread-539.100.4) staged into
+# bsd/raphael_libpthread/ by kernel/setup/15-stage-libpthread-source.py during
+# tools/xnu-tree sync; never committed into this repository.
+# Source verification (2027-01-03):
+#   gh api repos/apple-oss-distributions/libpthread/git/ref/tags/libpthread-539.100.4
+#   -> annotated tag object 68ea242a599b7fc735cfb3e38467c9ed96097d0f (type tag),
+#      dereferenced commit 1f4f5265b319111142f1bf3a27d4484ef5a98314 (type commit)
+#   tarball size 230730 B, sha256 48b84991ace3ce5018103bda2c5566f6308cd468fff062027809ffe21b2652bf
+name = "apple-oss-distributions/libpthread"
+url = "https://github.com/apple-oss-distributions/libpthread"
+version = "libpthread-539.100.4"
+tag = "libpthread-539.100.4"
+tag_object = "68ea242a599b7fc735cfb3e38467c9ed96097d0f"
+commit = "1f4f5265b319111142f1bf3a27d4484ef5a98314"
+license = "APSL-2.0 (with per-file upstream copyright/Apache-2.0 headers preserved verbatim)"
+archive_url = "https://codeload.github.com/apple-oss-distributions/libpthread/tar.gz/1f4f5265b319111142f1bf3a27d4484ef5a98314"
+tarball_sha256 = "48b84991ace3ce5018103bda2c5566f6308cd468fff062027809ffe21b2652bf"
+size = 230730
+verified_with = "GitHub API tag ref/object and annotated tag dereference; sha256sum of archive_url tarball"

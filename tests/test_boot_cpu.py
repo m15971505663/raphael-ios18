@@ -23,6 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATCH_DIR = ROOT / "kernel" / "patches" / "xnu-11215.81.4"
 SERIES_PATH = PATCH_DIR / "series"
 C0015_REL = "core/0015-register-raphael-boot-cpu-and-set-max-cpus.patch"
+C0016_REL = "core/0016-add-built-in-libpthread-kernel-provider-for-raphael.patch"
 C0013_REL = "core/0013-builtin-platform-expert-personality.patch"
 EXPERT_REL = "iokit/Kernel/RaphaelPlatformExpert.cpp"
 CPU_REL = "iokit/Kernel/RaphaelCPU.cpp"
@@ -488,8 +489,9 @@ extern "C" bool test_cpu_start(void *c, void *n) { return static_cast<RaphaelCPU
 
     def test_01_series_and_patch_shape(self):
         lines = [l.strip() for l in SERIES_PATH.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
-        self.assertEqual(len(lines), 16)
-        self.assertEqual(lines[-1], C0015_REL)
+        self.assertEqual(len(lines), 17)
+        self.assertEqual(lines[-2], C0015_REL)
+        self.assertEqual(lines[-1], C0016_REL)
         lic = (PATCH_DIR / (C0015_REL + ".license")).read_text()
         self.assertIn("SPDX-License-Identifier: APSL-2.0", lic)
         ptxt = (PATCH_DIR / C0015_REL).read_text()

@@ -114,7 +114,7 @@ index 7e0623ac04a7c807c0a693381186ddd770ff7ea6..c6e50c133b5fb6a793937d496ef21a08
  	bsd_init_kprintf("calling proc_uuid_policy_init()\n");
 diff --git a/bsd/raphael_hfs/raphael_hfs_builtin.c b/bsd/raphael_hfs/raphael_hfs_builtin.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e9fab1d711785cdf9b2e6687cd83d3c4c8e75d0
+index 0000000000000000000000000000000000000000..ae06a0aac2c576bc290cb0aa3734f1b47c1ec8e6
 --- /dev/null
 +++ b/bsd/raphael_hfs/raphael_hfs_builtin.c
 @@ -0,0 +1,119 @@
@@ -149,7 +149,6 @@ index 0000000000000000000000000000000000000000..8e9fab1d711785cdf9b2e6687cd83d3c
 +extern const struct vnodeopv_desc hfs_fifoop_opv_desc;
 +extern void hfs_converterinit(void);
 +extern void hfs_init_zones(void);
-+extern void hfs_sysctl_register(void);
 +
 +OSKextLoadTag
 +raphael_hfs_load_tag(void)
@@ -207,7 +206,8 @@ index 0000000000000000000000000000000000000000..8e9fab1d711785cdf9b2e6687cd83d3c
 +		return error;
 +	}
 +	hfs_init_zones();
-+	hfs_sysctl_register();
++	/* HFS SYSCTL_* oids are CTLFLAG_PERMANENT and already registered via the
++	 * XNU STARTUP(SYSCTL) table (sysctl_register_oid_early) before bsd_init. */
 +	printf("raphael: built-in HFS+ (hfs-677.81.4) registered\n");
 +	return 0;
 +}

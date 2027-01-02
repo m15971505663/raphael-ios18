@@ -278,11 +278,12 @@ class ModuleWiringTest(unittest.TestCase):
 class XnuCore0014PatchTest(unittest.TestCase):
     """core/0014 export, series wiring and clean-room content rules."""
 
-    def test_series_has_16_entries_with_core0015_last(self) -> None:
+    def test_series_has_17_entries_with_core0016_last(self) -> None:
         entries = _series_entries()
-        self.assertEqual(len(entries), 16)
-        self.assertEqual(entries[-2], CORE0014_REL)
-        self.assertEqual(entries[-1], "core/0015-register-raphael-boot-cpu-and-set-max-cpus.patch")
+        self.assertEqual(len(entries), 17)
+        self.assertEqual(entries[-3], CORE0014_REL)
+        self.assertEqual(entries[-2], "core/0015-register-raphael-boot-cpu-and-set-max-cpus.patch")
+        self.assertEqual(entries[-1], "core/0016-add-built-in-libpthread-kernel-provider-for-raphael.patch")
         self.assertEqual(len(list(PATCH_DIR.glob("core/0014-*.patch"))), 1)
         self.assertEqual(len(list(PATCH_DIR.glob("core/0015-*.patch"))), 1)
 
