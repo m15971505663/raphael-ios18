@@ -58,6 +58,10 @@
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-79 | SM8150 GICv3 Group1NS虚拟定时器INTID19接线 | doing | [卡片](tasks/M1/T-M1-79.md) | T-M1-78 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
+| T-M2-21 | GT9886上电配置状态机 | doing | [卡片](tasks/M2/T-M2-21.md) | T-M2-07 |
+| T-M3-04 | WCN3990btqca下载核心 | doing | [卡片](tasks/M3/T-M3-04.md) | T-M3-02 |
+| T-M3-05 | Adreno640 HFI协议核心 | doing | [卡片](tasks/M3/T-M3-05.md) | T-M3-PRE-03 |
+| T-M3-06 | WPA2-PSK四次握手核心 | doing | [卡片](tasks/M3/T-M3-06.md) | — |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
 ---
@@ -155,12 +159,12 @@
 | T-M1-69 | 真机验证补全 Video 参数根因修复（exp35-real-video） | [卡片](tasks/M1/T-M1-69.md) |
 | T-M1-70 | panic挂钩画panic_caller定位NVR panic（exp36） | [卡片](tasks/M1/T-M1-70.md) |
 | T-M1-71 | loader Video 真实参数契约落地 main | [卡片](tasks/M1/T-M1-71.md) |
-| T-M1-72 | 实现软件 crypto_functions_t 并早期注册（修 SHA1Init NULL） | [卡片](tasks/M1/T-M1-72.md) |
-| T-M1-73 | 正式 NVRAM V3 契约与 topOfKernelData 16KiB 对齐落地 main | [卡片](tasks/M1/T-M1-73.md) |
+| T-M1-72 | 软件 crypto_functions_t 注册 | [卡片](tasks/M1/T-M1-72.md) |
+| T-M1-73 | NVRAM V3 与 16KiB top 对齐 | [卡片](tasks/M1/T-M1-73.md) |
 | T-M1-74 | guard挂钩画lr定位跳转PC=0根因 | [卡片](tasks/M1/T-M1-74.md) |
-| T-M1-75 | 修未注册PRNG时read_random/write_random空指针崩溃 | [卡片](tasks/M1/T-M1-75.md) |
+| T-M1-75 | 早期 PRNG 空指针回退 | [卡片](tasks/M1/T-M1-75.md) |
 | T-M1-76 | 内建 TrustCache/AMFI 运行时接口 | [卡片](tasks/M1/T-M1-76.md) |
-| T-M1-77 | 内建最小平台专家驱动修IOPanicPlatform panic | [卡片](tasks/M1/T-M1-77.md) |
+| T-M1-77 | 内建平台专家 personality | [卡片](tasks/M1/T-M1-77.md) |
 | T-M1-78 | guard布PE_lockdown与平台专家start探针 | [卡片](tasks/M1/T-M1-78.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | physmap 对齐越界风险主机模型 | [卡片](tasks/M1/T-M1-PRE-02.md) |
@@ -190,9 +194,9 @@
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | [卡片](tasks/M2/T-M2-14.md) |
 | T-M2-15 | 主机侧工具扩展骨架 | [卡片](tasks/M2/T-M2-15.md) |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | [卡片](tasks/M2/T-M2-17.md) |
-| T-M2-18 | IPSW rootfs 实际组装 | [卡片](tasks/M2/T-M2-18.md) |
-| T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | [卡片](tasks/M2/T-M2-19.md) |
-| T-M2-20 | UFS CAP_64AS DMA 校验与 dma_free 释放回调实施 | [卡片](tasks/M2/T-M2-20.md) |
+| T-M2-18 | Apple IPSW rootfs 组装 | [卡片](tasks/M2/T-M2-18.md) |
+| T-M2-19 | macOS CI iPhoneOS SDK 构建 | [卡片](tasks/M2/T-M2-19.md) |
+| T-M2-20 | UFS CAP_64AS 与 dma_free 实施 | [卡片](tasks/M2/T-M2-20.md) |
 | T-M2-PRE-01 | UFS >4G DMA 与 CAP_64AS 取证提案 | [卡片](tasks/M2/T-M2-PRE-01.md) |
 | T-FW-01 | 测试门禁并行化与 Schema 校验去重 | [卡片](tasks/engineering/T-FW-01.md) |
 | T-FW-02 | 设备全局文件锁、worktree 私有输入共享与缓存并发锁 | [卡片](tasks/engineering/T-FW-02.md) |
