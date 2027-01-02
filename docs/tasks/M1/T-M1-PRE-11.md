@@ -1,4 +1,4 @@
-# T-M1-PRE-11 — 跨过 pmap_startup 后至 bsd_init net_init_run 启动序列与卡点预研
+# T-M1-PRE-11 — pmap_startup 后启动序列卡点预研
 
 - **状态**：done
 - **依赖**：无（服务 `T-M1-16` 主线后续关卡预研；纯主机源码/二进制取证 + 模型测试）

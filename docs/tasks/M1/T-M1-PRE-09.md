@@ -1,4 +1,4 @@
-# T-M1-PRE-09 — `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研
+# T-M1-PRE-09 — arm_vm_init 后启动序列卡点预研
 
 - **状态**：done
 - **依赖**：无（纯主机只读源码取证与启动阶段依赖模型，为 M1 主线跨过 `arm_vm_init` 后的下一段推进提前排雷）

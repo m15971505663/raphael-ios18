@@ -57,6 +57,8 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
+| T-M2-24 | PMIC RTC时间核心 | doing | [卡片](tasks/M2/T-M2-24.md) | T-M2-08 |
+| T-M3-08 | Wi-Fi CCMP封装核心 | doing | [卡片](tasks/M3/T-M3-08.md) | T-M3-06 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
 ---
@@ -124,7 +126,7 @@
 | T-M1-39 | physmap 对齐 padding XNU 最小补丁实施 | [卡片](tasks/M1/T-M1-39.md) |
 | T-M1-40 | 引导链展平 Mach-O 链式指针重定位修复（LC_DYLD_CHAINED_FIXUPS） | [卡片](tasks/M1/T-M1-40.md) |
 | T-M1-41 | `arm_vm_init` 窗口插桩与链式重定位基线 RAM-only 产物 | [卡片](tasks/M1/T-M1-41.md) |
-| T-M1-42 | ADT `/chosen` 注入二进制 `random-seed` 修复 `early_random` 种子 panic | [卡片](tasks/M1/T-M1-42.md) |
+| T-M1-42 | ADT random-seed 注入修复 early_random | [卡片](tasks/M1/T-M1-42.md) |
 | T-M1-43 | `arm_vm_init` 返回后至 `PE_init_printf` 窗口语句与 `kprintf` 色带插桩 | [卡片](tasks/M1/T-M1-43.md) |
 | T-M1-44 | `bar_low(3)`→`bar_low(4)` 前段窗口 16 格低 VA 插桩定位确定性回归 | [卡片](tasks/M1/T-M1-44.md) |
 | T-M1-45 | 保留前段低 VA 保护锚点，细拆 `kprintf`/`os_log_with_args` 窗口 | [卡片](tasks/M1/T-M1-45.md) |
@@ -132,13 +134,13 @@
 | T-M1-47 | OSLog 就绪前跳过 kprintf 实验 | [卡片](tasks/M1/T-M1-47.md) |
 | T-M1-48 | Formal XNU core/0008 patch for OSLog-safe early kprintf | [卡片](tasks/M1/T-M1-48.md) |
 | T-M1-49 | core/0008 kprintf 缓存回放集成 | [卡片](tasks/M1/T-M1-49.md) |
-| T-M1-50 | exp17-bootstrap 插桩细分 bringup 返回后至 bsd_init net_init_run 窗口 | [卡片](tasks/M1/T-M1-50.md) |
+| T-M1-50 | bringup 后至 net_init_run 细分插桩（exp17） | [卡片](tasks/M1/T-M1-50.md) |
 | T-M1-51 | 单变量验证 vprintf 在 OSLOG 前直接调 os_log 卡点（exp18-printf） | [卡片](tasks/M1/T-M1-51.md) |
 | T-M1-52 | 16 格细分 scale_setup 与 vm_mem_bootstrap 内部窗口（exp19-vm） | [卡片](tasks/M1/T-M1-52.md) |
 | T-M1-53 | POST code 白条计数器定位卡点（exp20） | [卡片](tasks/M1/T-M1-53.md) |
-| T-M1-54 | 16 格 POST code 切入 vm_page_bootstrap 内部 13 个子锚点（exp21-vmpage） | [卡片](tasks/M1/T-M1-54.md) |
+| T-M1-54 | vm_page_bootstrap 13 子锚点定位（exp21） | [卡片](tasks/M1/T-M1-54.md) |
 | T-M1-55 | 双排 POST 计数+二进制数值条定位 pmap_startup 卡点（exp22-pmapstart） | [卡片](tasks/M1/T-M1-55.md) |
-| T-M1-56 | 切入 pmap_steal_memory_internal 捕获 vm_pages 偷内存卡点或 panic（exp23-steal） | [卡片](tasks/M1/T-M1-56.md) |
+| T-M1-56 | vm_pages 偷内存卡点定位（exp23） | [卡片](tasks/M1/T-M1-56.md) |
 | T-M1-57 | pmap_enter 循环事件探针（exp24） | [卡片](tasks/M1/T-M1-57.md) |
 | T-M1-58 | 正式 XNU printf/vprintf 在 OSLOG 前缓存回放补丁（core/0009） | [卡片](tasks/M1/T-M1-58.md) |
 | T-M1-59 | 验证 arm_vm_init 预建 L3 窗口（exp25） | [卡片](tasks/M1/T-M1-59.md) |
@@ -172,9 +174,9 @@
 | T-M1-PRE-06 | UFS 根挂载上电时钟/GDSC/复位序列主机取证与模型 | [卡片](tasks/M1/T-M1-PRE-06.md) |
 | T-M1-PRE-07 | `arm_vm_init` MMU/physmap/PTOV 后段几何与前置条件主机模型 | [卡片](tasks/M1/T-M1-PRE-07.md) |
 | T-M1-PRE-08 | USB CDC-ECM 与 UDP 5140 内核日志通道就绪核对及模型 | [卡片](tasks/M1/T-M1-PRE-08.md) |
-| T-M1-PRE-09 | `arm_vm_init` 返回后至 `raphael_kernel_bringup` 启动序列与卡点预研 | [卡片](tasks/M1/T-M1-PRE-09.md) |
+| T-M1-PRE-09 | arm_vm_init 后启动序列卡点预研 | [卡片](tasks/M1/T-M1-PRE-09.md) |
 | T-M1-PRE-10 | 早期页表空闲池 tt_entry_free 几何、VM_PAGE_WAIT 与可抢占性根因取证 | [卡片](tasks/M1/T-M1-PRE-10.md) |
-| T-M1-PRE-11 | 跨过 pmap_startup 后至 bsd_init net_init_run 启动序列与卡点预研 | [卡片](tasks/M1/T-M1-PRE-11.md) |
+| T-M1-PRE-11 | pmap_startup 后启动序列卡点预研 | [卡片](tasks/M1/T-M1-PRE-11.md) |
 | T-M1-PRE-12 | 信任缓存 img4/AMFI 接口根因接入方案预研 | [卡片](tasks/M1/T-M1-PRE-12.md) |
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | [卡片](tasks/M2/T-M2-01.md) |
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | [卡片](tasks/M2/T-M2-02.md) |
