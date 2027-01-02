@@ -130,6 +130,15 @@ extern "C" {
 #define RAPHAEL_XNU_BOOT_VIDEO_SIZE 48u
 #define RAPHAEL_XNU_BOOT_ARGS_SIZE 1152u
 
+/*
+ * XNU arm64 kernel page size: osfmk/arm64/proc_reg.h:1242 ARM_PGSHIFT = 14,
+ * :1246-1247 ARM_PGBYTES = 1 << 14 = 0x4000.  topOfKernelData is
+ * avail_start for arm_vm_init.c:1984 early page-table allocation, so it
+ * must be a 16 KiB kernel page multiple (distinct from the 4 KiB Android
+ * bootimg page size).
+ */
+#define RAPHAEL_XNU_PAGE_SIZE 0x4000UL
+
 typedef struct raphael_xnu_boot_video {
     uint64_t v_baseAddr;
     uint64_t v_display;

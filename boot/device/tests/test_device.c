@@ -348,7 +348,7 @@ static void test_header_validation(void)
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "image below xnu physical window must be rejected");
     make_header(&header);
-    header.xnu_top_of_kernel_data = 0x80083000u;
+    header.xnu_top_of_kernel_data = 0x80084000u;
     check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "image extending past top_of_kernel_data must be rejected");
@@ -365,7 +365,7 @@ static void test_header_validation(void)
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "non-zero mem_size_actual below mem_size must be rejected");
     make_header(&header);
-    header.xnu_top_of_kernel_data = TEST_PHYS_BASE - 0x1000u;
+    header.xnu_top_of_kernel_data = TEST_PHYS_BASE - 0x4000u;
     check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
               RAPHAEL_BOOT_ERR_INVALID_CONFIG,
           "top_of_kernel_data below phys_base must be rejected");
@@ -1096,9 +1096,42 @@ static void test_stage1_failed_step_reporting(void)
           "observed-steps success must callback once before jump");
 }
 
+static void test_xnu_top_of_kernel_data_16k_alignment(void)
+{
+    raphael_device_image_header_t header;
+
+    /* Baseline and a 16 KiB-aligned neighbour remain valid (range checks pass). */
+    make_header(&header);
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_OK,
+          "16 KiB aligned top_of_kernel_data baseline must be accepted");
+    header.xnu_top_of_kernel_data = TEST_TOP_OF_KERNEL_DATA + 0x4000u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_OK,
+          "16 KiB aligned top_of_kernel_data +0x4000 must be accepted");
+
+    /* 4 KiB-only aligned top values break XNU arm_vm_init page tables. */
+    make_header(&header);
+    header.xnu_top_of_kernel_data = TEST_TOP_OF_KERNEL_DATA + 0x1000u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "top_of_kernel_data must be 16 KiB aligned: 4 KiB-only +0x1000 rejected");
+    make_header(&header);
+    header.xnu_top_of_kernel_data = TEST_TOP_OF_KERNEL_DATA + 0x2000u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "top_of_kernel_data must be 16 KiB aligned: 8 KiB-only +0x2000 rejected");
+    make_header(&header);
+    header.xnu_top_of_kernel_data = TEST_TOP_OF_KERNEL_DATA + 0x6000u;
+    check(raphael_device_validate_header(&header, TEST_IMAGE_BASE) ==
+              RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+          "top_of_kernel_data must be 16 KiB aligned: 4 KiB-only +0x6000 rejected");
+}
+
 int main(void)
 {
     test_header_validation();
+    test_xnu_top_of_kernel_data_16k_alignment();
     test_stage1_prepare_success();
     test_stage1_enter_jump_and_failures();
     test_stage1_observed_callback();

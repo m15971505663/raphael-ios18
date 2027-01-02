@@ -677,6 +677,18 @@ class BootDarwinCTest(unittest.TestCase):
                 "    }\n",
                 "fixed-profile XNU prepare bypasses canonical staging buffer",
             ),
+            (
+                "params->top_of_kernel_data & (RAPHAEL_XNU_PAGE_SIZE - 1u)",
+                "params->top_of_kernel_data & (0x1000u - 1u)",
+                "topOfKernelData 16 KiB alignment check degraded to 4 KiB",
+            ),
+            (
+                "    if ((params->top_of_kernel_data & (RAPHAEL_XNU_PAGE_SIZE - 1u)) != 0u) {\n"
+                "        return RAPHAEL_BOOT_ERR_INVALID_CONFIG;\n"
+                "    }\n",
+                "    /* topOfKernelData alignment check removed */\n",
+                "topOfKernelData 16 KiB alignment check disabled",
+            ),
         ]
         for target, replacement, defect in cases:
             with self.subTest(defect=defect):

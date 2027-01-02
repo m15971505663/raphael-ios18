@@ -52,6 +52,13 @@ DEVICE_HANDOFF_REGION_SIZE = 8192
 # 32 MiB block, so the first KVA mapping entry is only correct when
 # kernel_base and kernel_text_vmaddr have the same offset modulo this size.
 XNU_BOOTSTRAP_L2_BLOCK_SIZE = 0x2000000
+# XNU arm64 kernel page size: osfmk/arm64/proc_reg.h:1242 ARM_PGSHIFT = 14,
+# :1246-1247 ARM_PGBYTES = (1 << ARM_PGSHIFT) = 0x4000, ARM_PGMASK = 0x3fff.
+# arm_vm_init.c:1984 uses topOfKernelData as avail_start for early page-table
+# allocations (alloc_ptpage at :1991/:1998), so it must be a 16 KiB kernel
+# page multiple.  This is distinct from the Android bootimg page size
+# (facts.page_size = 0x1000).
+XNU_ARM64_PAGE_SIZE = 0x4000
 
 # Must stay in sync with boot/common/include/raphael_boot_contract.h.
 MEMORY_USABLE = 0
@@ -649,8 +656,10 @@ def plan_layout(
         raise DeviceLayoutError(
             "xnu_top_of_kernel_data must be within [phys_base, phys_base+mem_size]"
         )
-    if xnu_top_of_kernel_data & (page - 1):
-        raise DeviceLayoutError("xnu_top_of_kernel_data must be page aligned")
+    if xnu_top_of_kernel_data & (XNU_ARM64_PAGE_SIZE - 1):
+        raise DeviceLayoutError(
+            "xnu_top_of_kernel_data must be 16 KiB page aligned (0x4000)"
+        )
 
     payload_offset = align_up(chain_span_end, page)
     payload_end = _add_u64(payload_offset, payload_size, "payload end")

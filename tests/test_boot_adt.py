@@ -596,6 +596,37 @@ class AdtChosenBinaryPropertiesTest(unittest.TestCase):
         with self.assertRaises(adtlib.AdtError):
             adtlib.set_chosen_binary_properties(no_chosen, {"random-seed": b"\x01" * 64})
 
+    def test_max_value_size_override_and_validation(self) -> None:
+        template = synthetic_template()
+        big = bytes(range(256)) * 32
+        self.assertEqual(len(big), 8192)
+        with self.assertRaises(adtlib.AdtError):
+            adtlib.set_chosen_binary_properties(template, {"big": big})
+        out = adtlib.set_chosen_binary_properties(
+            template, {"big": big}, max_value_size=0x2000
+        )
+        chosen = adtlib.parse_adt(out).require_child("chosen", "/")
+        self.assertEqual(chosen.require("big", "/chosen").value, big)
+        key_offset = out.index(b"big".ljust(32, b"\0"))
+        raw_length = struct.unpack_from("<I", out, key_offset + 32)[0]
+        self.assertEqual(raw_length & 0x80000000, 0)
+        self.assertEqual(raw_length, 8192)
+
+        out2 = adtlib.set_chosen_binary_properties(
+            template, {"big": big}, max_value_size=8192
+        )
+        self.assertEqual(out2, out)
+        with self.assertRaises(adtlib.AdtError):
+            adtlib.set_chosen_binary_properties(
+                template, {"big": big + b"x"}, max_value_size=8192
+            )
+        for bad_size in (0, -1, True, 4096.5):
+            with self.subTest(max_value_size=bad_size):
+                with self.assertRaises(adtlib.AdtError):
+                    adtlib.set_chosen_binary_properties(
+                        template, {"seed": b"\x01" * 64}, max_value_size=bad_size
+                    )
+
     def test_binary_and_string_injection_coexist_without_overwrite(self) -> None:
         template = synthetic_template()
         seed = b"\x00\xff\x00seed-with-nul"

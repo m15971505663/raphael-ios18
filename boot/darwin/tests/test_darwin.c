@@ -1938,14 +1938,22 @@ static void test_xnu_window_and_bad_input_failures(void)
     expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
                                "virt_base+mem_size overflow must fail");
     xnu_context_init(&context);
-    context.params.top_of_kernel_data = XNU_TEST_PHYS_BASE - 1u;
+    context.params.top_of_kernel_data = XNU_TEST_PHYS_BASE - 0x4000u;
     expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
                                "top_of_kernel_data below phys_base must fail");
     xnu_context_init(&context);
     context.params.top_of_kernel_data =
-        XNU_TEST_PHYS_BASE + XNU_TEST_MEM_SIZE + 1u;
+        XNU_TEST_PHYS_BASE + XNU_TEST_MEM_SIZE + 0x4000u;
     expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
                                "top_of_kernel_data past phys extent must fail");
+    xnu_context_init(&context);
+    context.params.top_of_kernel_data = XNU_TEST_TOP_OF_KERNEL_DATA + 0x1000u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "top_of_kernel_data must be 16 KiB aligned: 4 KiB-only rejected");
+    xnu_context_init(&context);
+    context.params.top_of_kernel_data = XNU_TEST_TOP_OF_KERNEL_DATA + 0x2000u;
+    expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
+                               "top_of_kernel_data must be 16 KiB aligned: 8 KiB-only rejected");
     xnu_context_init(&context);
     context.params.mem_size_actual = XNU_TEST_MEM_SIZE - 1u;
     expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
@@ -1974,7 +1982,7 @@ static void test_xnu_window_and_bad_input_failures(void)
     context.regions[0].base = 0x90000000u;
     context.regions[0].size = 0x100000u;
     context.request.kernel_entry = 0x90000100u;
-    context.params.top_of_kernel_data = XNU_TEST_ADT_BASE + 0x1000u;
+    context.params.top_of_kernel_data = XNU_TEST_ADT_BASE;
     expect_xnu_prepare_failure(&context, RAPHAEL_BOOT_ERR_INVALID_CONFIG,
                                "ADT range crossing top_of_kernel_data must fail");
     xnu_context_init(&context);
