@@ -56,6 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
+| T-M1-80 | guard集成T-M1-79定时器路由并画中断计数 | doing | [卡片](tasks/M1/T-M1-80.md) | T-M1-79 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M2-21 | GT9886上电配置状态机 | doing | [卡片](tasks/M2/T-M2-21.md) | T-M2-07 |
 | T-M3-04 | WCN3990btqca下载核心 | doing | [卡片](tasks/M3/T-M3-04.md) | T-M3-02 |
@@ -191,9 +192,9 @@
 | T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | [卡片](tasks/M2/T-M2-11.md) |
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | [卡片](tasks/M2/T-M2-12.md) |
 | T-M2-13 | 最小 runtime overlay 覆盖集 | [卡片](tasks/M2/T-M2-13.md) |
-| T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | [卡片](tasks/M2/T-M2-14.md) |
-| T-M2-15 | 主机侧工具扩展骨架 | [卡片](tasks/M2/T-M2-15.md) |
-| T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | [卡片](tasks/M2/T-M2-17.md) |
+| T-M2-14 | 根卷读写与用户态最小启动 | [卡片](tasks/M2/T-M2-14.md) |
+| T-M2-15 | tools/device 与 evidence 骨架 | [卡片](tasks/M2/T-M2-15.md) |
+| T-M2-17 | USB ECM ifnet 桥与网络路径 | [卡片](tasks/M2/T-M2-17.md) |
 | T-M2-18 | Apple IPSW rootfs 组装 | [卡片](tasks/M2/T-M2-18.md) |
 | T-M2-19 | macOS CI iPhoneOS SDK 构建 | [卡片](tasks/M2/T-M2-19.md) |
 | T-M2-20 | UFS CAP_64AS 与 dma_free 实施 | [卡片](tasks/M2/T-M2-20.md) |
