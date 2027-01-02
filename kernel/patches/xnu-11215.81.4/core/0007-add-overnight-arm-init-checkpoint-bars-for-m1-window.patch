@@ -563,31 +563,86 @@ index 8306ea4179c7cce887dd05289e94155c3b2a3e73..d83da6474104c62563f6d863387959fd
  #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
  	read_lbr();
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 3532d158441221e151309c931d653f6194db3d27..58564163858519f380960756c9702c6453f54371 100644
+index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91742dac3f 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
-@@ -392,6 +392,10 @@ event_register_handler(struct event_hdr *hdr)
+@@ -392,6 +392,64 @@ event_register_handler(struct event_hdr *hdr)
  	head->next = hdr;
  }
  
 +static unsigned int raphael_oslog_trace;
 +static unsigned int raphael_cb_n;
 +extern void raphael_post_step(int code, unsigned int val8);
++extern uint64_t phystokv(uint64_t pa);
++static unsigned int raphael_late_cb_idx;
++static unsigned int raphael_late_cb_mode;
++static void raphael_trace6(unsigned int idx, unsigned int v8)
++{
++	volatile uint32_t *fb = (volatile uint32_t *)(unsigned long)phystokv(0x9c000000u);
++	volatile uint32_t *row;
++	uint32_t y, x, x0, x1;
++	int i;
++	if (idx > 63u) {
++		idx = 63u;
++	}
++	for (y = 1895u; y < 1998u; y++) {
++		row = fb + y * 1080u;
++		for (x = 0u; x < 1080u; x++) {
++			row[x] = 0x00000000u;
++		}
++	}
++	for (i = 0; i < 6; i++) {
++		if (((idx >> (unsigned int)i) & 1u) != 0u) {
++			x0 = (uint32_t)i * 67u + 8u;
++			x1 = (uint32_t)i * 67u + 56u;
++			for (y = 1898u; y < 1922u; y++) {
++				row = fb + y * 1080u;
++				for (x = x0; x < x1; x++) {
++					row[x] = 0xffffffffu;
++				}
++			}
++		}
++	}
++	for (i = 0; i < 8; i++) {
++		if (((v8 >> (unsigned int)i) & 1u) != 0u) {
++			x0 = (uint32_t)i * 135u + 12u;
++			x1 = (uint32_t)i * 135u + 122u;
++			for (y = 1962u; y < 1994u; y++) {
++				row = fb + y * 1080u;
++				for (x = x0; x < x1; x++) {
++					row[x] = 0xffffffffu;
++				}
++			}
++		}
++	}
++	{
++		uint64_t ctr, line_bytes, start, end, addr;
++		__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
++		line_bytes = 4ull << ((ctr >> 16) & 0xfull);
++		start = (uint64_t)(unsigned long)(fb + 1892u * 1080u);
++		end = (uint64_t)(unsigned long)(fb + 2002u * 1080u);
++		for (addr = start & ~(line_bytes - 1ull); addr < end; addr += line_bytes) {
++			__asm__ volatile("dc civac, %0" :: "r"(addr) : "memory");
++		}
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++}
 +
  __startup_func
  void
  kernel_startup_initialize_upto(startup_subsystem_id_t upto)
-@@ -408,7 +412,9 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
+@@ -408,7 +466,10 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
  		}
  		startup_phase = cur->subsystem - 1;
  		kernel_startup_log(cur->subsystem);
 +		if (raphael_oslog_trace) { raphael_cb_n++; raphael_post_step(20, raphael_cb_n & 0xffu); }
++		if (raphael_late_cb_mode != 0u) { raphael_cb_n++; raphael_trace6(raphael_late_cb_idx, (unsigned int)(raphael_cb_n & 0xffu)); }
  		cur->func(cur->arg);
 +		if (raphael_oslog_trace) { raphael_post_step(21, raphael_cb_n & 0xffu); }
  		startup_entry_cur = ++cur;
  	}
  	kernel_startup_log(upto);
-@@ -429,12 +435,14 @@ kernel_bootstrap(void)
+@@ -429,12 +490,14 @@ kernel_bootstrap(void)
  
  	code_signing_config_t cs_config;
  
@@ -602,7 +657,7 @@ index 3532d158441221e151309c931d653f6194db3d27..58564163858519f380960756c9702c64
  
  	machine_info.memory_size = (uint32_t)mem_size;
  #if XNU_TARGET_OS_OSX
-@@ -445,12 +453,21 @@ kernel_bootstrap(void)
+@@ -445,12 +508,21 @@ kernel_bootstrap(void)
  	machine_info.major_version = version_major;
  	machine_info.minor_version = version_minor;
  
@@ -624,7 +679,7 @@ index 3532d158441221e151309c931d653f6194db3d27..58564163858519f380960756c9702c64
  
  #if CONFIG_UBSAN_MINIMAL
  	kernel_bootstrap_log("UBSan minimal runtime init");
-@@ -484,12 +501,14 @@ kernel_bootstrap(void)
+@@ -484,12 +556,14 @@ kernel_bootstrap(void)
  
  	kernel_bootstrap_log("console_init");
  	console_init();
@@ -639,7 +694,7 @@ index 3532d158441221e151309c931d653f6194db3d27..58564163858519f380960756c9702c64
  
  #if CONFIG_MACF
  	kernel_bootstrap_log("mac_policy_init");
-@@ -497,6 +516,7 @@ kernel_bootstrap(void)
+@@ -497,6 +571,7 @@ kernel_bootstrap(void)
  #endif
  
  	kernel_startup_initialize_upto(STARTUP_SUB_MACH_IPC);
@@ -647,14 +702,251 @@ index 3532d158441221e151309c931d653f6194db3d27..58564163858519f380960756c9702c64
  
  	/*
  	 * As soon as the virtual memory system is up, we record
-@@ -516,6 +536,7 @@ kernel_bootstrap(void)
+@@ -516,6 +591,8 @@ kernel_bootstrap(void)
  
  	kernel_bootstrap_log("clock_init");
  	clock_init();
 +	raphael_post_step(26, 0);
++	raphael_trace6(1, 0);
  
  	/*
  	 *	Initialize the IPC, task, and thread subsystems.
+@@ -530,6 +607,7 @@ kernel_bootstrap(void)
+ 	coalitions_init();
+ #endif
+ 
++	raphael_trace6(2, 0);
+ 	kernel_bootstrap_log("code_signing_init");
+ 	code_signing_init();
+ 	code_signing_configuration(NULL, &cs_config);
+@@ -539,18 +617,23 @@ kernel_bootstrap(void)
+ 	}
+ #endif /* XNU_TARGET_OS_OSX && (DEVELOPMENT || DEBUG) */
+ 
++	raphael_trace6(3, 0);
+ 	kernel_bootstrap_log("task_init");
+ 	task_init();
+ 
++	raphael_trace6(4, 0);
+ 	kernel_bootstrap_log("thread_init");
+ 	thread_init();
+ 
++	raphael_trace6(5, 0);
+ 	kernel_bootstrap_log("restartable_init");
+ 	restartable_init();
+ 
++	raphael_trace6(6, 0);
+ 	kernel_bootstrap_log("workq_init");
+ 	workq_init();
+ 
++	raphael_trace6(7, 0);
+ 	kernel_bootstrap_log("turnstiles_init");
+ 	turnstiles_init();
+ 
+@@ -559,6 +642,7 @@ kernel_bootstrap(void)
+ 	page_worker_init();
+ #endif /* PAGE_SLEEP_WITH_INHERITOR */
+ 
++	raphael_trace6(8, 0);
+ 	kernel_bootstrap_log("mach_init_activity_id");
+ 	mach_init_activity_id();
+ 
+@@ -578,6 +662,7 @@ kernel_bootstrap(void)
+ 	 *	Create a kernel thread to execute the kernel bootstrap.
+ 	 */
+ 
++	raphael_trace6(9, 0);
+ 	kernel_bootstrap_log("kernel_thread_create");
+ 	result = kernel_thread_create((thread_continue_t)kernel_bootstrap_thread, NULL, MAXPRI_KERNEL, &thread);
+ 
+@@ -586,6 +671,7 @@ kernel_bootstrap(void)
+ 	}
+ 
+ 	/* TODO: do a proper thread_start() (without the thread_setrun()) */
++	raphael_trace6(10, (unsigned int)(result & 0xff));
+ 	thread->state = TH_RUN;
+ 	thread->last_made_runnable_time = mach_absolute_time();
+ 	thread_set_thread_name(thread, "kernel_bootstrap_thread");
+@@ -593,6 +679,7 @@ kernel_bootstrap(void)
+ 	thread_deallocate(thread);
+ 
+ 	kernel_bootstrap_log("load_context - done");
++	raphael_trace6(11, 0);
+ 	load_context(thread);
+ 	/*NOTREACHED*/
+ }
+@@ -611,6 +698,7 @@ static void
+ kernel_bootstrap_thread(void)
+ {
+ 	processor_t processor = current_processor();
++	raphael_trace6(12, 0);
+ 
+ #if (DEVELOPMENT || DEBUG)
+ 	platform_stall_panic_or_spin(PLATFORM_STALL_XNU_LOCATION_KERNEL_BOOTSTRAP);
+@@ -620,6 +708,7 @@ kernel_bootstrap_thread(void)
+ 	/*
+ 	 * Create the idle processor thread for the boot processor.
+ 	 */
++	raphael_trace6(13, 0);
+ 	idle_thread_create(processor, idle_thread);
+ 
+ 	/*
+@@ -629,44 +718,55 @@ kernel_bootstrap_thread(void)
+ 	 * Start up the scheduler services.
+ 	 */
+ 	kernel_bootstrap_thread_log("sched_startup");
++	raphael_trace6(14, 0);
+ 	sched_startup();
+ 
+ 	/*
+ 	 * Thread lifecycle maintenance (teardown, stack allocation)
+ 	 */
+ 	kernel_bootstrap_thread_log("thread_daemon_init");
++	raphael_trace6(15, 0);
+ 	thread_daemon_init();
+ 
+ 	/*
+ 	 * Thread callout service.
+ 	 */
++	raphael_cb_n = 0u; raphael_late_cb_idx = 61u; raphael_late_cb_mode = 1u;
+ 	kernel_startup_initialize_upto(STARTUP_SUB_THREAD_CALL);
++	raphael_late_cb_mode = 0u;
++	raphael_trace6(16, 0);
+ 
+ 	/*
+ 	 * Remain on current processor as
+ 	 * additional processors come online.
+ 	 */
+ 	kernel_bootstrap_thread_log("thread_bind");
++	raphael_trace6(17, 0);
+ 	suspend_cluster_powerdown();
++	raphael_trace6(18, 0);
+ 	thread_bind(processor);
+ 
+ 	/*
+ 	 * Kick off memory mapping adjustments.
+ 	 */
+ 	kernel_bootstrap_thread_log("mapping_adjust");
++	raphael_trace6(19, 0);
+ 	mapping_adjust();
+ 
+ 	/*
+ 	 *	Create the clock service.
+ 	 */
+ 	kernel_bootstrap_thread_log("clock_service_create");
++	raphael_trace6(20, 0);
+ 	clock_service_create();
+ 
+ 	/*
+ 	 *	Create the device service.
+ 	 */
++	raphael_trace6(21, 0);
+ 	device_service_create();
+ 
++	raphael_trace6(22, 0);
+ 	phys_carveout_init();
+ 
+ #if MACH_KDP
+@@ -688,7 +788,10 @@ kernel_bootstrap_thread(void)
+ 	bootprofile_init();
+ #endif
+ 
++	raphael_cb_n = 0u; raphael_late_cb_idx = 62u; raphael_late_cb_mode = 1u;
+ 	kernel_startup_initialize_upto(STARTUP_SUB_SYSCTL);
++	raphael_late_cb_mode = 0u;
++	raphael_trace6(23, 0);
+ 
+ 	/*
+ 	 * Initialize the globals used for permuting kernel
+@@ -705,7 +808,9 @@ kernel_bootstrap_thread(void)
+ 
+ #ifdef  IOKIT
+ 	kernel_bootstrap_log("PE_init_iokit");
++	raphael_trace6(24, 0);
+ 	PE_init_iokit();
++	raphael_trace6(25, 0);
+ #endif
+ 
+ 	assert(ml_get_interrupts_enabled() == FALSE);
+@@ -714,27 +819,34 @@ kernel_bootstrap_thread(void)
+ 	 * Past this point, kernel subsystems that expect to operate with
+ 	 * interrupts or preemption enabled may begin enforcement.
+ 	 */
++	raphael_cb_n = 0u; raphael_late_cb_idx = 63u; raphael_late_cb_mode = 1u;
+ 	kernel_startup_initialize_upto(STARTUP_SUB_EARLY_BOOT);
++	raphael_late_cb_mode = 0u;
++	raphael_trace6(26, 0);
+ 
+ #if SCHED_HYGIENE_DEBUG
+ 	// Reset interrupts masked timeout before we enable interrupts
+ 	ml_spin_debug_clear_self();
+ #endif
+ 	(void) spllo();         /* Allow interruptions */
++	raphael_trace6(27, 0);
+ 
+ 	/*
+ 	 * This will start displaying progress to the user, start as early as possible
+ 	 */
++	raphael_trace6(28, 0);
+ 	initialize_screen(NULL, kPEAcquireScreen);
+ 
+ 	/*
+ 	 *	Initialize the shared region module.
+ 	 */
++	raphael_trace6(29, 0);
+ 	vm_commpage_init();
+ 	vm_commpage_text_init();
+ 
+ #if CONFIG_MACF
+ 	kernel_bootstrap_log("mac_policy_initmach");
++	raphael_trace6(30, 0);
+ 	mac_policy_initmach();
+ #if CONFIG_VNGUARD
+ 	kernel_bootstrap_log("vnguard_policy_init");
+@@ -766,12 +878,19 @@ kernel_bootstrap_thread(void)
+ 	kernel_bootstrap_log("trust_cache_init");
+ 
+ 	/* Initialize the runtime for the trust cache interface */
++	raphael_trace6(31, 0);
+ 	trust_cache_runtime_init();
++	raphael_trace6(32, 0);
+ 
+ 	/* Load the static and engineering trust caches */
++	raphael_trace6(33, 0);
+ 	load_static_trust_cache();
++	raphael_trace6(34, 0);
+ 
++	raphael_cb_n = 0u; raphael_late_cb_idx = 60u; raphael_late_cb_mode = 1u;
+ 	kernel_startup_initialize_upto(STARTUP_SUB_LOCKDOWN);
++	raphael_late_cb_mode = 0u;
++	raphael_trace6(35, 0);
+ 
+ 	/*
+ 	 * Get rid of segments used to bootstrap kext loading. This removes
+@@ -791,6 +910,7 @@ kernel_bootstrap_thread(void)
+ 
+ 	/* No changes to kernel text and rodata beyond this point. */
+ 	kernel_bootstrap_log("machine_lockdown");
++	raphael_trace6(36, 0);
+ 	machine_lockdown();
+ 
+ #ifdef CONFIG_XNUPOST
+@@ -804,6 +924,7 @@ kernel_bootstrap_thread(void)
+ 
+ #ifdef  IOKIT
+ 	kernel_bootstrap_log("PE_lockdown_iokit");
++	raphael_trace6(37, 0);
+ 	PE_lockdown_iokit();
+ #endif
+ 	/*
+@@ -821,6 +942,7 @@ kernel_bootstrap_thread(void)
+ 	 *	Start the user bootstrap.
+ 	 */
+ #ifdef  MACH_BSD
++	raphael_trace6(38, 0);
+ 	bsd_init();
+ #endif
+ 
 diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
 index a25ae0051250df6c46b335b074e57489a84954f3..74882e96033e4a26ff16ffbce51b3aabcc889864 100644
 --- a/osfmk/vm/vm_resident.c
