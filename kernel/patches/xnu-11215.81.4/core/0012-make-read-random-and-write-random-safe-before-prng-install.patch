@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sat, 2 Jan 2027 14:45:54 +0800
+Subject: [PATCH] core: make read_random and write_random safe before PRNG
+ install
+
+Ported from main 149a7090427ecef833f417b1cc567c2b66eed99e.
+Without a registered PRNG, read_random dereferenced NULL prng_funcs
+and write_random did the same. Fall back to early_random and
+read_erandom_generate while prng_ready is clear, and fail write_random
+closed with -1 until a PRNG is installed. Keeps the registered path
+unchanged; validated by host harness tests and full check.
+
+diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
+index f51b4b0e9e397b740c595d6877ab7d98e8c75950..5b087ffc2b2abb0d17ab586f4d64701a7bf6a910 100644
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -420,6 +420,11 @@ random_cpu_init(int cpu)
+ void
+ read_random(void * buffer, u_int numbytes)
+ {
++	if (!prng_ready) {
++		(void)early_random();
++		read_erandom_generate(buffer, (size_t)numbytes);
++		return;
++	}
+ 	prng_funcs.refresh(prng_ctx);
+ 	read_random_generate(buffer, numbytes);
+ }
+@@ -462,6 +467,9 @@ read_random_generate(uint8_t *buffer, size_t numbytes)
+ int
+ write_random(void * buffer, u_int numbytes)
+ {
++	if (!prng_ready) {
++		return -1;
++	}
+ 	uint8_t seed[SHA256_DIGEST_LENGTH];
+ 	SHA256_CTX ctx;
+ 
