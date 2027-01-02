@@ -56,7 +56,6 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-79 | SM8150 GICv3 Group1NS虚拟定时器INTID19接线 | doing | [卡片](tasks/M1/T-M1-79.md) | T-M1-78 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M2-21 | GT9886上电配置状态机 | doing | [卡片](tasks/M2/T-M2-21.md) | T-M2-07 |
 | T-M3-04 | WCN3990btqca下载核心 | doing | [卡片](tasks/M3/T-M3-04.md) | T-M3-02 |
@@ -76,7 +75,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：135）
+## 4. 已验收任务汇总（done：136）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -166,6 +165,7 @@
 | T-M1-76 | 内建 TrustCache/AMFI 运行时接口 | [卡片](tasks/M1/T-M1-76.md) |
 | T-M1-77 | 内建平台专家 personality | [卡片](tasks/M1/T-M1-77.md) |
 | T-M1-78 | guard布PE_lockdown与平台专家start探针 | [卡片](tasks/M1/T-M1-78.md) |
+| T-M1-79 | SM8150 GICv3 Group1NS虚拟定时器INTID19接线 | [卡片](tasks/M1/T-M1-79.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | physmap 对齐越界风险主机模型 | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | 早期日志盲区主机取证与最小出口方案 | [卡片](tasks/M1/T-M1-PRE-03.md) |
