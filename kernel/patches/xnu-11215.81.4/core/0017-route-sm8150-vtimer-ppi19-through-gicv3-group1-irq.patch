@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sat, 2 Jan 2027 22:30:28 +0800
+Subject: [PATCH] core: route SM8150 vtimer PPI19 through GICv3 Group1 IRQ
+
+RAPHAEL enables CNTV_CTL_EL0 via fiq_context_init(TRUE) but never
+configures the GIC, and once spllo() opens interrupts the non-USE_APPLEARMSMP
+sleh_irq branch would call the unregistered cdp->interrupt_handler, so the
+timer wakeups that bsd_init() -> IOKitInitializeTime() waits on can never be
+delivered. This is the guard-branch port of the same-mechanism change already
+landed on local main as core/0014 (T-M1-79, merge 00e5083); the Apple
+HAS_GIC_V3 paths stay byte-identical.
+
+- pexpert/arm/pe_fiq.c: add a #elif defined(RAPHAEL) branch to pe_init_fiq
+  that calls the external sm8150_gicv3_fiq_init() module entry (ml_io_map of
+  the board.toml [gic] windows, GICD/GICR Group 1 NS programming and the ICC_*
+  system-register sequence) and panics on failure.
+- osfmk/arm64/sleh.c: route the RAPHAEL IRQ path through the module's
+  ICC_IAR1_EL1 ack / ICC_EOIR1_EL1 eoi helpers without early return; the
+  virtual timer PPI (INTID 19 per boards/raphael/board.toml [gic]) runs
+  cpu_decrementer = -1 and rtclock_intr(TRUE) like the sleh_fiq timer path,
+  spurious 1020..1023 gets no EOI per GICv3, unexpected INTIDs EOI then
+  panic. The common entropy_collect()/sleh_interrupt_handler_epilogue()
+  tail still runs.
+
+All GIC bases/INTID come from boards/raphael/board.toml [gic] via the
+external module; no physical addresses are embedded in this patch. Untested
+on hardware (L5 guard observation pending); verified by xnu-tree
+sync/export/verify tree-hash equality and macOS kernel CI module compile.
+
+SPDX-License-Identifier: APSL-2.0
+
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index e57f6b8d7bda035ffaf259d827a95a2389ffcd29..1d119277a7bafab4506a5131b6b71bf572db1156 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -272,6 +272,15 @@ void cpu_signal_handler(void);
+ extern unsigned int gFastIPI;
+ #endif /* defined(HAS_IPI) */
+ 
++#if defined(RAPHAEL)
++/*
++ * SM8150 GICv3 Group 1 NS ack/eoi helpers from the external
++ * sm8150_gicv3 module (T-M1-79); ICC_IAR1_EL1/ICC_EOIR1_EL1.
++ */
++extern uint32_t sm8150_gicv3_irq_ack(void);
++extern void sm8150_gicv3_irq_eoi(uint32_t intid);
++#endif /* defined(RAPHAEL) */
++
+ static arm_saved_state64_t *original_faulting_state = NULL;
+ 
+ 
+@@ -2427,6 +2436,33 @@ sleh_irq(arm_saved_state_t *state)
+ 
+ #if USE_APPLEARMSMP
+ 	PE_handle_ext_interrupt();
++#elif defined(RAPHAEL)
++	/*
++	 * SM8150 GICv3 Group 1 NS IRQ path (T-M1-79): acknowledge through
++	 * ICC_IAR1_EL1, dispatch, then EOI through ICC_EOIR1_EL1, and fall
++	 * through to the common entropy_collect()/epilogue tail below. The
++	 * architectural virtual timer PPI INTID is 19 (boards/raphael/
++	 * board.toml [gic].virtual_timer_intid = 16 + 3, from the
++	 * /soc/timer GIC_PPI 3 stanza of raphael's sm8150.dtsi). Spurious
++	 * INTIDs 1020..1023 get no EOI per the GICv3 architecture; any
++	 * other INTID is EOIed first to avoid a re-entry storm, then
++	 * panicked on. cdp->interrupt_handler is never registered on this
++	 * platform and must not be called here.
++	 */
++	uint32_t r_intid = sm8150_gicv3_irq_ack();
++
++	if (r_intid >= 1020u && r_intid <= 1023u) {
++		/* Spurious: no EOI per GICv3. */
++	} else if (r_intid == 19u) {
++		cdp->cpu_decrementer = -1;
++		INTERRUPT_MASKED_DEBUG_START(rtclock_intr, DBG_INTR_TYPE_TIMER);
++		rtclock_intr(TRUE);
++		INTERRUPT_MASKED_DEBUG_END();
++		sm8150_gicv3_irq_eoi(r_intid);
++	} else {
++		sm8150_gicv3_irq_eoi(r_intid);
++		panic("raphael: unexpected GIC IRQ INTID %u", (unsigned)r_intid);
++	}
+ #else
+ 	/* Run the registered interrupt handler. */
+ 	cdp->interrupt_handler(cdp->interrupt_target,
+diff --git a/pexpert/arm/pe_fiq.c b/pexpert/arm/pe_fiq.c
+index 3ad743fc3efb5254343074eab8edb91b55725f3d..98ae1133c6a99b565175733813a3f26a55312532 100644
+--- a/pexpert/arm/pe_fiq.c
++++ b/pexpert/arm/pe_fiq.c
+@@ -169,6 +169,17 @@ pe_init_fiq()
+ 	__builtin_arm_wsr64("ICC_IGRPEN0_EL1", 1);
+ 	__builtin_arm_isb(ISB_SY);
+ }
++#elif defined(RAPHAEL)
++void
++pe_init_fiq()
++{
++	extern int sm8150_gicv3_fiq_init(void);
++	int rc = sm8150_gicv3_fiq_init();
++
++	if (rc != 0) {
++		panic("raphael: SM8150 GICv3 init failed (%d)", rc);
++	}
++}
+ #else
+ void
+ pe_init_fiq()

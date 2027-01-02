@@ -5,7 +5,9 @@
   "description": "Minimal SM8150/raphael SPMI/PMIC access, PON/restart and RTC platform semantics using portable power-policy plans and register translations.",
   "sources": [
     "src/sm8150_platform.c",
-    "src/sm8150_platform_backend.c"
+    "src/sm8150_platform_backend.c",
+    "src/sm8150_gicv3.c",
+    "src/sm8150_gicv3_xnu.c"
   ],
   "include_dirs": [
     "include"
@@ -16,7 +18,8 @@
   "exports": [
     "include/sm8150_platform.h",
     "include/sm8150_platform_backend.h",
-    "include/sm8150_ram_guard.h"
+    "include/sm8150_ram_guard.h",
+    "include/sm8150_gicv3.h"
   ],
   "link_check": {
     "symbol": "platform_reboot",
@@ -36,6 +39,13 @@
         "tests/test_platform_backend.c",
         "src/sm8150_platform_backend.c",
         "src/sm8150_platform.c"
+      ]
+    },
+    {
+      "name": "sm8150_gicv3_host",
+      "sources": [
+        "tests/test_gicv3.c",
+        "src/sm8150_gicv3.c"
       ]
     }
   ]

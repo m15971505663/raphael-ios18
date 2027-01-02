@@ -1728,3 +1728,17 @@ qmp_rx = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:504-539"
 qmp_hs_g4_rx = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:541-558"
 qmp_pcs = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:560-568"
 qmp_hs_g4_pcs = "linux:mainline:drivers/phy/qualcomm/phy-qcom-qmp-ufs.c:570-573"
+
+[gic]
+gicd_base = "0x17a00000"
+gicd_size = "0x10000"
+gicr_base = "0x17a60000"
+gicr_size = "0x100000"
+virtual_timer_intid = 19
+
+[gic.sources]
+gicd_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4366"
+gicd_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4366"
+gicr_base = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4367"
+gicr_size = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4367"
+virtual_timer_intid = "linux:mainline:arch/arm64/boot/dts/qcom/sm8150.dtsi:4604"

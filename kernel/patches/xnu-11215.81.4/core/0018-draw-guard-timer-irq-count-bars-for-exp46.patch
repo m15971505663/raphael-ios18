@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sat, 2 Jan 2027 22:31:35 +0800
+Subject: [PATCH] core: draw guard timer irq count bars for exp46
+
+Guard-branch-only observation probe on top of the SM8150 GICv3 vtimer
+routing: after each virtual-timer PPI19 EOI, draw the low 8 bits of
+sm8150_gicv3_timer_irq_count() as 8 bit bars (same x = i*135+12 ..
+i*135+121 geometry as the core/0007 v8 bars) in the empty framebuffer
+band y=1404..1444 between band1 (ends y=1400) and band2 (starts
+y=1450), plus a fixed cyan 0xff00ffff anchor line at y=1404..1405 for
+camera affine/peak alignment. Only osfmk/arm64/sleh.c is touched: two
+externs appended to the RAPHAEL block, one new static draw function,
+and one call added after sm8150_gicv3_irq_eoi() in the INTID 19 branch;
+no existing statement is modified.
+
+Safe in IRQ context: phystokv(0x9c000000u) is a pure address
+translation (already used by core/0007 raphael_trace6 in startup.c),
+no locks, no allocation, no ml_io_map; the written range is flushed
+with dc civac + dsb sy. Untested on hardware (L5 guard observation
+pending; expected: count bars change between camera frames while
+post_step stays (16,3) and trace6 stays (61,5)).
+
+SPDX-License-Identifier: APSL-2.0
+
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index 1d119277a7bafab4506a5131b6b71bf572db1156..0e8aa748405f725c08daa10b6b25b9305a9c823d 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -279,6 +279,12 @@ extern unsigned int gFastIPI;
+  */
+ extern uint32_t sm8150_gicv3_irq_ack(void);
+ extern void sm8150_gicv3_irq_eoi(uint32_t intid);
++/*
++ * Guard exp46 probe: timer IRQ counter and pure address translation
++ * (no locks, no allocation) from the external sm8150_gicv3 module.
++ */
++extern uint32_t sm8150_gicv3_timer_irq_count(void);
++extern uint64_t phystokv(uint64_t pa);
+ #endif /* defined(RAPHAEL) */
+ 
+ static arm_saved_state64_t *original_faulting_state = NULL;
+@@ -2423,6 +2429,65 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
+ 	__builtin_unreachable();
+ }
+ 
++#if defined(RAPHAEL)
++/*
++ * Guard exp46 probe: draw the low 8 bits of sm8150_gicv3_timer_irq_count()
++ * as bit bars in the empty band between band1 (ends y=1400) and band2
++ * (starts y=1450), with a fixed cyan anchor line for camera alignment.
++ * Runs in IRQ context: phystokv() is a pure address translation, so no
++ * locks, no allocation, no ml_io_map and no libc are used here.
++ */
++static void
++raphael_guard_draw_timer_count(unsigned int v8)
++{
++	volatile uint32_t *fb =
++	    (volatile uint32_t *)(unsigned long)phystokv(0x9c000000u);
++	uint32_t y, x, i, x0, x1;
++	if (fb == 0) {
++		return;
++	}
++	/* Fixed cyan anchor line at y=1404..1405. */
++	for (y = 1404u; y < 1406u; y++) {
++		volatile uint32_t *row = fb + (uint64_t)y * 1080u;
++		for (x = 0u; x < 1080u; x++) {
++			row[x] = 0xff00ffffu;
++		}
++	}
++	/* Clear the 8-bit-bar band background at y=1408..1444. */
++	for (y = 1408u; y < 1445u; y++) {
++		volatile uint32_t *row = fb + (uint64_t)y * 1080u;
++		for (x = 0u; x < 1080u; x++) {
++			row[x] = 0x00000000u;
++		}
++	}
++	/* One bar per bit, x = i*135+12 .. i*135+121, y=1410..1441. */
++	for (i = 0u; i < 8u; i++) {
++		uint32_t v = (v8 >> i) & 1u;
++		x0 = i * 135u + 12u;
++		x1 = i * 135u + 121u;
++		for (y = 1410u; y < 1442u; y++) {
++			volatile uint32_t *row = fb + (uint64_t)y * 1080u;
++			for (x = x0; x < x1; x++) {
++				row[x] = v ? 0xffffffffu : 0x00000000u;
++			}
++		}
++	}
++#if defined(__aarch64__)
++	{
++		uint64_t ctr, line_bytes, start, end, addr;
++		__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
++		line_bytes = 4ull << ((ctr >> 16) & 0xfull);
++		start = (uint64_t)(vm_offset_t)(fb + (uint64_t)1400u * 1080u);
++		end = (uint64_t)(vm_offset_t)(fb + (uint64_t)1452u * 1080u);
++		for (addr = start & ~(line_bytes - 1ull); addr < end; addr += line_bytes) {
++			__asm__ volatile("dc civac, %0" :: "r"(addr) : "memory");
++		}
++	}
++#endif
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++#endif /* defined(RAPHAEL) */
++
+ void
+ sleh_irq(arm_saved_state_t *state)
+ {
+@@ -2459,6 +2524,8 @@ sleh_irq(arm_saved_state_t *state)
+ 		rtclock_intr(TRUE);
+ 		INTERRUPT_MASKED_DEBUG_END();
+ 		sm8150_gicv3_irq_eoi(r_intid);
++		raphael_guard_draw_timer_count(
++		    (unsigned int)(sm8150_gicv3_timer_irq_count() & 0xffu));
+ 	} else {
+ 		sm8150_gicv3_irq_eoi(r_intid);
+ 		panic("raphael: unexpected GIC IRQ INTID %u", (unsigned)r_intid);

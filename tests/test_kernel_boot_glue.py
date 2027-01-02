@@ -385,6 +385,8 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 "core/0014-add-bsd-init-stage-trace-probes-for-guard.patch",
                 "core/0015-builtin-platform-expert-personality.patch",
                 "core/0016-add-pe-lockdown-and-expert-start-probes-for-guard.patch",
+                "core/0017-route-sm8150-vtimer-ppi19-through-gicv3-group1-irq.patch",
+                "core/0018-draw-guard-timer-irq-count-bars-for-exp46.patch",
             ],
         )
         self.assertTrue(CORE_PATCH.is_file())
