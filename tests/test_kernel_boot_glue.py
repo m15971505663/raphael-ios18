@@ -381,6 +381,7 @@ class XnuPatchAndModuleWiringTest(unittest.TestCase):
                 "core/0010-add-software-crypto-functions-runtime-and-registration.patch",
                 "core/0011-make-read-random-and-write-random-safe-before-prng-install.patch",
                 "core/0012-builtin-trust-runtime-interfaces.patch",
+                "core/0013-builtin-platform-expert-personality.patch",
             ],
         )
         self.assertTrue(CORE_PATCH.is_file())
