@@ -1,4 +1,4 @@
-# T-FW-06 — 外部驱动模块 CI 与 kernel-manifest 按单一启动 profile 构建（消除跨 profile 并集链接）
+# T-FW-06 — 模块 CI 与 manifest 按单一 profile 构建
 
 - **状态**：done
 - **依赖**：无

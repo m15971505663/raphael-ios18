@@ -1,4 +1,4 @@
-# T-FW-08 — tools/device 受控队列执行器 queue-run（夜间无人值守 RAM 实验执行底座，严格白名单）
+# T-FW-08 — 受控队列执行器 queue-run（白名单 RAM 实验底座）
 
 - **状态**：done
 - **依赖**：T-FW-03（已完成：设备全局文件锁 `/tmp/raphael-device.lock` 与 `tools/lib/file_lock.py`）

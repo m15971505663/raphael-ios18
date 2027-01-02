@@ -1,4 +1,4 @@
-# T-M2-PRE-01 — PRE-MORTEM D2 UFS >4G DMA 与 CAP_64AS 主机取证证明与补丁提案（不改驱动源码）
+# T-M2-PRE-01 — UFS >4G DMA 与 CAP_64AS 取证提案
 
 - **状态**：done
 - **依赖**：无（纯主机只读源码取证 + 确定性数学/地址边界模型；在 M1 `T-M1-16` retry-10 真机运行期间并行预研，不修改 UFS 驱动源码、`board.toml`、`daily`/`recovery` 或任何 XNU 补丁）

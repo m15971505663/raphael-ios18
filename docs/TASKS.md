@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-70 | panic挂钩画精确panic_caller定位'N' panic（exp36） | doing | [卡片](tasks/M1/T-M1-70.md) | T-M1-69 |
+| T-M1-72 | 实现软件 crypto_functions_t 并早期注册（修 SHA1Init NULL） | doing | [卡片](tasks/M1/T-M1-72.md) | T-M1-70 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：124）
+## 4. 已验收任务汇总（done：125）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -153,10 +153,11 @@
 | T-M1-67 | clock_init后停点细分探针（exp33-postclk） | [卡片](tasks/M1/T-M1-67.md) |
 | T-M1-68 | PE_init_iokit 内部细分探针（exp34-pe-iokit） | [卡片](tasks/M1/T-M1-68.md) |
 | T-M1-69 | 真机验证补全 Video 参数根因修复（exp35-real-video） | [卡片](tasks/M1/T-M1-69.md) |
+| T-M1-70 | panic挂钩画panic_caller定位NVR panic（exp36） | [卡片](tasks/M1/T-M1-70.md) |
 | T-M1-71 | loader Video 真实参数契约落地 main | [卡片](tasks/M1/T-M1-71.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
-| T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
+| T-M1-PRE-03 | 早期日志盲区主机取证与最小出口方案 | [卡片](tasks/M1/T-M1-PRE-03.md) |
 | T-M1-PRE-04 | GICv3 与 ARM 架构定时器路由主机取证及最小接线方案 | [卡片](tasks/M1/T-M1-PRE-04.md) |
 | T-M1-PRE-05 | PSCI 8 核启动与 XNU SMP 入口衔接主机取证及方案 | [卡片](tasks/M1/T-M1-PRE-05.md) |
 | T-M1-PRE-06 | UFS 根挂载上电时钟/GDSC/复位序列主机取证与模型 | [卡片](tasks/M1/T-M1-PRE-06.md) |
@@ -185,15 +186,15 @@
 | T-M2-18 | IPSW rootfs 实际组装 | [卡片](tasks/M2/T-M2-18.md) |
 | T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | [卡片](tasks/M2/T-M2-19.md) |
 | T-M2-20 | UFS CAP_64AS DMA 校验与 dma_free 释放回调实施 | [卡片](tasks/M2/T-M2-20.md) |
-| T-M2-PRE-01 | PRE-MORTEM D2 UFS >4G DMA 与 CAP_64AS 主机取证证明与补丁提案（不改驱动源码） | [卡片](tasks/M2/T-M2-PRE-01.md) |
+| T-M2-PRE-01 | UFS >4G DMA 与 CAP_64AS 取证提案 | [卡片](tasks/M2/T-M2-PRE-01.md) |
 | T-FW-01 | 测试门禁并行化与 Schema 校验去重 | [卡片](tasks/engineering/T-FW-01.md) |
 | T-FW-02 | 设备全局文件锁、worktree 私有输入共享与缓存并发锁 | [卡片](tasks/engineering/T-FW-02.md) |
 | T-FW-03 | ram-boot 早期真机观测正式收编（--observe） | [卡片](tasks/engineering/T-FW-03.md) |
 | T-FW-04 | 修复 tools/evidence 证据契约并接入 CI 一致性门禁 | [卡片](tasks/engineering/T-FW-04.md) |
 | T-FW-05 | 任务/状态/子系统文档拆分与并行规则收口 | [卡片](tasks/engineering/T-FW-05.md) |
-| T-FW-06 | 外部驱动模块 CI 与 kernel-manifest 按单一启动 profile 构建（消除跨 profile 并集链接） | [卡片](tasks/engineering/T-FW-06.md) |
+| T-FW-06 | 模块 CI 与 manifest 按单一 profile 构建 | [卡片](tasks/engineering/T-FW-06.md) |
 | T-FW-07 | tools/fetch-inputs 支持 [turnipmetal] pin 归档拉取与哈希/大小校验 | [卡片](tasks/engineering/T-FW-07.md) |
-| T-FW-08 | tools/device 受控队列执行器 queue-run（夜间无人值守 RAM 实验执行底座，严格白名单） | [卡片](tasks/engineering/T-FW-08.md) |
+| T-FW-08 | 受控队列执行器 queue-run（白名单 RAM 实验底座） | [卡片](tasks/engineering/T-FW-08.md) |
 | T-M3-PRE-01 | GPU（TurnipMetal / Adreno 640）主机侧架构与调度核心预研 | [卡片](tasks/M3/T-M3-PRE-01.md) |
 | T-M3-PRE-02 | iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证 | [卡片](tasks/M3/T-M3-PRE-02.md) |
 | T-M3-PRE-03 | B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块 | [卡片](tasks/M3/T-M3-PRE-03.md) |
