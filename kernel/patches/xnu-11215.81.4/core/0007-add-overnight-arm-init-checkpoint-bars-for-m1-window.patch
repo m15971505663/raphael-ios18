@@ -63,6 +63,94 @@ index cb7cd1c590a677f3ff14ea0f6002f10b6ae0eb33..2420c1ef0516711d5a420adecf537f90
  
  	printf("Firehose configured: %u chunks, %u io pages\n",
  	    __firehose_buffer_kernel_chunk_count, __firehose_num_kernel_io_pages);
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+index d0149a6e8aa215d697ab2658e34b28311204f10f..f11d35d0a7079c7b324a5b6b646cc2946ef16c17 100644
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -2067,18 +2067,23 @@ IOPlatformExpertDevice::compareName( OSString * name,
+ 	return IODTCompareNubName( this, name, matched );
+ }
+ 
++extern "C" void raphael_trace6(unsigned int idx, unsigned int v8);
+ bool
+ IOPlatformExpertDevice::init(void *dtRoot)
+ {
+ 	IORegistryEntry *   dt = NULL;
+ 	bool                ok;
+ 
++	raphael_trace6(59, 1);
+ 	if ((dtRoot != NULL) && (dt = IODeviceTreeAlloc(dtRoot))) {
++		raphael_trace6(59, 2);
+ 		ok = super::init( dt, gIODTPlane );
+ 	} else {
++		raphael_trace6(59, 3);
+ 		ok = super::init();
+ 	}
+ 
++	raphael_trace6(59, 4);
+ 	if (!ok) {
+ 		return false;
+ 	}
+diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
+index a7851ad207c317c075751b4fd1f035755dfdbf36..08c58f97cd6128fe8d6f28f94a1bce0a97d1a0db 100644
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -54,6 +54,7 @@ const OSSymbol * gIOProgressBackbufferKey;
+ OSSet *          gIORemoveOnReadProperties;
+ 
+ extern "C" {
++	void raphael_trace6(unsigned int idx, unsigned int v8);
+ void InitIOKit(void *dtTop);
+ void ConfigureIOKit(void);
+ void StartIOKitMatching(void);
+@@ -140,28 +141,37 @@ InitIOKit(void *dtTop)
+ 	// of iokit basic service initialisation, or better we have IOLib stuff
+ 	// initialise as basic OS services.
+ 	//
++	raphael_trace6(48, 0);
+ 	IOLibInit();
++	raphael_trace6(49, 0);
+ 	OSlibkernInit();
++	raphael_trace6(50, 0);
+ 	IOMachPortInitialize();
+ 
++	raphael_trace6(51, 0);
+ 	gIOProgressBackbufferKey  = OSSymbol::withCStringNoCopy(kIOProgressBackbufferKey);
+ 	gIORemoveOnReadProperties = OSSet::withObjects((const OSObject **) &gIOProgressBackbufferKey, 1);
+ 
++	raphael_trace6(52, 0);
+ 	interruptAccountingInit();
+ 
++	raphael_trace6(53, 0);
+ 	gRootNub = new IOPlatformExpertDevice;
+ 	if (__improbable(gRootNub == NULL)) {
+ 		panic("Failed to allocate IOKit root nub");
+ 	}
++	raphael_trace6(54, 0);
+ 	bool ok = gRootNub->init(dtTop);
+ 	if (__improbable(!ok)) {
+ 		panic("Failed to initialize IOKit root nub");
+ 	}
++	raphael_trace6(55, 0);
+ 	gRootNub->attach(NULL);
+ 
+ 	/* If the bootstrap segment set up a function to record startup
+ 	 * extensions, call it now.
+ 	 */
++	raphael_trace6(56, 0);
+ 	if (record_startup_extensions_function) {
+ 		record_startup_extensions_function();
+ 	}
+@@ -171,7 +181,9 @@ void
+ ConfigureIOKit(void)
+ {
+ 	assert(gRootNub != NULL);
++	raphael_trace6(57, 0);
+ 	gRootNub->configureDefaults();
++	raphael_trace6(58, 0);
+ }
+ 
+ void
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 index 079d436471ce7c45497fa91ab8cc0e056ebbd114..c74579d79c29026c1b68e4514a2f04d4cbb1c780 100644
 --- a/osfmk/arm/arm_init.c
@@ -563,10 +651,10 @@ index 8306ea4179c7cce887dd05289e94155c3b2a3e73..d83da6474104c62563f6d863387959fd
  #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
  	read_lbr();
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91742dac3f 100644
+index 3532d158441221e151309c931d653f6194db3d27..797091d87df98494c9101dbd270f1a20eba205a3 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
-@@ -392,6 +392,64 @@ event_register_handler(struct event_hdr *hdr)
+@@ -392,6 +392,65 @@ event_register_handler(struct event_hdr *hdr)
  	head->next = hdr;
  }
  
@@ -576,7 +664,8 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
 +extern uint64_t phystokv(uint64_t pa);
 +static unsigned int raphael_late_cb_idx;
 +static unsigned int raphael_late_cb_mode;
-+static void raphael_trace6(unsigned int idx, unsigned int v8)
++void raphael_trace6(unsigned int idx, unsigned int v8);
++void raphael_trace6(unsigned int idx, unsigned int v8)
 +{
 +	volatile uint32_t *fb = (volatile uint32_t *)(unsigned long)phystokv(0x9c000000u);
 +	volatile uint32_t *row;
@@ -631,7 +720,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  __startup_func
  void
  kernel_startup_initialize_upto(startup_subsystem_id_t upto)
-@@ -408,7 +466,10 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
+@@ -408,7 +467,10 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
  		}
  		startup_phase = cur->subsystem - 1;
  		kernel_startup_log(cur->subsystem);
@@ -642,7 +731,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  		startup_entry_cur = ++cur;
  	}
  	kernel_startup_log(upto);
-@@ -429,12 +490,14 @@ kernel_bootstrap(void)
+@@ -429,12 +491,14 @@ kernel_bootstrap(void)
  
  	code_signing_config_t cs_config;
  
@@ -657,7 +746,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  	machine_info.memory_size = (uint32_t)mem_size;
  #if XNU_TARGET_OS_OSX
-@@ -445,12 +508,21 @@ kernel_bootstrap(void)
+@@ -445,12 +509,21 @@ kernel_bootstrap(void)
  	machine_info.major_version = version_major;
  	machine_info.minor_version = version_minor;
  
@@ -679,7 +768,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  #if CONFIG_UBSAN_MINIMAL
  	kernel_bootstrap_log("UBSan minimal runtime init");
-@@ -484,12 +556,14 @@ kernel_bootstrap(void)
+@@ -484,12 +557,14 @@ kernel_bootstrap(void)
  
  	kernel_bootstrap_log("console_init");
  	console_init();
@@ -694,7 +783,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  #if CONFIG_MACF
  	kernel_bootstrap_log("mac_policy_init");
-@@ -497,6 +571,7 @@ kernel_bootstrap(void)
+@@ -497,6 +572,7 @@ kernel_bootstrap(void)
  #endif
  
  	kernel_startup_initialize_upto(STARTUP_SUB_MACH_IPC);
@@ -702,7 +791,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  	/*
  	 * As soon as the virtual memory system is up, we record
-@@ -516,6 +591,8 @@ kernel_bootstrap(void)
+@@ -516,6 +592,8 @@ kernel_bootstrap(void)
  
  	kernel_bootstrap_log("clock_init");
  	clock_init();
@@ -711,7 +800,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  	/*
  	 *	Initialize the IPC, task, and thread subsystems.
-@@ -530,6 +607,7 @@ kernel_bootstrap(void)
+@@ -530,6 +608,7 @@ kernel_bootstrap(void)
  	coalitions_init();
  #endif
  
@@ -719,7 +808,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	kernel_bootstrap_log("code_signing_init");
  	code_signing_init();
  	code_signing_configuration(NULL, &cs_config);
-@@ -539,18 +617,23 @@ kernel_bootstrap(void)
+@@ -539,18 +618,23 @@ kernel_bootstrap(void)
  	}
  #endif /* XNU_TARGET_OS_OSX && (DEVELOPMENT || DEBUG) */
  
@@ -743,7 +832,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	kernel_bootstrap_log("turnstiles_init");
  	turnstiles_init();
  
-@@ -559,6 +642,7 @@ kernel_bootstrap(void)
+@@ -559,6 +643,7 @@ kernel_bootstrap(void)
  	page_worker_init();
  #endif /* PAGE_SLEEP_WITH_INHERITOR */
  
@@ -751,7 +840,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	kernel_bootstrap_log("mach_init_activity_id");
  	mach_init_activity_id();
  
-@@ -578,6 +662,7 @@ kernel_bootstrap(void)
+@@ -578,6 +663,7 @@ kernel_bootstrap(void)
  	 *	Create a kernel thread to execute the kernel bootstrap.
  	 */
  
@@ -759,7 +848,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	kernel_bootstrap_log("kernel_thread_create");
  	result = kernel_thread_create((thread_continue_t)kernel_bootstrap_thread, NULL, MAXPRI_KERNEL, &thread);
  
-@@ -586,6 +671,7 @@ kernel_bootstrap(void)
+@@ -586,6 +672,7 @@ kernel_bootstrap(void)
  	}
  
  	/* TODO: do a proper thread_start() (without the thread_setrun()) */
@@ -767,7 +856,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	thread->state = TH_RUN;
  	thread->last_made_runnable_time = mach_absolute_time();
  	thread_set_thread_name(thread, "kernel_bootstrap_thread");
-@@ -593,6 +679,7 @@ kernel_bootstrap(void)
+@@ -593,6 +680,7 @@ kernel_bootstrap(void)
  	thread_deallocate(thread);
  
  	kernel_bootstrap_log("load_context - done");
@@ -775,7 +864,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	load_context(thread);
  	/*NOTREACHED*/
  }
-@@ -611,6 +698,7 @@ static void
+@@ -611,6 +699,7 @@ static void
  kernel_bootstrap_thread(void)
  {
  	processor_t processor = current_processor();
@@ -783,7 +872,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  #if (DEVELOPMENT || DEBUG)
  	platform_stall_panic_or_spin(PLATFORM_STALL_XNU_LOCATION_KERNEL_BOOTSTRAP);
-@@ -620,6 +708,7 @@ kernel_bootstrap_thread(void)
+@@ -620,6 +709,7 @@ kernel_bootstrap_thread(void)
  	/*
  	 * Create the idle processor thread for the boot processor.
  	 */
@@ -791,7 +880,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	idle_thread_create(processor, idle_thread);
  
  	/*
-@@ -629,44 +718,55 @@ kernel_bootstrap_thread(void)
+@@ -629,44 +719,55 @@ kernel_bootstrap_thread(void)
  	 * Start up the scheduler services.
  	 */
  	kernel_bootstrap_thread_log("sched_startup");
@@ -847,7 +936,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	phys_carveout_init();
  
  #if MACH_KDP
-@@ -688,7 +788,10 @@ kernel_bootstrap_thread(void)
+@@ -688,7 +789,10 @@ kernel_bootstrap_thread(void)
  	bootprofile_init();
  #endif
  
@@ -858,7 +947,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  	/*
  	 * Initialize the globals used for permuting kernel
-@@ -705,7 +808,9 @@ kernel_bootstrap_thread(void)
+@@ -705,7 +809,9 @@ kernel_bootstrap_thread(void)
  
  #ifdef  IOKIT
  	kernel_bootstrap_log("PE_init_iokit");
@@ -868,7 +957,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  #endif
  
  	assert(ml_get_interrupts_enabled() == FALSE);
-@@ -714,27 +819,34 @@ kernel_bootstrap_thread(void)
+@@ -714,27 +820,34 @@ kernel_bootstrap_thread(void)
  	 * Past this point, kernel subsystems that expect to operate with
  	 * interrupts or preemption enabled may begin enforcement.
  	 */
@@ -903,7 +992,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	mac_policy_initmach();
  #if CONFIG_VNGUARD
  	kernel_bootstrap_log("vnguard_policy_init");
-@@ -766,12 +878,19 @@ kernel_bootstrap_thread(void)
+@@ -766,12 +879,19 @@ kernel_bootstrap_thread(void)
  	kernel_bootstrap_log("trust_cache_init");
  
  	/* Initialize the runtime for the trust cache interface */
@@ -923,7 +1012,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  
  	/*
  	 * Get rid of segments used to bootstrap kext loading. This removes
-@@ -791,6 +910,7 @@ kernel_bootstrap_thread(void)
+@@ -791,6 +911,7 @@ kernel_bootstrap_thread(void)
  
  	/* No changes to kernel text and rodata beyond this point. */
  	kernel_bootstrap_log("machine_lockdown");
@@ -931,7 +1020,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	machine_lockdown();
  
  #ifdef CONFIG_XNUPOST
-@@ -804,6 +924,7 @@ kernel_bootstrap_thread(void)
+@@ -804,6 +925,7 @@ kernel_bootstrap_thread(void)
  
  #ifdef  IOKIT
  	kernel_bootstrap_log("PE_lockdown_iokit");
@@ -939,7 +1028,7 @@ index 3532d158441221e151309c931d653f6194db3d27..4d012c88bf9ea660720b26b60e363d91
  	PE_lockdown_iokit();
  #endif
  	/*
-@@ -821,6 +942,7 @@ kernel_bootstrap_thread(void)
+@@ -821,6 +943,7 @@ kernel_bootstrap_thread(void)
  	 *	Start the user bootstrap.
  	 */
  #ifdef  MACH_BSD
@@ -1025,3 +1114,60 @@ index a25ae0051250df6c46b335b074e57489a84954f3..74882e96033e4a26ff16ffbce51b3aab
  
  	if (!vm_himemory_mode) {
  		do {
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 6a3fce5aa2c496481915ec2511379b0d6935a413..9946c6fd383e966cb0be1019836b6c4d9e9b143a 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -247,6 +247,7 @@ PE_initialize_console(PE_Video * info, int op)
+ 	return 0;
+ }
+ 
++extern void raphael_trace6(unsigned int idx, unsigned int v8);
+ void
+ PE_init_iokit(void)
+ {
+@@ -261,13 +262,16 @@ PE_init_iokit(void)
+ 	uint32_t        load_kernel_start_value = 0;
+ 	uint32_t        populate_registry_time_value = 0;
+ 
++	raphael_trace6(40, 0);
+ 	PE_init_printf(TRUE);
+ 
++	raphael_trace6(41, 0);
+ 	printf("iBoot version: %s\n", iBoot_version);
+ #if defined(TARGET_OS_OSX) && defined(__arm64__)
+ 	printf("iBoot Stage 2 version: %s\n", iBoot_Stage_2_version);
+ #endif /* defined(TARGET_OS_OSX) && defined(__arm64__) */
+ 
++	raphael_trace6(42, 0);
+ 	if (kSuccess == SecureDTLookupEntry(0, "/chosen/memory-map", &entry)) {
+ 		boot_progress_element const *bootPict;
+ 
+@@ -285,6 +289,7 @@ PE_init_iokit(void)
+ 		}
+ 	}
+ 
++	raphael_trace6(43, 0);
+ 	pe_prepare_images();
+ 
+ 	scale = PE_state.video.v_scale;
+@@ -303,6 +308,7 @@ PE_init_iokit(void)
+ 	show_progress = FALSE;
+ 	PE_parse_boot_argn("-progress", &show_progress, sizeof(show_progress));
+ #endif /* XNU_TARGET_OS_OSX */
++	raphael_trace6(44, 0);
+ 	if (show_progress) {
+ 		/* Rotation: 0:normal, 1:right 90, 2:left 180, 3:left 90 */
+ 		switch (PE_state.video.v_rotate) {
+@@ -377,8 +383,11 @@ PE_init_iokit(void)
+ #endif
+ 	}
+ 
++	raphael_trace6(45, 0);
+ 	InitIOKit(PE_state.deviceTreeHead);
++	raphael_trace6(46, 0);
+ 	ConfigureIOKit();
++	raphael_trace6(47, 0);
+ }
+ 
+ void
