@@ -31,6 +31,13 @@
     ((uintptr_t)(RAPHAEL_BOOT_HANDOFF_ALIGN - 1u))
 /* XNU arm64 PAGE_SHIFT_CONST = 12 (osfmk/mach/arm/vm_param.h:60). */
 #define DEVICE_XNU_PAGE_SIZE 0x1000ull
+/*
+ * XNU arm64 kernel page: osfmk/arm64/proc_reg.h:1242 ARM_PGSHIFT = 14,
+ * ARM_PGBYTES = 1 << 14 = 0x4000.  topOfKernelData is consumed by
+ * arm_vm_init.c:1984 as avail_start for early page-table allocation and must
+ * be a 16 KiB kernel page multiple (not the Android bootimg 4 KiB page).
+ */
+#define DEVICE_XNU_PT_PAGE_SIZE 0x4000ull
 #define DEVICE_U64_MAX 0xffffffffffffffffull
 
 static void device_zero(void *destination, uint64_t size)
@@ -113,7 +120,7 @@ device_validate_header_fields(const raphael_device_image_header_t *header)
     phys_end = header->xnu_phys_base + header->xnu_mem_size;
     if (header->xnu_top_of_kernel_data < header->xnu_phys_base ||
         header->xnu_top_of_kernel_data > phys_end ||
-        (header->xnu_top_of_kernel_data & (DEVICE_XNU_PAGE_SIZE - 1u)) != 0u) {
+        (header->xnu_top_of_kernel_data & (DEVICE_XNU_PT_PAGE_SIZE - 1u)) != 0u) {
         return RAPHAEL_BOOT_ERR_INVALID_CONFIG;
     }
     if (header->image_load_base < header->xnu_phys_base ||

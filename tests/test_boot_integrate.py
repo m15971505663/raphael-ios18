@@ -810,6 +810,137 @@ class BootMetadataRandomSeedTest(unittest.TestCase):
         self.assertEqual(len(seeds), 1)
         self.assertEqual(len(seeds[0].value), 64)
 
+    def test_nvram_v3_properties_injected_deterministic_and_idempotent(self) -> None:
+        dirty = integrate.ADTLIB.set_chosen_binary_properties(
+            synthetic_adt(),
+            {
+                "nvram-bank-size": struct.pack("<I", 0),
+                "nvram-bank-count": struct.pack("<I", 0),
+                "nvram-current-bank": struct.pack("<I", 0),
+                "nvram-proxy-data": b"\x00" * 0x2000,
+            },
+            max_value_size=0x2000,
+        )
+        for label, raw in (("synthetic", synthetic_adt()), ("dirty-template", dirty)):
+            with self.subTest(input=label):
+                injected = integrate.inject_boot_metadata(
+                    raw, self.VERSION, self.SHA_A
+                )
+                chosen = integrate.ADTLIB.parse_adt(injected).require_child(
+                    "chosen", "/"
+                )
+                for key in (
+                    "nvram-bank-size",
+                    "nvram-bank-count",
+                    "nvram-current-bank",
+                    "nvram-raw",
+                    "nvram-proxy-data",
+                ):
+                    matches = [p for p in chosen.properties if p.key == key]
+                    self.assertEqual(
+                        len(matches), 1, msg=f"{label}: {key} must appear once"
+                    )
+                    self.assertEqual(matches[0].flag, 0, msg=f"{label}: {key} flag")
+                    key_offset = injected.index(key.encode("utf-8").ljust(32, b"\0"))
+                    raw_length = struct.unpack_from("<I", injected, key_offset + 32)[0]
+                    self.assertEqual(
+                        raw_length & 0x80000000,
+                        0,
+                        msg=f"{label}: {key} length bit31 must be clear",
+                    )
+                self.assertEqual(
+                    chosen.require("nvram-bank-size", "/chosen").value,
+                    struct.pack("<I", 0x2000),
+                )
+                self.assertEqual(
+                    chosen.require("nvram-bank-count", "/chosen").value,
+                    struct.pack("<I", 1),
+                )
+                self.assertEqual(
+                    chosen.require("nvram-current-bank", "/chosen").value,
+                    struct.pack("<I", 0),
+                )
+                self.assertEqual(
+                    chosen.require("nvram-raw", "/chosen").value,
+                    struct.pack("<I", 0),
+                )
+                proxy = chosen.require("nvram-proxy-data", "/chosen").value
+                self.assertEqual(len(proxy), 0x2000)
+                header = struct.unpack_from("<IIIBBBBII", proxy, 0)
+                self.assertEqual(
+                    header,
+                    (
+                        0x4E565633,
+                        0x2000,
+                        1,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0x800,
+                        0x2000 - 0x800,
+                    ),
+                )
+                self.assertEqual(proxy[24:], b"\xff" * (0x2000 - 24))
+
+                # Independent Python model of the XNU IONVRAM validation chain:
+                # nvram-bank-size == len(proxy) == store header size,
+                # isValidImage length >= 24 + NVV3/version signature,
+                # unserializeImage size match and positive common region,
+                # nvram-raw == 0 proxy mode.
+                bank_size = struct.unpack(
+                    "<I", chosen.require("nvram-bank-size", "/chosen").value
+                )[0]
+                name, size, _gen, _state, _flags, version, _res, system_size, common_size = header
+                nvram_raw = struct.unpack(
+                    "<I", chosen.require("nvram-raw", "/chosen").value
+                )[0]
+                self.assertTrue(len(proxy) == bank_size == size)
+                self.assertEqual(name, 0x4E565633)
+                self.assertEqual(version, 1)
+                self.assertGreaterEqual(len(proxy), 24)
+                self.assertEqual(system_size + common_size, bank_size)
+                self.assertGreater(common_size, 24)
+                self.assertEqual(nvram_raw, 0)
+
+                self.assertEqual(
+                    chosen.require("raphael-boot-version", "/chosen").value,
+                    self.VERSION.encode("ascii") + b"\0",
+                )
+                self.assertEqual(
+                    chosen.require("raphael-kernel-sha256", "/chosen").value,
+                    self.SHA_A.encode("ascii") + b"\0",
+                )
+                seed = chosen.require("random-seed", "/chosen").value
+                self.assertEqual(len(seed), 64)
+                self.assertNotEqual(seed, b"\0" * 64)
+                self.assertEqual(seed, self._expected_seed(self.VERSION, self.SHA_A))
+                self.assertEqual(
+                    integrate.inject_boot_metadata(injected, self.VERSION, self.SHA_A),
+                    injected,
+                )
+                self.assertEqual(
+                    integrate.inject_boot_metadata(raw, self.VERSION, self.SHA_A),
+                    injected,
+                )
+
+    def test_nvram_bank_size_helper_rejects_invalid(self) -> None:
+        for bad in (0, -1, 16, True, 1.5, "8192", integrate.NVRAM_SYSTEM_SIZE + 24, 0x100001):
+            with self.subTest(bad=bad):
+                with self.assertRaises(integrate.BootBuildError):
+                    integrate.nvram_v3_chosen_properties(bad)
+        default = integrate.nvram_v3_chosen_properties()
+        explicit = integrate.nvram_v3_chosen_properties(integrate.NVRAM_BANK_SIZE)
+        self.assertEqual(default, explicit)
+        self.assertEqual(default, integrate.nvram_v3_chosen_properties(8192))
+        self.assertEqual(
+            default["nvram-bank-size"],
+            struct.pack("<I", integrate.NVRAM_BANK_SIZE),
+        )
+        self.assertEqual(
+            len(default["nvram-proxy-data"]), integrate.NVRAM_BANK_SIZE
+        )
+
 
 class BootMetadataRandomSeedMutationTest(unittest.TestCase):
     """Non-recursive source mutations of boot/integrate.py (subprocess unittest)."""
@@ -898,6 +1029,22 @@ class BootMetadataRandomSeedMutationTest(unittest.TestCase):
             old,
             '{RANDOM_SEED_PROPERTY: b"\\0" * 64}',
             "test_random_seed_present_64b_nonzero_flag_clear_and_strings_preserved",
+        )
+
+    def test_mutation_nvram_bank_size_zero(self) -> None:
+        self._run_mutation(
+            "nvram-bank-size-zero",
+            '"nvram-bank-size": struct.pack("<I", bank_size),',
+            '"nvram-bank-size": struct.pack("<I", 0),',
+            "test_nvram_v3_properties_injected_deterministic_and_idempotent",
+        )
+
+    def test_mutation_omits_nvram_raw_property(self) -> None:
+        self._run_mutation(
+            "nvram-raw-omitted",
+            '        "nvram-raw": struct.pack("<I", 0),\n',
+            "",
+            "test_nvram_v3_properties_injected_deterministic_and_idempotent",
         )
 
 

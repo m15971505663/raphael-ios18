@@ -546,7 +546,12 @@ def set_chosen_properties(data: bytes, properties: dict[str, str]) -> bytes:
     return output
 
 
-def set_chosen_binary_properties(data: bytes, properties: dict[str, bytes]) -> bytes:
+def set_chosen_binary_properties(
+    data: bytes,
+    properties: dict[str, bytes],
+    *,
+    max_value_size: int = 4096,
+) -> bytes:
     """Deterministically set raw binary properties under /chosen.
 
     Unlike set_chosen_properties (NUL-terminated strings), values here are
@@ -554,9 +559,15 @@ def set_chosen_binary_properties(data: bytes, properties: dict[str, bytes]) -> b
     random-seed consumed by XNU PE_get_random_seed). Placeholder length bit 31
     is cleared on every property because XNU SecureDT reads the 32-bit length
     word verbatim.
+
+    max_value_size defaults to 4096; callers may raise it explicitly for
+    larger values such as the NVRAM proxy-data store (a single value remains
+    bounded by the ADT size limits).
     """
     if not isinstance(data, (bytes, bytearray)):
         raise AdtError("ADT input must be bytes")
+    if type(max_value_size) is not int or max_value_size < 1:
+        raise AdtError("max_value_size must be a positive integer")
     if not isinstance(properties, dict) or not properties:
         raise AdtError("/chosen binary properties must be a non-empty mapping")
     root = parse_adt(bytes(data))
@@ -574,7 +585,7 @@ def set_chosen_binary_properties(data: bytes, properties: dict[str, bytes]) -> b
         if (
             not isinstance(value, (bytes, bytearray))
             or len(value) < 1
-            or len(value) > 4096
+            or len(value) > max_value_size
         ):
             raise AdtError(f"invalid /chosen binary property value for {key!r}")
         _set_or_add_prop(chosen, key, bytes(value))

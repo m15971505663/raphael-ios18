@@ -65,6 +65,16 @@ MANIFEST_NAME = "boot-manifest.json"
 BOOT_VERSION_PROPERTY = "raphael-boot-version"
 KERNEL_SHA256_PROPERTY = "raphael-kernel-sha256"
 RANDOM_SEED_PROPERTY = "random-seed"
+# XNU IONVRAM.cpp:1425-1432 panics when /chosen/nvram-bank-size is 0 bytes.
+# The D22AP template ships zeroed NVRAM sizes and a zeroed 8192-byte proxy
+# buffer without nvram-raw; prime a valid V3 bank in proxy mode (nvram-raw =
+# 0 -> _rawController = 0, sync never touches hardware; IONVRAMV3Handler.cpp
+# v3_store_header is 24 bytes, isValidImage requires length >= 24 and the
+# NVV3 signature/version; unserializeImage requires storeHeader->size ==
+# bank_size and nvram-raw present in /chosen).  Reuse the template's 8192-byte
+# proxy-data length so the ADT grows by only the new nvram-raw property.
+NVRAM_BANK_SIZE = 0x2000
+NVRAM_SYSTEM_SIZE = 0x800
 
 # Canonical payload layout inside the ramdisk tar.  The file names are
 # logical roles: they never include caller paths so output stays deterministic.
@@ -338,13 +348,61 @@ def _validate_adt_input(adt_bytes: bytes, board: BoardInfo) -> dict:
         raise BootBuildError(f"ADT validation failed: {exc}") from exc
 
 
+def nvram_v3_chosen_properties(bank_size: int = NVRAM_BANK_SIZE) -> dict[str, bytes]:
+    """Build deterministic V3 NVRAM /chosen properties for XNU IONVRAM.
+
+    Layout follows pinned XNU iokit/Kernel/IONVRAMV3Handler.cpp:53-63
+    (packed 24-byte v3_store_header), :32/:97-100 (:32 VARIABLE_STORE_SIGNATURE
+    'NVV3' = 0x4E565633, version 1), :268-277 isValidImage and :279-308 init.
+    system_size + common_size == bank_size; common_size must exceed the
+    24-byte header so _commonSize = common_size - 24 stays positive.  The
+    remaining bytes are 0xff so unserializeVariables stops at the first
+    invalid startId.  nvram-raw = 0 selects IONVRAM proxy mode.
+    """
+    if (
+        type(bank_size) is not int
+        or bank_size <= 24 + NVRAM_SYSTEM_SIZE
+        or bank_size > 0x100000
+    ):
+        raise BootBuildError(
+            f"invalid NVRAM bank size {bank_size!r}: must be an integer in "
+            f"({24 + NVRAM_SYSTEM_SIZE}, {0x100000}]"
+        )
+    header = struct.pack(
+        "<IIIBBBBII",
+        0x4E565633,
+        bank_size,
+        1,
+        0,
+        0,
+        1,
+        0,
+        NVRAM_SYSTEM_SIZE,
+        bank_size - NVRAM_SYSTEM_SIZE,
+    )
+    assert len(header) == 24
+    proxy_data = header + b"\xff" * (bank_size - len(header))
+    return {
+        "nvram-bank-size": struct.pack("<I", bank_size),
+        "nvram-bank-count": struct.pack("<I", 1),
+        "nvram-current-bank": struct.pack("<I", 0),
+        "nvram-raw": struct.pack("<I", 0),
+        "nvram-proxy-data": proxy_data,
+    }
+
+
 def inject_boot_metadata(adt_bytes: bytes, version: str, kernel_sha256: str) -> bytes:
-    """Stamp boot version/kernel sha256 and random-seed into /chosen.
+    """Stamp boot version/kernel sha256, random-seed and V3 NVRAM into /chosen.
 
     /chosen/random-seed satisfies XNU PE_get_random_seed (pexpert/gen/pe_gen.c:175-213),
     which panics when the property is missing, NULL, zero-length or all-zero, and
     bootseed_init_bootloader (osfmk/prng/prng_random.c:117-131), which requires
     SEED_SIZE=64 bytes or panics. XNU zeroes the RAM property in place after reading.
+
+    Also deterministically injects a valid V3 NVRAM proxy-mode store
+    (nvram_v3_chosen_properties), fixing the IONVRAM.cpp:1432 "NVRAM size is 0
+    bytes" panic from the zeroed D22AP template bank metadata; the store does
+    not depend on random numbers and injection is idempotent.
 
     The seed is a deterministic SHA-512 derivation from domain tag, version and
     kernel sha256 for reproducible RAM/debug boot. It is NOT a hardware TRNG
@@ -355,8 +413,11 @@ def inject_boot_metadata(adt_bytes: bytes, version: str, kernel_sha256: str) -> 
     if not isinstance(kernel_sha256, str) or not SHA256_RE.fullmatch(kernel_sha256):
         raise BootBuildError("invalid boot metadata kernel sha256")
     try:
+        nvram_stamped = ADTLIB.set_chosen_binary_properties(
+            adt_bytes, nvram_v3_chosen_properties(), max_value_size=NVRAM_BANK_SIZE
+        )
         stamped = ADTLIB.set_chosen_properties(
-            adt_bytes,
+            nvram_stamped,
             {
                 BOOT_VERSION_PROPERTY: version,
                 KERNEL_SHA256_PROPERTY: kernel_sha256,
@@ -2099,13 +2160,15 @@ def _validate_device_boot_manifest(
                         "device_image.layout.xnu virt_base + mem_size overflows 64 bits"
                     )
                 if (
-                    type(page_size) is int
-                    and page_size > 0
-                    and xnu_values["top_of_kernel_data"] is not None
-                    and (xnu_values["top_of_kernel_data"] & (page_size - 1)) != 0
+                    xnu_values["top_of_kernel_data"] is not None
+                    and (
+                        xnu_values["top_of_kernel_data"]
+                        & (DEVICE_LAYOUT.XNU_ARM64_PAGE_SIZE - 1)
+                    ) != 0
                 ):
                     errors.append(
-                        "device_image.layout.xnu.top_of_kernel_data must be page aligned"
+                        "device_image.layout.xnu.top_of_kernel_data must be "
+                        "16 KiB page aligned (0x4000)"
                     )
                 if (
                     xnu_values["phys_base"] is not None
