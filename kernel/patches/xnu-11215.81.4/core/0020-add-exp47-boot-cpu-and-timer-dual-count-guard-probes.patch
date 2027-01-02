@@ -5,18 +5,19 @@ Subject: [PATCH] core: add exp47 boot cpu and timer dual-count guard probes
 
 
 diff --git a/iokit/Kernel/RaphaelCPU.cpp b/iokit/Kernel/RaphaelCPU.cpp
-index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..808e886100fb46f38f9ff0c259865e61b7d0c760 100644
+index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..f590f0050c50beff3160e2d0e4222c3511c568a9 100644
 --- a/iokit/Kernel/RaphaelCPU.cpp
 +++ b/iokit/Kernel/RaphaelCPU.cpp
-@@ -27,6 +27,7 @@ extern "C" {
+@@ -27,6 +27,8 @@ extern "C" {
  #if defined(RAPHAEL)
  
  extern "C" int sm8150_gicv3_send_sgi1(uint64_t target_aff);
 +extern "C" void raphael_trace6(unsigned int idx, unsigned int v8);
++extern "C" volatile unsigned int raphael_guard_smc_seen;
  
  class RaphaelCPU : public IOCPU {
  	OSDeclareDefaultStructors(RaphaelCPU);
-@@ -88,12 +89,14 @@ raphael_boot_cpu_nub_matches(IOService *provider)
+@@ -88,12 +90,14 @@ raphael_boot_cpu_nub_matches(IOService *provider)
  IOService *
  RaphaelCPU::probe(IOService *provider, SInt32 *score)
  {
@@ -31,7 +32,7 @@ index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..808e886100fb46f38f9ff0c259865e61
  	return this;
  }
  
-@@ -108,15 +111,18 @@ RaphaelCPU::start(IOService *provider)
+@@ -108,15 +112,18 @@ RaphaelCPU::start(IOService *provider)
  	kern_return_t kr;
  
  	cpuName = NULL;
@@ -50,7 +51,7 @@ index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..808e886100fb46f38f9ff0c259865e61
  
  	topology = ml_get_topology_info();
  	cpu = topology->boot_cpu;
-@@ -148,15 +154,19 @@ RaphaelCPU::start(IOService *provider)
+@@ -148,15 +155,19 @@ RaphaelCPU::start(IOService *provider)
  	if (kr != KERN_SUCCESS) {
  		panic("RaphaelCPU: ml_processor_register failed (%d)", (int)kr);
  	}
@@ -66,7 +67,7 @@ index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..808e886100fb46f38f9ff0c259865e61
  	/* Wake kperf_init_early() -> ml_wait_max_cpus only after all above. */
 +	raphael_trace6(63u, 6u);
  	ml_set_max_cpus(topology->max_cpu_id + 1);
-+	raphael_trace6(63u, 7u);
++	raphael_trace6(63u, 120u + (raphael_guard_smc_seen & 0xffu));
  
  	return true;
  }
@@ -91,6 +92,56 @@ index fec986e64d09cf9b7a948daec79f2b9193c81e0c..1d397b42fb4d58f70fb23695646d9ee2
  }
  
  const char *
+diff --git a/osfmk/arm/machine_routines_common.c b/osfmk/arm/machine_routines_common.c
+index bda989de33e3870f0d96c7da807216df23fe6a68..f3a6d1a7e0ad62b491e1e712c184af41d75e0bea 100644
+--- a/osfmk/arm/machine_routines_common.c
++++ b/osfmk/arm/machine_routines_common.c
+@@ -1293,10 +1293,18 @@ ml_early_cpu_max_number(void)
+ 	return ml_get_max_cpu_number();
+ }
+ 
++#if defined(RAPHAEL)
++extern void raphael_post_step(int code, unsigned int val8);
++volatile unsigned int raphael_guard_smc_seen = 0xffu;
++#endif
++
+ void
+ ml_set_max_cpus(unsigned int max_cpus __unused)
+ {
+ 	lck_mtx_lock(&max_cpus_lock);
++#if defined(RAPHAEL)
++	raphael_guard_smc_seen = (unsigned int)max_cpus_initialized;
++#endif
+ 	if (max_cpus_initialized != MAX_CPUS_SET) {
+ 		if (max_cpus_initialized == MAX_CPUS_WAIT) {
+ 			thread_wakeup((event_t) &max_cpus_initialized);
+@@ -1310,11 +1318,26 @@ unsigned int
+ ml_wait_max_cpus(void)
+ {
+ 	assert(lockdown_done);
++#if defined(RAPHAEL)
++	raphael_post_step(22, 140u);
++#endif
+ 	lck_mtx_lock(&max_cpus_lock);
++#if defined(RAPHAEL)
++	raphael_post_step(22, 141u);
++#endif
+ 	while (max_cpus_initialized != MAX_CPUS_SET) {
+ 		max_cpus_initialized = MAX_CPUS_WAIT;
++#if defined(RAPHAEL)
++		raphael_post_step(22, 142u);
++#endif
+ 		lck_mtx_sleep(&max_cpus_lock, LCK_SLEEP_DEFAULT, &max_cpus_initialized, THREAD_UNINT);
++#if defined(RAPHAEL)
++		raphael_post_step(22, 143u);
++#endif
+ 	}
++#if defined(RAPHAEL)
++	raphael_post_step(22, 144u);
++#endif
+ 	lck_mtx_unlock(&max_cpus_lock);
+ 	return machine_info.max_cpus;
+ }
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 index b00b7c21151b094c65cefe8dc4714fdfaa984871..deda05ee34786f6442cf319d726dbd855b98e15e 100644
 --- a/osfmk/arm64/sleh.c
@@ -137,3 +188,69 @@ index b00b7c21151b094c65cefe8dc4714fdfaa984871..deda05ee34786f6442cf319d726dbd85
  	} else if (r_intid == 1u) {
  		/* SGI 1 (NS Group 1 IPI): EOI before cpu_signal_handler() so an IPI
  		 * raised while handling signals is not masked/lost (sleh_fiq order). */
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+index 797091d87df98494c9101dbd270f1a20eba205a3..9448c9e97f8a4bb52e1e3edc9006744773b2eb62 100644
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -927,12 +927,14 @@ kernel_bootstrap_thread(void)
+ 	kernel_bootstrap_log("PE_lockdown_iokit");
+ 	raphael_trace6(37, 0);
+ 	PE_lockdown_iokit();
++	raphael_post_step(22, 151u);
+ #endif
+ 	/*
+ 	 * max_cpus must be nailed down by the time PE_lockdown_iokit() finishes,
+ 	 * at the latest
+ 	 */
+ 	vm_set_restrictions(machine_info.max_cpus);
++	raphael_post_step(22, 152u);
+ 
+ 
+ #if KPERF
+@@ -943,6 +945,7 @@ kernel_bootstrap_thread(void)
+ 	 *	Start the user bootstrap.
+ 	 */
+ #ifdef  MACH_BSD
++	raphael_post_step(22, 153u);
+ 	raphael_trace6(38, 0);
+ 	bsd_init();
+ #endif
+diff --git a/osfmk/kperf/kperf.c b/osfmk/kperf/kperf.c
+index 7b2e884fb0c38b0a7825605fa1c710dcc112b816..430ac5b549e40618487fe4b5b0dbc0eb4e59cc5d 100644
+--- a/osfmk/kperf/kperf.c
++++ b/osfmk/kperf/kperf.c
+@@ -73,6 +73,10 @@ kperf_intr_sample_buffer(void)
+ 	return zpercpu_get(intr_samplev);
+ }
+ 
++#if defined(RAPHAEL)
++extern void raphael_post_step(int code, unsigned int val8);
++#endif
++
+ void
+ kperf_init_early(void)
+ {
+@@ -80,7 +84,13 @@ kperf_init_early(void)
+ 	 * kperf allocates based on the number of CPUs and requires them to all be
+ 	 * accounted for.
+ 	 */
++#if defined(RAPHAEL)
++	raphael_post_step(22, 131u);
++#endif
+ 	ml_wait_max_cpus();
++#if defined(RAPHAEL)
++	raphael_post_step(22, 132u);
++#endif
+ 
+ 	boolean_t found_kperf = FALSE;
+ 	char kperf_config_str[64];
+@@ -88,6 +98,9 @@ kperf_init_early(void)
+ 	if (found_kperf && kperf_config_str[0] != '\0') {
+ 		kperf_kernel_configure(kperf_config_str);
+ 	}
++#if defined(RAPHAEL)
++	raphael_post_step(22, 133u);
++#endif
+ }
+ 
+ void
