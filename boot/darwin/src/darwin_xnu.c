@@ -155,6 +155,12 @@ darwin_xnu_commit(const raphael_darwin_prepared_t *staging,
                     copy_bytes);
     out_prepared->boot_args.bootFlags = params->boot_flags;
     out_prepared->boot_args.memSizeActual = params->mem_size_actual;
+    out_prepared->boot_args.Video.v_baseAddr = RAPHAEL_XNU_VIDEO_BASE_ADDR;
+    out_prepared->boot_args.Video.v_display = RAPHAEL_XNU_VIDEO_DISPLAY;
+    out_prepared->boot_args.Video.v_rowBytes = RAPHAEL_XNU_VIDEO_ROW_BYTES;
+    out_prepared->boot_args.Video.v_width = RAPHAEL_XNU_VIDEO_WIDTH;
+    out_prepared->boot_args.Video.v_height = RAPHAEL_XNU_VIDEO_HEIGHT;
+    out_prepared->boot_args.Video.v_depth = RAPHAEL_XNU_VIDEO_DEPTH;
     out_prepared->kernel_entry = kernel_entry;
     out_prepared->bootargs_length = staging->bootargs.size;
     out_prepared->reserved = 0u;

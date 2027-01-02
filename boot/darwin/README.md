@@ -195,13 +195,24 @@ Mapping rules (`raphael_darwin_xnu_prepare`):
   adt_phys - phys_base + virt_base` (XNU arm64 uses a KVA pointer, see
   `arm_vm_physmap_slide`/`PE_slide_devicetree`) and `deviceTreeLength =
   adt.size`; copies canonical bootargs inline into `CommandLine` with zero
-  padding; zeroes all other bytes/padding.
-- Fields not derivable from the current shared contract are deterministically
-  zeroed and tracked as pending evidence: `Video.*` (display boot video
-  evidence) and `machineType` (not used on arm64). `raphael_xnu_boot_params_t`
-  window values are caller/platform-supplied; device memory facts (virt/phys
-  window, `topOfKernelData`, `memSizeActual`) remain pending T-M1-16 and are
-  not guessed here.
+  padding; zeroes all remaining unmapped bytes/padding.
+- `Video.*` is populated deterministically from `RAPHAEL_XNU_VIDEO_*` in
+  `xnu_boot_args.h`, which mirror the sourced `boards/raphael/board.toml`
+  `[display]` `early_fb_*` parameters and `raphael_early_stage_facts.h`
+  `RAPHAEL_EARLY_FB_*` facts: `v_baseAddr = 0x9C000000 | 1 = 0x9C000001`
+  (bit0=1 is XNU `video_console.c`'s physical-address flag convention, so
+  `initialize_screen` maps the real framebuffer via `ml_io_map_unmappable`
+  in both pre- and post-KMEM phases), `v_display = 1`, `v_rowBytes = 4320`,
+  `v_width = 1080`, `v_height = 2340`, and `v_depth = 32` (low 8 bits depth=32,
+  scale bits 16..23 = 0 -> `v_scale = 1`, rotate = 0). Populating non-zero
+  `v_height`/`v_rowBytes` also sizes the `arm_vm_init` L3 framebuffer window
+  and fixes the `PE_init_iokit` `show_progress` infinite loop when
+  `display_size = PE_state.video.v_height` was 0 (`exp34` root cause); L5
+  device evidence on guard branch `exp35-real-video` (`exp35`) crossed that
+  loop and ran through `InitIOKit`. `machineType` remains zero (not used on
+  arm64). `raphael_xnu_boot_params_t` window values are caller/platform-supplied;
+  device memory facts (virt/phys window, `topOfKernelData`, `memSizeActual`)
+  remain pending T-M1-16 and are not guessed here.
 - All failures leave `*out_prepared`/`*prepared_storage` and the caller
   bootargs buffer untouched and never invoke the jump callback.
 

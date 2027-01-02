@@ -84,10 +84,12 @@ KERNEL_TEXT_VMADDR = 0xFFFFFE0007004000
 TOP_OF_KERNEL_DATA = 0x81D5C000
 
 # ml_io_map callers in guard checkpoint bars: raphael_arm_init_bar_impl maps
-# 0x9c000000, size 0x9a4000 (guard core/0007 patch line 44). arm_vm_init.c:2297
-# uses Video.v_height * Video.v_rowBytes which boot/darwin zeroes (darwin_xnu.c
-# never sets Video fields after darwin_xnu_zero; boot/darwin/tests/test_darwin.c
-# :1663,1665 asserts both zero).
+# 0x9c000000, size 0x9a4000 (guard core/0007 patch line 44). main's
+# darwin_xnu.c now populates non-zero Video fields (height * rowBytes is
+# non-zero, so the arm_vm_init.c:2297 L3 pre-map window includes that frame
+# size and guard exp35 passed arm_vm_init on device). This offline model keeps
+# video_area as an explicit parameter (default 0) to scan zero and non-zero
+# window sizes parametrically.
 IO_MAP_FB_PHYS = 0x9C000000
 IO_MAP_BAR_SIZE = 0x9A4000
 IO_MAP_BAR_COUNT = 4  # band1 idx 2,3,4,5 before arm_vm_init returns

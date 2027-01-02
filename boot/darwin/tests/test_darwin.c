@@ -1658,14 +1658,14 @@ static void test_xnu_mapping_fields_and_bytes(void)
                   prepared.boot_args.bootFlags ==
                       RAPHAEL_XNU_BOOT_FLAG_DARK_BOOT,
               "kernel window/bootFlags fields must map caller params");
-        check(prepared.boot_args.Video.v_baseAddr == 0u &&
-                  prepared.boot_args.Video.v_display == 0u &&
-                  prepared.boot_args.Video.v_rowBytes == 0u &&
-                  prepared.boot_args.Video.v_width == 0u &&
-                  prepared.boot_args.Video.v_height == 0u &&
-                  prepared.boot_args.Video.v_depth == 0u &&
+        check(prepared.boot_args.Video.v_baseAddr == 0x9C000001ul &&
+                  prepared.boot_args.Video.v_display == 1ul &&
+                  prepared.boot_args.Video.v_rowBytes == 4320ul &&
+                  prepared.boot_args.Video.v_width == 1080ul &&
+                  prepared.boot_args.Video.v_height == 2340ul &&
+                  prepared.boot_args.Video.v_depth == 32ul &&
                   prepared.boot_args.machineType == 0u,
-              "unmapped Video/machineType fields must be zero");
+              "mapped Video fields must match sourced display facts and machineType must be zero");
         check(prepared.boot_args.deviceTreeP ==
                       xnu_expected_device_tree_p(),
               "deviceTreeP must be ADT physical range mapped to KVA");
@@ -1700,9 +1700,21 @@ static void test_xnu_mapping_fields_and_bytes(void)
                       "memSize little-endian bytes wrong");
         check_le64_at(raw, 32u, XNU_TEST_TOP_OF_KERNEL_DATA,
                       "topOfKernelData little-endian bytes wrong");
-        for (index = 40u; index < 96u; index++) {
+        check_le64_at(raw, 40u, 0x9C000001ul,
+                      "Video.v_baseAddr little-endian bytes wrong");
+        check_le64_at(raw, 48u, 1ul,
+                      "Video.v_display little-endian bytes wrong");
+        check_le64_at(raw, 56u, 4320ul,
+                      "Video.v_rowBytes little-endian bytes wrong");
+        check_le64_at(raw, 64u, 1080ul,
+                      "Video.v_width little-endian bytes wrong");
+        check_le64_at(raw, 72u, 2340ul,
+                      "Video.v_height little-endian bytes wrong");
+        check_le64_at(raw, 80u, 32ul,
+                      "Video.v_depth little-endian bytes wrong");
+        for (index = 88u; index < 96u; index++) {
             check(raw[index] == 0u,
-                  "unmapped Video/machineType/padding bytes must be zero");
+                  "machineType/padding bytes must be zero");
         }
         check_le64_at(raw, 96u, xnu_expected_device_tree_p(),
                       "deviceTreeP little-endian bytes wrong");
