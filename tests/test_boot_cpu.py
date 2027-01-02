@@ -496,9 +496,10 @@ extern "C" bool test_cpu_start(void *c, void *n) { return static_cast<RaphaelCPU
 
     def test_01_series_and_patch_shape(self):
         lines = [l.strip() for l in SERIES_PATH.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
-        self.assertEqual(len(lines), 21)
-        self.assertEqual(lines[-2], C0015_REL)
-        self.assertEqual(lines[-1], "core/0020-add-exp47-boot-cpu-and-timer-dual-count-guard-probes.patch")
+        self.assertEqual(len(lines), 22)
+        self.assertEqual(lines[-3], C0015_REL)
+        self.assertEqual(lines[-2], "core/0020-add-exp47-boot-cpu-and-timer-dual-count-guard-probes.patch")
+        self.assertEqual(lines[-1], "core/0021-add-built-in-libpthread-kernel-provider-for-raphael.patch")
         lic = (PATCH_DIR / (C0015_REL + ".license")).read_text()
         self.assertIn("SPDX-License-Identifier: APSL-2.0", lic)
         ptxt = (PATCH_DIR / C0015_REL).read_text()

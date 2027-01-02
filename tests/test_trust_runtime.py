@@ -55,6 +55,7 @@ EXPECTED_SERIES = [
     "core/0018-draw-guard-timer-irq-count-bars-for-exp46.patch",
     "core/0019-register-raphael-boot-cpu-and-set-max-cpus.patch",
     "core/0020-add-exp47-boot-cpu-and-timer-dual-count-guard-probes.patch",
+    "core/0021-add-built-in-libpthread-kernel-provider-for-raphael.patch",
 ]
 STRICT_FLAGS = [
     "clang",

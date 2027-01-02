@@ -1,0 +1,221 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sun, 3 Jan 2027 04:25:24 +0800
+Subject: [PATCH] core: add built-in libpthread kernel provider for raphael
+
+
+diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
+index 8c9730f5c1264ac0fc0924872a295e1dd0f79312..caae9e9851fd6a74cf17c0d51c70eb35046c2ac0 100644
+--- a/bsd/conf/Makefile.template
++++ b/bsd/conf/Makefile.template
+@@ -583,6 +583,15 @@ $(foreach o,$(RAPHAEL_HFS_OBJS),$(eval $(o)_CFLAGS_ADD += -include $(RAPHAEL_HFS
+ hfs_encodings.o_CFLAGS_ADD += -Dhfs_allocated=hfs_encodings_allocated
+ hfs_encodinghint.o_CFLAGS_ADD += -Dhfs_allocated=hfs_encodings_allocated
+ 
++#
++# raphael-ios18 built-in libpthread kernel provider wrappers (upstream sources
++# staged by kernel/setup/15-stage-libpthread-source.py into bsd/raphael_libpthread/kern).
++# Wrappers include raphael_libpthread_compat.h before upstream kern/*.c.
++#
++RAPHAEL_LIBPTHREAD_ROOT = $(SRCROOT)/bsd/raphael_libpthread
++RAPHAEL_LIBPTHREAD_WRAPPER_OBJS = raphael_libpthread_init.o raphael_libpthread_support.o raphael_libpthread_synch.o
++$(foreach o,$(RAPHAEL_LIBPTHREAD_WRAPPER_OBJS),$(eval $(o)_CFLAGS_ADD += -I$(RAPHAEL_LIBPTHREAD_ROOT) -I$(RAPHAEL_LIBPTHREAD_ROOT)/include -I$(RAPHAEL_LIBPTHREAD_ROOT)/private -I$(SRCROOT)/bsd))
++
+ # Rebuild if per-file overrides change
+ ${OBJS}: $(firstword $(MAKEFILE_LIST))
+ 
+diff --git a/bsd/conf/files b/bsd/conf/files
+index 1b027f058420f194da697d263334bb1227bd3ccc..767662392491452ef9028f692601bc7189778ad9 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -414,6 +414,13 @@ bsd/security/audit/audit_syscalls.c		standard
+ bsd/security/audit/audit_worker.c		optional config_audit
+ 
+ bsd/pthread/pthread_shims.c		standard
++
++# raphael-ios18 built-in libpthread kernel provider (pinned libpthread-539.100.4
++# staged under bsd/raphael_libpthread by kernel/setup/15-stage-libpthread-source.py).
++bsd/raphael_libpthread/raphael_libpthread_builtin.c	optional raphael_libpthread
++bsd/raphael_libpthread/raphael_libpthread_init.c	optional raphael_libpthread
++bsd/raphael_libpthread/raphael_libpthread_support.c	optional raphael_libpthread
++bsd/raphael_libpthread/raphael_libpthread_synch.c	optional raphael_libpthread
+ bsd/pthread/pthread_priority.c		standard
+ bsd/pthread/pthread_workqueue.c		standard
+ 
+diff --git a/bsd/raphael_libpthread/raphael_libpthread_builtin.c b/bsd/raphael_libpthread/raphael_libpthread_builtin.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a54e19596c2ef965fed65689334ca4a48f97df1a
+--- /dev/null
++++ b/bsd/raphael_libpthread/raphael_libpthread_builtin.c
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * Register the built-in libpthread-539.100.4 kernel provider function table
++ * with bsd/pthread/pthread_shims.c before bsd_init() calls pthread_init().
++ *
++ * The provider entry point is macro-renamed to raphael_libpthread_start in
++ * raphael_libpthread_compat.h; calling it here performs pthread_kext_register
++ * without requiring kext loading or IOKit matching.
++ */
++#include <mach/kmod.h>
++#include <kern/startup.h>
++#include <kern/debug.h>
++#include <libkern/libkern.h>
++#include <sys/pthread_internal.h>
++
++_Static_assert(sizeof(struct ksyn_waitq_element) == 56,
++    "kernel opaque ksyn_waitq_element storage must be 56 bytes on LP64");
++
++extern kern_return_t raphael_libpthread_start(kmod_info_t *ki, void *d);
++
++__startup_func
++static void
++raphael_libpthread_static_start(void)
++{
++	kern_return_t kr = raphael_libpthread_start(NULL, NULL);
++	if (kr != KERN_SUCCESS) {
++		panic("raphael: built-in libpthread start failed (%d)", (int)kr);
++	}
++}
++
++STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, raphael_libpthread_static_start);
+diff --git a/bsd/raphael_libpthread/raphael_libpthread_compat.h b/bsd/raphael_libpthread/raphael_libpthread_compat.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d1c97af0341373918de7037eab1d4c66b09f67d
+--- /dev/null
++++ b/bsd/raphael_libpthread/raphael_libpthread_compat.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * Compatibility interface for compiling Apple OSS libpthread-539.100.4 kern/
++ * as a built-in provider inside the RAPHAEL kernel.
++ *
++ * Keep KERNEL_PRIVATE defined (required by <sys/pthread_shims.h>), expose the
++ * kext-side header view without BSD_KERNEL_PRIVATE/XNU_KERNEL_PRIVATE, enable
++ * sched_call_t for kern_internal.h, pull in libpthread's full internal header
++ * before any <sys/user.h> so its _SYS_PTHREAD_INTERNAL_H_ guard owns the single
++ * 56-byte ksyn_waitq_element layout, and namespace provider globals so they do
++ * not collide with kernel globals in bsd/pthread/pthread_shims.c.
++ */
++#ifndef RAPHAEL_LIBPTHREAD_COMPAT_H
++#define RAPHAEL_LIBPTHREAD_COMPAT_H
++
++#undef BSD_KERNEL_PRIVATE
++#undef XNU_KERNEL_PRIVATE
++
++#define NEEDS_SCHED_CALL_T 1
++
++#define pthread_kern raphael_libpthread_kern
++#define pthread_start raphael_libpthread_start
++#define pthread_stop raphael_libpthread_stop
++#define current_uthread raphael_libpthread_current_uthread
++#define vm_fault vm_fault_external
++
++extern void *raphael_libpthread_log_image __asm("__mh_execute_header");
++#define __dso_handle raphael_libpthread_log_image
++
++#include "kern/kern_internal.h"
++
++#endif /* RAPHAEL_LIBPTHREAD_COMPAT_H */
+diff --git a/bsd/raphael_libpthread/raphael_libpthread_init.c b/bsd/raphael_libpthread/raphael_libpthread_init.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ecc38123edbc84c174d8e612266ab19b66f6532
+--- /dev/null
++++ b/bsd/raphael_libpthread/raphael_libpthread_init.c
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * Wrapper compiling Apple OSS libpthread-539.100.4 kern/kern_init.c with the
++ * RAPHAEL builtin provider compatibility header (upstream source is staged
++ * under bsd/raphael_libpthread/kern by kernel/setup and left unmodified).
++ */
++#include "raphael_libpthread_compat.h"
++#include "kern/kern_init.c"
++
++_Static_assert(sizeof(struct ksyn_waitq_element) == 56,
++    "provider ksyn_waitq_element layout must be 56 bytes on LP64");
+diff --git a/bsd/raphael_libpthread/raphael_libpthread_support.c b/bsd/raphael_libpthread/raphael_libpthread_support.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..29533d4d64f4c9dd6618f4a9aed162d236ec55d9
+--- /dev/null
++++ b/bsd/raphael_libpthread/raphael_libpthread_support.c
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * Wrapper compiling Apple OSS libpthread-539.100.4 kern/kern_support.c with the
++ * RAPHAEL builtin provider compatibility header (upstream source is staged
++ * under bsd/raphael_libpthread/kern by kernel/setup and left unmodified).
++ */
++#include "raphael_libpthread_compat.h"
++#include "kern/kern_support.c"
++
++_Static_assert(sizeof(struct ksyn_waitq_element) == 56,
++    "provider ksyn_waitq_element layout must be 56 bytes on LP64");
+diff --git a/bsd/raphael_libpthread/raphael_libpthread_synch.c b/bsd/raphael_libpthread/raphael_libpthread_synch.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c171672540c7179e59901dec073887b78a4946da
+--- /dev/null
++++ b/bsd/raphael_libpthread/raphael_libpthread_synch.c
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/*
++ * Wrapper compiling Apple OSS libpthread-539.100.4 kern/kern_synch.c with the
++ * RAPHAEL builtin provider compatibility header (upstream source is staged
++ * under bsd/raphael_libpthread/kern by kernel/setup and left unmodified).
++ */
++#include "raphael_libpthread_compat.h"
++#include "kern/kern_synch.c"
++
++_Static_assert(sizeof(struct ksyn_waitq_element) == 56,
++    "provider ksyn_waitq_element layout must be 56 bytes on LP64");
+diff --git a/bsd/sys/pthread_internal.h b/bsd/sys/pthread_internal.h
+index 42e23d8127786937569a65996575e7c621ae0ade..5eac4e8d26dd08ac0ac84f32acd3edc9299e3850 100644
+--- a/bsd/sys/pthread_internal.h
++++ b/bsd/sys/pthread_internal.h
+@@ -34,7 +34,7 @@
+ 
+ struct ksyn_waitq_element {
+ #if __LP64__
+-	char opaque[48];
++	char opaque[56]; /* libpthread kern ksyn_waitq_element incl. kwe_uth (56B LP64) */
+ #else
+ 	char opaque[32];
+ #endif
+diff --git a/config/MASTER b/config/MASTER
+index d37827d3b75e81d798574c844f4dbcbab77c0fc6..e7efdb1c76c0c85b8dffec65232fe165201eeba5 100644
+--- a/config/MASTER
++++ b/config/MASTER
+@@ -116,6 +116,7 @@ options		CONFIG_WORKLOOP_DEBUG	# <config_workloop_debug>
+ #
+ options		MOCKFS		# Boot from an executable	# <mockfs>
+ options		RAPHAEL_HFS	# Built-in Apple OSS HFS+ (raphael)	# <raphael_hfs>
++options		RAPHAEL_LIBPTHREAD	# Built-in libpthread kern (raphael)	# <raphael_libpthread>
+ options		FIFO		# fifo support			# <fifo>
+ options		FDESC		# fdesc_fs support		# <fdesc>
+ options		DEVFS		# devfs support			# <devfs>
+diff --git a/config/MASTER.arm64.MacOSX b/config/MASTER.arm64.MacOSX
+index e47fd58353293c37977d428f4d6db59bcefb5156..fcdb690d712f6d0aaa52340ce2a5903bf278b148 100644
+--- a/config/MASTER.arm64.MacOSX
++++ b/config/MASTER.arm64.MacOSX
+@@ -20,7 +20,7 @@
+ #  KERNEL_RELEASE = [ KERNEL_BASE ]
+ #  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
+ #  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug config_proc_resource_limits config_ext_paniclog ]
+-#  BSD_BASE =       [ mach_bsd sysv_sem sysv_msg sysv_shm config_netboot config_imageboot psynch config_proc_uuid_policy config_coredump pgo config_personas ]
++#  BSD_BASE =       [ mach_bsd sysv_sem sysv_msg sysv_shm config_netboot config_imageboot psynch raphael_libpthread config_proc_uuid_policy config_coredump pgo config_personas ]
+ #  BSD_RELEASE =    [ BSD_BASE ]
+ #  BSD_DEV =        [ BSD_BASE config_vnguard ]
+ #  BSD_DEBUG =      [ BSD_BASE config_vnguard ]
+diff --git a/config/MASTER.arm64.raphael b/config/MASTER.arm64.raphael
+index 1bb365e62040262258ae2667eff93c5655cfe07c..f33a6d8b0e594f3eb0b843c4ac010014f08260be 100644
+--- a/config/MASTER.arm64.raphael
++++ b/config/MASTER.arm64.raphael
+@@ -33,7 +33,7 @@
+ #  KERNEL_RELEASE = [ KERNEL_BASE ]
+ #  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
+ #  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug config_proc_resource_limits config_ext_paniclog ]
+-#  BSD_BASE =       [ mach_bsd sysv_sem sysv_msg sysv_shm config_netboot config_imageboot psynch config_proc_uuid_policy config_coredump pgo config_personas ]
++#  BSD_BASE =       [ mach_bsd sysv_sem sysv_msg sysv_shm config_netboot config_imageboot psynch raphael_libpthread config_proc_uuid_policy config_coredump pgo config_personas ]
+ #  BSD_RELEASE =    [ BSD_BASE ]
+ #  BSD_DEV =        [ BSD_BASE config_vnguard ]
+ #  BSD_DEBUG =      [ BSD_BASE config_vnguard ]
