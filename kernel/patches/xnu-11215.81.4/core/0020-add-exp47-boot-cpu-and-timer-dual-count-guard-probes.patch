@@ -5,7 +5,7 @@ Subject: [PATCH] core: add exp47 boot cpu and timer dual-count guard probes
 
 
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
-index 3740c1ce71bb44b7f9a24a6e65e5cf0bd803e1fd..fa4710f948da6b9733ce651db53b377651a1dd17 100644
+index 3740c1ce71bb44b7f9a24a6e65e5cf0bd803e1fd..587505e1f6ea7f4dce294e6f0a1f569a394c122f 100644
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
 @@ -490,6 +490,10 @@ bsd_rooted_ramdisk(void)
@@ -27,94 +27,149 @@ index 3740c1ce71bb44b7f9a24a6e65e5cf0bd803e1fd..fa4710f948da6b9733ce651db53b3776
  	raphael_trace6(62u, 1);
  
  #define DEBUG_BSDINIT 0
+@@ -517,18 +522,36 @@ bsd_init(void)
+ #endif
+ 
+ 	raphael_trace6(62u, 2);
++#if defined(RAPHAEL)
++	raphael_post_step(28, 210);
++#endif
+ 	throttle_init();
++#if defined(RAPHAEL)
++	raphael_post_step(28, 211);
++#endif
+ 
+ 	printf(copyright);
++#if defined(RAPHAEL)
++	raphael_post_step(28, 212);
++#endif
+ 
+ #if CONFIG_DEV_KMEM
+ 	bsd_init_kprintf("calling dev_kmem_init\n");
+ 	dev_kmem_init();
++#if defined(RAPHAEL)
++	raphael_post_step(28, 215);
++#endif
+ #endif
+ 
+ 	/* Initialize kauth subsystem before instancing the first credential */
+ 	bsd_init_kprintf("calling kauth_init\n");
++#if defined(RAPHAEL)
++	raphael_post_step(28, 213);
++#endif
+ 	kauth_init();
++#if defined(RAPHAEL)
++	raphael_post_step(28, 214);
++#endif
+ 	raphael_trace6(62u, 3);
+ 
+ 	/* kernel_task->proc = kernproc; */
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+index 750026e8be4848a85c7e50e9ec6d30dcff6005e9..813f9f12129a38eb53a1512c0410b7dd6ebf078a 100644
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -130,7 +130,6 @@ IOPlatformExpert::attach( IOService * provider )
+ bool
+ IOPlatformExpert::start( IOService * provider )
+ {
+-	raphael_trace6(61u, 20);
+ 	IORangeAllocator *  physicalRanges;
+ 	OSData *            busFrequency;
+ 	uint32_t            debugFlags;
+@@ -140,7 +139,6 @@ IOPlatformExpert::start( IOService * provider )
+ 		return false;
+ 	}
+ 
+-	raphael_trace6(61u, 21);
+ 	// Override the mapper present flag is requested by boot arguments, if SIP disabled.
+ #if CONFIG_CSR
+ 	if (csr_check(CSR_ALLOW_UNRESTRICTED_FS) == 0)
+@@ -159,11 +157,9 @@ IOPlatformExpert::start( IOService * provider )
+ 	// Register the presence or lack thereof a system
+ 	// PCI address mapper with the IOMapper class
+ 	IOMapper::setMapperRequired(NULL != getProperty(kIOPlatformMapperPresentKey));
+-	raphael_trace6(61u, 22);
+ 
+ 	gIOInterruptControllers = OSDictionary::withCapacity(1);
+ 	gIOInterruptControllersLock = IOLockAlloc();
+-	raphael_trace6(61u, 23);
+ 
+ 	// Correct the bus frequency in the device tree.
+ 	busFrequency = OSData::withBytesNoCopy((void *)&gPEClockFrequencyInfo.bus_clock_rate_hz, 4);
+@@ -181,14 +177,11 @@ IOPlatformExpert::start( IOService * provider )
+ 	setPlatform( this );
+ 	gIOPlatform = this;
+ 
+-	raphael_trace6(61u, 24);
+ 	PMInstantiatePowerDomains();
+-	raphael_trace6(61u, 25);
+ 
+ #if !defined(__x86_64__)
+ 	publishPlatformUUIDAndSerial();
+ #endif /* !defined(__x86_64__) */
+-	raphael_trace6(61u, 26);
+ 
+ #if defined (__x86_64__)
+ 	if (PEGetCoprocessorVersion() >= kCoprocessorVersion2) {
+@@ -200,7 +193,6 @@ IOPlatformExpert::start( IOService * provider )
+ 	PE_parse_boot_argn("enforce_platform_action_safety", &gEnforcePlatformActionSafety,
+ 	    sizeof(gEnforcePlatformActionSafety));
+ 
+-	raphael_trace6(61u, 27);
+ 	return configure(provider);
+ }
+ 
+@@ -2084,7 +2076,6 @@ IOPlatformExpertDevice::init(void *dtRoot)
+ 	IORegistryEntry *   dt = NULL;
+ 	bool                ok;
+ 
+-	raphael_trace6(59, 1);
+ 	if ((dtRoot != NULL) && (dt = IODeviceTreeAlloc(dtRoot))) {
+ 		raphael_trace6(59, 2);
+ 		ok = super::init( dt, gIODTPlane );
+@@ -2093,7 +2084,6 @@ IOPlatformExpertDevice::init(void *dtRoot)
+ 		ok = super::init();
+ 	}
+ 
+-	raphael_trace6(59, 4);
+ 	if (!ok) {
+ 		return false;
+ 	}
 diff --git a/iokit/Kernel/RaphaelCPU.cpp b/iokit/Kernel/RaphaelCPU.cpp
-index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..f590f0050c50beff3160e2d0e4222c3511c568a9 100644
+index 67c5afc4d3c006fd43a64f98eac0fc2cfc294f5f..09e2b9e4b011a1c1e3d848b243e7ee8c97819edd 100644
 --- a/iokit/Kernel/RaphaelCPU.cpp
 +++ b/iokit/Kernel/RaphaelCPU.cpp
-@@ -27,6 +27,8 @@ extern "C" {
+@@ -27,6 +27,7 @@ extern "C" {
  #if defined(RAPHAEL)
  
  extern "C" int sm8150_gicv3_send_sgi1(uint64_t target_aff);
 +extern "C" void raphael_trace6(unsigned int idx, unsigned int v8);
-+extern "C" volatile unsigned int raphael_guard_smc_seen;
  
  class RaphaelCPU : public IOCPU {
  	OSDeclareDefaultStructors(RaphaelCPU);
-@@ -88,12 +90,14 @@ raphael_boot_cpu_nub_matches(IOService *provider)
- IOService *
- RaphaelCPU::probe(IOService *provider, SInt32 *score)
- {
-+	raphael_trace6(63u, 101u);
- 	if (super::probe(provider, score) == NULL) {
- 		return NULL;
- 	}
- 	if (!raphael_boot_cpu_nub_matches(provider)) {
- 		return NULL;
- 	}
-+	raphael_trace6(63u, 102u);
- 	return this;
- }
- 
-@@ -108,15 +112,18 @@ RaphaelCPU::start(IOService *provider)
- 	kern_return_t kr;
- 
- 	cpuName = NULL;
-+	raphael_trace6(63u, 1u);
- 	if (!raphael_boot_cpu_nub_matches(provider)) {
+diff --git a/iokit/Kernel/RaphaelPlatformExpert.cpp b/iokit/Kernel/RaphaelPlatformExpert.cpp
+index fec986e64d09cf9b7a948daec79f2b9193c81e0c..5ef7a363b58944ceeb2c22c9109f2ce3af038381 100644
+--- a/iokit/Kernel/RaphaelPlatformExpert.cpp
++++ b/iokit/Kernel/RaphaelPlatformExpert.cpp
+@@ -39,18 +39,13 @@ RaphaelPlatformExpert::start(IOService *provider)
  		return false;
  	}
- 	if (sBootCpuRegistered) {
- 		return false;
- 	}
-+	raphael_trace6(63u, 2u);
+ 
+-	raphael_trace6(61u, 1u);
+-	raphael_trace6(61u, 2u);
  	if (!super::start(provider)) {
  		return false;
  	}
-+	raphael_trace6(63u, 3u);
  
- 	topology = ml_get_topology_info();
- 	cpu = topology->boot_cpu;
-@@ -148,15 +155,19 @@ RaphaelCPU::start(IOService *provider)
- 	if (kr != KERN_SUCCESS) {
- 		panic("RaphaelCPU: ml_processor_register failed (%d)", (int)kr);
- 	}
-+	raphael_trace6(63u, 4u);
- 
- 	ml_cpu_init_completed();
- 	setCPUState(kIOCPUStateRunning);
- 	sBootCpuRegistered = true;
-+	raphael_trace6(63u, 5u);
+-	raphael_trace6(61u, 3u);
+ 	setProperty("RaphaelBuiltinPlatformExpert", true);
+ 	setProperty("RaphaelDTPlatformExpert", true);
+-	raphael_trace6(61u, 4u);
  	registerService();
- 	IOService::publishResource(gIOAllCPUInitializedKey, kOSBooleanTrue);
- 
- 	/* Wake kperf_init_early() -> ml_wait_max_cpus only after all above. */
-+	raphael_trace6(63u, 6u);
- 	ml_set_max_cpus(topology->max_cpu_id + 1);
-+	raphael_trace6(63u, 120u + (raphael_guard_smc_seen & 0xffu));
+-	raphael_trace6(61u, 5u);
  
  	return true;
  }
-diff --git a/iokit/Kernel/RaphaelPlatformExpert.cpp b/iokit/Kernel/RaphaelPlatformExpert.cpp
-index fec986e64d09cf9b7a948daec79f2b9193c81e0c..1d397b42fb4d58f70fb23695646d9ee23e94557e 100644
---- a/iokit/Kernel/RaphaelPlatformExpert.cpp
-+++ b/iokit/Kernel/RaphaelPlatformExpert.cpp
-@@ -64,13 +64,16 @@ RaphaelPlatformExpert::processTopLevel(IORegistryEntry *root)
- 		return;
- 	}
- 
-+	raphael_trace6(60u, 1u);
- 	cpus = root->childFromPath("cpus", gIODTPlane);
- 	if (cpus != NULL) {
- 		createNubs(this, IODTFindMatchingEntries(cpus, kIODTExclusive, NULL));
- 		cpus->release();
- 	}
-+	raphael_trace6(60u, 2u);
- 
- 	createNubs(this, IODTFindMatchingEntries(root, kIODTExclusive, excludeList()));
-+	raphael_trace6(60u, 3u);
- }
- 
- const char *
 diff --git a/osfmk/arm/machine_routines_common.c b/osfmk/arm/machine_routines_common.c
 index bda989de33e3870f0d96c7da807216df23fe6a68..f3a6d1a7e0ad62b491e1e712c184af41d75e0bea 100644
 --- a/osfmk/arm/machine_routines_common.c
