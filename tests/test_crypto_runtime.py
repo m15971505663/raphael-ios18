@@ -36,6 +36,7 @@ EXPECTED_SERIES = [
     "core/0013-builtin-trust-runtime-interfaces.patch",
     "core/0014-add-bsd-init-stage-trace-probes-for-guard.patch",
     "core/0015-builtin-platform-expert-personality.patch",
+    "core/0016-add-pe-lockdown-and-expert-start-probes-for-guard.patch",
 ]
 STRICT_FLAGS = [
     "clang",
