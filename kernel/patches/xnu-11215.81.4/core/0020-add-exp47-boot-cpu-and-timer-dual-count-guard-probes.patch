@@ -64,6 +64,29 @@ index 3740c1ce71bb44b7f9a24a6e65e5cf0bd803e1fd..587505e1f6ea7f4dce294e6f0a1f569a
  	raphael_trace6(62u, 3);
  
  	/* kernel_task->proc = kernproc; */
+diff --git a/bsd/raphael_hfs/raphael_hfs_builtin.c b/bsd/raphael_hfs/raphael_hfs_builtin.c
+index 8e9fab1d711785cdf9b2e6687cd83d3c4c8e75d0..61bf98d587ba5ce8ef019d4b1f2896e79124ebae 100644
+--- a/bsd/raphael_hfs/raphael_hfs_builtin.c
++++ b/bsd/raphael_hfs/raphael_hfs_builtin.c
+@@ -29,7 +29,6 @@ extern const struct vnodeopv_desc hfs_specop_opv_desc;
+ extern const struct vnodeopv_desc hfs_fifoop_opv_desc;
+ extern void hfs_converterinit(void);
+ extern void hfs_init_zones(void);
+-extern void hfs_sysctl_register(void);
+ 
+ OSKextLoadTag
+ raphael_hfs_load_tag(void)
+@@ -87,7 +86,9 @@ raphael_hfs_register(void)
+ 		return error;
+ 	}
+ 	hfs_init_zones();
+-	hfs_sysctl_register();
++	/* HFS SYSCTL_* oids are CTLFLAG_PERMANENT and already registered by the
++	 * XNU STARTUP(SYSCTL) table via sysctl_register_oid_early before bsd_init;
++	 * do not re-register them through legacy k-external sysctl_register_oid. */
+ 	printf("raphael: built-in HFS+ (hfs-677.81.4) registered\n");
+ 	return 0;
+ }
 diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
 index 750026e8be4848a85c7e50e9ec6d30dcff6005e9..813f9f12129a38eb53a1512c0410b7dd6ebf078a 100644
 --- a/iokit/Kernel/IOPlatformExpert.cpp
