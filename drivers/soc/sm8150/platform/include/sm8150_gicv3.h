@@ -206,4 +206,21 @@ int sm8150_gicv3_gicd_configure(const struct sm8150_gicv3_config *cfg,
                                 void *ctx, uint64_t gicd_base_va,
                                 uint64_t now_ticks, uint64_t tick_hz);
 
+/*
+ * Pure ICC_SGI1R_EL1 1:1 target value packing (pinned Linux arm-gic-v3.h:590-602
+ * field shifts and irq-gic-v3.c:1385-1400 gic_send_sgi formula, clean-room):
+ *   tlist = 1 << (target_aff & 0xF) at bits [15:0],
+ *   Aff1 = (target_aff >> 8) & 0xFF at bits [23:16],
+ *   SGI_ID = sgi_intid & 0xF at bits [27:24],
+ *   Aff2 = (target_aff >> 16) & 0xFF at bits [39:32],
+ *   RS = (target_aff >> 4) & 0xF at bits [47:44],
+ *   Aff3 = (target_aff >> 24) & 0xFF at bits [55:48],
+ *   IRQ routing mode (bit 40) = 0 (1:1 target list).
+ */
+uint64_t sm8150_gicv3_sgi1r_value(uint64_t target_aff, uint32_t sgi_intid);
+
+/* Kernel-linked helpers (implemented in sm8150_gicv3_xnu.c, T-M1-81). */
+int sm8150_gicv3_enable_ipi_sgi1(void);
+int sm8150_gicv3_send_sgi1(uint64_t target_aff);
+
 #endif /* SM8150_GICV3_H */
