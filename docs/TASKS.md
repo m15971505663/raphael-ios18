@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-68 | PE_init_iokit 内部细分探针（exp34-pe-iokit） | doing | [卡片](tasks/M1/T-M1-68.md) | T-M1-67 |
+| T-M1-69 | 真机验证补全 Video 参数根因修复（exp35-real-video） | doing | [卡片](tasks/M1/T-M1-69.md) | T-M1-68 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：121）
+## 4. 已验收任务汇总（done：122）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -142,15 +142,16 @@
 | T-M1-56 | 切入 pmap_steal_memory_internal 捕获 vm_pages 偷内存卡点或 panic（exp23-steal） | [卡片](tasks/M1/T-M1-56.md) |
 | T-M1-57 | pmap_enter 循环事件探针（exp24） | [卡片](tasks/M1/T-M1-57.md) |
 | T-M1-58 | 正式 XNU printf/vprintf 在 OSLOG 前缓存回放补丁（core/0009） | [卡片](tasks/M1/T-M1-58.md) |
-| T-M1-59 | 单变量验证 arm_vm_init 预建 L3 窗口 +32 MiB（方案 B）真机推进（exp25-l3window） | [卡片](tasks/M1/T-M1-59.md) |
+| T-M1-59 | 验证 arm_vm_init 预建 L3 窗口（exp25） | [卡片](tasks/M1/T-M1-59.md) |
 | T-M1-60 | 细分 atm_init 与 STARTUP_SUB_OSLOG 64 个回调并推进至 PE_init_iokit（exp26-oslog） | [卡片](tasks/M1/T-M1-60.md) |
 | T-M1-61 | 扩展 OSLOG 观测至 PE_init_iokit（exp27） | [卡片](tasks/M1/T-M1-61.md) |
 | T-M1-62 | 切入 oslog_init_firehose 捕获 kmem_alloc 返回码与缓冲创建边界（exp28-firehose） | [卡片](tasks/M1/T-M1-62.md) |
-| T-M1-63 | firehose 页写预测试与数据中止/panic 首行挂钩定位 exp29 卡点（exp29-fh-fault） | [卡片](tasks/M1/T-M1-63.md) |
+| T-M1-63 | firehose 页写测试与异常挂钩（exp29） | [卡片](tasks/M1/T-M1-63.md) |
 | T-M1-64 | 抓取 firehose 未定义指令异常 PC 现场（exp30-fh-pc） | [卡片](tasks/M1/T-M1-64.md) |
 | T-M1-65 | 修复挂钩内分配陷阱并抓 PC（exp31-fh-pc-safe） | [卡片](tasks/M1/T-M1-65.md) |
 | T-M1-66 | 正式非 PAuth 内核指令适配修复预编译 PAC 崩溃（nonpauth-macho） | [卡片](tasks/M1/T-M1-66.md) |
 | T-M1-67 | clock_init后停点细分探针（exp33-postclk） | [卡片](tasks/M1/T-M1-67.md) |
+| T-M1-68 | PE_init_iokit 内部细分探针（exp34-pe-iokit） | [卡片](tasks/M1/T-M1-68.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
