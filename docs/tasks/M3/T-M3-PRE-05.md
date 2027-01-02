@@ -1,4 +1,4 @@
-# T-M3-PRE-05 — B1 选择性引入 ArmSmmu4K 纯 C 4K 页表核心（MIT，进 gpu-core 且保持 debug-only）
+# T-M3-PRE-05 — ArmSmmu4K 4K 页表核心引入（debug-only）
 
 - **状态**：done
 - **依赖**：T-M3-PRE-03（已验收合入 `main`：`drivers/soc/sm8150/gpu-core` 模块与第 8 个子系统 manifest `kernel/subsystems/gpu/manifest.toml` 已建立，模块仅启用进 `debug` profile，`daily`/`recovery` 不含它）

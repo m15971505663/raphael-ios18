@@ -1,4 +1,4 @@
-# T-M1-PRE-02 — PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml）
+# T-M1-PRE-02 — physmap 对齐越界风险主机模型
 
 - **状态**：done
 - **依赖**：无（纯主机静态源码核对 + 确定性算术模型；在 retry-10 真机运行前并行预研，不修改任何 XNU 补丁、配置或硬件默认路径）
