@@ -57,7 +57,6 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-70 | panic挂钩画精确panic_caller定位'N' panic（exp36） | doing | [卡片](tasks/M1/T-M1-70.md) | T-M1-69 |
-| T-M1-71 | loader Video 真实参数契约落地 main | doing | [卡片](tasks/M1/T-M1-71.md) | T-M1-69 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -73,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：123）
+## 4. 已验收任务汇总（done：124）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -154,6 +153,7 @@
 | T-M1-67 | clock_init后停点细分探针（exp33-postclk） | [卡片](tasks/M1/T-M1-67.md) |
 | T-M1-68 | PE_init_iokit 内部细分探针（exp34-pe-iokit） | [卡片](tasks/M1/T-M1-68.md) |
 | T-M1-69 | 真机验证补全 Video 参数根因修复（exp35-real-video） | [卡片](tasks/M1/T-M1-69.md) |
+| T-M1-71 | loader Video 真实参数契约落地 main | [卡片](tasks/M1/T-M1-71.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | PRE-MORTEM B1 physmap 对齐越界风险的主机证明/证伪模型（不改 XNU/board.toml） | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | PRE-MORTEM B3/E2 早期日志盲区的主机只读取证与最小日志出口方案（不改代码） | [卡片](tasks/M1/T-M1-PRE-03.md) |
