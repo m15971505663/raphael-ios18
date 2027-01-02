@@ -1,4 +1,4 @@
-# T-M3-PRE-07 — B1 gpu-core 自研 IOVA 区间分配器与 ArmSmmu4KPaged 纯 C 桥接核心（debug-only）
+# T-M3-PRE-07 — IOVA 分配器与 SMMU4K 桥接核心
 
 - **状态**：done
 - **依赖**：T-M3-PRE-03, T-M3-PRE-05（均已完成并合入 `main`：`ArmSmmu4KPaged` MIT 核心已 vendor 进 `gpu-core` 并通过 L3 CI；`sm8150_gpu_core` 单环调度器已在 `debug` profile）

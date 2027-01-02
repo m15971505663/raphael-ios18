@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-74 | guard 非DataAbort异常挂钩改画lr定位跳转空指针调用点 | doing | [卡片](tasks/M1/T-M1-74.md) | T-M1-72, T-M1-73 |
+| T-M1-75 | 修未注册PRNG时read_random/write_random空指针崩溃 | doing | [卡片](tasks/M1/T-M1-75.md) | T-M1-74 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +72,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：127）
+## 4. 已验收任务汇总（done：128）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -157,6 +157,7 @@
 | T-M1-71 | loader Video 真实参数契约落地 main | [卡片](tasks/M1/T-M1-71.md) |
 | T-M1-72 | 实现软件 crypto_functions_t 并早期注册（修 SHA1Init NULL） | [卡片](tasks/M1/T-M1-72.md) |
 | T-M1-73 | 正式 NVRAM V3 契约与 topOfKernelData 16KiB 对齐落地 main | [卡片](tasks/M1/T-M1-73.md) |
+| T-M1-74 | guard挂钩画lr定位跳转PC=0根因 | [卡片](tasks/M1/T-M1-74.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | physmap 对齐越界风险主机模型 | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | 早期日志盲区主机取证与最小出口方案 | [卡片](tasks/M1/T-M1-PRE-03.md) |
@@ -201,5 +202,5 @@
 | T-M3-PRE-02 | iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证 | [卡片](tasks/M3/T-M3-PRE-02.md) |
 | T-M3-PRE-03 | B1 GPU 内核核心第一批：gpu 子系统 manifest 与单环调度/时间线核心模块 | [卡片](tasks/M3/T-M3-PRE-03.md) |
 | T-M3-PRE-05 | ArmSmmu4K 4K 页表核心引入（debug-only） | [卡片](tasks/M3/T-M3-PRE-05.md) |
-| T-M3-PRE-06 | iOS 18.7.8 驱动/编译插件 C ABI 头与 Metal .bundle 确定性打包契约（主机侧） | [卡片](tasks/M3/T-M3-PRE-06.md) |
-| T-M3-PRE-07 | B1 gpu-core 自研 IOVA 区间分配器与 ArmSmmu4KPaged 纯 C 桥接核心（debug-only） | [卡片](tasks/M3/T-M3-PRE-07.md) |
+| T-M3-PRE-06 | 插件 C ABI 与 Metal bundle 打包契约 | [卡片](tasks/M3/T-M3-PRE-06.md) |
+| T-M3-PRE-07 | IOVA 分配器与 SMMU4K 桥接核心 | [卡片](tasks/M3/T-M3-PRE-07.md) |

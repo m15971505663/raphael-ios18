@@ -1,4 +1,4 @@
-# T-M3-PRE-06 — iOS 18.7.8 驱动/编译插件 C ABI 头与 Metal .bundle 确定性打包契约（主机侧）
+# T-M3-PRE-06 — 插件 C ABI 与 Metal bundle 打包契约
 
 - **状态**：done
 - **依赖**：无（前置输入已在 `main`：`T-M3-PRE-02` 验收产物 `docs/gpu-metal-ios18-spi-forensics.md` 与 `tests/gpu_ios18_spi_contract.json` 已提供经主控原始镜像复核的 `confirmed-static` 契约与 `open-item` 清单；本卡纯主机源码与打包契约，不接触真机、不安装 rootfs）
