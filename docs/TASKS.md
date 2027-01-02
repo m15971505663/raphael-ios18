@@ -58,6 +58,8 @@
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-81 | 原生cpus=1注册bootCPU并唤醒ml_set_max_cpus | doing | [卡片](tasks/M1/T-M1-81.md) | T-M1-80 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
+| T-M2-22 | PMIC按键去抖状态机 | doing | [卡片](tasks/M2/T-M2-22.md) | T-M2-07 |
+| T-M3-07 | Wi-Fi扫描关联状态机 | doing | [卡片](tasks/M3/T-M3-07.md) | T-M3-06 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
 ---

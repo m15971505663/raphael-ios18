@@ -216,18 +216,18 @@ class RealRepositoryMigrationTest(unittest.TestCase):
             {f"T-M0-{i:02d}" for i in range(1, 11)}
             |             {f"T-M1-{i:02d}" for i in range(1, 82)}
             | {"T-M1-PRE-01", "T-M1-PRE-02", "T-M1-PRE-03", "T-M1-PRE-04", "T-M1-PRE-05", "T-M1-PRE-06", "T-M1-PRE-07", "T-M1-PRE-08", "T-M1-PRE-09", "T-M1-PRE-10", "T-M1-PRE-11", "T-M1-PRE-12"}
-            | {f"T-M2-{i:02d}" for i in range(1, 22)}
+            | {f"T-M2-{i:02d}" for i in range(1, 23)}
             | {"T-M2-PRE-01"}
             | {f"T-FW-{i:02d}" for i in range(1, 9)}
             | {"T-M3-PRE-01", "T-M3-PRE-02", "T-M3-PRE-03", "T-M3-PRE-04", "T-M3-PRE-05", "T-M3-PRE-06", "T-M3-PRE-07"}
-            |             {f"T-M3-{i:02d}" for i in range(1, 7)}
+            |             {f"T-M3-{i:02d}" for i in range(1, 8)}
         )
 
-    def test_exact_146_cards_and_status_and_original_evidence(self) -> None:
+    def test_exact_148_cards_and_status_and_original_evidence(self) -> None:
         cards, load_errors = tb.load_cards(ROOT)
         self.assertEqual(load_errors, [])
         self.assertEqual({c.id for c in cards}, self.expected_ids())
-        self.assertEqual(len(cards), 146)
+        self.assertEqual(len(cards), 148)
         by_id = {c.id: c for c in cards}
         self.assertEqual(by_id["T-M1-49"].status, "done")
         self.assertEqual(by_id["T-M1-50"].status, "done")
