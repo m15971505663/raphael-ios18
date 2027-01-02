@@ -56,7 +56,6 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
-| T-M1-76 | 内建真实TrustCache/AMFI接口运行时修image4 panic | doing | [卡片](tasks/M1/T-M1-76.md) | T-M1-75 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -72,7 +71,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：129）
+## 4. 已验收任务汇总（done：130）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -159,6 +158,7 @@
 | T-M1-73 | 正式 NVRAM V3 契约与 topOfKernelData 16KiB 对齐落地 main | [卡片](tasks/M1/T-M1-73.md) |
 | T-M1-74 | guard挂钩画lr定位跳转PC=0根因 | [卡片](tasks/M1/T-M1-74.md) |
 | T-M1-75 | 修未注册PRNG时read_random/write_random空指针崩溃 | [卡片](tasks/M1/T-M1-75.md) |
+| T-M1-76 | 内建 TrustCache/AMFI 运行时接口 | [卡片](tasks/M1/T-M1-76.md) |
 | T-M1-PRE-01 | 设备只读基线与 `device.lock.toml` 补全 | [卡片](tasks/M1/T-M1-PRE-01.md) |
 | T-M1-PRE-02 | physmap 对齐越界风险主机模型 | [卡片](tasks/M1/T-M1-PRE-02.md) |
 | T-M1-PRE-03 | 早期日志盲区主机取证与最小出口方案 | [卡片](tasks/M1/T-M1-PRE-03.md) |
