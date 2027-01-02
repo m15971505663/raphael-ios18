@@ -57,6 +57,7 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M1-70 | panic挂钩画精确panic_caller定位'N' panic（exp36） | doing | [卡片](tasks/M1/T-M1-70.md) | T-M1-69 |
+| T-M1-71 | loader Video 真实参数契约落地 main | doing | [卡片](tasks/M1/T-M1-71.md) | T-M1-69 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -179,9 +180,9 @@
 | T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | [卡片](tasks/M2/T-M2-12.md) |
 | T-M2-13 | `runtime/overlay.toml` 最小真实覆盖集（launchd 策略/时区/earlyfix/固件 staging） | [卡片](tasks/M2/T-M2-13.md) |
 | T-M2-14 | XNU 根卷读写与用户态启动最小路径（launchd/firstboot/健康标记） | [卡片](tasks/M2/T-M2-14.md) |
-| T-M2-15 | `tools/device`/`tools/evidence`/`tools/build` 主机侧扩展（冒烟/覆盖层/截图/重启/release 骨架） | [卡片](tasks/M2/T-M2-15.md) |
+| T-M2-15 | 主机侧工具扩展骨架 | [卡片](tasks/M2/T-M2-15.md) |
 | T-M2-17 | USB ECM BSD `ue0` ifnet 桥与用户态网络路径（ADR-0009 独立前置） | [卡片](tasks/M2/T-M2-17.md) |
-| T-M2-18 | `image/` Apple IPSW rootfs 实际组装（DMG/APFS 提取、PAC 适配、HFS+ 载荷注入→可启动 rootfs） | [卡片](tasks/M2/T-M2-18.md) |
+| T-M2-18 | IPSW rootfs 实际组装 | [卡片](tasks/M2/T-M2-18.md) |
 | T-M2-19 | Userland 方案 B：macOS CI runner Xcode iPhoneOS SDK 构建环境与样例验证 | [卡片](tasks/M2/T-M2-19.md) |
 | T-M2-20 | UFS CAP_64AS DMA 校验与 dma_free 释放回调实施 | [卡片](tasks/M2/T-M2-20.md) |
 | T-M2-PRE-01 | PRE-MORTEM D2 UFS >4G DMA 与 CAP_64AS 主机取证证明与补丁提案（不改驱动源码） | [卡片](tasks/M2/T-M2-PRE-01.md) |
