@@ -318,6 +318,7 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
                 "core/0009-defer-printf.patch",
                 "core/0010-add-software-crypto-functions-runtime-and-registration.patch",
                 "core/0011-make-read-random-and-write-random-safe-before-prng-install.patch",
+                "core/0012-builtin-trust-runtime-interfaces.patch",
             ],
         )
         hfs_patch = PATCH_DIR / "core/0002-add-built-in-apple-oss-hfs-filesystem.patch"

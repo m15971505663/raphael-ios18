@@ -1,0 +1,1310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sat, 2 Jan 2027 17:09:22 +0800
+Subject: [PATCH] core: builtin trust runtime interfaces
+
+trust_cache_runtime_init() panics at kern_trustcache.c:478 (device
+exp42 fault PC return 0xfffffe0007a08b3c, format string "image4
+interface not available @%s:%d") because nothing in the open-source
+tree registers img4if/amfi. Add libkern/amfi/raphael_trust_runtime.c
+implementing a builtin minimal but real TrustCache runtime (packed
+v0/v1/v2 module parsing, doubly linked lists, CDHash/UUID queries,
+per-version capabilities) plus conservative fail-closed img4 and
+OSEntitlements interfaces, and register both from a
+STARTUP(CODESIGNING, STARTUP_RANK_SECOND) callback that runs before
+trust_cache_runtime_init and machine_lockdown. All tables and
+callbacks stay in normal persistent sections so the interfaces
+survive the lockdown __DATA_CONST transition.
+
+Everything requiring the missing AppleImage4 verifier fails honestly:
+load/extractModule return kTCReturnUnsupported, non-retired img4
+callbacks return ENOTSUP or NULL, and every OSEntitlements query is
+denied (KERN_DENIED/KERN_NOT_FOUND). No kern_trustcache.c panic check
+is weakened.
+
+Design: docs/img4-amfi-trustcache-interface-analysis.md sections
+3.4.1-3.4.3 (T-M1-PRE-12).
+
+Host validation: strict clang build with -Wall -Wextra -Werror
+-Wshorten-64-to-32 -Wsign-conversion -Wimplicit-int-conversion
+-Wcast-align (with and without -fno-strict-aliasing) against a
+declaration shim derived from the pinned interface.h/amfi.h and the
+CI-restored xnu-8796.101.5 TrustCache headers; full register/query/
+capability/deny coverage plus mutation negative tests in
+tests/test_trust_runtime.py.
+
+Untested: real hardware L5 boot; kernel link/compile is exercised by
+branch CI and later device queue work.
+
+diff --git a/libkern/amfi/raphael_trust_runtime.c b/libkern/amfi/raphael_trust_runtime.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..8b9ba0331eb364494d66accbfa7c3a9d0a7237d5
+--- /dev/null
++++ b/libkern/amfi/raphael_trust_runtime.c
+@@ -0,0 +1,1254 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause-Patent
++ *
++ * raphael_trust_runtime.c - builtin TrustCache, AMFI and img4 interfaces.
++ *
++ * trust_cache_runtime_init() panics ("image4 interface not available",
++ * kern_trustcache.c:478) because the open-source XNU tree contains no
++ * AppleImage4/AMFI kext and nothing ever calls img4_interface_register()
++ * or amfi_interface_register(). This file provides a builtin, minimal but
++ * real TrustCache runtime (true packed v0/v1/v2 module parsing, doubly
++ * linked lists, CDHash queries) plus conservative fail-closed img4 and
++ * OSEntitlements interfaces, registered from a
++ * STARTUP(CODESIGNING, STARTUP_RANK_SECOND) callback so both global
++ * interface pointers are valid before trust_cache_runtime_init() runs and
++ * long before machine_lockdown() freezes __DATA_CONST. All tables and
++ * callbacks deliberately live in normal persistent sections (__TEXT_EXEC /
++ * __DATA_CONST), never in startup sections, so the registration data
++ * survives the lockdown read-only transition.
++ *
++ * Everything that would require the missing AppleImage4 cryptographic
++ * verifier honestly fails: load/extractModule return kTCReturnUnsupported,
++ * every non-retired img4 callback returns ENOTSUP or NULL, and every
++ * OSEntitlements query is denied. No panic check in kern_trustcache.c is
++ * weakened by this file.
++ */
++
++#include <stdint.h>
++#include <stddef.h>
++#include <stdbool.h>
++#include <string.h>
++#include <sys/types.h>
++#include <sys/cdefs.h>
++#include <sys/errno.h>
++#include <mach/kern_return.h>
++#include <kern/startup.h>
++#include <libkern/img4/interface.h>
++#include <libkern/amfi/amfi.h>
++
++#if CONFIG_SPTM || PMAP_CS_PPL_MONITOR || PMAP_CS_INCLUDE_CODE_SIGNING
++#error "raphael builtin trust runtime requires non-monitor non-PMAP_CS config"
++#endif
++
++/* Packed TrustCache module layout (TrustCache/RawTypes.h) */
++#define TC_MODULE_HDR_SIZE		((size_t)24)
++#define TC_UUID_OFFSET			((size_t)4)
++#define TC_UUID_SIZE			((size_t)16)
++#define TC_NUMENTRIES_OFFSET		((size_t)20)
++#define TC_ENTRY_HASH_TYPE_OFFSET	((size_t)20)
++#define TC_ENTRY_FLAGS_OFFSET		((size_t)21)
++#define TC_ENTRY_CONSTRAINT_OFFSET	((size_t)22)
++
++#pragma mark TrustCache helpers
++
++static uint32_t
++raphael_tc_read_u32(const uint8_t *bytes)
++{
++	uint32_t value;
++
++	memcpy(&value, bytes, sizeof(value));
++	return value;
++}
++
++static size_t
++raphael_tc_entry_size(uint32_t version)
++{
++	switch (version) {
++	case kTCVersion0:
++		return sizeof(TrustCacheEntry0_t);
++	case kTCVersion1:
++		return sizeof(TrustCacheEntry1_t);
++	case kTCVersion2:
++		return sizeof(TrustCacheEntry2_t);
++	default:
++		return 0;
++	}
++}
++
++static bool
++raphael_tc_entries_fit(size_t dataSize, size_t entrySize, uint32_t numEntries)
++{
++	return numEntries <= (dataSize - TC_MODULE_HDR_SIZE) / entrySize;
++}
++
++static bool
++raphael_tc_entry_matches(const uint8_t *entry, const uint8_t *cdhash)
++{
++	return memcmp(entry, cdhash, kTCEntryHashSize) == 0;
++}
++
++static bool
++raphael_tc_search_chain(TrustCache_t *head, const uint8_t *cdhash,
++    TrustCacheQueryToken_t *queryToken)
++{
++	TrustCache_t *tc;
++
++	for (tc = head; tc != NULL; tc = tc->next) {
++		const uint8_t *bytes;
++		uint32_t version;
++		uint32_t numEntries;
++		size_t entrySize;
++		uint32_t k;
++
++		if (tc->module == NULL || tc->moduleSize < TC_MODULE_HDR_SIZE) {
++			continue;
++		}
++		bytes = (const uint8_t *)(uintptr_t)tc->module;
++		version = raphael_tc_read_u32(bytes);
++		numEntries = raphael_tc_read_u32(bytes + TC_NUMENTRIES_OFFSET);
++		entrySize = raphael_tc_entry_size(version);
++		if (entrySize == 0 ||
++		    !raphael_tc_entries_fit(tc->moduleSize, entrySize, numEntries)) {
++			continue;
++		}
++		for (k = 0; k < numEntries; k++) {
++			const uint8_t *entry = bytes + TC_MODULE_HDR_SIZE +
++			    (size_t)k * entrySize;
++
++			if (raphael_tc_entry_matches(entry, cdhash)) {
++				if (queryToken != NULL) {
++					queryToken->trustCache = tc;
++					queryToken->trustCacheEntry = entry;
++				}
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++static bool
++raphael_tc_chain_has_uuid(TrustCache_t *head, const uint8_t *uuid,
++    const TrustCache_t **found)
++{
++	TrustCache_t *tc;
++
++	for (tc = head; tc != NULL; tc = tc->next) {
++		if (tc->module == NULL || tc->moduleSize < TC_MODULE_HDR_SIZE) {
++			continue;
++		}
++		if (memcmp((const uint8_t *)(uintptr_t)tc->module + TC_UUID_OFFSET,
++		    uuid, TC_UUID_SIZE) == 0) {
++			if (found != NULL) {
++				*found = tc;
++			}
++			return true;
++		}
++	}
++	return false;
++}
++
++#pragma mark TrustCache interface callbacks
++
++static TCReturn_t
++raphael_tc_load_module(TrustCacheRuntime_t *runtime, const TCType_t type,
++    TrustCache_t *trustCache, const uintptr_t dataAddr, const size_t dataSize)
++{
++	TrustCache_t **headSlot;
++	TrustCache_t *head;
++	TrustCache_t *it;
++	const uint8_t *bytes;
++	uint32_t version;
++	uint32_t numEntries;
++	size_t entrySize;
++
++	if (runtime == NULL || trustCache == NULL || dataAddr == 0 ||
++	    dataSize < TC_MODULE_HDR_SIZE) {
++		return buildTCRet(kTCComponentLoadModule, kTCReturnInvalidArguments, 1);
++	}
++
++	switch (type) {
++	case kTCTypeStatic:
++		headSlot = &runtime->staticTCHead;
++		break;
++	case kTCTypeEngineering:
++		if (!runtime->allowEngineeringTC) {
++			return buildTCRet(kTCComponentLoadModule,
++			    kTCReturnNotPermitted, 2);
++		}
++		headSlot = &runtime->engineeringTCHead;
++		break;
++	case kTCTypeLegacy:
++		if (!runtime->allowLegacyTC) {
++			return buildTCRet(kTCComponentLoadModule,
++			    kTCReturnNotPermitted, 2);
++		}
++		if (runtime->mutableRT == NULL) {
++			return buildTCRet(kTCComponentLoadModule,
++			    kTCReturnInvalidArguments, 2);
++		}
++		headSlot = &runtime->mutableRT->loadableTCHead;
++		break;
++	default:
++		return buildTCRet(kTCComponentLoadModule, kTCReturnNotPermitted, 2);
++	}
++
++	bytes = (const uint8_t *)dataAddr;
++	version = raphael_tc_read_u32(bytes);
++	numEntries = raphael_tc_read_u32(bytes + TC_NUMENTRIES_OFFSET);
++	entrySize = raphael_tc_entry_size(version);
++	if (entrySize == 0) {
++		return buildTCRet(kTCComponentLoadModule, kTCReturnInvalidModule, 2);
++	}
++	if (!raphael_tc_entries_fit(dataSize, entrySize, numEntries)) {
++		return buildTCRet(kTCComponentLoadModule, kTCReturnInvalidModule, 3);
++	}
++
++	for (it = *headSlot; it != NULL; it = it->next) {
++		if (it == trustCache) {
++			continue;
++		}
++		if (it->module != NULL &&
++		    memcmp((const uint8_t *)(uintptr_t)it->module + TC_UUID_OFFSET,
++		    bytes + TC_UUID_OFFSET, TC_UUID_SIZE) == 0) {
++			return buildTCRet(kTCComponentLoadModule,
++			    kTCReturnDuplicate, 4);
++		}
++	}
++
++	trustCache->type = type;
++	trustCache->module = (const TrustCacheModuleBase_t *)dataAddr;
++	trustCache->moduleSize = dataSize;
++	head = *headSlot;
++	trustCache->next = head;
++	trustCache->prev = NULL;
++	if (head != NULL) {
++		head->prev = trustCache;
++	}
++	*headSlot = trustCache;
++	return buildTCRet(kTCComponentLoadModule, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_load(TrustCacheRuntime_t *runtime, TCType_t type,
++    TrustCache_t *trustCache, const uintptr_t payloadAddr,
++    const size_t payloadSize, const uintptr_t manifestAddr,
++    const size_t manifestSize)
++{
++	(void)runtime;
++	(void)type;
++	(void)trustCache;
++	(void)payloadAddr;
++	(void)payloadSize;
++	(void)manifestAddr;
++	(void)manifestSize;
++	/* No AppleImage4 verifier exists in this kernel: never fake a pass. */
++	return buildTCRet(kTCComponentLoad, kTCReturnUnsupported, 1);
++}
++
++static TCReturn_t
++raphael_tc_query(const TrustCacheRuntime_t *runtime, TCQueryType_t queryType,
++    const uint8_t CDHash[kTCEntryHashSize], TrustCacheQueryToken_t *queryToken)
++{
++	bool found = false;
++
++	if (runtime == NULL || CDHash == NULL || queryType >= kTCQueryTypeTotal) {
++		return buildTCRet(kTCComponentQuery, kTCReturnInvalidArguments, 1);
++	}
++
++	if (queryType == kTCQueryTypeAll || queryType == kTCQueryTypeStatic) {
++		found = raphael_tc_search_chain(runtime->staticTCHead, CDHash,
++		    queryToken);
++		if (!found) {
++			found = raphael_tc_search_chain(runtime->engineeringTCHead,
++			    CDHash, queryToken);
++		}
++	}
++	if (!found && (queryType == kTCQueryTypeAll ||
++	    queryType == kTCQueryTypeLoadable)) {
++		if (runtime->mutableRT != NULL) {
++			found = raphael_tc_search_chain(
++			    runtime->mutableRT->loadableTCHead, CDHash, queryToken);
++		}
++	}
++	if (!found) {
++		return buildTCRet(kTCComponentQuery, kTCReturnNotFound, 2);
++	}
++	return buildTCRet(kTCComponentQuery, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_get_capabilities(const TrustCache_t *trustCache,
++    TCCapabilities_t *capabilities)
++{
++	const uint8_t *bytes;
++	uint32_t version;
++
++	if (trustCache == NULL || trustCache->module == NULL ||
++	    capabilities == NULL || trustCache->moduleSize < TC_MODULE_HDR_SIZE) {
++		return buildTCRet(kTCComponentModuleCapabilities,
++		    kTCReturnInvalidArguments, 1);
++	}
++	bytes = (const uint8_t *)(uintptr_t)trustCache->module;
++	version = raphael_tc_read_u32(bytes);
++	switch (version) {
++	case kTCVersion0:
++		*capabilities = (TCCapabilities_t)kTCCapabilityNone;
++		break;
++	case kTCVersion1:
++		*capabilities = (TCCapabilities_t)
++		    (kTCCapabilityHashType | kTCCapabilityFlags);
++		break;
++	case kTCVersion2:
++		*capabilities = (TCCapabilities_t)
++		    (kTCCapabilityHashType | kTCCapabilityFlags |
++		    kTCCapabilityConstraintsCategory);
++		break;
++	default:
++		return buildTCRet(kTCComponentModuleCapabilities,
++		    kTCReturnInvalidModule, 2);
++	}
++	return buildTCRet(kTCComponentModuleCapabilities, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_query_get_tc_type(const TrustCacheQueryToken_t *queryToken,
++    TCType_t *typeRet)
++{
++	if (queryToken == NULL || queryToken->trustCache == NULL ||
++	    typeRet == NULL) {
++		return buildTCRet(kTCComponentQueryTCType,
++		    kTCReturnInvalidArguments, 1);
++	}
++	*typeRet = queryToken->trustCache->type;
++	return buildTCRet(kTCComponentQueryTCType, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_query_get_capabilities(const TrustCacheQueryToken_t *queryToken,
++    TCCapabilities_t *capabilities)
++{
++	if (queryToken == NULL || queryToken->trustCache == NULL ||
++	    capabilities == NULL) {
++		return buildTCRet(kTCComponentModuleCapabilities,
++		    kTCReturnInvalidArguments, 1);
++	}
++	return raphael_tc_get_capabilities(queryToken->trustCache, capabilities);
++}
++
++static TCReturn_t
++raphael_tc_query_get_hash_type(const TrustCacheQueryToken_t *queryToken,
++    uint8_t *hashTypeRet)
++{
++	uint32_t version;
++
++	if (queryToken == NULL || queryToken->trustCache == NULL ||
++	    queryToken->trustCacheEntry == NULL || hashTypeRet == NULL ||
++	    queryToken->trustCache->module == NULL ||
++	    queryToken->trustCache->moduleSize < TC_MODULE_HDR_SIZE) {
++		return buildTCRet(kTCComponentQueryHashType,
++		    kTCReturnInvalidArguments, 1);
++	}
++	version = raphael_tc_read_u32(
++	    (const uint8_t *)(uintptr_t)queryToken->trustCache->module);
++	if (version < (uint32_t)kTCVersion1) {
++		return buildTCRet(kTCComponentQueryHashType,
++		    kTCReturnUnsupported, 1);
++	}
++	*hashTypeRet =
++	    ((const uint8_t *)queryToken->trustCacheEntry)[TC_ENTRY_HASH_TYPE_OFFSET];
++	return buildTCRet(kTCComponentQueryHashType, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_query_get_flags(const TrustCacheQueryToken_t *queryToken,
++    uint64_t *flagsRet)
++{
++	const uint8_t *entry;
++	uint32_t version;
++
++	if (queryToken == NULL || queryToken->trustCache == NULL ||
++	    queryToken->trustCacheEntry == NULL || flagsRet == NULL ||
++	    queryToken->trustCache->module == NULL ||
++	    queryToken->trustCache->moduleSize < TC_MODULE_HDR_SIZE) {
++		return buildTCRet(kTCComponentQueryFlags,
++		    kTCReturnInvalidArguments, 1);
++	}
++	version = raphael_tc_read_u32(
++	    (const uint8_t *)(uintptr_t)queryToken->trustCache->module);
++	if (version < (uint32_t)kTCVersion1) {
++		return buildTCRet(kTCComponentQueryFlags, kTCReturnUnsupported, 1);
++	}
++	entry = (const uint8_t *)queryToken->trustCacheEntry;
++	*flagsRet = (uint64_t)entry[TC_ENTRY_FLAGS_OFFSET];
++	return buildTCRet(kTCComponentQueryFlags, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_query_get_constraint_category(const TrustCacheQueryToken_t *queryToken,
++    uint8_t *constraintCategoryRet)
++{
++	uint32_t version;
++
++	if (queryToken == NULL || queryToken->trustCache == NULL ||
++	    queryToken->trustCacheEntry == NULL ||
++	    constraintCategoryRet == NULL ||
++	    queryToken->trustCache->module == NULL ||
++	    queryToken->trustCache->moduleSize < TC_MODULE_HDR_SIZE) {
++		return buildTCRet(kTCComponentQueryConstraintCategory,
++		    kTCReturnInvalidArguments, 1);
++	}
++	version = raphael_tc_read_u32(
++	    (const uint8_t *)(uintptr_t)queryToken->trustCache->module);
++	if (version != (uint32_t)kTCVersion2) {
++		return buildTCRet(kTCComponentQueryConstraintCategory,
++		    kTCReturnUnsupported, 1);
++	}
++	*constraintCategoryRet = ((const uint8_t *)
++	    queryToken->trustCacheEntry)[TC_ENTRY_CONSTRAINT_OFFSET];
++	return buildTCRet(kTCComponentQueryConstraintCategory,
++	    kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_construct_invalid(TrustCache_t *trustCache, const uint8_t *moduleAddr,
++    size_t moduleSize)
++{
++	uint32_t version;
++	uint32_t numEntries;
++	size_t entrySize;
++
++	if (trustCache == NULL || moduleAddr == NULL ||
++	    moduleSize < TC_MODULE_HDR_SIZE) {
++		return buildTCRet(kTCComponentConstructInvalid,
++		    kTCReturnInvalidArguments, 1);
++	}
++	version = raphael_tc_read_u32(moduleAddr);
++	numEntries = raphael_tc_read_u32(moduleAddr + TC_NUMENTRIES_OFFSET);
++	entrySize = raphael_tc_entry_size(version);
++	if (entrySize == 0 ||
++	    !raphael_tc_entries_fit(moduleSize, entrySize, numEntries)) {
++		return buildTCRet(kTCComponentConstructInvalid,
++		    kTCReturnInvalidModule, 2);
++	}
++	/* Invalid caches are never linked into any runtime list. */
++	trustCache->type = (TCType_t)kTCTypeInvalid;
++	trustCache->module = (const TrustCacheModuleBase_t *)moduleAddr;
++	trustCache->moduleSize = moduleSize;
++	trustCache->next = NULL;
++	trustCache->prev = NULL;
++	return buildTCRet(kTCComponentConstructInvalid, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_check_runtime_for_uuid(const TrustCacheRuntime_t *runtime,
++    const uint8_t checkUUID[kUUIDSize], const TrustCache_t **trustCacheRet)
++{
++	bool found = false;
++
++	if (runtime == NULL || checkUUID == NULL) {
++		return buildTCRet(kTCComponentCheckRuntimeForUUID,
++		    kTCReturnInvalidArguments, 1);
++	}
++	found = raphael_tc_chain_has_uuid(runtime->staticTCHead, checkUUID,
++	    trustCacheRet);
++	if (!found) {
++		found = raphael_tc_chain_has_uuid(runtime->engineeringTCHead,
++		    checkUUID, trustCacheRet);
++	}
++	if (!found && runtime->mutableRT != NULL) {
++		found = raphael_tc_chain_has_uuid(
++		    runtime->mutableRT->loadableTCHead, checkUUID, trustCacheRet);
++	}
++	if (!found) {
++		return buildTCRet(kTCComponentCheckRuntimeForUUID,
++		    kTCReturnNotFound, 2);
++	}
++	return buildTCRet(kTCComponentCheckRuntimeForUUID, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_extract_module(TrustCache_t *trustCache, const uint8_t *dataAddr,
++    size_t dataSize)
++{
++	(void)trustCache;
++	(void)dataAddr;
++	(void)dataSize;
++	/* No img4 DER extractor exists in this kernel: never fake a module. */
++	return buildTCRet(kTCComponentExtractModule, kTCReturnUnsupported, 1);
++}
++
++static TCReturn_t
++raphael_tc_get_module(const TrustCache_t *trustCache,
++    const uint8_t **moduleAddrRet, size_t *moduleSizeRet)
++{
++	if (trustCache == NULL || trustCache->module == NULL ||
++	    moduleAddrRet == NULL || moduleSizeRet == NULL) {
++		return buildTCRet(kTCComponentGetModule,
++		    kTCReturnInvalidArguments, 1);
++	}
++	*moduleAddrRet = (const uint8_t *)(uintptr_t)trustCache->module;
++	*moduleSizeRet = trustCache->moduleSize;
++	return buildTCRet(kTCComponentGetModule, kTCReturnSuccess, 0);
++}
++
++static TCReturn_t
++raphael_tc_get_uuid(const TrustCache_t *trustCache,
++    uint8_t returnUUID[kUUIDSize])
++{
++	if (trustCache == NULL || trustCache->module == NULL ||
++	    returnUUID == NULL || trustCache->moduleSize < TC_MODULE_HDR_SIZE) {
++		return buildTCRet(kTCComponentGetUUID,
++		    kTCReturnInvalidArguments, 1);
++	}
++	memcpy(returnUUID, (const uint8_t *)(uintptr_t)trustCache->module +
++	    TC_UUID_OFFSET, TC_UUID_SIZE);
++	return buildTCRet(kTCComponentGetUUID, kTCReturnSuccess, 0);
++}
++
++#pragma mark OSEntitlements callbacks
++
++static kern_return_t
++raphael_ose_entitlement_denied(void)
++{
++	return KERN_DENIED;
++}
++
++static void
++raphael_ose_invalidate(void *osentitlements)
++{
++	(void)osentitlements;
++}
++
++static void *
++raphael_ose_asdict(void *osentitlements)
++{
++	(void)osentitlements;
++	return NULL;
++}
++
++static CEError_t
++raphael_ose_query(void *osentitlements, uint8_t cdhash[CS_CDHASH_LEN],
++    CEQuery_t query, size_t queryLength)
++{
++	(void)osentitlements;
++	(void)cdhash;
++	(void)query;
++	(void)queryLength;
++	return NULL;
++}
++
++static bool
++raphael_ose_get_transmuted(void *osentitlements, const CS_GenericBlob **blob)
++{
++	(void)osentitlements;
++	(void)blob;
++	return false;
++}
++
++static bool
++raphael_ose_get_xml(void *osentitlements, CS_GenericBlob **blob)
++{
++	(void)osentitlements;
++	(void)blob;
++	return false;
++}
++
++static bool
++raphael_ose_get_legacy_profile_exemptions(const uint8_t **profile,
++    size_t *profileLength)
++{
++	(void)profile;
++	(void)profileLength;
++	return false;
++}
++
++static bool
++raphael_ose_get_udid(const uint8_t **udid, size_t *udidLength)
++{
++	(void)udid;
++	(void)udidLength;
++	return false;
++}
++
++static void *
++raphael_ose_query_context_to_object(CEQueryContext_t ctx)
++{
++	(void)ctx;
++	return NULL;
++}
++
++static kern_return_t
++raphael_ose_adjust_context_with_monitor(void *os_entitlements,
++    const CEQueryContext_t ce_ctx, const void *monitor_sig_obj,
++    const char *identity, const uint32_t code_signing_flags)
++{
++	(void)os_entitlements;
++	(void)ce_ctx;
++	(void)monitor_sig_obj;
++	(void)identity;
++	(void)code_signing_flags;
++	return raphael_ose_entitlement_denied();
++}
++
++static kern_return_t
++raphael_ose_adjust_context_without_monitor(void *os_entitlements,
++    struct cs_blob *code_signing_blob)
++{
++	(void)os_entitlements;
++	(void)code_signing_blob;
++	return raphael_ose_entitlement_denied();
++}
++
++static kern_return_t
++raphael_ose_query_entitlement_boolean(const void *os_entitlements,
++    const char *entitlement_name)
++{
++	(void)os_entitlements;
++	(void)entitlement_name;
++	return raphael_ose_entitlement_denied();
++}
++
++static kern_return_t
++raphael_ose_query_entitlement_boolean_proc(const proc_t proc,
++    const char *entitlement_name)
++{
++	(void)proc;
++	(void)entitlement_name;
++	return raphael_ose_entitlement_denied();
++}
++
++static kern_return_t
++raphael_ose_query_entitlement_string(const void *os_entitlements,
++    const char *entitlement_name, const char *entitlement_value)
++{
++	(void)os_entitlements;
++	(void)entitlement_name;
++	(void)entitlement_value;
++	return raphael_ose_entitlement_denied();
++}
++
++static kern_return_t
++raphael_ose_query_entitlement_string_proc(const proc_t proc,
++    const char *entitlement_name, const char *entitlement_value)
++{
++	(void)proc;
++	(void)entitlement_name;
++	(void)entitlement_value;
++	return raphael_ose_entitlement_denied();
++}
++
++static kern_return_t
++raphael_ose_copy_entitlement_object(const void *os_entitlements,
++    const char *entitlement_name, void **entitlement_object)
++{
++	(void)os_entitlements;
++	(void)entitlement_name;
++	if (entitlement_object != NULL) {
++		*entitlement_object = NULL;
++	}
++	return KERN_NOT_FOUND;
++}
++
++static kern_return_t
++raphael_ose_copy_entitlement_object_proc(const proc_t proc,
++    const char *entitlement_name, void **entitlement_object)
++{
++	(void)proc;
++	(void)entitlement_name;
++	if (entitlement_object != NULL) {
++		*entitlement_object = NULL;
++	}
++	return KERN_NOT_FOUND;
++}
++
++#pragma mark img4 runtime callbacks
++
++static errno_t
++raphael_i4rt_execute_object(const img4_runtime_t *rt,
++    const img4_runtime_object_spec_t *obj_spec, const img4_buff_t *payload,
++    const img4_buff_t *manifest)
++{
++	(void)rt;
++	(void)obj_spec;
++	(void)payload;
++	(void)manifest;
++	return ENOTSUP;
++}
++
++static errno_t
++raphael_i4rt_copy_object(const img4_runtime_t *rt,
++    const img4_runtime_object_spec_t *obj_spec, img4_buff_t *payload,
++    size_t *payload_len)
++{
++	(void)rt;
++	(void)obj_spec;
++	(void)payload;
++	(void)payload_len;
++	return ENOTSUP;
++}
++
++static void
++raphael_i4rt_set_nonce(const img4_runtime_t *rt,
++    img4_nonce_domain_index_t ndi, const img4_nonce_t *n)
++{
++	(void)rt;
++	(void)ndi;
++	(void)n;
++}
++
++static void
++raphael_i4rt_roll_nonce(const img4_runtime_t *rt,
++    img4_nonce_domain_index_t ndi)
++{
++	(void)rt;
++	(void)ndi;
++}
++
++static errno_t
++raphael_i4rt_copy_nonce(const img4_runtime_t *rt,
++    img4_nonce_domain_index_t ndi, img4_nonce_t *n)
++{
++	(void)rt;
++	(void)ndi;
++	(void)n;
++	return ENOTSUP;
++}
++
++static const img4_runtime_t raphael_img4_runtime = {
++	.i4rt_version = IMG4_RUNTIME_STRUCT_VERSION,
++	.i4rt_name = "raphael-builtin-no-image4-verify",
++	.i4rt_init = NULL,
++	.i4rt_alloc = NULL,
++	.i4rt_dealloc = NULL,
++	.i4rt_log = NULL,
++	.i4rt_log_handle = NULL,
++	.i4rt_get_identifier_bool = NULL,
++	.i4rt_get_identifier_uint32 = NULL,
++	.i4rt_get_identifier_uint64 = NULL,
++	.i4rt_get_identifier_digest = NULL,
++	.i4rt_context = NULL,
++	.i4rt_get_identifier_cstr = NULL,
++	.i4rt_execute_object = raphael_i4rt_execute_object,
++	.i4rt_copy_object = raphael_i4rt_copy_object,
++	.i4rt_alloc_type = NULL,
++	.i4rt_dealloc_type = NULL,
++	.i4rt_set_nonce = raphael_i4rt_set_nonce,
++	.i4rt_roll_nonce = raphael_i4rt_roll_nonce,
++	.i4rt_copy_nonce = raphael_i4rt_copy_nonce,
++};
++
++#pragma mark img4 interface callbacks
++
++static errno_t
++raphael_i4if_nonce_domain_copy_nonce(const img4_nonce_domain_t *nd,
++    img4_nonce_t *n)
++{
++	(void)nd;
++	(void)n;
++	return ENOTSUP;
++}
++
++static errno_t
++raphael_i4if_nonce_domain_roll_nonce(const img4_nonce_domain_t *nd)
++{
++	(void)nd;
++	return ENOTSUP;
++}
++
++static img4_chip_t *
++raphael_i4if_chip_init_from_buff(void *buff, size_t len)
++{
++	(void)buff;
++	(void)len;
++	return NULL;
++}
++
++static const img4_chip_t *
++raphael_i4if_chip_select_none(void)
++{
++	return NULL;
++}
++
++static errno_t
++raphael_i4if_chip_instantiate(const img4_chip_t *chip,
++    img4_chip_instance_t *chip_instance)
++{
++	(void)chip;
++	(void)chip_instance;
++	return ENOTSUP;
++}
++
++static const img4_chip_t *
++raphael_i4if_chip_custom(const img4_chip_instance_t *chip_instance,
++    img4_chip_t *chip)
++{
++	(void)chip_instance;
++	(void)chip;
++	return NULL;
++}
++
++static img4_firmware_t
++raphael_i4if_firmware_new(const img4_runtime_t *rt,
++    const img4_firmware_execution_context_t *exec, img4_4cc_t _4cc,
++    img4_buff_t *buff, img4_firmware_flags_t flags)
++{
++	(void)rt;
++	(void)exec;
++	(void)_4cc;
++	(void)buff;
++	(void)flags;
++	return NULL;
++}
++
++static img4_firmware_t
++raphael_i4if_firmware_new_from_vnode_4xnu(const img4_runtime_t *rt,
++    const img4_firmware_execution_context_t *exec, img4_4cc_t _4cc,
++    vnode_t vn, img4_firmware_flags_t flags)
++{
++	(void)rt;
++	(void)exec;
++	(void)_4cc;
++	(void)vn;
++	(void)flags;
++	return NULL;
++}
++
++static img4_firmware_t
++raphael_i4if_firmware_init_from_buff(void *buff, size_t len)
++{
++	(void)buff;
++	(void)len;
++	return NULL;
++}
++
++static void
++raphael_i4if_firmware_init(img4_firmware_t fw, const img4_runtime_t *rt,
++    const img4_firmware_execution_context_t *exec, img4_4cc_t _4cc,
++    img4_buff_t *buff, img4_firmware_flags_t flags)
++{
++	(void)fw;
++	(void)rt;
++	(void)exec;
++	(void)_4cc;
++	(void)buff;
++	(void)flags;
++}
++
++static void
++raphael_i4if_firmware_attach_manifest(img4_firmware_t fw, img4_buff_t *buff)
++{
++	(void)fw;
++	(void)buff;
++}
++
++static void
++raphael_i4if_firmware_execute(img4_firmware_t fw, const img4_chip_t *chip,
++    const img4_nonce_t *nonce)
++{
++	(void)fw;
++	(void)chip;
++	(void)nonce;
++}
++
++static void
++raphael_i4if_firmware_destroy(img4_firmware_t *fw)
++{
++	if (fw != NULL) {
++		*fw = NULL;
++	}
++}
++
++static const img4_buff_t *
++raphael_i4if_image_get_bytes(img4_image_t image)
++{
++	(void)image;
++	return NULL;
++}
++
++static const bool *
++raphael_i4if_image_get_property_bool(img4_image_t image, img4_4cc_t _4cc,
++    bool *storage)
++{
++	(void)image;
++	(void)_4cc;
++	(void)storage;
++	return NULL;
++}
++
++static const uint32_t *
++raphael_i4if_image_get_property_uint32(img4_image_t image, img4_4cc_t _4cc,
++    uint32_t *storage)
++{
++	(void)image;
++	(void)_4cc;
++	(void)storage;
++	return NULL;
++}
++
++static const uint64_t *
++raphael_i4if_image_get_property_uint64(img4_image_t image, img4_4cc_t _4cc,
++    uint64_t *storage)
++{
++	(void)image;
++	(void)_4cc;
++	(void)storage;
++	return NULL;
++}
++
++static const img4_buff_t *
++raphael_i4if_image_get_property_data(img4_image_t image, img4_4cc_t _4cc,
++    img4_buff_t *storage)
++{
++	(void)image;
++	(void)_4cc;
++	(void)storage;
++	return NULL;
++}
++
++static void
++raphael_i4if_buff_dealloc(img4_buff_t *buff)
++{
++	if (buff != NULL) {
++		buff->i4b_bytes = NULL;
++		buff->i4b_len = 0;
++	}
++}
++
++static errno_t
++raphael_i4if_firmware_evaluate(img4_firmware_t fw, const img4_chip_t *chip,
++    const img4_nonce_t *nonce)
++{
++	(void)fw;
++	(void)chip;
++	(void)nonce;
++	return ENOTSUP;
++}
++
++static const img4_chip_t *
++raphael_i4if_firmware_select_chip(const img4_firmware_t fw,
++    const img4_chip_select_array_t acceptable_chips,
++    size_t acceptable_chips_cnt)
++{
++	(void)fw;
++	(void)acceptable_chips;
++	(void)acceptable_chips_cnt;
++	return NULL;
++}
++
++static const img4_runtime_object_spec_t *
++raphael_i4if_runtime_find_object_spec(img4_4cc_t _4cc)
++{
++	(void)_4cc;
++	return NULL;
++}
++
++static errno_t
++raphael_i4if_runtime_execute_object(const img4_runtime_t *rt,
++    const img4_runtime_object_spec_t *obj_spec, const img4_buff_t *payload,
++    const img4_buff_t *manifest)
++{
++	(void)rt;
++	(void)obj_spec;
++	(void)payload;
++	(void)manifest;
++	return ENOTSUP;
++}
++
++static errno_t
++raphael_i4if_runtime_copy_object(const img4_runtime_t *rt,
++    const img4_runtime_object_spec_t *obj_spec, img4_buff_t *payload,
++    size_t *payload_len)
++{
++	(void)rt;
++	(void)obj_spec;
++	(void)payload;
++	(void)payload_len;
++	return ENOTSUP;
++}
++
++static errno_t
++raphael_i4if_nonce_domain_preroll_nonce(const img4_nonce_domain_t *nd,
++    img4_nonce_t *n)
++{
++	(void)nd;
++	(void)n;
++	return ENOTSUP;
++}
++
++static const img4_buff_t *
++raphael_i4if_get_manifest(const void *buff, size_t len,
++    img4_buff_t *buff_storage)
++{
++	(void)buff;
++	(void)len;
++	(void)buff_storage;
++	return NULL;
++}
++
++static const img4_buff_t *
++raphael_i4if_get_payload(const void *buff, size_t len,
++    img4_buff_t *buff_storage)
++{
++	(void)buff;
++	(void)len;
++	(void)buff_storage;
++	return NULL;
++}
++
++static const img4_chip_t *
++raphael_i4if_chip_get_cryptex1_boot(const img4_chip_t *chip)
++{
++	(void)chip;
++	return NULL;
++}
++
++static const img4_nonce_domain_t *
++raphael_i4if_nonce_domain_get_from_handle(uint32_t handle)
++{
++	(void)handle;
++	return NULL;
++}
++
++static errno_t
++raphael_i4if_nonce_domain_peek_nonce(const img4_nonce_domain_t *nd,
++    img4_nonce_t *n)
++{
++	(void)nd;
++	(void)n;
++	return ENOTSUP;
++}
++
++#pragma mark interface tables
++
++static const img4_interface_t raphael_img4_interface = {
++	.i4if_version = IMG4_INTERFACE_VERSION,
++	.i4if_init = NULL,
++	.i4if_set_nonce = NULL,
++	.i4if_get_trusted_payload = NULL,
++	.i4if_get_trusted_external_payload = NULL,
++	.i4if_destroy = NULL,
++	.i4if_payload_init = NULL,
++	.i4if_payload_destroy = NULL,
++	.i4if_environment_platform = NULL,
++	.i4if_environment_reserved = NULL,
++	.i4if_environment_trust_cache = NULL,
++	.i4if_v1 = {
++		.set_nonce_domain = NULL,
++		.nonce_domain_copy_nonce = raphael_i4if_nonce_domain_copy_nonce,
++		.nonce_domain_roll_nonce = raphael_i4if_nonce_domain_roll_nonce,
++		.nonce_domain_trust_cache = NULL,
++	},
++	.i4if_v2 = {
++		.payload_init_with_vnode_4xnu = NULL,
++	},
++	.i4if_v3 = {
++		.nonce_domain_pdi = NULL,
++		.nonce_domain_cryptex = NULL,
++	},
++	.i4if_v4 = {
++		.environment_init_identity = NULL,
++	},
++	.i4if_v5 = {
++		.environment_t2 = NULL,
++		.environment_init_from_identity = NULL,
++		.identity_init_from_environment = NULL,
++	},
++	.i4if_v6 = {
++		.environment_x86 = NULL,
++	},
++	.i4if_v7 = {
++		.chip_ap_sha1 = NULL,
++		.chip_ap_sha2_384 = NULL,
++		.chip_ap_hybrid = NULL,
++		.chip_ap_reduced = NULL,
++		.chip_ap_software_ff00 = NULL,
++		.chip_ap_software_ff01 = NULL,
++		.chip_x86 = NULL,
++		.chip_x86_software_8012 = NULL,
++		.chip_init_from_buff = raphael_i4if_chip_init_from_buff,
++		.chip_select_personalized_ap = raphael_i4if_chip_select_none,
++		.chip_select_effective_ap = raphael_i4if_chip_select_none,
++		.chip_instantiate = raphael_i4if_chip_instantiate,
++		.chip_custom = raphael_i4if_chip_custom,
++		.firmware_new = raphael_i4if_firmware_new,
++		.firmware_new_from_vnode_4xnu =
++		    raphael_i4if_firmware_new_from_vnode_4xnu,
++		.firmware_init_from_buff = raphael_i4if_firmware_init_from_buff,
++		.firmware_init = raphael_i4if_firmware_init,
++		.firmware_attach_manifest = raphael_i4if_firmware_attach_manifest,
++		.firmware_execute = raphael_i4if_firmware_execute,
++		.firmware_destroy = raphael_i4if_firmware_destroy,
++		.image_get_bytes = raphael_i4if_image_get_bytes,
++		.image_get_property_bool = raphael_i4if_image_get_property_bool,
++		.image_get_property_uint32 =
++		    raphael_i4if_image_get_property_uint32,
++		.image_get_property_uint64 =
++		    raphael_i4if_image_get_property_uint64,
++		.image_get_property_data = raphael_i4if_image_get_property_data,
++		.firmware_spec = NULL,
++		.chip_spec = NULL,
++		.runtime_default = &raphael_img4_runtime,
++		.runtime_pmap_cs = &raphael_img4_runtime,
++		.buff_dealloc = raphael_i4if_buff_dealloc,
++	},
++	.i4if_v8 = {
++		.chip_ap_permissive = NULL,
++		.chip_ap_hybrid_medium = NULL,
++		.chip_ap_hybrid_relaxed = NULL,
++	},
++	.i4if_v9 = {
++		.firmware_evaluate = raphael_i4if_firmware_evaluate,
++	},
++	.i4if_v10 = {
++		.firmware_select_chip = raphael_i4if_firmware_select_chip,
++	},
++	.i4if_v11 = {
++		.chip_ap_datacenter_development = NULL,
++		.chip_ap_intransigent = NULL,
++		.chip_ap_category = NULL,
++		.chip_ap_ddi = NULL,
++		.chip_ap_developer_disk_image = NULL,
++		.chip_ap_software_ff06 = NULL,
++		.chip_ap_supplemental = NULL,
++		.runtime_object_spec_supplemental_root = NULL,
++		.runtime_find_object_spec = raphael_i4if_runtime_find_object_spec,
++		.runtime_execute_object = raphael_i4if_runtime_execute_object,
++		.runtime_copy_object = raphael_i4if_runtime_copy_object,
++	},
++	.i4if_v12 = {
++		.nonce_domain_ddi = NULL,
++		.nonce_domain_ephemeral_cryptex = NULL,
++		.chip_ap_category_ff02 = NULL,
++		.chip_ap_category_ff03 = NULL,
++		.chip_ap_category_ff04_f0 = NULL,
++		.chip_ap_category_ff04_f1 = NULL,
++		.chip_ap_category_ff04_f2 = NULL,
++		.chip_ap_category_ff04_f3 = NULL,
++		.chip_select_categorized_ap = raphael_i4if_chip_select_none,
++	},
++	.i4if_v13 = {
++		.chip_ap_vma2 = NULL,
++		.chip_ap_vma2_clone = NULL,
++		.pmap_data_spec = NULL,
++	},
++	.i4if_v14 = {
++		.nonce_domain_preroll_nonce =
++		    raphael_i4if_nonce_domain_preroll_nonce,
++	},
++	.i4if_v15 = {
++		.get_manifest = raphael_i4if_get_manifest,
++		.get_payload = raphael_i4if_get_payload,
++	},
++	.i4if_v16 = {
++		.chip_select_personalized_sep = raphael_i4if_chip_select_none,
++		.nonce_domain_cryptex1_boot = NULL,
++		.nonce_domain_cryptex1_asset = NULL,
++	},
++	.i4if_v17 = {
++		.chip_select_cryptex1_boot = raphael_i4if_chip_select_none,
++		.chip_select_cryptex1_preboot = raphael_i4if_chip_select_none,
++		.chip_cryptex1_boot = NULL,
++		.chip_cryptex1_boot_reduced = NULL,
++		.chip_cryptex1_boot_x86 = NULL,
++		.chip_cryptex1_boot_vma2 = NULL,
++		.chip_cryptex1_preboot = NULL,
++		.chip_cryptex1_preboot_reduced = NULL,
++		.chip_cryptex1_preboot_x86 = NULL,
++		.chip_cryptex1_preboot_vma2 = NULL,
++		.chip_cryptex1_asset = NULL,
++	},
++	.i4if_v18 = {
++		.nonce_domain_cryptex1_snuf_stub = NULL,
++		.chip_cryptex1_asset_x86 = NULL,
++		.chip_cryptex1_boot_proposal = NULL,
++		.chip_cryptex1_boot_reduced_proposal = NULL,
++		.chip_cryptex1_boot_vma2_proposal = NULL,
++		.chip_cryptex1_boot_vma2_clone_proposal = NULL,
++		.chip_get_cryptex1_boot = raphael_i4if_chip_get_cryptex1_boot,
++		.chip_get_cryptex1_boot_proposal =
++		    raphael_i4if_chip_get_cryptex1_boot,
++		.image_get_entitlement_bool =
++		    raphael_i4if_image_get_property_bool,
++		.image_get_entitlement_uint32 =
++		    raphael_i4if_image_get_property_uint32,
++		.image_get_entitlement_uint64 =
++		    raphael_i4if_image_get_property_uint64,
++		.image_get_entitlement_data =
++		    raphael_i4if_image_get_property_data,
++		.runtime_object_spec_local_policy = NULL,
++		.chip_ap_local_blessed = NULL,
++	},
++	.i4if_v19 = {
++		.nonce_domain_peek_nonce = raphael_i4if_nonce_domain_peek_nonce,
++		.chip_cryptex1_boot_relaxed_x86 = NULL,
++		.chip_cryptex1_preboot_relaxed_x86 = NULL,
++		.chip_cryptex1_boot_static_x86 = NULL,
++		.chip_cryptex1_preboot_static_x86 = NULL,
++	},
++	.i4if_v20 = {
++		.nonce_domain_get_from_handle =
++		    raphael_i4if_nonce_domain_get_from_handle,
++		.chip_cryptex1_generic = NULL,
++		.chip_cryptex1_generic_supplemental = NULL,
++		.chip_cryptex1_generic_x86 = NULL,
++	},
++};
++
++static const amfi_t raphael_amfi_interface = {
++	.OSEntitlements_invalidate = raphael_ose_invalidate,
++	.OSEntitlements_asdict = raphael_ose_asdict,
++	.OSEntitlements_query = raphael_ose_query,
++	.OSEntitlements_get_transmuted = raphael_ose_get_transmuted,
++	.OSEntitlements_get_xml = raphael_ose_get_xml,
++	.CoreEntitlements = { 0 },
++	.get_legacy_profile_exemptions = raphael_ose_get_legacy_profile_exemptions,
++	.get_udid = raphael_ose_get_udid,
++	.query_context_to_object = raphael_ose_query_context_to_object,
++	.TrustCache = {
++		.version = TRUST_CACHE_INTERFACE_VERSION,
++		.loadModule = raphael_tc_load_module,
++		.load = raphael_tc_load,
++		.query = raphael_tc_query,
++		.getCapabilities = raphael_tc_get_capabilities,
++		.queryGetTCType = raphael_tc_query_get_tc_type,
++		.queryGetCapabilities = raphael_tc_query_get_capabilities,
++		.queryGetHashType = raphael_tc_query_get_hash_type,
++		.queryGetFlags = raphael_tc_query_get_flags,
++		.queryGetConstraintCategory =
++		    raphael_tc_query_get_constraint_category,
++		.constructInvalid = raphael_tc_construct_invalid,
++		.checkRuntimeForUUID = raphael_tc_check_runtime_for_uuid,
++		.extractModule = raphael_tc_extract_module,
++		.getModule = raphael_tc_get_module,
++		.getUUID = raphael_tc_get_uuid,
++	},
++	.OSEntitlements = {
++		.version = OSENTITLEMENTS_INTERFACE_VERSION,
++		.adjustContextWithMonitor =
++		    raphael_ose_adjust_context_with_monitor,
++		.adjustContextWithoutMonitor =
++		    raphael_ose_adjust_context_without_monitor,
++		.queryEntitlementBoolean =
++		    raphael_ose_query_entitlement_boolean,
++		.queryEntitlementBooleanWithProc =
++		    raphael_ose_query_entitlement_boolean_proc,
++		.queryEntitlementString =
++		    raphael_ose_query_entitlement_string,
++		.queryEntitlementStringWithProc =
++		    raphael_ose_query_entitlement_string_proc,
++		.copyEntitlementAsOSObject =
++		    raphael_ose_copy_entitlement_object,
++		.copyEntitlementAsOSObjectWithProc =
++		    raphael_ose_copy_entitlement_object_proc,
++	},
++};
++
++static void
++raphael_trust_if_register_startup(void)
++{
++	img4_interface_register(&raphael_img4_interface);
++	amfi_interface_register(&raphael_amfi_interface);
++}
++
++STARTUP(CODESIGNING, STARTUP_RANK_SECOND, raphael_trust_if_register_startup);
+diff --git a/libkern/conf/files b/libkern/conf/files
+index 23f37ea6a748b8eeffeab55bbb9f07e9b1641211..95e7f8aa1f23fbf2f2c4e87ef1dc1e7406ae8505 100644
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -111,6 +111,7 @@ libkern/img4/interface.c 		standard
+ libkern/image4/dlxk.c 		standard
+ 
+ libkern/amfi/amfi.c 		standard
++libkern/amfi/raphael_trust_runtime.c		standard
+ 
+ libkern/stack_protector.c       standard
+ libkern/ptrauth_utils.c         standard
