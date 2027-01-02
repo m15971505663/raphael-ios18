@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zengfan <zengfan@local>
+Date: Sat, 2 Jan 2027 19:52:18 +0800
+Subject: [PATCH] core: builtin platform expert personality
+
+Port of main commit 3665de9bd714b29d369f241a05d7f7ced252ff4d
+(iokit: add builtin platform expert personality) onto the
+overnight-m1-guard series as core/0015.
+
+Motivation: register RaphaelBuiltinPlatformExpert with an
+IOService personality so gIOKernelConfigTables matches main
+behavior; guard keeps its core/0014 bsd_init stage probes.
+
+Verification: git apply --check clean; RaphaelPlatformExpert.cpp
+sha256 f1293e44f7e80b8b9551622fe7d495d34c9816b1db2d2b539138b19a8f573bb6
+matches the patch reconstruction; xnu-tree sync of the updated
+series reproduces an identical tree hash; xnu-tree verify diff set
+equals the pre-port baseline.
+
+Untested: on-device L5 boot (delivered separately by the lead).
+
+diff --git a/iokit/Kernel/RaphaelPlatformExpert.cpp b/iokit/Kernel/RaphaelPlatformExpert.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..acbb4985a0464f15ca16af80a52c26f97e40811a
+--- /dev/null
++++ b/iokit/Kernel/RaphaelPlatformExpert.cpp
+@@ -0,0 +1,62 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause-Patent
++ *
++ * RaphaelPlatformExpert.cpp - builtin raphael platform expert personality.
++ *
++ * The open-source tree ships no platform expert driver, so the only
++ * personality matching the IOPlatformExpertDevice root nub is the builtin
++ * IOPanicPlatform fallback, which panics ("Unable to find driver for this
++ * platform") during PE_lockdown_iokit() -> StartIOKitMatching() before
++ * bsd_init. Real device evidence: panic_caller 0xfffffe00079302b4 with the
++ * IOPanicPlatform format string at iokit/Kernel/IOPlatformExpert.cpp:2351.
++ *
++ * This file registers a minimal builtin RaphaelPlatformExpert personality
++ * (IOProbeScore 100 in gIOKernelConfigTables) whose start runs the complete
++ * IOPlatformExpert base-class initialization (gIOPlatform, PM power domains
++ * with the mandatory gRootDomain instantiation, configure) and then
++ * registers the service so downstream drivers can match. It performs no
++ * hardware register access and no fake probing; the IOPanicPlatform
++ * fallback personality and its panic check stay untouched so a failed
++ * platform expert start still panics loudly.
++ */
++
++#include <IOKit/IOPlatformExpert.h>
++
++class RaphaelPlatformExpert : public IOPlatformExpert {
++	OSDeclareDefaultStructors(RaphaelPlatformExpert);
++
++public:
++	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++};
++
++#define super IOPlatformExpert
++
++OSDefineMetaClassAndStructors(RaphaelPlatformExpert, IOPlatformExpert);
++
++bool
++RaphaelPlatformExpert::start(IOService *provider)
++{
++	if (provider == NULL) {
++		return false;
++	}
++
++	if (!super::start(provider)) {
++		return false;
++	}
++
++	setProperty("RaphaelBuiltinPlatformExpert", true);
++	registerService();
++
++	return true;
++}
++
++/*
++ * Link-time anchor: referencing the metaclass keeps the gMetaClass object
++ * and the class metadata alive under LTO / dead code stripping.
++ */
++extern "C" __attribute__((used))
++const OSMetaClass *
++raphael_platform_expert_metaclass_anchor(void)
++{
++	return RaphaelPlatformExpert::metaClass;
++}
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 559a9db93d25482319457b08d6e46c1a4f976f51..1498f4e800e9d931ab627b77910aeea4e174aa02 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -40,6 +40,11 @@ const char * gIOKernelConfigTables =
+     "     'IOProbeScore'    = 0:32;"
+     "   },"
+     "   {"
++    "     'IOClass'         = RaphaelPlatformExpert;"
++    "     'IOProviderClass' = IOPlatformExpertDevice;"
++    "     'IOProbeScore'    = 100:32;"
++    "   },"
++    "   {"
+     "     'IOClass'         = IOExclaveProxy;"
+     "     'IOProviderClass' = IOService;"
+     "     'IOExclaveProxy'  = 1:32;"
+diff --git a/iokit/conf/files b/iokit/conf/files
+index 8ec70f032d48bc477b9658f464ee33c5b0c658b1..ec6f2379af506272dc024b0f26e2a27df7fb964f 100644
+--- a/iokit/conf/files
++++ b/iokit/conf/files
+@@ -80,6 +80,7 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
+ iokit/Kernel/IOGuardPageMemoryDescriptor.cpp		optional iokitcpp
+ 
+ iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
++iokit/Kernel/RaphaelPlatformExpert.cpp			optional iokitcpp
+ iokit/Kernel/IOPlatformIO.cpp				optional iokitcpp
+ 
+ iokit/Kernel/IOCPU.cpp					optional iokitcpp

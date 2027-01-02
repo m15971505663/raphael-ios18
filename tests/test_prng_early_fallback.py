@@ -34,6 +34,7 @@ EXPECTED_SERIES = [
     "core/0012-make-read-random-and-write-random-safe-before-prng-install.patch",
     "core/0013-builtin-trust-runtime-interfaces.patch",
     "core/0014-add-bsd-init-stage-trace-probes-for-guard.patch",
+    "core/0015-builtin-platform-expert-personality.patch",
 ]
 CLANG_FLAGS = ["clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
 
