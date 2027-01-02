@@ -6,8 +6,8 @@ Invoked by tools/xnu-tree sync/verify as:
 
     15-stage-libpthread-source.py <repo-root> <xnu-tree>
 
-The pin lives in pins/xnu.toml [libpthread] (libpthread-539.100.4, commit
-1f4f5265..., tarball size 230730, sha256 48b84991...). The tarball is cached
+The pin lives in pins/xnu.toml [libpthread] (libpthread-535, commit
+c032e0b0..., tarball size 230399, sha256 e7241465...). The tarball is cached
 under <repo-root>/research/inputs/releases/<basename> or supplied via
 RAPHAEL_LIBPTHREAD_TARBALL; every use verifies size and sha256.
 
@@ -60,6 +60,8 @@ TARGET_CONDITIONALS_HEADER = (
     "#define TARGET_OS_IPHONE 0\n"
     "#define TARGET_OS_IOS 0\n"
     "#define TARGET_OS_SIMULATOR 0\n"
+    "#define TARGET_OS_VISION 0\n"
+    "#define TARGET_CPU_ARM64 1\n"
     "#define TARGET_OS_EMBEDDED 0\n"
     "#define TARGET_OS_WATCH 0\n"
     "#define TARGET_OS_TV 0\n"
@@ -70,6 +72,84 @@ TARGET_CONDITIONALS_HEADER = (
     "#define TARGET_OS_UNIX 0\n"
     "#endif /* __TARGETCONDITIONALS__ */\n"
 ).encode("utf-8")
+
+# Mechanical staged-copy build adaptations for compiling pinned libpthread-535
+# kern/ inside XNU xnu-11215.81.4 (original archive is never modified; only the
+# staged working copy under bsd/raphael_libpthread is adjusted).
+# Every entry is (relative_path, old_text, new_text, expected_count) and fails
+# closed with SetupError if upstream text does not match exactly.
+STAGING_REPLACEMENTS = (
+    (
+        "kern/kern_trace.h",
+        "vm_kernel_unslide_or_perm_external(ptr,",
+        "vm_kernel_unslide_or_perm_external((vm_offset_t)ptr,",
+        1,
+    ),
+    (
+        "kern/kern_synch.c",
+        "pthread_kern->psynch_wait_update_owner(kwq,",
+        "pthread_kern->psynch_wait_update_owner((uintptr_t)kwq,",
+        4,
+    ),
+    (
+        "kern/kern_synch.c",
+        "pthread_kern->psynch_wait_complete(kwq,",
+        "pthread_kern->psynch_wait_complete((uintptr_t)kwq,",
+        1,
+    ),
+    (
+        "kern/kern_synch.c",
+        "pthread_kern->psynch_wait_wakeup(kwq,",
+        "pthread_kern->psynch_wait_wakeup((uintptr_t)kwq,",
+        2,
+    ),
+    (
+        "kern/kern_support.c",
+        'panic(__func__ ": thread_set_wq_state failed: %d", error);',
+        'panic("thread_set_wq_state failed: %d", error);',
+        4,
+    ),
+    (
+        "kern/kern_support.c",
+        "*kevent_list_out = NULL;",
+        "*kevent_list_out = 0;",
+        1,
+    ),
+    (
+        "kern/kern_support.c",
+        "user_addr_t kevent_list = NULL;",
+        "user_addr_t kevent_list = 0;",
+        2,
+    ),
+    (
+        "kern/kern_support.c",
+        "workq_kevent(p, &th_addrs, NULL,",
+        "workq_kevent(p, &th_addrs, 0,",
+        1,
+    ),
+)
+
+
+def _apply_staging_replacements(selected: dict[str, bytes]) -> dict[str, bytes]:
+    out = dict(selected)
+    for rel, old, new, expected in STAGING_REPLACEMENTS:
+        if rel not in out:
+            raise SetupError(f"staging rewrite target missing from archive: {rel}")
+        text = out[rel].decode("utf-8")
+        count = text.count(old)
+        if count != expected:
+            raise SetupError(
+                f"staging rewrite count mismatch in {rel}: {old!r} "
+                f"expected {expected}, found {count}"
+            )
+        text = text.replace(old, new)
+        if new and old not in new:
+            if text.count(old) != 0:
+                raise SetupError(f"staging rewrite left unreplaced occurrences in {rel}: {old!r}")
+        out[rel] = text.encode("utf-8")
+    return out
+
+
 
 EXCLUDE_LINES = (
     "/bsd/raphael_libpthread/kern/",
@@ -241,6 +321,7 @@ def stage(root: Path, tree: Path) -> int:
         )
     if "TargetConditionals.h" in selected:
         raise SetupError("pinned libpthread archive unexpectedly contains root TargetConditionals.h")
+    selected = _apply_staging_replacements(selected)
     selected["TargetConditionals.h"] = TARGET_CONDITIONALS_HEADER
 
     stage_dir = tree / "bsd" / "raphael_libpthread"
