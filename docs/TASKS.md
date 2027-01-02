@@ -59,7 +59,6 @@
 | T-M1-80 | guard集成T-M1-79定时器路由并画中断计数 | doing | [卡片](tasks/M1/T-M1-80.md) | T-M1-79 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M2-21 | GT9886上电配置状态机 | doing | [卡片](tasks/M2/T-M2-21.md) | T-M2-07 |
-| T-M3-04 | WCN3990btqca下载核心 | doing | [卡片](tasks/M3/T-M3-04.md) | T-M3-02 |
 | T-M3-05 | Adreno640 HFI协议核心 | doing | [卡片](tasks/M3/T-M3-05.md) | T-M3-PRE-03 |
 | T-M3-06 | WPA2-PSK四次握手核心 | doing | [卡片](tasks/M3/T-M3-06.md) | — |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
@@ -76,7 +75,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：136）
+## 4. 已验收任务汇总（done：137）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -210,6 +209,7 @@
 | T-M3-01 | SM8150 SMMU 后端纯逻辑核心（debug-only） | [卡片](tasks/M3/T-M3-01.md) |
 | T-M3-02 | HCI/H4 蓝牙协议纯 C 核心库 | [卡片](tasks/M3/T-M3-02.md) |
 | T-M3-03 | Adreno PM4 命令流编码核心库 | [卡片](tasks/M3/T-M3-03.md) |
+| T-M3-04 | WCN3990btqca下载核心 | [卡片](tasks/M3/T-M3-04.md) |
 | T-M3-PRE-01 | GPU（TurnipMetal / Adreno 640）主机侧架构与调度核心预研 | [卡片](tasks/M3/T-M3-PRE-01.md) |
 | T-M3-PRE-02 | iOS 18.7.8 Metal 驱动加载机制与 MTLCompiler 插件 ABI 受控静态取证 | [卡片](tasks/M3/T-M3-PRE-02.md) |
 | T-M3-PRE-03 | gpu 子系统 manifest 与单环调度核心 | [卡片](tasks/M3/T-M3-PRE-03.md) |
