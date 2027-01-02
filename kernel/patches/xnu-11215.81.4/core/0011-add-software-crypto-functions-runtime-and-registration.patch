@@ -1,0 +1,2183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sat, 2 Jan 2027 12:54:25 +0800
+Subject: [PATCH] core: add software crypto functions runtime and registration
+
+Port the accepted T-M1-72 software crypto runtime from main (source
+commit 9d50989a37e96f2b3dc25a7122849661f7368d73, core/0010) into the
+guard experiment patch series so corecrypto-dependent early code
+(such as _sha1_init loading ccsha1_di from g_crypto_funcs) can run
+after the guard early boot probes.
+
+The implementation is byte-identical to the main patch: software
+MD5/SHA-1/SHA-256/SHA-384/SHA-512, HMAC, AES ECB/CBC/CTR, fail-closed
+handlers for unsupported slots, and STARTUP(CODESIGNING) registration
+via register_crypto_functions.
+
+Untested: real hardware L5 boot; kernel link and compile are exercised
+by branch CI and host packaging; guard branch does not merge to main.
+
+diff --git a/libkern/conf/files b/libkern/conf/files
+index c4684c20a93fe7f5321a198026cdbed9641305bb..23f37ea6a748b8eeffeab55bbb9f07e9b1641211 100644
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -93,6 +93,7 @@ libkern/zlib/zutil.c                                    optional zlibc
+ 
+ libkern/crypto/register_crypto.c		optional crypto
+ libkern/crypto/corecrypto_sha2.c		standard
++libkern/crypto/raphael_crypto_runtime.c		standard
+ libkern/crypto/corecrypto_sha1.c		optional crypto
+ libkern/crypto/corecrypto_md5.c			optional crypto
+ libkern/crypto/corecrypto_des.c			optional crypto
+diff --git a/libkern/crypto/raphael_crypto_runtime.c b/libkern/crypto/raphael_crypto_runtime.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..55c2cee1e4961c5c215e1357e30f062dadb98f4e
+--- /dev/null
++++ b/libkern/crypto/raphael_crypto_runtime.c
+@@ -0,0 +1,2146 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++
++#include <string.h>
++#include <stdint.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <sys/types.h>
++#include <sys/random.h>
++#include <sys/cdefs.h>
++#include <libkern/crypto/crypto.h>
++#include <libkern/crypto/register_crypto.h>
++#include <libkern/crypto/crypto_internal.h>
++#include <libkern/crypto/rand.h>
++#include <libkern/crypto/aes.h>
++#include <corecrypto/ccdigest.h>
++#include <corecrypto/cchmac.h>
++#include <corecrypto/ccmode.h>
++#include <kern/startup.h>
++
++#define RAPHAEL_AES_BLOCK_SIZE 16u
++#define RAPHAEL_MAX_DIGEST_SIZE 64u
++#define RAPHAEL_SHA512_BLOCK_SIZE 128u
++
++/* ------------------------------------------------------------------ */
++/* Endian helpers: pure shifts with explicit casts, no unaligned loads */
++/* ------------------------------------------------------------------ */
++
++static uint32_t
++raphael_load32_be(const uint8_t *p)
++{
++	return ((uint32_t)p[0] << 24) |
++	       ((uint32_t)p[1] << 16) |
++	       ((uint32_t)p[2] << 8) |
++	       (uint32_t)p[3];
++}
++
++static void
++raphael_store32_be(uint8_t *p, uint32_t v)
++{
++	p[0] = (uint8_t)(v >> 24);
++	p[1] = (uint8_t)(v >> 16);
++	p[2] = (uint8_t)(v >> 8);
++	p[3] = (uint8_t)v;
++}
++
++static uint32_t
++raphael_load32_le(const uint8_t *p)
++{
++	return ((uint32_t)p[3] << 24) |
++	       ((uint32_t)p[2] << 16) |
++	       ((uint32_t)p[1] << 8) |
++	       (uint32_t)p[0];
++}
++
++static void
++raphael_store32_le(uint8_t *p, uint32_t v)
++{
++	p[0] = (uint8_t)v;
++	p[1] = (uint8_t)(v >> 8);
++	p[2] = (uint8_t)(v >> 16);
++	p[3] = (uint8_t)(v >> 24);
++}
++
++static uint64_t
++raphael_load64_be(const uint8_t *p)
++{
++	return ((uint64_t)raphael_load32_be(p) << 32) |
++	       (uint64_t)raphael_load32_be(p + 4);
++}
++
++static void
++raphael_store64_be(uint8_t *p, uint64_t v)
++{
++	raphael_store32_be(p, (uint32_t)(v >> 32));
++	raphael_store32_be(p + 4, (uint32_t)v);
++}
++
++static void
++raphael_store64_le(uint8_t *p, uint64_t v)
++{
++	raphael_store32_le(p, (uint32_t)v);
++	raphael_store32_le(p + 4, (uint32_t)(v >> 32));
++}
++
++static uint32_t
++raphael_rotl32(uint32_t x, unsigned int n)
++{
++	return (x << n) | (x >> (32u - n));
++}
++
++static uint32_t
++raphael_rotr32(uint32_t x, unsigned int n)
++{
++	return (x >> n) | (x << (32u - n));
++}
++
++static uint64_t
++raphael_rotr64(uint64_t x, unsigned int n)
++{
++	return (x >> n) | (x << (64u - n));
++}
++
++static uint8_t *
++raphael_ctx_state_bytes(ccdigest_ctx_t ctx)
++{
++	return ctx->state + sizeof(uint64_t);
++}
++
++static ccdigest_state_t
++raphael_ctx_state(ccdigest_ctx_t ctx)
++{
++	return (ccdigest_state_t)(uintptr_t)raphael_ctx_state_bytes(ctx);
++}
++
++static uint8_t *
++raphael_ctx_data_bytes(const struct ccdigest_info *di, ccdigest_ctx_t ctx)
++{
++	return ctx->state + di->state_size + sizeof(uint64_t);
++}
++
++static uint64_t
++raphael_ctx_get_nbits(ccdigest_ctx_t ctx)
++{
++	uint64_t value = 0u;
++	memcpy(&value, ctx->state, sizeof(value));
++	return value;
++}
++
++static unsigned int
++raphael_ctx_get_num(const struct ccdigest_info *di, ccdigest_ctx_t ctx)
++{
++	unsigned int value = 0u;
++	memcpy(&value, raphael_ctx_data_bytes(di, ctx) + di->block_size,
++	    sizeof(value));
++	return value;
++}
++
++static void
++raphael_ctx_set_num(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
++    unsigned int value)
++{
++	memcpy(raphael_ctx_data_bytes(di, ctx) + di->block_size, &value,
++	    sizeof(value));
++}
++
++/* ------------------------------------------------------------------ */
++/* MD5                                                                */
++/* ------------------------------------------------------------------ */
++
++static const uint32_t raphael_md5_initial_state[4] = {
++	0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u
++};
++
++static const uint32_t raphael_md5_k[64] = {
++	0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu,
++	0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
++	0x698098d8u, 0x8b44f7afu, 0xffff5bb1u, 0x895cd7beu,
++	0x6b901122u, 0xfd987193u, 0xa679438eu, 0x49b40821u,
++	0xf61e2562u, 0xc040b340u, 0x265e5a51u, 0xe9b6c7aau,
++	0xd62f105du, 0x02441453u, 0xd8a1e681u, 0xe7d3fbc8u,
++	0x21e1cde6u, 0xc33707d6u, 0xf4d50d87u, 0x455a14edu,
++	0xa9e3e905u, 0xfcefa3f8u, 0x676f02d9u, 0x8d2a4c8au,
++	0xfffa3942u, 0x8771f681u, 0x6d9d6122u, 0xfde5380cu,
++	0xa4beea44u, 0x4bdecfa9u, 0xf6bb4b60u, 0xbebfbc70u,
++	0x289b7ec6u, 0xeaa127fau, 0xd4ef3085u, 0x04881d05u,
++	0xd9d4d039u, 0xe6db99e5u, 0x1fa27cf8u, 0xc4ac5665u,
++	0xf4292244u, 0x432aff97u, 0xab9423a7u, 0xfc93a039u,
++	0x655b59c3u, 0x8f0ccc92u, 0xffeff47du, 0x85845dd1u,
++	0x6fa87e4fu, 0xfe2ce6e0u, 0xa3014314u, 0x4e0811a1u,
++	0xf7537e82u, 0xbd3af235u, 0x2ad7d2bbu, 0xeb86d391u
++};
++
++static const uint8_t raphael_md5_shift[64] = {
++	7u, 12u, 17u, 22u, 7u, 12u, 17u, 22u,
++	7u, 12u, 17u, 22u, 7u, 12u, 17u, 22u,
++	5u, 9u, 14u, 20u, 5u, 9u, 14u, 20u,
++	5u, 9u, 14u, 20u, 5u, 9u, 14u, 20u,
++	4u, 11u, 16u, 23u, 4u, 11u, 16u, 23u,
++	4u, 11u, 16u, 23u, 4u, 11u, 16u, 23u,
++	6u, 10u, 15u, 21u, 6u, 10u, 15u, 21u,
++	6u, 10u, 15u, 21u, 6u, 10u, 15u, 21u
++};
++
++static void
++raphael_md5_compress(ccdigest_state_t state, size_t nblocks, const void *data)
++{
++	uint32_t h[4];
++	const uint8_t *blocks = (const uint8_t *)data;
++
++	memcpy(h, (const uint8_t *)(const void *)state, sizeof(h));
++
++	for (size_t b = 0; b < nblocks; b++) {
++		uint32_t m[16];
++		const uint8_t *block = blocks + b * 64u;
++		for (size_t i = 0; i < 16u; i++) {
++			m[i] = raphael_load32_le(block + 4u * i);
++		}
++		uint32_t a = h[0];
++		uint32_t bb = h[1];
++		uint32_t c = h[2];
++		uint32_t d = h[3];
++		for (size_t i = 0; i < 64u; i++) {
++			uint32_t f;
++			size_t g;
++			if (i < 16u) {
++				f = (bb & c) | (~bb & d);
++				g = i;
++			} else if (i < 32u) {
++				f = (d & bb) | (~d & c);
++				g = (5u * i + 1u) % 16u;
++			} else if (i < 48u) {
++				f = bb ^ c ^ d;
++				g = (3u * i + 5u) % 16u;
++			} else {
++				f = c ^ (bb | ~d);
++				g = (7u * i) % 16u;
++			}
++			uint32_t temp = d;
++			d = c;
++			c = bb;
++			bb = bb + raphael_rotl32(a + f + raphael_md5_k[i] + m[g],
++			    raphael_md5_shift[i]);
++			a = temp;
++		}
++		h[0] += a;
++		h[1] += bb;
++		h[2] += c;
++		h[3] += d;
++	}
++
++	memcpy((uint8_t *)(void *)state, h, sizeof(h));
++	memset(h, 0, sizeof(h));
++}
++
++static void
++raphael_md5_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
++    unsigned char *digest)
++{
++	ccdigest_di_decl(di, tmp);
++	memcpy(tmp, ctx, ccdigest_di_size(di));
++	if (raphael_ctx_get_num(di, tmp) >= di->block_size) {
++		raphael_ctx_set_num(di, tmp, 0u);
++	}
++
++	uint64_t nbits = raphael_ctx_get_nbits(tmp) +
++	    (uint64_t)raphael_ctx_get_num(di, tmp) * 8u;
++	uint8_t *data = raphael_ctx_data_bytes(di, tmp);
++	size_t num = (size_t)raphael_ctx_get_num(di, tmp);
++
++	data[num++] = 0x80u;
++	if (num > 56u) {
++		memset(data + num, 0, 64u - num);
++		di->compress(raphael_ctx_state(tmp), 1u, data);
++		num = 0u;
++	}
++	memset(data + num, 0, 56u - num);
++	raphael_store64_le(data + 56u, nbits);
++	di->compress(raphael_ctx_state(tmp), 1u, data);
++
++	uint32_t h[4];
++	memcpy(h, raphael_ctx_state_bytes(tmp), sizeof(h));
++	for (size_t i = 0; i < 4u; i++) {
++		raphael_store32_le(digest + 4u * i, h[i]);
++	}
++	memset(tmp, 0, ccdigest_di_size(di));
++	memset(h, 0, sizeof(h));
++}
++
++static const unsigned char raphael_oid_md5[] =
++    "\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x05";
++
++static const struct ccdigest_info raphael_ccmd5_di_info = {
++	.output_size = 16u,
++	.state_size = 16u,
++	.block_size = 64u,
++	.oid_size = sizeof(raphael_oid_md5) - 1u,
++	.oid = raphael_oid_md5,
++	.initial_state = raphael_md5_initial_state,
++	.compress = raphael_md5_compress,
++	.final = raphael_md5_final,
++	.impl = CC_IMPL_UNKNOWN
++};
++
++/* ------------------------------------------------------------------ */
++/* SHA-1                                                              */
++/* ------------------------------------------------------------------ */
++
++static const uint32_t raphael_sha1_initial_state[5] = {
++	0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u, 0xc3d2e1f0u
++};
++
++static void
++raphael_sha1_compress(ccdigest_state_t state, size_t nblocks, const void *data)
++{
++	uint32_t h[5];
++	const uint8_t *blocks = (const uint8_t *)data;
++
++	memcpy(h, (const uint8_t *)(const void *)state, sizeof(h));
++
++	for (size_t b = 0; b < nblocks; b++) {
++		uint32_t w[80];
++		const uint8_t *block = blocks + b * 64u;
++		for (size_t i = 0; i < 16u; i++) {
++			w[i] = raphael_load32_be(block + 4u * i);
++		}
++		for (size_t i = 16u; i < 80u; i++) {
++			w[i] = raphael_rotl32(w[i - 3u] ^ w[i - 8u] ^
++			    w[i - 14u] ^ w[i - 16u], 1u);
++		}
++		uint32_t a = h[0];
++		uint32_t bb = h[1];
++		uint32_t c = h[2];
++		uint32_t d = h[3];
++		uint32_t e = h[4];
++		for (size_t i = 0; i < 80u; i++) {
++			uint32_t f;
++			uint32_t k;
++			if (i < 20u) {
++				f = (bb & c) | (~bb & d);
++				k = 0x5a827999u;
++			} else if (i < 40u) {
++				f = bb ^ c ^ d;
++				k = 0x6ed9eba1u;
++			} else if (i < 60u) {
++				f = (bb & c) | (bb & d) | (c & d);
++				k = 0x8f1bbcdcu;
++			} else {
++				f = bb ^ c ^ d;
++				k = 0xca62c1d6u;
++			}
++			uint32_t temp = raphael_rotl32(a, 5u) + f + e + k + w[i];
++			e = d;
++			d = c;
++			c = raphael_rotl32(bb, 30u);
++			bb = a;
++			a = temp;
++		}
++		h[0] += a;
++		h[1] += bb;
++		h[2] += c;
++		h[3] += d;
++		h[4] += e;
++	}
++
++	memcpy((uint8_t *)(void *)state, h, sizeof(h));
++	memset(h, 0, sizeof(h));
++}
++
++static void
++raphael_sha1_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
++    unsigned char *digest)
++{
++	ccdigest_di_decl(di, tmp);
++	memcpy(tmp, ctx, ccdigest_di_size(di));
++	if (raphael_ctx_get_num(di, tmp) >= di->block_size) {
++		raphael_ctx_set_num(di, tmp, 0u);
++	}
++
++	uint64_t bitlen = raphael_ctx_get_nbits(tmp) +
++	    (uint64_t)raphael_ctx_get_num(di, tmp) * 8u;
++	uint8_t *data = raphael_ctx_data_bytes(di, tmp);
++	size_t num = (size_t)raphael_ctx_get_num(di, tmp);
++
++	data[num++] = 0x80u;
++	if (num > 56u) {
++		memset(data + num, 0, 64u - num);
++		di->compress(raphael_ctx_state(tmp), 1u, data);
++		num = 0u;
++	}
++	memset(data + num, 0, 56u - num);
++	raphael_store64_be(data + 56u, bitlen);
++	di->compress(raphael_ctx_state(tmp), 1u, data);
++
++	uint32_t h[5];
++	memcpy(h, raphael_ctx_state_bytes(tmp), sizeof(h));
++	for (size_t i = 0; i < 5u; i++) {
++		raphael_store32_be(digest + 4u * i, h[i]);
++	}
++	memset(tmp, 0, ccdigest_di_size(di));
++	memset(h, 0, sizeof(h));
++}
++
++static const unsigned char raphael_oid_sha1[] =
++    "\x06\x05\x2b\x0e\x03\x02\x1a";
++
++static const struct ccdigest_info raphael_ccsha1_di_info = {
++	.output_size = 20u,
++	.state_size = 20u,
++	.block_size = 64u,
++	.oid_size = sizeof(raphael_oid_sha1) - 1u,
++	.oid = raphael_oid_sha1,
++	.initial_state = raphael_sha1_initial_state,
++	.compress = raphael_sha1_compress,
++	.final = raphael_sha1_final,
++	.impl = CC_IMPL_SHA1_LTC
++};
++
++/* ------------------------------------------------------------------ */
++/* SHA-256                                                            */
++/* ------------------------------------------------------------------ */
++
++static const uint32_t raphael_sha256_initial_state[8] = {
++	0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
++	0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
++};
++
++static const uint32_t raphael_sha256_k[64] = {
++	0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
++	0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
++	0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
++	0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
++	0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
++	0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
++	0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
++	0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
++	0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
++	0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
++	0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
++	0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
++	0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
++	0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
++	0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
++	0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
++};
++
++static void
++raphael_sha256_compress(ccdigest_state_t state, size_t nblocks,
++    const void *data)
++{
++	uint32_t h[8];
++	const uint8_t *blocks = (const uint8_t *)data;
++
++	memcpy(h, (const uint8_t *)(const void *)state, sizeof(h));
++
++	for (size_t b = 0; b < nblocks; b++) {
++		uint32_t w[64];
++		const uint8_t *block = blocks + b * 64u;
++		for (size_t i = 0; i < 16u; i++) {
++			w[i] = raphael_load32_be(block + 4u * i);
++		}
++		for (size_t i = 16u; i < 64u; i++) {
++			uint32_t s0 = raphael_rotr32(w[i - 15u], 7u) ^
++			    raphael_rotr32(w[i - 15u], 18u) ^
++			    (w[i - 15u] >> 3);
++			uint32_t s1 = raphael_rotr32(w[i - 2u], 17u) ^
++			    raphael_rotr32(w[i - 2u], 19u) ^
++			    (w[i - 2u] >> 10);
++			w[i] = w[i - 16u] + s0 + w[i - 7u] + s1;
++		}
++		uint32_t a = h[0];
++		uint32_t bb = h[1];
++		uint32_t c = h[2];
++		uint32_t d = h[3];
++		uint32_t e = h[4];
++		uint32_t f = h[5];
++		uint32_t g = h[6];
++		uint32_t hh = h[7];
++		for (size_t i = 0; i < 64u; i++) {
++			uint32_t s1 = raphael_rotr32(e, 6u) ^
++			    raphael_rotr32(e, 11u) ^ raphael_rotr32(e, 25u);
++			uint32_t ch = (e & f) ^ (~e & g);
++			uint32_t temp1 = hh + s1 + ch +
++			    raphael_sha256_k[i] + w[i];
++			uint32_t s0 = raphael_rotr32(a, 2u) ^
++			    raphael_rotr32(a, 13u) ^ raphael_rotr32(a, 22u);
++			uint32_t maj = (a & bb) ^ (a & c) ^ (bb & c);
++			uint32_t temp2 = s0 + maj;
++			hh = g;
++			g = f;
++			f = e;
++			e = d + temp1;
++			d = c;
++			c = bb;
++			bb = a;
++			a = temp1 + temp2;
++		}
++		h[0] += a;
++		h[1] += bb;
++		h[2] += c;
++		h[3] += d;
++		h[4] += e;
++		h[5] += f;
++		h[6] += g;
++		h[7] += hh;
++	}
++
++	memcpy((uint8_t *)(void *)state, h, sizeof(h));
++	memset(h, 0, sizeof(h));
++}
++
++static void
++raphael_sha256_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
++    unsigned char *digest)
++{
++	ccdigest_di_decl(di, tmp);
++	memcpy(tmp, ctx, ccdigest_di_size(di));
++	if (raphael_ctx_get_num(di, tmp) >= di->block_size) {
++		raphael_ctx_set_num(di, tmp, 0u);
++	}
++
++	uint64_t bitlen = raphael_ctx_get_nbits(tmp) +
++	    (uint64_t)raphael_ctx_get_num(di, tmp) * 8u;
++	uint8_t *data = raphael_ctx_data_bytes(di, tmp);
++	size_t num = (size_t)raphael_ctx_get_num(di, tmp);
++
++	data[num++] = 0x80u;
++	if (num > 56u) {
++		memset(data + num, 0, 64u - num);
++		di->compress(raphael_ctx_state(tmp), 1u, data);
++		num = 0u;
++	}
++	memset(data + num, 0, 56u - num);
++	raphael_store64_be(data + 56u, bitlen);
++	di->compress(raphael_ctx_state(tmp), 1u, data);
++
++	uint32_t h[8];
++	memcpy(h, raphael_ctx_state_bytes(tmp), sizeof(h));
++	for (size_t i = 0; i < 8u; i++) {
++		raphael_store32_be(digest + 4u * i, h[i]);
++	}
++	memset(tmp, 0, ccdigest_di_size(di));
++	memset(h, 0, sizeof(h));
++}
++
++static const unsigned char raphael_oid_sha256[] =
++    "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01";
++
++static const struct ccdigest_info raphael_ccsha256_di_info = {
++	.output_size = 32u,
++	.state_size = 32u,
++	.block_size = 64u,
++	.oid_size = sizeof(raphael_oid_sha256) - 1u,
++	.oid = raphael_oid_sha256,
++	.initial_state = raphael_sha256_initial_state,
++	.compress = raphael_sha256_compress,
++	.final = raphael_sha256_final,
++	.impl = CC_IMPL_SHA256_LTC
++};
++
++/* ------------------------------------------------------------------ */
++/* SHA-384 / SHA-512                                                  */
++/* ------------------------------------------------------------------ */
++
++static const uint64_t raphael_sha384_initial_state[8] = {
++	0xcbbb9d5dc1059ed8ULL, 0x629a292a367cd507ULL,
++	0x9159015a3070dd17ULL, 0x152fecd8f70e5939ULL,
++	0x67332667ffc00b31ULL, 0x8eb44a8768581511ULL,
++	0xdb0c2e0d64f98fa7ULL, 0x47b5481dbefa4fa4ULL
++};
++
++static const uint64_t raphael_sha512_initial_state[8] = {
++	0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL,
++	0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
++	0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL,
++	0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL
++};
++
++static const uint64_t raphael_sha512_k[80] = {
++	0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL,
++	0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
++	0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL,
++	0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL,
++	0xd807aa98a3030242ULL, 0x12835b0145706fbeULL,
++	0x243185be4ee4b28cULL, 0x550c7dc3d5ffb4e2ULL,
++	0x72be5d74f27b896fULL, 0x80deb1fe3b1696b1ULL,
++	0x9bdc06a725c71235ULL, 0xc19bf174cf692694ULL,
++	0xe49b69c19ef14ad2ULL, 0xefbe4786384f25e3ULL,
++	0x0fc19dc68b8cd5b5ULL, 0x240ca1cc77ac9c65ULL,
++	0x2de92c6f592b0275ULL, 0x4a7484aa6ea6e483ULL,
++	0x5cb0a9dcbd41fbd4ULL, 0x76f988da831153b5ULL,
++	0x983e5152ee66dfabULL, 0xa831c66d2db43210ULL,
++	0xb00327c898fb213fULL, 0xbf597fc7beef0ee4ULL,
++	0xc6e00bf33da88fc2ULL, 0xd5a79147930aa725ULL,
++	0x06ca6351e003826fULL, 0x142929670a0e6e70ULL,
++	0x27b70a8546d22ffcULL, 0x2e1b21385c26c926ULL,
++	0x4d2c6dfc5ac42aedULL, 0x53380d139d95b3dfULL,
++	0x650a73548baf63deULL, 0x766a0abb3c77b2a8ULL,
++	0x81c2c92e47edaee6ULL, 0x92722c851482353bULL,
++	0xa2bfe8a14cf10364ULL, 0xa81a664bbc423001ULL,
++	0xc24b8b70d0f89791ULL, 0xc76c51a30654be30ULL,
++	0xd192e819d6ef5218ULL, 0xd69906245565a910ULL,
++	0xf40e35855771202aULL, 0x106aa07032bbd1b8ULL,
++	0x19a4c116b8d2d0c8ULL, 0x1e376c085141ab53ULL,
++	0x2748774cdf8eeb99ULL, 0x34b0bcb5e19b48a8ULL,
++	0x391c0cb3c5c95a63ULL, 0x4ed8aa4ae3418acbULL,
++	0x5b9cca4f7763e373ULL, 0x682e6ff3d6b2b8a3ULL,
++	0x748f82ee5defb2fcULL, 0x78a5636f43172f60ULL,
++	0x84c87814a1f0ab72ULL, 0x8cc702081a6439ecULL,
++	0x90befffa23631e28ULL, 0xa4506cebde82bde9ULL,
++	0xbef9a3f7b2c67915ULL, 0xc67178f2e372532bULL,
++	0xca273eceea26619cULL, 0xd186b8c721c0c207ULL,
++	0xeada7dd6cde0eb1eULL, 0xf57d4f7fee6ed178ULL,
++	0x06f067aa72176fbaULL, 0x0a637dc5a2c898a6ULL,
++	0x113f9804bef90daeULL, 0x1b710b35131c471bULL,
++	0x28db77f523047d84ULL, 0x32caab7b40c72493ULL,
++	0x3c9ebe0a15c9bebcULL, 0x431d67c49c100d4cULL,
++	0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL,
++	0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL
++};
++
++static void
++raphael_sha512_compress(ccdigest_state_t state, size_t nblocks,
++    const void *data)
++{
++	uint64_t h[8];
++	const uint8_t *blocks = (const uint8_t *)data;
++
++	memcpy(h, (const uint8_t *)(const void *)state, sizeof(h));
++
++	for (size_t b = 0; b < nblocks; b++) {
++		uint64_t w[80];
++		const uint8_t *block = blocks + b * RAPHAEL_SHA512_BLOCK_SIZE;
++		for (size_t i = 0; i < 16u; i++) {
++			w[i] = raphael_load64_be(block + 8u * i);
++		}
++		for (size_t i = 16u; i < 80u; i++) {
++			uint64_t s0 = raphael_rotr64(w[i - 15u], 1u) ^
++			    raphael_rotr64(w[i - 15u], 8u) ^
++			    (w[i - 15u] >> 7);
++			uint64_t s1 = raphael_rotr64(w[i - 2u], 19u) ^
++			    raphael_rotr64(w[i - 2u], 61u) ^
++			    (w[i - 2u] >> 6);
++			w[i] = w[i - 16u] + s0 + w[i - 7u] + s1;
++		}
++		uint64_t a = h[0];
++		uint64_t bb = h[1];
++		uint64_t c = h[2];
++		uint64_t d = h[3];
++		uint64_t e = h[4];
++		uint64_t f = h[5];
++		uint64_t g = h[6];
++		uint64_t hh = h[7];
++		for (size_t i = 0; i < 80u; i++) {
++			uint64_t s1 = raphael_rotr64(e, 14u) ^
++			    raphael_rotr64(e, 18u) ^ raphael_rotr64(e, 41u);
++			uint64_t ch = (e & f) ^ (~e & g);
++			uint64_t temp1 = hh + s1 + ch +
++			    raphael_sha512_k[i] + w[i];
++			uint64_t s0 = raphael_rotr64(a, 28u) ^
++			    raphael_rotr64(a, 34u) ^ raphael_rotr64(a, 39u);
++			uint64_t maj = (a & bb) ^ (a & c) ^ (bb & c);
++			uint64_t temp2 = s0 + maj;
++			hh = g;
++			g = f;
++			f = e;
++			e = d + temp1;
++			d = c;
++			c = bb;
++			bb = a;
++			a = temp1 + temp2;
++		}
++		h[0] += a;
++		h[1] += bb;
++		h[2] += c;
++		h[3] += d;
++		h[4] += e;
++		h[5] += f;
++		h[6] += g;
++		h[7] += hh;
++	}
++
++	memcpy((uint8_t *)(void *)state, h, sizeof(h));
++	memset(h, 0, sizeof(h));
++}
++
++static void
++raphael_sha512_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
++    unsigned char *digest)
++{
++	ccdigest_di_decl(di, tmp);
++	memcpy(tmp, ctx, ccdigest_di_size(di));
++	if (raphael_ctx_get_num(di, tmp) >= di->block_size) {
++		raphael_ctx_set_num(di, tmp, 0u);
++	}
++
++	uint64_t bitlen = raphael_ctx_get_nbits(tmp) +
++	    (uint64_t)raphael_ctx_get_num(di, tmp) * 8u;
++	uint8_t *data = raphael_ctx_data_bytes(di, tmp);
++	size_t num = (size_t)raphael_ctx_get_num(di, tmp);
++
++	data[num++] = 0x80u;
++	if (num > 112u) {
++		memset(data + num, 0, RAPHAEL_SHA512_BLOCK_SIZE - num);
++		di->compress(raphael_ctx_state(tmp), 1u, data);
++		num = 0u;
++	}
++	memset(data + num, 0, 112u - num);
++	raphael_store64_be(data + 112u, 0u);
++	raphael_store64_be(data + 120u, bitlen);
++	di->compress(raphael_ctx_state(tmp), 1u, data);
++
++	uint64_t h[8];
++	memcpy(h, raphael_ctx_state_bytes(tmp), sizeof(h));
++	size_t words = di->output_size / 8u;
++	for (size_t i = 0; i < words; i++) {
++		raphael_store64_be(digest + 8u * i, h[i]);
++	}
++	memset(tmp, 0, ccdigest_di_size(di));
++	memset(h, 0, sizeof(h));
++}
++
++static const unsigned char raphael_oid_sha384[] =
++    "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x02";
++
++static const struct ccdigest_info raphael_ccsha384_di_info = {
++	.output_size = 48u,
++	.state_size = 64u,
++	.block_size = 128u,
++	.oid_size = sizeof(raphael_oid_sha384) - 1u,
++	.oid = raphael_oid_sha384,
++	.initial_state = raphael_sha384_initial_state,
++	.compress = raphael_sha512_compress,
++	.final = raphael_sha512_final,
++	.impl = CC_IMPL_SHA384_LTC
++};
++
++static const unsigned char raphael_oid_sha512[] =
++    "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x03";
++
++static const struct ccdigest_info raphael_ccsha512_di_info = {
++	.output_size = 64u,
++	.state_size = 64u,
++	.block_size = 128u,
++	.oid_size = sizeof(raphael_oid_sha512) - 1u,
++	.oid = raphael_oid_sha512,
++	.initial_state = raphael_sha512_initial_state,
++	.compress = raphael_sha512_compress,
++	.final = raphael_sha512_final,
++	.impl = CC_IMPL_SHA512_LTC
++};
++
++/* ------------------------------------------------------------------ */
++/* AES (AES-128/192/256, ECB/CBC/CTR)                                 */
++/* ------------------------------------------------------------------ */
++
++static const uint8_t raphael_aes_sbox[256] = {
++	0x63u, 0x7cu, 0x77u, 0x7bu, 0xf2u, 0x6bu, 0x6fu, 0xc5u,
++	0x30u, 0x01u, 0x67u, 0x2bu, 0xfeu, 0xd7u, 0xabu, 0x76u,
++	0xcau, 0x82u, 0xc9u, 0x7du, 0xfau, 0x59u, 0x47u, 0xf0u,
++	0xadu, 0xd4u, 0xa2u, 0xafu, 0x9cu, 0xa4u, 0x72u, 0xc0u,
++	0xb7u, 0xfdu, 0x93u, 0x26u, 0x36u, 0x3fu, 0xf7u, 0xccu,
++	0x34u, 0xa5u, 0xe5u, 0xf1u, 0x71u, 0xd8u, 0x31u, 0x15u,
++	0x04u, 0xc7u, 0x23u, 0xc3u, 0x18u, 0x96u, 0x05u, 0x9au,
++	0x07u, 0x12u, 0x80u, 0xe2u, 0xebu, 0x27u, 0xb2u, 0x75u,
++	0x09u, 0x83u, 0x2cu, 0x1au, 0x1bu, 0x6eu, 0x5au, 0xa0u,
++	0x52u, 0x3bu, 0xd6u, 0xb3u, 0x29u, 0xe3u, 0x2fu, 0x84u,
++	0x53u, 0xd1u, 0x00u, 0xedu, 0x20u, 0xfcu, 0xb1u, 0x5bu,
++	0x6au, 0xcbu, 0xbeu, 0x39u, 0x4au, 0x4cu, 0x58u, 0xcfu,
++	0xd0u, 0xefu, 0xaau, 0xfbu, 0x43u, 0x4du, 0x33u, 0x85u,
++	0x45u, 0xf9u, 0x02u, 0x7fu, 0x50u, 0x3cu, 0x9fu, 0xa8u,
++	0x51u, 0xa3u, 0x40u, 0x8fu, 0x92u, 0x9du, 0x38u, 0xf5u,
++	0xbcu, 0xb6u, 0xdau, 0x21u, 0x10u, 0xffu, 0xf3u, 0xd2u,
++	0xcdu, 0x0cu, 0x13u, 0xecu, 0x5fu, 0x97u, 0x44u, 0x17u,
++	0xc4u, 0xa7u, 0x7eu, 0x3du, 0x64u, 0x5du, 0x19u, 0x73u,
++	0x60u, 0x81u, 0x4fu, 0xdcu, 0x22u, 0x2au, 0x90u, 0x88u,
++	0x46u, 0xeeu, 0xb8u, 0x14u, 0xdeu, 0x5eu, 0x0bu, 0xdbu,
++	0xe0u, 0x32u, 0x3au, 0x0au, 0x49u, 0x06u, 0x24u, 0x5cu,
++	0xc2u, 0xd3u, 0xacu, 0x62u, 0x91u, 0x95u, 0xe4u, 0x79u,
++	0xe7u, 0xc8u, 0x37u, 0x6du, 0x8du, 0xd5u, 0x4eu, 0xa9u,
++	0x6cu, 0x56u, 0xf4u, 0xeau, 0x65u, 0x7au, 0xaeu, 0x08u,
++	0xbau, 0x78u, 0x25u, 0x2eu, 0x1cu, 0xa6u, 0xb4u, 0xc6u,
++	0xe8u, 0xddu, 0x74u, 0x1fu, 0x4bu, 0xbdu, 0x8bu, 0x8au,
++	0x70u, 0x3eu, 0xb5u, 0x66u, 0x48u, 0x03u, 0xf6u, 0x0eu,
++	0x61u, 0x35u, 0x57u, 0xb9u, 0x86u, 0xc1u, 0x1du, 0x9eu,
++	0xe1u, 0xf8u, 0x98u, 0x11u, 0x69u, 0xd9u, 0x8eu, 0x94u,
++	0x9bu, 0x1eu, 0x87u, 0xe9u, 0xceu, 0x55u, 0x28u, 0xdfu,
++	0x8cu, 0xa1u, 0x89u, 0x0du, 0xbfu, 0xe6u, 0x42u, 0x68u,
++	0x41u, 0x99u, 0x2du, 0x0fu, 0xb0u, 0x54u, 0xbbu, 0x16u
++};
++
++static const uint8_t raphael_aes_inv_sbox[256] = {
++	0x52u, 0x09u, 0x6au, 0xd5u, 0x30u, 0x36u, 0xa5u, 0x38u,
++	0xbfu, 0x40u, 0xa3u, 0x9eu, 0x81u, 0xf3u, 0xd7u, 0xfbu,
++	0x7cu, 0xe3u, 0x39u, 0x82u, 0x9bu, 0x2fu, 0xffu, 0x87u,
++	0x34u, 0x8eu, 0x43u, 0x44u, 0xc4u, 0xdeu, 0xe9u, 0xcbu,
++	0x54u, 0x7bu, 0x94u, 0x32u, 0xa6u, 0xc2u, 0x23u, 0x3du,
++	0xeeu, 0x4cu, 0x95u, 0x0bu, 0x42u, 0xfau, 0xc3u, 0x4eu,
++	0x08u, 0x2eu, 0xa1u, 0x66u, 0x28u, 0xd9u, 0x24u, 0xb2u,
++	0x76u, 0x5bu, 0xa2u, 0x49u, 0x6du, 0x8bu, 0xd1u, 0x25u,
++	0x72u, 0xf8u, 0xf6u, 0x64u, 0x86u, 0x68u, 0x98u, 0x16u,
++	0xd4u, 0xa4u, 0x5cu, 0xccu, 0x5du, 0x65u, 0xb6u, 0x92u,
++	0x6cu, 0x70u, 0x48u, 0x50u, 0xfdu, 0xedu, 0xb9u, 0xdau,
++	0x5eu, 0x15u, 0x46u, 0x57u, 0xa7u, 0x8du, 0x9du, 0x84u,
++	0x90u, 0xd8u, 0xabu, 0x00u, 0x8cu, 0xbcu, 0xd3u, 0x0au,
++	0xf7u, 0xe4u, 0x58u, 0x05u, 0xb8u, 0xb3u, 0x45u, 0x06u,
++	0xd0u, 0x2cu, 0x1eu, 0x8fu, 0xcau, 0x3fu, 0x0fu, 0x02u,
++	0xc1u, 0xafu, 0xbdu, 0x03u, 0x01u, 0x13u, 0x8au, 0x6bu,
++	0x3au, 0x91u, 0x11u, 0x41u, 0x4fu, 0x67u, 0xdcu, 0xeau,
++	0x97u, 0xf2u, 0xcfu, 0xceu, 0xf0u, 0xb4u, 0xe6u, 0x73u,
++	0x96u, 0xacu, 0x74u, 0x22u, 0xe7u, 0xadu, 0x35u, 0x85u,
++	0xe2u, 0xf9u, 0x37u, 0xe8u, 0x1cu, 0x75u, 0xdfu, 0x6eu,
++	0x47u, 0xf1u, 0x1au, 0x71u, 0x1du, 0x29u, 0xc5u, 0x89u,
++	0x6fu, 0xb7u, 0x62u, 0x0eu, 0xaau, 0x18u, 0xbeu, 0x1bu,
++	0xfcu, 0x56u, 0x3eu, 0x4bu, 0xc6u, 0xd2u, 0x79u, 0x20u,
++	0x9au, 0xdbu, 0xc0u, 0xfeu, 0x78u, 0xcdu, 0x5au, 0xf4u,
++	0x1fu, 0xddu, 0xa8u, 0x33u, 0x88u, 0x07u, 0xc7u, 0x31u,
++	0xb1u, 0x12u, 0x10u, 0x59u, 0x27u, 0x80u, 0xecu, 0x5fu,
++	0x60u, 0x51u, 0x7fu, 0xa9u, 0x19u, 0xb5u, 0x4au, 0x0du,
++	0x2du, 0xe5u, 0x7au, 0x9fu, 0x93u, 0xc9u, 0x9cu, 0xefu,
++	0xa0u, 0xe0u, 0x3bu, 0x4du, 0xaeu, 0x2au, 0xf5u, 0xb0u,
++	0xc8u, 0xebu, 0xbbu, 0x3cu, 0x83u, 0x53u, 0x99u, 0x61u,
++	0x17u, 0x2bu, 0x04u, 0x7eu, 0xbau, 0x77u, 0xd6u, 0x26u,
++	0xe1u, 0x69u, 0x14u, 0x63u, 0x55u, 0x21u, 0x0cu, 0x7du
++};
++
++typedef struct raphael_aes_key_ctx {
++	uint32_t nr;
++	uint32_t nk;
++	uint8_t rk[240];
++} raphael_aes_key_ctx;
++
++typedef struct raphael_aes_ctr_ctx {
++	raphael_aes_key_ctx key;
++	uint8_t counter[16];
++	uint8_t keystream[16];
++	uint32_t used;
++} raphael_aes_ctr_ctx;
++
++static uint8_t
++raphael_aes_xtime(uint8_t x)
++{
++	return (uint8_t)(((uint8_t)((uint32_t)x << 1)) ^
++	    ((x & 0x80u) ? 0x1bu : 0u));
++}
++
++static uint32_t
++raphael_aes_subword(uint32_t v)
++{
++	return ((uint32_t)raphael_aes_sbox[(v >> 24) & 0xffu] << 24) |
++	       ((uint32_t)raphael_aes_sbox[(v >> 16) & 0xffu] << 16) |
++	       ((uint32_t)raphael_aes_sbox[(v >> 8) & 0xffu] << 8) |
++	       (uint32_t)raphael_aes_sbox[v & 0xffu];
++}
++
++static int
++raphael_aes_key_expand(raphael_aes_key_ctx *k, const uint8_t *key,
++    size_t key_len)
++{
++	uint32_t nk;
++	uint32_t nr;
++	if (key_len == 16u) {
++		nk = 4u;
++		nr = 10u;
++	} else if (key_len == 24u) {
++		nk = 6u;
++		nr = 12u;
++	} else if (key_len == 32u) {
++		nk = 8u;
++		nr = 14u;
++	} else {
++		return -1;
++	}
++
++	k->nr = nr;
++	k->nk = nk;
++	uint32_t words[60];
++	uint32_t total = 4u * (nr + 1u);
++	for (uint32_t i = 0; i < nk; i++) {
++		words[i] = raphael_load32_be(key + (size_t)(4u * i));
++	}
++	uint8_t rcon = 0x01u;
++	for (uint32_t i = nk; i < total; i++) {
++		uint32_t temp = words[i - 1u];
++		if ((i % nk) == 0u) {
++			temp = (temp << 8) | (temp >> 24);
++			temp = raphael_aes_subword(temp);
++			temp ^= ((uint32_t)rcon) << 24;
++			rcon = raphael_aes_xtime(rcon);
++		} else if (nk > 6u && ((i % nk) == 4u)) {
++			temp = raphael_aes_subword(temp);
++		}
++		words[i] = words[i - nk] ^ temp;
++	}
++	for (uint32_t i = 0; i < total; i++) {
++		raphael_store32_be(k->rk + (size_t)(4u * i), words[i]);
++	}
++	memset(words, 0, sizeof(words));
++	if ((size_t)total * 4u < sizeof(k->rk)) {
++		memset(k->rk + (size_t)total * 4u, 0,
++		    sizeof(k->rk) - (size_t)total * 4u);
++	}
++	return 0;
++}
++
++static void
++raphael_aes_add_round_key(uint8_t s[16], const uint8_t *rk,
++    uint32_t round)
++{
++	const uint8_t *rkp = rk + (size_t)(16u * round);
++	for (size_t i = 0; i < RAPHAEL_AES_BLOCK_SIZE; i++) {
++		s[i] ^= rkp[i];
++	}
++}
++
++static void
++raphael_aes_sub_bytes(uint8_t s[16])
++{
++	for (size_t i = 0; i < RAPHAEL_AES_BLOCK_SIZE; i++) {
++		s[i] = raphael_aes_sbox[s[i]];
++	}
++}
++
++static void
++raphael_aes_inv_sub_bytes(uint8_t s[16])
++{
++	for (size_t i = 0; i < RAPHAEL_AES_BLOCK_SIZE; i++) {
++		s[i] = raphael_aes_inv_sbox[s[i]];
++	}
++}
++
++static void
++raphael_aes_shift_rows(uint8_t s[16])
++{
++	uint8_t t[16];
++	for (size_t r = 0; r < 4u; r++) {
++		for (size_t c = 0; c < 4u; c++) {
++			t[4u * c + r] = s[4u * ((c + r) & 3u) + r];
++		}
++	}
++	memcpy(s, t, sizeof(t));
++}
++
++static void
++raphael_aes_inv_shift_rows(uint8_t s[16])
++{
++	uint8_t t[16];
++	for (size_t r = 0; r < 4u; r++) {
++		for (size_t c = 0; c < 4u; c++) {
++			t[4u * c + r] = s[4u * ((c + 4u - r) & 3u) + r];
++		}
++	}
++	memcpy(s, t, sizeof(t));
++}
++
++static void
++raphael_aes_mix_columns(uint8_t s[16])
++{
++	for (size_t c = 0; c < 4u; c++) {
++		uint8_t *col = s + 4u * c;
++		uint8_t a0 = col[0];
++		uint8_t a1 = col[1];
++		uint8_t a2 = col[2];
++		uint8_t a3 = col[3];
++		uint8_t t = (uint8_t)(a0 ^ a1 ^ a2 ^ a3);
++		col[0] = (uint8_t)(a0 ^ t ^ raphael_aes_xtime((uint8_t)(a0 ^ a1)));
++		col[1] = (uint8_t)(a1 ^ t ^ raphael_aes_xtime((uint8_t)(a1 ^ a2)));
++		col[2] = (uint8_t)(a2 ^ t ^ raphael_aes_xtime((uint8_t)(a2 ^ a3)));
++		col[3] = (uint8_t)(a3 ^ t ^ raphael_aes_xtime((uint8_t)(a3 ^ a0)));
++	}
++}
++
++static void
++raphael_aes_inv_mix_columns(uint8_t s[16])
++{
++	for (size_t c = 0; c < 4u; c++) {
++		uint8_t *col = s + 4u * c;
++		uint8_t a0 = col[0];
++		uint8_t a1 = col[1];
++		uint8_t a2 = col[2];
++		uint8_t a3 = col[3];
++		uint8_t u = raphael_aes_xtime(raphael_aes_xtime((uint8_t)(a0 ^ a2)));
++		uint8_t v = raphael_aes_xtime(raphael_aes_xtime((uint8_t)(a1 ^ a3)));
++		col[0] = (uint8_t)(a0 ^ u);
++		col[1] = (uint8_t)(a1 ^ v);
++		col[2] = (uint8_t)(a2 ^ u);
++		col[3] = (uint8_t)(a3 ^ v);
++	}
++	raphael_aes_mix_columns(s);
++}
++
++static void
++raphael_aes_encrypt_block(const raphael_aes_key_ctx *k, const uint8_t in[16],
++    uint8_t out[16])
++{
++	uint8_t s[16];
++	memcpy(s, in, sizeof(s));
++	raphael_aes_add_round_key(s, k->rk, 0u);
++	for (uint32_t round = 1u; round < k->nr; round++) {
++		raphael_aes_sub_bytes(s);
++		raphael_aes_shift_rows(s);
++		raphael_aes_mix_columns(s);
++		raphael_aes_add_round_key(s, k->rk, round);
++	}
++	raphael_aes_sub_bytes(s);
++	raphael_aes_shift_rows(s);
++	raphael_aes_add_round_key(s, k->rk, k->nr);
++	memcpy(out, s, sizeof(s));
++}
++
++static void
++raphael_aes_decrypt_block(const raphael_aes_key_ctx *k, const uint8_t in[16],
++    uint8_t out[16])
++{
++	uint8_t s[16];
++	memcpy(s, in, sizeof(s));
++	raphael_aes_add_round_key(s, k->rk, k->nr);
++	for (uint32_t round = k->nr - 1u; round > 0u; round--) {
++		raphael_aes_inv_shift_rows(s);
++		raphael_aes_inv_sub_bytes(s);
++		raphael_aes_add_round_key(s, k->rk, round);
++		raphael_aes_inv_mix_columns(s);
++	}
++	raphael_aes_inv_shift_rows(s);
++	raphael_aes_inv_sub_bytes(s);
++	raphael_aes_add_round_key(s, k->rk, 0u);
++	memcpy(out, s, sizeof(s));
++}
++
++static void
++raphael_aes_roundkey_noop(const ccecb_ctx *ctx, unsigned int r, void *key)
++{
++	(void)ctx;
++	(void)r;
++	(void)key;
++}
++
++static int
++raphael_aes_ecb_init(const struct ccmode_ecb *ecb, ccecb_ctx *ctx,
++    size_t key_nbytes, const void *key)
++{
++	(void)ecb;
++	if (ctx == NULL || key == NULL) {
++		return -1;
++	}
++	raphael_aes_key_ctx local;
++	int rc = raphael_aes_key_expand(&local, (const uint8_t *)key,
++	    key_nbytes);
++	if (rc == 0) {
++		memcpy(ctx, &local, sizeof(local));
++	}
++	memset(&local, 0, sizeof(local));
++	return rc;
++}
++
++static int
++raphael_aes_ecb_encrypt_blocks(const ccecb_ctx *ctx, size_t nblocks,
++    const void *in, void *out)
++{
++	if (ctx == NULL || (nblocks > 0u && (in == NULL || out == NULL))) {
++		return -1;
++	}
++	raphael_aes_key_ctx local;
++	memcpy(&local, ctx, sizeof(local));
++	const uint8_t *src = (const uint8_t *)in;
++	uint8_t *dst = (uint8_t *)out;
++	for (size_t b = 0; b < nblocks; b++) {
++		uint8_t block[16];
++		memcpy(block, src + b * RAPHAEL_AES_BLOCK_SIZE,
++		    sizeof(block));
++		raphael_aes_encrypt_block(&local, block,
++		    dst + b * RAPHAEL_AES_BLOCK_SIZE);
++	}
++	memset(&local, 0, sizeof(local));
++	return 0;
++}
++
++static int
++raphael_aes_ecb_decrypt_blocks(const ccecb_ctx *ctx, size_t nblocks,
++    const void *in, void *out)
++{
++	if (ctx == NULL || (nblocks > 0u && (in == NULL || out == NULL))) {
++		return -1;
++	}
++	raphael_aes_key_ctx local;
++	memcpy(&local, ctx, sizeof(local));
++	const uint8_t *src = (const uint8_t *)in;
++	uint8_t *dst = (uint8_t *)out;
++	for (size_t b = 0; b < nblocks; b++) {
++		uint8_t block[16];
++		memcpy(block, src + b * RAPHAEL_AES_BLOCK_SIZE,
++		    sizeof(block));
++		raphael_aes_decrypt_block(&local, block,
++		    dst + b * RAPHAEL_AES_BLOCK_SIZE);
++	}
++	memset(&local, 0, sizeof(local));
++	return 0;
++}
++
++static int
++raphael_aes_cbc_init(const struct ccmode_cbc *cbc, cccbc_ctx *ctx,
++    size_t key_len, const void *key)
++{
++	(void)cbc;
++	if (ctx == NULL || key == NULL) {
++		return -1;
++	}
++	raphael_aes_key_ctx local;
++	int rc = raphael_aes_key_expand(&local, (const uint8_t *)key, key_len);
++	if (rc == 0) {
++		memcpy(ctx, &local, sizeof(local));
++	}
++	memset(&local, 0, sizeof(local));
++	return rc;
++}
++
++static int
++raphael_aes_cbc_encrypt_blocks(const cccbc_ctx *ctx, cccbc_iv *iv,
++    size_t nblocks, const void *in, void *out)
++{
++	if (ctx == NULL || iv == NULL ||
++	    (nblocks > 0u && (in == NULL || out == NULL))) {
++		return -1;
++	}
++	raphael_aes_key_ctx local;
++	memcpy(&local, ctx, sizeof(local));
++	uint8_t iv_bytes[16];
++	memcpy(iv_bytes, iv, sizeof(iv_bytes));
++	const uint8_t *src = (const uint8_t *)in;
++	uint8_t *dst = (uint8_t *)out;
++	for (size_t b = 0; b < nblocks; b++) {
++		uint8_t block[16];
++		const uint8_t *src_block = src + b * RAPHAEL_AES_BLOCK_SIZE;
++		for (size_t i = 0; i < RAPHAEL_AES_BLOCK_SIZE; i++) {
++			block[i] = (uint8_t)(src_block[i] ^ iv_bytes[i]);
++		}
++		uint8_t *dst_block = dst + b * RAPHAEL_AES_BLOCK_SIZE;
++		raphael_aes_encrypt_block(&local, block, dst_block);
++		memcpy(iv_bytes, dst_block, sizeof(iv_bytes));
++	}
++	memcpy(iv, iv_bytes, sizeof(iv_bytes));
++	memset(&local, 0, sizeof(local));
++	memset(iv_bytes, 0, sizeof(iv_bytes));
++	return 0;
++}
++
++static int
++raphael_aes_cbc_decrypt_blocks(const cccbc_ctx *ctx, cccbc_iv *iv,
++    size_t nblocks, const void *in, void *out)
++{
++	if (ctx == NULL || iv == NULL ||
++	    (nblocks > 0u && (in == NULL || out == NULL))) {
++		return -1;
++	}
++	raphael_aes_key_ctx local;
++	memcpy(&local, ctx, sizeof(local));
++	uint8_t iv_bytes[16];
++	memcpy(iv_bytes, iv, sizeof(iv_bytes));
++	const uint8_t *src = (const uint8_t *)in;
++	uint8_t *dst = (uint8_t *)out;
++	for (size_t b = 0; b < nblocks; b++) {
++		uint8_t cipher[16];
++		uint8_t plain[16];
++		memcpy(cipher, src + b * RAPHAEL_AES_BLOCK_SIZE,
++		    sizeof(cipher));
++		raphael_aes_decrypt_block(&local, cipher, plain);
++		uint8_t *dst_block = dst + b * RAPHAEL_AES_BLOCK_SIZE;
++		for (size_t i = 0; i < RAPHAEL_AES_BLOCK_SIZE; i++) {
++			dst_block[i] = (uint8_t)(plain[i] ^ iv_bytes[i]);
++		}
++		memcpy(iv_bytes, cipher, sizeof(iv_bytes));
++	}
++	memcpy(iv, iv_bytes, sizeof(iv_bytes));
++	memset(&local, 0, sizeof(local));
++	memset(iv_bytes, 0, sizeof(iv_bytes));
++	return 0;
++}
++
++static void
++raphael_aes_ctr_increment(uint8_t counter[16])
++{
++	for (size_t i = 16u; i > 0u; i--) {
++		uint8_t v = (uint8_t)(counter[i - 1u] + 1u);
++		counter[i - 1u] = v;
++		if (v != 0u) {
++			break;
++		}
++	}
++}
++
++static int
++raphael_aes_ctr_init(const struct ccmode_ctr *mode, ccctr_ctx *ctx,
++    size_t key_len, const void *key, const void *iv)
++{
++	(void)mode;
++	if (ctx == NULL || key == NULL || iv == NULL) {
++		return -1;
++	}
++	raphael_aes_ctr_ctx local;
++	memset(&local, 0, sizeof(local));
++	if (raphael_aes_key_expand(&local.key, (const uint8_t *)key,
++	    key_len) != 0) {
++		memset(&local, 0, sizeof(local));
++		return -1;
++	}
++	memcpy(local.counter, iv, sizeof(local.counter));
++	memset(local.keystream, 0, sizeof(local.keystream));
++	local.used = 16u;
++	memcpy(ctx, &local, sizeof(local));
++	memset(&local, 0, sizeof(local));
++	return 0;
++}
++
++static int
++raphael_aes_ctr_setctr(const struct ccmode_ctr *mode, ccctr_ctx *ctx,
++    const void *ctr)
++{
++	(void)mode;
++	if (ctx == NULL || ctr == NULL) {
++		return -1;
++	}
++	raphael_aes_ctr_ctx local;
++	memcpy(&local, ctx, sizeof(local));
++	memcpy(local.counter, ctr, sizeof(local.counter));
++	memset(local.keystream, 0, sizeof(local.keystream));
++	local.used = 16u;
++	memcpy(ctx, &local, sizeof(local));
++	memset(&local, 0, sizeof(local));
++	return 0;
++}
++
++static int
++raphael_aes_ctr_crypt(ccctr_ctx *ctx, size_t nbytes, const void *in,
++    void *out)
++{
++	if (ctx == NULL || (nbytes > 0u && (in == NULL || out == NULL))) {
++		return -1;
++	}
++	raphael_aes_ctr_ctx local;
++	memcpy(&local, ctx, sizeof(local));
++	const uint8_t *src = (const uint8_t *)in;
++	uint8_t *dst = (uint8_t *)out;
++	for (size_t i = 0; i < nbytes; i++) {
++		if (local.used >= 16u) {
++			raphael_aes_encrypt_block(&local.key, local.counter,
++			    local.keystream);
++			raphael_aes_ctr_increment(local.counter);
++			local.used = 0u;
++		}
++		uint8_t keystream_byte = local.keystream[local.used];
++		local.used++;
++		uint8_t in_byte = src[i];
++		dst[i] = (uint8_t)(in_byte ^ keystream_byte);
++	}
++	memcpy(ctx, &local, sizeof(local));
++	memset(&local, 0, sizeof(local));
++	return 0;
++}
++
++static const struct ccmode_ecb raphael_ccaes_ecb_encrypt = {
++	.size = sizeof(raphael_aes_key_ctx),
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_aes_ecb_init,
++	.ecb = raphael_aes_ecb_encrypt_blocks,
++	.roundkey = raphael_aes_roundkey_noop,
++	.impl = CC_IMPL_AES_ECB_LTC
++};
++
++static const struct ccmode_ecb raphael_ccaes_ecb_decrypt = {
++	.size = sizeof(raphael_aes_key_ctx),
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_aes_ecb_init,
++	.ecb = raphael_aes_ecb_decrypt_blocks,
++	.roundkey = raphael_aes_roundkey_noop,
++	.impl = CC_IMPL_AES_ECB_LTC
++};
++
++static const struct ccmode_cbc raphael_ccaes_cbc_encrypt = {
++	.size = sizeof(raphael_aes_key_ctx),
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_aes_cbc_init,
++	.cbc = raphael_aes_cbc_encrypt_blocks,
++	.custom = NULL
++};
++
++static const struct ccmode_cbc raphael_ccaes_cbc_decrypt = {
++	.size = sizeof(raphael_aes_key_ctx),
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_aes_cbc_init,
++	.cbc = raphael_aes_cbc_decrypt_blocks,
++	.custom = NULL
++};
++
++static const struct ccmode_ctr raphael_ccaes_ctr_crypt = {
++	.size = sizeof(raphael_aes_ctr_ctx),
++	.block_size = 1u,
++	.ecb_block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_aes_ctr_init,
++	.setctr = raphael_aes_ctr_setctr,
++	.ctr = raphael_aes_ctr_crypt,
++	.custom = NULL
++};
++
++/* ------------------------------------------------------------------ */
++/* Fail-closed implementations for unsupported algorithms             */
++/* ------------------------------------------------------------------ */
++
++static int
++raphael_fail_ecb_init(const struct ccmode_ecb *ecb, ccecb_ctx *ctx,
++    size_t key_nbytes, const void *key)
++{
++	(void)ecb;
++	(void)ctx;
++	(void)key_nbytes;
++	(void)key;
++	return -1;
++}
++
++static int
++raphael_fail_ecb_blocks(const ccecb_ctx *ctx, size_t nblocks,
++    const void *in, void *out)
++{
++	(void)ctx;
++	(void)nblocks;
++	(void)in;
++	(void)out;
++	return -1;
++}
++
++static int
++raphael_fail_cbc_init(const struct ccmode_cbc *cbc, cccbc_ctx *ctx,
++    size_t key_len, const void *key)
++{
++	(void)cbc;
++	(void)ctx;
++	(void)key_len;
++	(void)key;
++	return -1;
++}
++
++static int
++raphael_fail_cbc_blocks(const cccbc_ctx *ctx, cccbc_iv *iv,
++    size_t nblocks, const void *in, void *out)
++{
++	(void)ctx;
++	(void)iv;
++	(void)nblocks;
++	(void)in;
++	(void)out;
++	return -1;
++}
++
++static const struct ccmode_ecb raphael_ccdes_ecb_encrypt = {
++	.size = sizeof(uint64_t) * 2u,
++	.block_size = 8u,
++	.init = raphael_fail_ecb_init,
++	.ecb = raphael_fail_ecb_blocks,
++	.roundkey = raphael_aes_roundkey_noop,
++	.impl = CC_IMPL_UNKNOWN
++};
++
++static const struct ccmode_ecb raphael_ccdes_ecb_decrypt = {
++	.size = sizeof(uint64_t) * 2u,
++	.block_size = 8u,
++	.init = raphael_fail_ecb_init,
++	.ecb = raphael_fail_ecb_blocks,
++	.roundkey = raphael_aes_roundkey_noop,
++	.impl = CC_IMPL_UNKNOWN
++};
++
++static const struct ccmode_ecb raphael_cctdes_ecb_encrypt = {
++	.size = sizeof(uint64_t) * 2u,
++	.block_size = 8u,
++	.init = raphael_fail_ecb_init,
++	.ecb = raphael_fail_ecb_blocks,
++	.roundkey = raphael_aes_roundkey_noop,
++	.impl = CC_IMPL_UNKNOWN
++};
++
++static const struct ccmode_ecb raphael_cctdes_ecb_decrypt = {
++	.size = sizeof(uint64_t) * 2u,
++	.block_size = 8u,
++	.init = raphael_fail_ecb_init,
++	.ecb = raphael_fail_ecb_blocks,
++	.roundkey = raphael_aes_roundkey_noop,
++	.impl = CC_IMPL_UNKNOWN
++};
++
++static const struct ccmode_cbc raphael_ccdes_cbc_encrypt = {
++	.size = 16u,
++	.block_size = 8u,
++	.init = raphael_fail_cbc_init,
++	.cbc = raphael_fail_cbc_blocks,
++	.custom = NULL
++};
++
++static const struct ccmode_cbc raphael_ccdes_cbc_decrypt = {
++	.size = 16u,
++	.block_size = 8u,
++	.init = raphael_fail_cbc_init,
++	.cbc = raphael_fail_cbc_blocks,
++	.custom = NULL
++};
++
++static const struct ccmode_cbc raphael_cctdes_cbc_encrypt = {
++	.size = 16u,
++	.block_size = 8u,
++	.init = raphael_fail_cbc_init,
++	.cbc = raphael_fail_cbc_blocks,
++	.custom = NULL
++};
++
++static const struct ccmode_cbc raphael_cctdes_cbc_decrypt = {
++	.size = 16u,
++	.block_size = 8u,
++	.init = raphael_fail_cbc_init,
++	.cbc = raphael_fail_cbc_blocks,
++	.custom = NULL
++};
++
++static int
++raphael_ccdes_key_is_weak_fn(void *key, unsigned long length)
++{
++	(void)key;
++	(void)length;
++	return 1;
++}
++
++static void
++raphael_ccdes_key_set_odd_parity_fn(void *key, unsigned long length)
++{
++	uint8_t *bytes = (uint8_t *)key;
++	if (bytes == NULL) {
++		return;
++	}
++	for (unsigned long i = 0; i < length; i++) {
++		uint8_t v = (uint8_t)(bytes[i] & 0x7fu);
++		v ^= (uint8_t)(v >> 4);
++		v ^= (uint8_t)(v >> 2);
++		v ^= (uint8_t)(v >> 1);
++		uint8_t ones_odd = (uint8_t)(v & 1u);
++		bytes[i] = (uint8_t)((bytes[i] & 0x7fu) |
++		    (ones_odd != 0u ? 0u : 0x80u));
++	}
++}
++
++static int
++raphael_fail_xts_init(const struct ccmode_xts *xts, ccxts_ctx *ctx,
++    size_t key_nbytes, const void *data_key, const void *tweak_key)
++{
++	(void)xts;
++	(void)ctx;
++	(void)key_nbytes;
++	(void)data_key;
++	(void)tweak_key;
++	return -1;
++}
++
++static void
++raphael_fail_xts_key_sched(const struct ccmode_xts *xts, ccxts_ctx *ctx,
++    size_t key_nbytes, const void *data_key, const void *tweak_key)
++{
++	(void)xts;
++	(void)ctx;
++	(void)key_nbytes;
++	(void)data_key;
++	(void)tweak_key;
++}
++
++static int
++raphael_fail_xts_set_tweak(const ccxts_ctx *ctx, ccxts_tweak *tweak,
++    const void *iv)
++{
++	(void)ctx;
++	(void)tweak;
++	(void)iv;
++	return -1;
++}
++
++static void *
++raphael_fail_xts_crypt(const ccxts_ctx *ctx, ccxts_tweak *tweak,
++    size_t nblocks, const void *in, void *out)
++{
++	(void)ctx;
++	(void)tweak;
++	(void)nblocks;
++	(void)in;
++	return out;
++}
++
++static const struct ccmode_xts raphael_ccaes_xts_encrypt = {
++	.size = 16u,
++	.tweak_size = 16u,
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_fail_xts_init,
++	.key_sched = raphael_fail_xts_key_sched,
++	.set_tweak = raphael_fail_xts_set_tweak,
++	.xts = raphael_fail_xts_crypt,
++	.custom = NULL,
++	.custom1 = NULL,
++	.impl = CC_IMPL_UNKNOWN
++};
++
++static const struct ccmode_xts raphael_ccaes_xts_decrypt = {
++	.size = 16u,
++	.tweak_size = 16u,
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_fail_xts_init,
++	.key_sched = raphael_fail_xts_key_sched,
++	.set_tweak = raphael_fail_xts_set_tweak,
++	.xts = raphael_fail_xts_crypt,
++	.custom = NULL,
++	.custom1 = NULL,
++	.impl = CC_IMPL_UNKNOWN
++};
++
++static int
++raphael_fail_gcm_init(const struct ccmode_gcm *gcm, ccgcm_ctx *ctx,
++    size_t key_nbytes, const void *key)
++{
++	(void)gcm;
++	(void)ctx;
++	(void)key_nbytes;
++	(void)key;
++	return -1;
++}
++
++static int
++raphael_fail_gcm_set_iv(ccgcm_ctx *ctx, size_t iv_nbytes, const void *iv)
++{
++	(void)ctx;
++	(void)iv_nbytes;
++	(void)iv;
++	return -1;
++}
++
++static int
++raphael_fail_gcm_gmac(ccgcm_ctx *ctx, size_t nbytes, const void *in)
++{
++	(void)ctx;
++	(void)nbytes;
++	(void)in;
++	return -1;
++}
++
++static int
++raphael_fail_gcm_gcm(ccgcm_ctx *ctx, size_t nbytes, const void *in,
++    void *out)
++{
++	(void)ctx;
++	(void)nbytes;
++	(void)in;
++	(void)out;
++	return -1;
++}
++
++static int
++raphael_fail_gcm_finalize(ccgcm_ctx *ctx, size_t tag_nbytes, void *tag)
++{
++	(void)ctx;
++	(void)tag_nbytes;
++	(void)tag;
++	return -1;
++}
++
++static int
++raphael_fail_gcm_reset(ccgcm_ctx *ctx)
++{
++	(void)ctx;
++	return -1;
++}
++
++static const struct ccmode_gcm raphael_ccaes_gcm_encrypt = {
++	.size = 16u,
++	.encdec = CCMODE_GCM_ENCRYPTOR,
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_fail_gcm_init,
++	.set_iv = raphael_fail_gcm_set_iv,
++	.gmac = raphael_fail_gcm_gmac,
++	.gcm = raphael_fail_gcm_gcm,
++	.finalize = raphael_fail_gcm_finalize,
++	.reset = raphael_fail_gcm_reset,
++	.custom = NULL
++};
++
++static const struct ccmode_gcm raphael_ccaes_gcm_decrypt = {
++	.size = 16u,
++	.encdec = CCMODE_GCM_DECRYPTOR,
++	.block_size = RAPHAEL_AES_BLOCK_SIZE,
++	.init = raphael_fail_gcm_init,
++	.set_iv = raphael_fail_gcm_set_iv,
++	.gmac = raphael_fail_gcm_gmac,
++	.gcm = raphael_fail_gcm_gcm,
++	.finalize = raphael_fail_gcm_finalize,
++	.reset = raphael_fail_gcm_reset,
++	.custom = NULL
++};
++
++static int
++raphael_ccgcm_init_with_iv_fn(const struct ccmode_gcm *mode, ccgcm_ctx *ctx,
++    size_t key_nbytes, const void *key, const void *iv)
++{
++	(void)mode;
++	(void)ctx;
++	(void)key_nbytes;
++	(void)key;
++	(void)iv;
++	return -1;
++}
++
++static int
++raphael_ccgcm_inc_iv_fn(const struct ccmode_gcm *mode, ccgcm_ctx *ctx,
++    void *iv)
++{
++	(void)mode;
++	(void)ctx;
++	(void)iv;
++	return -1;
++}
++
++static const struct ccchacha20poly1305_info *
++raphael_chacha_info(void)
++{
++	return NULL;
++}
++
++static int
++raphael_chacha_fail_init(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, const uint8_t *key)
++{
++	(void)info;
++	(void)ctx;
++	(void)key;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_reset(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx)
++{
++	(void)info;
++	(void)ctx;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_setnonce(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, const uint8_t *nonce)
++{
++	(void)info;
++	(void)ctx;
++	(void)nonce;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_incnonce(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, uint8_t *nonce)
++{
++	(void)info;
++	(void)ctx;
++	(void)nonce;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_aad(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, size_t nbytes, const void *aad)
++{
++	(void)info;
++	(void)ctx;
++	(void)nbytes;
++	(void)aad;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_encrypt(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, size_t nbytes, const void *ptext,
++    void *ctext)
++{
++	(void)info;
++	(void)ctx;
++	(void)nbytes;
++	(void)ptext;
++	(void)ctext;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_finalize(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, uint8_t *tag)
++{
++	(void)info;
++	(void)ctx;
++	(void)tag;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_decrypt(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, size_t nbytes, const void *ctext,
++    void *ptext)
++{
++	(void)info;
++	(void)ctx;
++	(void)nbytes;
++	(void)ctext;
++	(void)ptext;
++	return -1;
++}
++
++static int
++raphael_chacha_fail_verify(const struct ccchacha20poly1305_info *info,
++    ccchacha20poly1305_ctx *ctx, const uint8_t *tag)
++{
++	(void)info;
++	(void)ctx;
++	(void)tag;
++	return -1;
++}
++
++static const struct ccchacha20poly1305_fns raphael_chacha_fns = {
++	.info = raphael_chacha_info,
++	.init = raphael_chacha_fail_init,
++	.reset = raphael_chacha_fail_reset,
++	.setnonce = raphael_chacha_fail_setnonce,
++	.incnonce = raphael_chacha_fail_incnonce,
++	.aad = raphael_chacha_fail_aad,
++	.encrypt = raphael_chacha_fail_encrypt,
++	.finalize = raphael_chacha_fail_finalize,
++	.decrypt = raphael_chacha_fail_decrypt,
++	.verify = raphael_chacha_fail_verify
++};
++
++static size_t
++raphael_ccpad_cts3_fail(const struct ccmode_cbc *cbc, cccbc_ctx *cbc_key,
++    cccbc_iv *iv, size_t nbytes, const void *in, void *out)
++{
++	(void)cbc;
++	(void)cbc_key;
++	(void)iv;
++	(void)nbytes;
++	(void)in;
++	(void)out;
++	return (size_t)0;
++}
++
++static struct ccrng_state *
++raphael_ccrng_fn(int *error)
++{
++	if (error != NULL) {
++		*error = -1;
++	}
++	return NULL;
++}
++
++static int
++raphael_ccrsa_make_pub_fn(ccrsa_pub_ctx_t pubk, size_t exp_nbytes,
++    const uint8_t *exp, size_t mod_nbytes, const uint8_t *mod)
++{
++	(void)pubk;
++	(void)exp_nbytes;
++	(void)exp;
++	(void)mod_nbytes;
++	(void)mod;
++	return -1;
++}
++
++static int
++raphael_ccrsa_verify_pkcs1v15_fn(ccrsa_pub_ctx_t key, const uint8_t *oid,
++    size_t digest_len, const uint8_t *digest, size_t sig_len,
++    const uint8_t *sig, bool *valid)
++{
++	(void)key;
++	(void)oid;
++	(void)digest_len;
++	(void)digest;
++	(void)sig_len;
++	(void)sig;
++	if (valid != NULL) {
++		*valid = false;
++	}
++	return -1;
++}
++
++/* ------------------------------------------------------------------ */
++/* Random bridge (early erandom DRBG via read_frandom)                */
++/* ------------------------------------------------------------------ */
++
++static void
++raphael_random_generate(void *ctx, void *random, size_t random_size)
++{
++	(void)ctx;
++	if (random == NULL || random_size == 0u) {
++		return;
++	}
++	unsigned char *out = (unsigned char *)random;
++	size_t remaining = random_size;
++	while (remaining > 0u) {
++		u_int chunk = (remaining > 65536u) ? 65536u :
++		    (u_int)remaining;
++		read_frandom(out, chunk);
++		out += chunk;
++		remaining -= (size_t)chunk;
++	}
++}
++
++static void
++raphael_random_uniform(void *ctx, uint64_t bound, uint64_t *random)
++{
++	(void)ctx;
++	if (random == NULL) {
++		return;
++	}
++	*random = 0u;
++	if (bound == 0u) {
++		return;
++	}
++	uint64_t limit = UINT64_MAX - (UINT64_MAX % bound);
++	uint64_t value = 0u;
++	do {
++		raphael_random_generate(NULL, &value, sizeof(value));
++	} while (value >= limit);
++	*random = value % bound;
++}
++
++static size_t
++raphael_random_kmem_ctx_size(void)
++{
++	return sizeof(uint64_t);
++}
++
++static void
++raphael_random_kmem_init(void *ctx)
++{
++	if (ctx == NULL) {
++		return;
++	}
++	read_frandom(ctx, (u_int)sizeof(uint64_t));
++}
++
++/* ------------------------------------------------------------------ */
++/* Digest / HMAC plumbing and high-level wrappers                     */
++/* ------------------------------------------------------------------ */
++
++static void
++raphael_ccdigest_final_wrap(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
++    void *digest)
++{
++	ccdigest_final(di, ctx, (unsigned char *)digest);
++}
++
++static void
++raphael_ccdigest_fn(const struct ccdigest_info *di, unsigned long len,
++    const void *data, void *digest)
++{
++	ccdigest_di_decl(di, tmp);
++	ccdigest_init(di, tmp);
++	ccdigest_update(di, tmp, (size_t)len, data);
++	ccdigest_final(di, tmp, (unsigned char *)digest);
++	memset(tmp, 0, ccdigest_di_size(di));
++}
++
++static void
++raphael_cchmac_init_wrap(const struct ccdigest_info *di, cchmac_ctx_t ctx,
++    unsigned long key_len, const void *key)
++{
++	cchmac_init(di, ctx, (size_t)key_len, key);
++}
++
++static void
++raphael_cchmac_update_wrap(const struct ccdigest_info *di, cchmac_ctx_t ctx,
++    unsigned long data_len, const void *data)
++{
++	cchmac_update(di, ctx, (size_t)data_len, data);
++}
++
++static void
++raphael_cchmac_final_wrap(const struct ccdigest_info *di, cchmac_ctx_t ctx,
++    unsigned char *mac)
++{
++	cchmac_final(di, ctx, mac);
++}
++
++static void
++raphael_cchmac_fn(const struct ccdigest_info *di, unsigned long key_len,
++    const void *key, unsigned long data_len, const void *data,
++    unsigned char *mac)
++{
++	cchmac_di_decl(di, tmp);
++	cchmac_init(di, tmp, (size_t)key_len, key);
++	cchmac_update(di, tmp, (size_t)data_len, data);
++	cchmac_final(di, tmp, mac);
++	memset(tmp, 0, cchmac_di_size(di));
++}
++
++static const struct ccdigest_info *
++raphael_di_for_alg(crypto_digest_alg_t alg)
++{
++	switch (alg) {
++	case CRYPTO_DIGEST_ALG_MD5:
++		return &raphael_ccmd5_di_info;
++	case CRYPTO_DIGEST_ALG_SHA1:
++		return &raphael_ccsha1_di_info;
++	case CRYPTO_DIGEST_ALG_SHA256:
++		return &raphael_ccsha256_di_info;
++	case CRYPTO_DIGEST_ALG_SHA384:
++		return &raphael_ccsha384_di_info;
++	case CRYPTO_DIGEST_ALG_SHA512:
++		return &raphael_ccsha512_di_info;
++	case CRYPTO_DIGEST_ALG_NONE:
++	default:
++		return NULL;
++	}
++}
++
++static size_t
++raphael_digest_ctx_size(crypto_digest_alg_t alg)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	return di != NULL ? ccdigest_di_size(di) : (size_t)0;
++}
++
++static void
++raphael_digest_init(crypto_digest_alg_t alg, void *ctx, size_t ctx_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || ctx == NULL || ctx_size < ccdigest_di_size(di)) {
++		return;
++	}
++	ccdigest_init(di, (ccdigest_ctx_t)(uintptr_t)ctx);
++}
++
++static void
++raphael_digest_update(crypto_digest_alg_t alg, void *ctx, size_t ctx_size,
++    const void *data, size_t data_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || ctx == NULL || ctx_size < ccdigest_di_size(di)) {
++		return;
++	}
++	ccdigest_update(di, (ccdigest_ctx_t)(uintptr_t)ctx, data_size, data);
++}
++
++static void
++raphael_digest_final(crypto_digest_alg_t alg, void *ctx, size_t ctx_size,
++    void *digest, size_t digest_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || ctx == NULL || digest == NULL ||
++	    ctx_size < ccdigest_di_size(di) || digest_size < di->output_size) {
++		return;
++	}
++	ccdigest_final(di, (ccdigest_ctx_t)(uintptr_t)ctx, (unsigned char *)digest);
++}
++
++static void
++raphael_digest_oneshot(crypto_digest_alg_t alg, const void *data,
++    size_t data_size, void *digest, size_t digest_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || digest == NULL || digest_size < di->output_size ||
++	    (data == NULL && data_size != 0u)) {
++		return;
++	}
++	ccdigest_di_decl(di, tmp);
++	ccdigest_init(di, tmp);
++	ccdigest_update(di, tmp, data_size, data);
++	ccdigest_final(di, tmp, (unsigned char *)digest);
++	memset(tmp, 0, ccdigest_di_size(di));
++}
++
++static size_t
++raphael_hmac_ctx_size(crypto_digest_alg_t alg)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	return di != NULL ? cchmac_di_size(di) : (size_t)0;
++}
++
++static void
++raphael_hmac_init(crypto_digest_alg_t alg, void *ctx, size_t ctx_size,
++    const void *key, size_t key_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || ctx == NULL || ctx_size < cchmac_di_size(di) ||
++	    (key == NULL && key_size != 0u)) {
++		return;
++	}
++	cchmac_init(di, (cchmac_ctx_t)(uintptr_t)ctx, key_size, key);
++}
++
++static void
++raphael_hmac_update(crypto_digest_alg_t alg, void *ctx, size_t ctx_size,
++    const void *data, size_t data_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || ctx == NULL || ctx_size < cchmac_di_size(di)) {
++		return;
++	}
++	cchmac_update(di, (cchmac_ctx_t)(uintptr_t)ctx, data_size, data);
++}
++
++static void
++raphael_hmac_final_generate(crypto_digest_alg_t alg, void *ctx,
++    size_t ctx_size, void *tag, size_t tag_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || ctx == NULL || tag == NULL ||
++	    ctx_size < cchmac_di_size(di) || tag_size < di->output_size) {
++		return;
++	}
++	cchmac_final(di, (cchmac_ctx_t)(uintptr_t)ctx, (unsigned char *)tag);
++}
++
++static bool
++raphael_ct_equal(const unsigned char *a, const unsigned char *b, size_t len)
++{
++	unsigned char diff = 0u;
++	for (size_t i = 0; i < len; i++) {
++		diff = (unsigned char)(diff | (unsigned char)(a[i] ^ b[i]));
++	}
++	return diff == 0u;
++}
++
++static bool
++raphael_hmac_final_verify(crypto_digest_alg_t alg, void *ctx,
++    size_t ctx_size, const void *tag, size_t tag_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || ctx == NULL || tag == NULL ||
++	    ctx_size < cchmac_di_size(di) || tag_size != di->output_size) {
++		return false;
++	}
++	unsigned char computed[RAPHAEL_MAX_DIGEST_SIZE];
++	cchmac_final(di, (cchmac_ctx_t)(uintptr_t)ctx, computed);
++	bool ok = raphael_ct_equal(computed, (const unsigned char *)tag,
++	    di->output_size);
++	memset(computed, 0, sizeof(computed));
++	return ok;
++}
++
++static void
++raphael_hmac_generate(crypto_digest_alg_t alg, const void *key,
++    size_t key_size, const void *data, size_t data_size, void *tag,
++    size_t tag_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || tag == NULL || tag_size < di->output_size ||
++	    (key == NULL && key_size != 0u) ||
++	    (data == NULL && data_size != 0u)) {
++		return;
++	}
++	cchmac_di_decl(di, tmp);
++	cchmac_init(di, tmp, key_size, key);
++	cchmac_update(di, tmp, data_size, data);
++	cchmac_final(di, tmp, (unsigned char *)tag);
++	memset(tmp, 0, cchmac_di_size(di));
++}
++
++static bool
++raphael_hmac_verify(crypto_digest_alg_t alg, const void *key,
++    size_t key_size, const void *data, size_t data_size, const void *tag,
++    size_t tag_size)
++{
++	const struct ccdigest_info *di = raphael_di_for_alg(alg);
++	if (di == NULL || tag == NULL || tag_size != di->output_size ||
++	    (key == NULL && key_size != 0u) ||
++	    (data == NULL && data_size != 0u)) {
++		return false;
++	}
++	unsigned char computed[RAPHAEL_MAX_DIGEST_SIZE];
++	raphael_hmac_generate(alg, key, key_size, data, data_size, computed,
++	    sizeof(computed));
++	bool ok = raphael_ct_equal(computed, (const unsigned char *)tag,
++	    di->output_size);
++	memset(computed, 0, sizeof(computed));
++	return ok;
++}
++
++/* ------------------------------------------------------------------ */
++/* Registration                                                       */
++/* ------------------------------------------------------------------ */
++
++static const struct crypto_functions raphael_crypto_table = {
++	.ccdigest_init_fn = ccdigest_init,
++	.ccdigest_update_fn = ccdigest_update,
++	.ccdigest_final_fn = raphael_ccdigest_final_wrap,
++	.ccdigest_fn = raphael_ccdigest_fn,
++	.ccmd5_di = &raphael_ccmd5_di_info,
++	.ccsha1_di = &raphael_ccsha1_di_info,
++	.ccsha256_di = &raphael_ccsha256_di_info,
++	.ccsha384_di = &raphael_ccsha384_di_info,
++	.ccsha512_di = &raphael_ccsha512_di_info,
++
++	.cchmac_init_fn = raphael_cchmac_init_wrap,
++	.cchmac_update_fn = raphael_cchmac_update_wrap,
++	.cchmac_final_fn = raphael_cchmac_final_wrap,
++	.cchmac_fn = raphael_cchmac_fn,
++
++	.ccaes_ecb_encrypt = &raphael_ccaes_ecb_encrypt,
++	.ccaes_ecb_decrypt = &raphael_ccaes_ecb_decrypt,
++	.ccaes_cbc_encrypt = &raphael_ccaes_cbc_encrypt,
++	.ccaes_cbc_decrypt = &raphael_ccaes_cbc_decrypt,
++	.ccaes_ctr_crypt = &raphael_ccaes_ctr_crypt,
++	.ccaes_xts_encrypt = &raphael_ccaes_xts_encrypt,
++	.ccaes_xts_decrypt = &raphael_ccaes_xts_decrypt,
++	.ccaes_gcm_encrypt = &raphael_ccaes_gcm_encrypt,
++	.ccaes_gcm_decrypt = &raphael_ccaes_gcm_decrypt,
++
++	.ccgcm_init_with_iv_fn = raphael_ccgcm_init_with_iv_fn,
++	.ccgcm_inc_iv_fn = raphael_ccgcm_inc_iv_fn,
++	.ccchacha20poly1305_fns = &raphael_chacha_fns,
++
++	.ccdes_ecb_encrypt = &raphael_ccdes_ecb_encrypt,
++	.ccdes_ecb_decrypt = &raphael_ccdes_ecb_decrypt,
++	.ccdes_cbc_encrypt = &raphael_ccdes_cbc_encrypt,
++	.ccdes_cbc_decrypt = &raphael_ccdes_cbc_decrypt,
++	.cctdes_ecb_encrypt = &raphael_cctdes_ecb_encrypt,
++	.cctdes_ecb_decrypt = &raphael_cctdes_ecb_decrypt,
++	.cctdes_cbc_encrypt = &raphael_cctdes_cbc_encrypt,
++	.cctdes_cbc_decrypt = &raphael_cctdes_cbc_decrypt,
++	.ccdes_key_is_weak_fn = raphael_ccdes_key_is_weak_fn,
++	.ccdes_key_set_odd_parity_fn = raphael_ccdes_key_set_odd_parity_fn,
++	.ccpad_cts3_encrypt_fn = raphael_ccpad_cts3_fail,
++	.ccpad_cts3_decrypt_fn = raphael_ccpad_cts3_fail,
++
++	.ccrng_fn = raphael_ccrng_fn,
++
++	.ccrsa_make_pub_fn = raphael_ccrsa_make_pub_fn,
++	.ccrsa_verify_pkcs1v15_fn = raphael_ccrsa_verify_pkcs1v15_fn,
++
++	.random_generate_fn = raphael_random_generate,
++	.random_uniform_fn = raphael_random_uniform,
++	.random_kmem_ctx_size_fn = raphael_random_kmem_ctx_size,
++	.random_kmem_init_fn = raphael_random_kmem_init,
++
++	.digest_ctx_size_fn = raphael_digest_ctx_size,
++	.digest_init_fn = raphael_digest_init,
++	.digest_update_fn = raphael_digest_update,
++	.digest_final_fn = raphael_digest_final,
++	.digest_fn = raphael_digest_oneshot,
++
++	.hmac_ctx_size_fn = raphael_hmac_ctx_size,
++	.hmac_init_fn = raphael_hmac_init,
++	.hmac_update_fn = raphael_hmac_update,
++	.hmac_final_generate_fn = raphael_hmac_final_generate,
++	.hmac_final_verify_fn = raphael_hmac_final_verify,
++	.hmac_generate_fn = raphael_hmac_generate,
++	.hmac_verify_fn = raphael_hmac_verify
++};
++
++static void
++raphael_crypto_runtime_startup(const void *arg)
++{
++	(void)arg;
++	(void)register_crypto_functions(
++	    (crypto_functions_t)(uintptr_t)&raphael_crypto_table);
++}
++
++static void
++raphael_crypto_runtime_startup_entry(void)
++{
++	raphael_crypto_runtime_startup(NULL);
++}
++
++STARTUP(CODESIGNING, STARTUP_RANK_FIRST, raphael_crypto_runtime_startup_entry);
