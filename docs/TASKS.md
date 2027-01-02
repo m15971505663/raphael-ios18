@@ -56,6 +56,7 @@
 | --- | --- | --- | --- | --- |
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
+| T-M1-81 | 原生cpus=1注册bootCPU并唤醒ml_set_max_cpus | doing | [卡片](tasks/M1/T-M1-81.md) | T-M1-80 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -178,15 +179,15 @@
 | T-M2-01 | Recovery 诊断载荷 ABI、payload 契约与 ADR | [卡片](tasks/M2/T-M2-01.md) |
 | T-M2-02 | Recovery 最小诊断载荷构建（原 T-M1-15） | [卡片](tasks/M2/T-M2-02.md) |
 | T-M2-03 | `runtime/` overlay 引擎完整化（声明式构建 + 安装/校验/回滚事务） | [卡片](tasks/M2/T-M2-03.md) |
-| T-M2-04 | `image/` rootfs 构建最小链路（IPSW→稀疏 HFS+ 根镜像） | [卡片](tasks/M2/T-M2-04.md) |
+| T-M2-04 | rootfs 最小构建链路 | [卡片](tasks/M2/T-M2-04.md) |
 | T-M2-05 | `storage`：UFS/HFS+ 读写与 flush/durability 内核胶水 | [卡片](tasks/M2/T-M2-05.md) |
 | T-M2-06 | `display` 可移植核心与板级事实 | [卡片](tasks/M2/T-M2-06.md) |
 | T-M2-07 | `touch` GT9886 可移植核心与板级事实 | [卡片](tasks/M2/T-M2-07.md) |
 | T-M2-08 | `platform` 电量计/充电（PM8150B SMB5 + FG gen4）可移植核心 | [卡片](tasks/M2/T-M2-08.md) |
 | T-M2-09 | `cpu` 最小 cpufreq/DVFS（OSM 硬件 DVFS/OPP） | [卡片](tasks/M2/T-M2-09.md) |
 | T-M2-10 | Userland 构建工具链 pin 与宿主构建框架 | [卡片](tasks/M2/T-M2-10.md) |
-| T-M2-11 | Userland 基础工具源码实现（fbsopen/sbswake/sweettouch/sweetreboot/sweetdhcp） | [卡片](tasks/M2/T-M2-11.md) |
-| T-M2-12 | Safari/WebContent 修复源码构建（wrapper + NoJIT dylib + 注入签名） | [卡片](tasks/M2/T-M2-12.md) |
+| T-M2-11 | Userland 五个基础工具实现 | [卡片](tasks/M2/T-M2-11.md) |
+| T-M2-12 | Safari 修复源码构建 | [卡片](tasks/M2/T-M2-12.md) |
 | T-M2-13 | 最小 runtime overlay 覆盖集 | [卡片](tasks/M2/T-M2-13.md) |
 | T-M2-14 | 根卷读写与用户态最小启动 | [卡片](tasks/M2/T-M2-14.md) |
 | T-M2-15 | tools/device 与 evidence 骨架 | [卡片](tasks/M2/T-M2-15.md) |
