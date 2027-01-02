@@ -1,0 +1,228 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: raphael-ios18 <raphael-ios18@localhost>
+Date: Sat, 2 Jan 2027 18:06:57 +0800
+Subject: [PATCH] core: add bsd_init stage trace probes for guard
+
+guard-only observation probe, must not merge to main, encodes bsd_init
+stages in trace_idx=62 v8=N. raphael_trace6() draws 6 bars for idx
+(valid 0..63) and 8 bars for v8 (0..255); idx 62 is entirely unused by
+the existing checkpoint bars, so every probe here is
+raphael_trace6(62u, N) with N = 1..31 marking stage boundaries in
+bsd_init(): entry, cred/proc/lock init, kmem_suballoc, bsd_bufferinit,
+IOKitInitializeTime (N=10 before / N=11 after, to catch the IORTC 30s
+wait), vfsinit (N=12/13), raphael_hfs_register (N=14/15),
+sysctl_mib_init (N=16/17), bsd_autoconf (N=18/19), net_init_run
+(N=20/21), USB glue start, raphael_kernel_mount_root (N=23/24),
+root vnode setup, devfs, siginit, bsd_utaskbootstrap and the function
+tail (N=31). No control flow, parameters or existing lines changed.
+
+Untested: real hardware L5 boot.
+
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 001d1fa0b3e420b8c0ea59ae3da94fff357a4bd8..17059a683483a246bc21d3459d5fab7b320c5ecb 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -455,6 +455,7 @@ set_rootvnode(vnode_t new_rootvnode)
+ }
+ 
+ #define RAMDEV "md0"
++extern void raphael_trace6(unsigned int idx, unsigned int v8);
+ 
+ bool
+ bsd_rooted_ramdisk(void)
+@@ -503,6 +504,7 @@ bsd_init(void)
+ #endif
+ 
+ #if (DEVELOPMENT || DEBUG)
++	raphael_trace6(62u, 1);
+ 	platform_stall_panic_or_spin(PLATFORM_STALL_XNU_LOCATION_BSD_INIT);
+ #endif
+ 
+@@ -514,6 +516,7 @@ bsd_init(void)
+ #define bsd_init_kprintf(x, ...)
+ #endif
+ 
++	raphael_trace6(62u, 2);
+ 	throttle_init();
+ 
+ 	printf(copyright);
+@@ -526,6 +529,7 @@ bsd_init(void)
+ 	/* Initialize kauth subsystem before instancing the first credential */
+ 	bsd_init_kprintf("calling kauth_init\n");
+ 	kauth_init();
++	raphael_trace6(62u, 3);
+ 
+ 	/* kernel_task->proc = kernproc; */
+ 	set_bsdtask_info(kernel_task, (void *)kernproc);
+@@ -554,6 +558,7 @@ bsd_init(void)
+ 	/* give kernproc a name */
+ 	bsd_init_kprintf("calling process_name\n");
+ 	process_name("kernel_task", kernproc);
++	raphael_trace6(62u, 4);
+ 
+ 	/* Allocate proc lock attribute */
+ 
+@@ -566,6 +571,7 @@ bsd_init(void)
+ 
+ 	/* Init the file descriptor table. */
+ 	fdt_init(kernproc);
++	raphael_trace6(62u, 5);
+ 	kernproc->p_fd.fd_cmask = (mode_t)cmask;
+ 
+ 	assert(bsd_simul_execs != 0);
+@@ -632,6 +638,7 @@ bsd_init(void)
+ 	proc_list_unlock();
+ 
+ 	proc_set_task(kernproc, kernel_task);
++	raphael_trace6(62u, 6);
+ 
+ #if DEVELOPMENT || DEBUG
+ 	if (bootarg_disable_aslr) {
+@@ -673,6 +680,7 @@ bsd_init(void)
+ 	/*
+ 	 * Charge root for one process: launchd.
+ 	 */
++	raphael_trace6(62u, 7);
+ 	bsd_init_kprintf("calling chgproccnt\n");
+ 	(void)chgproccnt(0, 1);
+ 
+@@ -680,6 +688,7 @@ bsd_init(void)
+ 	 *	Allocate a kernel submap for pageable memory
+ 	 *	for temporary copying (execve()).
+ 	 */
++	raphael_trace6(62u, 8);
+ 	bsd_init_kprintf("calling kmem_suballoc\n");
+ 	bsd_pageable_map = kmem_suballoc(kernel_map,
+ 	    &bsd_pageable_range.min_address,
+@@ -698,19 +707,25 @@ bsd_init(void)
+ 	 */
+ 	bsd_init_kprintf("calling bsd_bufferinit\n");
+ 	bsd_bufferinit();
++	raphael_trace6(62u, 9);
+ 
+ 	/*
+ 	 * Initialize the calendar.
+ 	 */
++	raphael_trace6(62u, 10);
+ 	bsd_init_kprintf("calling IOKitInitializeTime\n");
+ 	IOKitInitializeTime();
++	raphael_trace6(62u, 11);
+ 
+ 	/* Initialize the file systems. */
++	raphael_trace6(62u, 12);
+ 	bsd_init_kprintf("calling vfsinit\n");
+ 	vfsinit();
++	raphael_trace6(62u, 13);
+ 
+ #if RAPHAEL_HFS
+ 	/* Register Apple OSS HFS+ as a built-in filesystem before root mount. */
++	raphael_trace6(62u, 14);
+ 	bsd_init_kprintf("calling raphael_hfs_register\n");
+ 	if (raphael_hfs_register() != 0) {
+ 		panic("raphael: failed to register built-in HFS+");
+@@ -719,6 +734,7 @@ bsd_init(void)
+ 
+ #if CONFIG_PROC_UUID_POLICY
+ 	/* Initial proc_uuid_policy subsystem */
++	raphael_trace6(62u, 15);
+ 	bsd_init_kprintf("calling proc_uuid_policy_init()\n");
+ 	proc_uuid_policy_init();
+ #endif
+@@ -815,11 +831,15 @@ bsd_init(void)
+ 	kernproc->p_memstat_requestedpriority = JETSAM_PRIORITY_INTERNAL;
+ #endif /* CONFIG_MEMORYSTATUS */
+ 
++	raphael_trace6(62u, 16);
+ 	bsd_init_kprintf("calling sysctl_mib_init\n");
+ 	sysctl_mib_init();
++	raphael_trace6(62u, 17);
+ 
++	raphael_trace6(62u, 18);
+ 	bsd_init_kprintf("calling bsd_autoconf\n");
+ 	bsd_autoconf();
++	raphael_trace6(62u, 19);
+ 
+ #if CONFIG_DTRACE
+ 	dtrace_postinit();
+@@ -889,8 +909,10 @@ bsd_init(void)
+ 	 * The the networking stack is now initialized so it is a good time to call
+ 	 * the clients that are waiting for the networking stack to be usable.
+ 	 */
++	raphael_trace6(62u, 20);
+ 	bsd_init_kprintf("calling net_init_run\n");
+ 	net_init_run();
++	raphael_trace6(62u, 21);
+ #endif /* NETWORKING */
+ 
+ 	/*
+@@ -912,6 +934,7 @@ bsd_init(void)
+ 		}
+ 	}
+ 	raphael_kernel_usb_stage("stage: bsd_init pre-root-mount");
++	raphael_trace6(62u, 22);
+ 
+ 	bsd_init_kprintf("calling inittodr\n");
+ 	inittodr(0);
+@@ -924,6 +947,7 @@ bsd_init(void)
+ 	 * through raphael_xnu_mount_hfs_root()/vfs_mountroot() and propagates
+ 	 * every write/flush failure. Failure is fatal (no fallback root loop).
+ 	 */
++	raphael_trace6(62u, 23);
+ 	bsd_init_kprintf("calling raphael_kernel_mount_root\n");
+ 	{
+ 		int raphael_err = raphael_kernel_mount_root();
+@@ -932,6 +956,7 @@ bsd_init(void)
+ 			    raphael_err, PE_boot_args());
+ 		}
+ 	}
++	raphael_trace6(62u, 24);
+ 	if (!raphael_xnu_root_mounted_unsealed()) {
+ 		IOSecureBSDRoot(rootdevice);
+ 	} else {
+@@ -973,6 +998,7 @@ bsd_init(void)
+ #endif
+ 
+ 	raphael_kernel_usb_stage("stage: root mounted");
++	raphael_trace6(62u, 25);
+ 
+ 	mountlist.tqh_first->mnt_flag |= MNT_ROOTFS;
+ 
+@@ -987,6 +1013,7 @@ bsd_init(void)
+ 	lck_rw_lock_exclusive(&rootvnode_rw_lock);
+ 	set_rootvnode(init_rootvnode);
+ 	lck_rw_unlock_exclusive(&rootvnode_rw_lock);
++	raphael_trace6(62u, 26);
+ 	init_rootvnode = NULLVP;  /* use rootvnode after this point */
+ 
+ 
+@@ -1073,6 +1100,7 @@ bsd_init(void)
+ 		devfs_kernel_mount(mounthere);
+ 	}
+ #endif /* DEVFS */
++	raphael_trace6(62u, 27);
+ 
+ #if CONFIG_BASESYSTEMROOT
+ #if CONFIG_IMAGEBOOT
+@@ -1114,11 +1142,14 @@ bsd_init(void)
+ 	/* Initialize signal state for process 0. */
+ 	bsd_init_kprintf("calling siginit\n");
+ 	siginit(kernproc);
++	raphael_trace6(62u, 28);
+ 
++	raphael_trace6(62u, 29);
+ 	bsd_init_kprintf("calling bsd_utaskbootstrap\n");
+ 	bsd_utaskbootstrap();
+ 
+ 	pal_kernel_announce();
++	raphael_trace6(62u, 30);
+ 
+ 	bsd_init_kprintf("calling mountroot_post_hook\n");
+ 
+@@ -1141,6 +1172,7 @@ bsd_init(void)
+ 	machine_timeout_bsd_init();
+ #endif /* DEVELOPMENT || DEBUG */
+ 
++	raphael_trace6(62u, 31);
+ 	bsd_init_kprintf("done\n");
+ }
+ 

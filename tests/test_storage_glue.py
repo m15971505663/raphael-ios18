@@ -319,6 +319,8 @@ class UfsBackendBoardSyncTest(unittest.TestCase):
                 "core/0010-expand-arm-vm-init-early-l3-window-by-one-twig.patch",
                 "core/0011-add-software-crypto-functions-runtime-and-registration.patch",
                 "core/0012-make-read-random-and-write-random-safe-before-prng-install.patch",
+                "core/0013-builtin-trust-runtime-interfaces.patch",
+                "core/0014-add-bsd-init-stage-trace-probes-for-guard.patch",
             ],
         )
         hfs_patch = PATCH_DIR / "core/0002-add-built-in-apple-oss-hfs-filesystem.patch"
