@@ -19,7 +19,7 @@ tail (N=31). No control flow, parameters or existing lines changed.
 Untested: real hardware L5 boot.
 
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
-index 001d1fa0b3e420b8c0ea59ae3da94fff357a4bd8..17059a683483a246bc21d3459d5fab7b320c5ecb 100644
+index 001d1fa0b3e420b8c0ea59ae3da94fff357a4bd8..3740c1ce71bb44b7f9a24a6e65e5cf0bd803e1fd 100644
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
 @@ -455,6 +455,7 @@ set_rootvnode(vnode_t new_rootvnode)
@@ -30,13 +30,13 @@ index 001d1fa0b3e420b8c0ea59ae3da94fff357a4bd8..17059a683483a246bc21d3459d5fab7b
  
  bool
  bsd_rooted_ramdisk(void)
-@@ -503,6 +504,7 @@ bsd_init(void)
- #endif
- 
+@@ -505,6 +506,7 @@ bsd_init(void)
  #if (DEVELOPMENT || DEBUG)
-+	raphael_trace6(62u, 1);
  	platform_stall_panic_or_spin(PLATFORM_STALL_XNU_LOCATION_BSD_INIT);
  #endif
++	raphael_trace6(62u, 1);
+ 
+ #define DEBUG_BSDINIT 0
  
 @@ -514,6 +516,7 @@ bsd_init(void)
  #define bsd_init_kprintf(x, ...)
