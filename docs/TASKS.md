@@ -57,7 +57,7 @@
 | T-M1-15 | M1 最小 recovery 诊断载荷（init/网络/SSH） | blocked | [卡片](tasks/M1/T-M1-15.md) | T-M1-13, T-M1-14 |
 | T-M1-16 | M1 RAM 启动冒烟与 Gate 证据 | doing | [卡片](tasks/M1/T-M1-16.md) | T-M1-04, T-M1-09, T-M1-10, T-M1-11, T-M1-12, T-M1-13, T-M1-14, T-M1-23, T-M1-24, T-M1-25, T-M1-26, T-M1-PRE-01 |
 | T-M2-16 | M2 真机 RAM/持久验证与 Gate 证据 | todo | [卡片](tasks/M2/T-M2-16.md) | T-M2-01, T-M1-16 |
-| T-M2-22 | PMIC按键去抖状态机 | doing | [卡片](tasks/M2/T-M2-22.md) | T-M2-07 |
+| T-M2-23 | UFS SCSI CDB核心 | doing | [卡片](tasks/M2/T-M2-23.md) | T-M2-05 |
 | T-M3-07 | Wi-Fi扫描关联状态机 | doing | [卡片](tasks/M3/T-M3-07.md) | T-M3-06 |
 | T-M3-PRE-04 | 真机 Adreno 640 revision/patchid 与 preemption 能力只读取证（延后卡） | todo | [卡片](tasks/M3/T-M3-PRE-04.md) | T-M1-16 |
 
@@ -73,7 +73,7 @@
 
 ---
 
-## 4. 已验收任务汇总（done：142）
+## 4. 已验收任务汇总（done：143）
 
 | ID | 标题 | 卡片 |
 | --- | --- | --- |
@@ -198,6 +198,7 @@
 | T-M2-19 | macOS CI iPhoneOS SDK 构建 | [卡片](tasks/M2/T-M2-19.md) |
 | T-M2-20 | UFS CAP_64AS 与 dma_free 实施 | [卡片](tasks/M2/T-M2-20.md) |
 | T-M2-21 | GT9886上电配置状态机 | [卡片](tasks/M2/T-M2-21.md) |
+| T-M2-22 | PMIC按键去抖状态机 | [卡片](tasks/M2/T-M2-22.md) |
 | T-M2-PRE-01 | UFS >4G DMA 与 CAP_64AS 取证提案 | [卡片](tasks/M2/T-M2-PRE-01.md) |
 | T-FW-01 | 测试门禁并行化与 Schema 校验去重 | [卡片](tasks/engineering/T-FW-01.md) |
 | T-FW-02 | 设备全局文件锁、worktree 私有输入共享与缓存并发锁 | [卡片](tasks/engineering/T-FW-02.md) |
