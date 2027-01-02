@@ -208,3 +208,18 @@ libc calls; the module object references zero undefined external symbols.
 - Limits: no SM8150 SMMU MMIO, no hardware TLBI/TLBSYNC timing, no GPU memory
   residency/space/page lifetime policy, no real-device or L5 validation; IOVA
   windows and alignment are contract parameters awaiting hardware evidence.
+
+### T-M3-01 SMMU backend core (debug-only)
+
+`src/sm8150_smmu_backend.c` (`sm8150_smmu_backend.h`, T-M3-01) adds the
+debug-only SM8150 SMMUv2 register-sequencing core: ARM IHI 0062 context-bank
+offset constants, the `identitySync`-style `TLBI -> TLBSYNC -> TLBSTATUS`
+primitive with a hard `max_polls` budget, the active-stage-1 ASID conflict
+scan, TTBR0/ASID programming and the `sm8150_smmu_bridge_unmap_and_release`
+sequence (Unmap -> TLBI/TLBSYNC -> Release; a sync timeout skips Release).
+All MMIO goes through injected `read32`/`write32` callbacks — no absolute
+address, no physical base, no libc (zero undefined symbols after `ld -r`
+with `sm8150_gpu_iova.o` + `ArmSmmu4KPaged.o`). Host tests:
+`tests/test_smmu_backend.c` driven by `tests/test_gpu_smmu_backend.py`
+(offset/order/timeout contract, 4 mutations, sanitizer builds); real SMMU
+MMIO timing and ASID allocation on hardware remain unverified.

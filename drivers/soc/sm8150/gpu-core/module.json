@@ -6,7 +6,8 @@
   "sources": [
     "src/sm8150_gpu_core.c",
     "src/arm_smmu4k/ArmSmmu4KPaged.c",
-    "src/sm8150_gpu_iova.c"
+    "src/sm8150_gpu_iova.c",
+    "src/sm8150_smmu_backend.c"
   ],
   "include_dirs": [
     "include"

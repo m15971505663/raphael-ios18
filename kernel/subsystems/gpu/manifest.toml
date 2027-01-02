@@ -11,6 +11,7 @@ host_tests = [
   "tests/test_gpu_core_module.py",
   "tests/test_gpu_smmu4k_import.py",
   "tests/test_gpu_iova_bridge.py",
+  "tests/test_gpu_smmu_backend.py",
 ]
 device_smoke = []
 boot_args = []
